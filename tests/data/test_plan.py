@@ -7,7 +7,7 @@ import copy
 from typing import Any
 
 import pytest
-from tests.data._plan_helpers import A, plan, source
+from tests.data._plan_helpers import A, B, plan, source
 
 from dagnam import DataPlanError
 from dagnam.data.plan import parse_plan
@@ -33,7 +33,7 @@ def test_a_plan_parses_into_the_shapes_the_loaders_take() -> None:
 
 
 def test_defaults_sources_ordered_by_position_and_a_split_seed_wins() -> None:
-    second = source(1, A, roles=[], split={"method": "random", "shares": {"train": 1}, "seed": 3})
+    second = source(1, B, roles=[], split={"method": "random", "shares": {"train": 1}, "seed": 3})
     first = source(0, A, split={"method": "declared"}, label_map={})
     first["binding"] = {"fields": {"input": {}, "target": {"column": None}}}
     del first["stream"], first["version"], first["roles"]
@@ -97,6 +97,10 @@ MALFORMED: list[tuple[str, Mutation]] = [
     ("share above one", lambda p: _first(p)["split"].update(shares={"test": 1.5})),
     ("share not a number", lambda p: _first(p)["split"].update(shares={"test": "0.1"})),
     ("shares over one", lambda p: _first(p)["split"].update(shares={"train": 0.9, "test": 0.2})),
+    ("shares under one", lambda p: _first(p)["split"].update(shares={"train": 0.5, "test": 0.1})),
+    ("only one share", lambda p: _first(p)["split"].update(shares={"val": 0.1})),
+    ("no shares at all", lambda p: _first(p)["split"].update(shares={})),
+    ("a dataset twice", lambda p: p["sources"].append({**_first(p), "position": 1})),
     ("no binding", lambda p: _first(p).pop("binding")),
     ("column not text", lambda p: _first(p)["binding"]["fields"]["input"].update(column=1)),
     (
@@ -115,6 +119,11 @@ def test_a_malformed_plan_is_refused(name: str, mutate: Mutation) -> None:
     mutate(broken)
     with pytest.raises(DataPlanError):
         parse_plan(broken)
+
+
+def test_shares_that_add_to_one_within_rounding_are_accepted() -> None:
+    split = {"method": "random", "shares": {"train": 0.7, "val": 0.2, "test": 0.1000001}}
+    assert parse_plan(plan(source(0, A, split=split)))[0].split.shares == split["shares"]
 
 
 def test_a_transform_may_be_left_out() -> None:

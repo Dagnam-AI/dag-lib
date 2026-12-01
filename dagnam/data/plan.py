@@ -82,6 +82,9 @@ def parse_plan(plan: object) -> list[PlanSource]:
     sources = [_source(item, seed) for item in cast("list[object]", raw)]
     if len({source.position for source in sources}) != len(sources):
         raise DataPlanError("Data plan: two sources have the same position.")
+    if len({source.dataset_id for source in sources}) != len(sources):
+        # Each would split the same rows with its own seed: trained on in one, tested in another.
+        raise DataPlanError("Data plan: a dataset appears in two sources.")
     return sorted(sources, key=lambda source: source.position)
 
 
@@ -135,8 +138,8 @@ def _shares(value: object) -> dict[str, float] | None:
         if isinstance(share, bool) or not isinstance(share, int | float) or not 0 <= share <= 1:
             raise DataPlanError(f"Data plan: the {part} share must be a number from 0 to 1.")
         shares[part] = float(share)
-    if math.fsum(shares.values()) > 1 + 1e-9:
-        raise DataPlanError("Data plan: shares add up to more than 1.")
+    if abs(math.fsum(shares.values()) - 1) > 1e-6:
+        raise DataPlanError("Data plan: shares must add up to 1.")
     return shares
 
 

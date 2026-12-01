@@ -93,8 +93,8 @@ class DataPool:
         taken = [(s, s.parts[split]) for s in self._sources if split in s.parts]
         if not taken:
             raise DataPlanError(f"No source of this plan covers the {split!r} split.")
-        if split == "train" and not any(rows for _, rows in taken):
-            raise DataPlanError("The plan leaves no rows to train on.")
+        if not any(rows for _, rows in taken):
+            raise DataPlanError(f"The plan leaves no rows for the {split!r} split.")
         if not self._reported:
             for source in self._sources:
                 report_data(

@@ -228,7 +228,14 @@ test = pool.to_pytorch_loader(split="test", batch_size=32)
 
 Which rows a source gives each split depends only on the plan's seed, the dataset id and the row, so
 the same plan selects the same rows every time. A plan that cannot be honoured exactly raises
-`dagnam.DataPlanError`.
+`dagnam.DataPlanError`. In particular:
+
+- a dataset appears in one source only, and a source's shares add up to 1;
+- a dataset with its own splits takes no shares (a built-in train and test dataset may have a
+  validation share cut from train), and its `eval_holdout` or `eval` split is validation, never test;
+- no row is in two splits, and a split that was asked for and has no rows is an error;
+- tables pool when they have the same numeric feature columns in the same order, or when every source
+  binds its input column.
 
 ### Supported Dataset Formats
 

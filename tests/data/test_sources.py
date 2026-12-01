@@ -115,10 +115,9 @@ def test_declared_membership_comes_first_and_aliases_apply(server_mode: Path) ->
         {"split_name": "train", "rule": {"method": "random", "seed": 1, "from": 0, "to": 1}},
     ]
     write_csv(server_mode, A, numbered(6), splits=splits)
-    pool = load_sources(plan(source(0, A, split=DECLARED)))
+    pool = load_sources(plan(source(0, A, split=DECLARED, roles=["training", "validation"])))
     assert _features(pool, "train") == [0.0, 1.0, 2.0, 3.0]
     assert _features(pool, "val") == [4.0, 5.0]
-    assert _features(pool, "test") == [4.0, 5.0]
 
 
 def test_a_rule_row_selects_its_range(server_mode: Path) -> None:
@@ -139,20 +138,6 @@ def test_a_rule_row_selects_its_range(server_mode: Path) -> None:
         assert _features(pool, split) == expected, split
 
 
-def test_the_validation_share_of_a_train_and_test_pair(server_mode: Path) -> None:
-    splits = [
-        {"split_name": "train", "member_row_indices": list(range(40))},
-        {"split_name": "test", "member_row_indices": list(range(40, 50))},
-    ]
-    write_csv(server_mode, A, numbered(50), splits=splits)
-    carve = {"method": "declared", "shares": {"val": 0.25}}
-    pool = load_sources(plan(source(0, A, split=carve)))
-    cut = [i for i in range(40) if unit(42, A, str(i)) < 0.25]
-    assert _features(pool, "val") == [float(i) for i in cut]
-    assert _features(pool, "train") == [float(i) for i in range(40) if i not in cut]
-    assert _features(pool, "test") == [float(i) for i in range(40, 50)]
-
-
 TRAIN_TEST = [
     {"split_name": "train", "member_row_indices": [0, 1, 2]},
     {"split_name": "test", "member_row_indices": [3]},
@@ -166,7 +151,12 @@ TRAIN_VAL = [TRAIN_TEST[0], {"split_name": "val", "member_row_indices": [3]}]
     [
         (TRAIN_TEST, {"method": "random", "shares": SHARES}, ["training"], "its own splits"),
         (TRAIN_TEST, {"method": "declared", "shares": {"train": 1}}, ["training"], "own splits"),
-        (TRAIN_VAL, {"method": "declared", "shares": {"val": 0.1}}, ["training"], "own splits"),
+        (
+            TRAIN_TEST,
+            {"method": "declared", "shares": {"train": 0.9, "val": 0.1}},
+            ["training"],
+            "own",
+        ),
         (TRAIN_ONLY, DECLARED, ["testing"], "no test split"),
         (TRAIN_VAL, DECLARED, ["testing"], "no test split"),
         (TRAIN_TEST, DECLARED, ["validation"], "no val split"),
@@ -258,31 +248,15 @@ def test_without_an_input_column_the_features_are_every_column_but_the_target(
     root = server_mode / A
     root.mkdir()
     (root / "data.csv").write_text("a,id,b,label\n1,7,2,cat\n", encoding="utf-8")
-    write_sidecar(server_mode, A, root, ["data.csv"])
-    other = server_mode / B
-    other.mkdir()
-    (other / "data.csv").write_text("b,a,label\n20,10,dog\n", encoding="utf-8")
-    write_sidecar(
-        server_mode, B, other, ["data.csv"], column_roles={"a": "feature", "b": "feature"}
-    )
     all_train = {"method": "random", "shares": {"train": 1}}
-    with pytest.raises(DataPlanError, match="same shape"):
-        load_sources(
-            plan(
-                source(0, A, split=all_train, input_column=None),
-                source(1, B, split=all_train, input_column=None),
-            )
-        )
-    write_sidecar(server_mode, A, root, ["data.csv"], column_roles={"a": "feature", "b": "feature"})
-    pool = load_sources(
-        plan(
-            source(0, A, split=all_train, input_column=None),
-            source(1, B, split=all_train, input_column=None),
-        )
-    )
-    loader: Any = pool.to_pytorch_loader(split="train", num_workers=0, shuffle=False)
-    # The same names in another order are matched by name, not by position.
-    assert [loader.dataset[i][0].tolist() for i in range(2)] == [[1.0, 2.0], [10.0, 20.0]]
+    entry = source(0, A, split=all_train, input_column=None)
+    for roles, expected in (
+        ({}, [1.0, 7.0, 2.0]),
+        ({"a": "feature", "b": "feature"}, [1.0, 2.0]),
+    ):
+        write_sidecar(server_mode, A, root, ["data.csv"], column_roles=roles)
+        loader: Any = load_sources(plan(entry)).to_pytorch_loader(num_workers=0, shuffle=False)
+        assert loader.dataset[0][0].tolist() == expected
 
 
 def test_a_part_no_source_covers_and_an_unknown_part(server_mode: Path) -> None:
@@ -309,23 +283,6 @@ def test_a_format_that_cannot_be_pooled(server_mode: Path) -> None:
 def test_load_sources_is_public() -> None:
     assert dagnam.load_sources is load_sources
     assert issubclass(DataPlanError, dagnam.DagnamError)
-
-
-def test_a_second_source_with_other_column_names_keeps_its_own_order(server_mode: Path) -> None:
-    for dataset_id, header, row in ((A, "a,b,label", "1,2,cat"), (B, "c,d,label", "3,4,dog")):
-        root = server_mode / dataset_id
-        root.mkdir()
-        (root / "data.csv").write_text(f"{header}\n{row}\n", encoding="utf-8")
-        write_sidecar(server_mode, dataset_id, root, ["data.csv"])
-    all_train = {"method": "random", "shares": {"train": 1}}
-    pool = load_sources(
-        plan(
-            source(0, A, split=all_train, input_column=None),
-            source(1, B, split=all_train, input_column=None),
-        )
-    )
-    loader: Any = pool.to_pytorch_loader(split="train", num_workers=0, shuffle=False)
-    assert [loader.dataset[i][0].tolist() for i in range(2)] == [[1.0, 2.0], [3.0, 4.0]]
 
 
 def test_an_alias_is_used_when_the_plain_name_is_absent(server_mode: Path) -> None:

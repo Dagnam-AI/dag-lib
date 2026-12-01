@@ -17,7 +17,11 @@ import numpy.typing as npt
 
 from dagnam._core.exceptions import DataPlanError
 from dagnam._types import IndexedDataset
-from dagnam.data._polars_utils import encode_target_series, materialize_feature_matrix
+from dagnam.data._polars_utils import (
+    encode_target_series,
+    materialize_feature_matrix,
+    numeric_columns,
+)
 from dagnam.data.assign import in_range, part, unit
 from dagnam.data.dataset import DagnamDataset
 from dagnam.data.load import load_dataset
@@ -33,10 +37,12 @@ _TABLE_FORMATS = ("csv", "tsv", "json", "jsonl")
 _ALIASES = {
     "train": ("train", "training"),
     "val": ("val", "validation", "dev", "eval_holdout", "eval"),
-    "test": ("test", "eval_holdout", "eval"),
+    "test": ("test",),
 }
 #: A dataset's own splits: name to row indices, ``None`` when they cannot be used.
 Declared = dict[str, "list[int] | None"]
+#: Per table source: whether its input column is bound, and the columns its features hold.
+Columns = list[tuple[bool, tuple[str, ...]]]
 
 
 def load_sources(plan: Mapping[str, object]) -> DataPool:
@@ -49,7 +55,7 @@ def load_sources(plan: Mapping[str, object]) -> DataPool:
     """
     sources = parse_plan(plan)
     loaded: list[LoadedSource] = []
-    columns: list[str] = []
+    columns: Columns = []
     for source in sources:
         _require_label_map(source, pooled=len(sources) > 1)
         dataset = load_dataset(source.dataset_id, version=source.version, binding=source.binding)
@@ -59,6 +65,7 @@ def load_sources(plan: Mapping[str, object]) -> DataPool:
             "Sources stored differently (tables, class folders, built-in datasets) "
             "cannot be pooled yet."
         )
+    _require_same_columns(columns)
     _require_same_shape(loaded)
     # ``parse_plan`` checked it: the plan's own seed, whatever a source's split uses.
     return DataPool(loaded, cast("int", plan.get("seed", 42)))
@@ -83,7 +90,20 @@ def _require_same_shape(loaded: Sequence[LoadedSource]) -> None:
         raise DataPlanError("Sources do not give features and targets of the same shape.")
 
 
-def _load(source: PlanSource, dataset: DagnamDataset, columns: list[str]) -> LoadedSource:
+def _require_same_columns(columns: Columns) -> None:
+    """Refuse tables whose columns would meet in the wrong place.
+
+    A bound input column may be named differently in each source: the binding says
+    which is which. Unbound columns are only known by their names and order.
+    """
+    if not all(bound for bound, _ in columns) and len({names for _, names in columns}) > 1:
+        raise DataPlanError(
+            "Sources do not give the same feature columns in the same order "
+            f"({[list(names) for _, names in columns]}); bind an input column in each."
+        )
+
+
+def _load(source: PlanSource, dataset: DagnamDataset, columns: Columns) -> LoadedSource:
     if dataset.native_train is not None:
         return _load_native(source, dataset)
     fmt = dataset.format.lower()
@@ -99,18 +119,17 @@ def _load(source: PlanSource, dataset: DagnamDataset, columns: list[str]) -> Loa
 # -- tables -------------------------------------------------------------------
 
 
-def _load_table(source: PlanSource, dataset: DagnamDataset, columns: list[str]) -> LoadedSource:
+def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) -> LoadedSource:
     df = dataset.to_polars()
     target = source.binding.get("target_column")
     if not isinstance(target, str) or target not in df.columns:
         raise DataPlanError(f"Source {source.position}: the binding names no target column here.")
     features_from = _feature_columns(source, dataset, df.columns, target)
-    # The first source's column order wins when another has the same names.
-    if set(features_from) == set(columns):
-        features_from = list(columns)
-    elif not columns:
-        columns.extend(features_from)
     features = materialize_feature_matrix(df, features_from, source.binding)
+    bound = isinstance(source.binding.get("input_column"), str)
+    # What the matrix holds: non-numeric columns are dropped from an unbound table.
+    used = features_from if bound else numeric_columns(df, features_from)
+    columns.append((bound, tuple(used)))
     if source.label_map is None:
         labels: npt.NDArray[np.generic] = encode_target_series(
             df[target], dataset.class_names, source.binding
@@ -301,7 +320,9 @@ def _assign(
         # The one share a dataset with its own splits takes: validation cut out of train.
         share = split.shares.get("val", 0.0)
         train = own("train")
-        if not share or split.shares.get("test") or train is None or own("val") is not None:
+        # Only a built-in train/test dataset: a stored range may already exclude what a cut takes.
+        built_in = dataset.native_train is not None
+        if not built_in or not share or split.shares.get("test") or train is None or own("val"):
             raise DataPlanError(
                 f"{who}: the dataset ships its own splits; shares cannot be given for it."
             )
@@ -316,6 +337,9 @@ def _assign(
         if rows is None:
             raise DataPlanError(f"{who}: the dataset has no {wanted} split of its own.")
         assigned[wanted] = rows
+    unique = [set(rows) for rows in assigned.values()]
+    if sum(map(len, unique)) != len(set[int]().union(*unique)):
+        raise DataPlanError(f"{who}: its {', '.join(assigned)} splits share rows.")
     return assigned
 
 
