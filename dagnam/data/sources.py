@@ -322,7 +322,8 @@ def _assign(
         train = own("train")
         # Only a built-in train/test dataset: a stored range may already exclude what a cut takes.
         built_in = dataset.native_train is not None
-        if not built_in or not share or split.shares.get("test") or train is None or own("val"):
+        takes = built_in and share and not split.shares.get("test")
+        if not takes or train is None or own("val") is not None:
             raise DataPlanError(
                 f"{who}: the dataset ships its own splits; shares cannot be given for it."
             )
