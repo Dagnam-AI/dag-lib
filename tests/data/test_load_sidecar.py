@@ -11,7 +11,7 @@ from PIL import Image
 import pytest
 from tests.data._plan_helpers import A, plan, source, write_sidecar
 
-from dagnam import load_dataset, load_sources
+from dagnam import DagnamError, load_dataset, load_sources
 
 META = {"id": A, "name": "d", "format": "csv", "dataset_type": "tabular"}
 COUNTS = {"num_samples": 1, "num_classes": 1}
@@ -47,7 +47,19 @@ def test_file_path_is_read_without_a_root_and_files(
     assert load_dataset(A).data_dir == server_mode
 
 
-@pytest.mark.parametrize("path", ["../outside.csv", "/etc/hosts", "", 3])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../outside.csv",
+        "/etc/hosts",
+        "",
+        3,
+        "C:x",
+        "C:/x",
+        "\\\\host\\share\\x",
+        "\\x",
+    ],
+)
 def test_a_listed_path_must_stay_inside_the_root(server_mode: Path, path: object) -> None:
     _sidecar(server_mode, root=str(server_mode / "root"), files=[{"path": path}])
     with pytest.raises(ValueError, match="Unsafe"):
@@ -127,3 +139,48 @@ def test_a_listed_archive_is_not_extracted_beside_the_platforms_files(server_mod
     loader: Any = pool.to_pytorch_loader(num_workers=0, image_size=(4, 4), batch_size=1)
     assert len(loader.dataset) == 1
     assert sorted(p.name for p in root.iterdir()) == ["data.zip"]
+
+
+def test_a_listed_path_may_not_leave_the_root_through_a_linked_folder(server_mode: Path) -> None:
+    root, outside = server_mode / "root", server_mode / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "data.csv").write_text("x\n666\n", encoding="utf-8")
+    (root / "inner").symlink_to(outside, target_is_directory=True)
+    write_sidecar(server_mode, A, root, ["inner/data.csv"])
+    with pytest.raises(ValueError, match="Unsafe"):
+        load_dataset(A)
+
+
+def test_the_root_itself_may_be_a_link(server_mode: Path) -> None:
+    (server_mode / "real").mkdir()
+    (server_mode / "real" / "data.csv").write_text("x\n1\n", encoding="utf-8")
+    (server_mode / "root").symlink_to(server_mode / "real", target_is_directory=True)
+    write_sidecar(server_mode, A, server_mode / "root", ["data.csv"])
+    assert load_dataset(A).to_polars()["x"].to_list() == [1]
+
+
+def test_loading_again_reuses_the_folder_of_links(server_mode: Path) -> None:
+    for name in ("a.wav", "b.wav"):
+        (server_mode / name).write_bytes(b"x")
+    meta: dict[str, object] = {"format": "wav", "dataset_type": "audio"}
+    write_sidecar(server_mode, A, server_mode, ["a.wav"], **meta)
+    first = load_dataset(A).data_dir
+    assert load_dataset(A).data_dir == first
+    write_sidecar(server_mode, A, server_mode, ["a.wav", "b.wav"], **meta)
+    other = load_dataset(A).data_dir
+    assert other != first
+    assert sorted(path.name for path in other.iterdir()) == ["a.wav", "b.wav"]
+
+
+def test_links_that_cannot_be_made_say_why(
+    server_mode: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(self: Path, target: Path, target_is_directory: bool = False) -> None:
+        raise OSError("a required privilege is not held")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    (server_mode / "data.csv").write_text("x\n1\n", encoding="utf-8")
+    write_sidecar(server_mode, A, server_mode, ["data.csv"])
+    with pytest.raises(DagnamError, match=r"privilege is not held.*symbolic links"):
+        load_dataset(A)

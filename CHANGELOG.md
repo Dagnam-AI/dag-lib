@@ -13,11 +13,14 @@ and this project follows [Semantic Versioning](https://semver.org/).
   framework converters, taking `split=`. Rows are assigned to train, validation and test by a stable
   hash (`random`) or by each dataset's own splits (`declared`), and one `data` record per source (row
   counts and a fingerprint of the rows) is written to the metrics log. A plan this release cannot
-  honour exactly raises `dagnam.DataPlanError`: among others a dataset in two sources, shares that do
-  not add up to 1, a split the dataset does not have or that comes out empty, rows in two splits, and
-  tables whose feature columns do not match.
+  honour exactly raises `dagnam.DataPlanError`: among others a dataset in two sources (a UUID in any
+  letter case is one dataset), shares that are not each above 0 or do not add up to 1, a split the
+  dataset does not have or that comes out empty, rows in two splits, and tables whose feature columns
+  do not match.
 - Under `DAGNAM_INTERNAL`, a dataset sidecar with `root` and `files` loads exactly the listed files,
-  through a temporary directory of links to them; one with only `file_path` is read as before.
+  through a temporary directory of links to them, made once per process. A listed path that leaves
+  `root` is refused, and a host that cannot make symbolic links gets a `dagnam.DagnamError` saying so.
+  A sidecar with only `file_path` is read as before.
 
 ### Fixed
 
