@@ -25,25 +25,47 @@ def extract_once(destination: Path, extract: Callable[[Path], None]) -> None:
     ``extract`` writes into a new folder beside ``destination``, which is marked
     complete and renamed into place: a failed or killed run never leaves a part
     there. A folder without the mark (a part, or one from an earlier release) is
-    replaced. ``destination``'s parent must exist.
+    replaced; a marked one is never deleted, so processes extracting at once all
+    read a whole folder. ``destination``'s parent must exist.
     """
-    complete = destination / _COMPLETE
-    if complete.exists():
+    if (destination / _COMPLETE).exists():
         return
     staging = destination.with_name(f"_extracting-{uuid4().hex}")
     staging.mkdir()
     try:
         extract(staging)
         (staging / _COMPLETE).touch()
-        if not complete.exists():  # else another process finished first
-            shutil.rmtree(destination, ignore_errors=True)
-            try:
-                staging.rename(destination)
-            except OSError:
-                if not complete.exists():
-                    raise
+        _publish(staging, destination)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+
+
+def _publish(staging: Path, destination: Path) -> None:
+    """Rename ``staging`` to ``destination``, unless a marked folder is already there.
+
+    Nothing is deleted in place: an unmarked folder is first moved aside, and put
+    back if another process finished it in between.
+    """
+    complete = destination / _COMPLETE
+    for _ in range(3):
+        if complete.exists():
+            return
+        try:
+            staging.rename(destination)  # replaces nothing but an empty folder
+            return
+        except OSError:
+            if complete.exists():
+                return
+        stale = destination.with_name(f"_stale-{uuid4().hex}")
+        try:
+            destination.rename(stale)
+        except OSError:  # gone already, or in use: look again
+            continue
+        if (stale / _COMPLETE).exists():
+            stale.rename(destination)
+            return
+        shutil.rmtree(stale, ignore_errors=True)
+    staging.rename(destination)
 
 
 def ensure_extracted(data_dir: Path) -> Path:

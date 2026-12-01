@@ -6,12 +6,23 @@ from pathlib import Path
 
 import pytest
 
+from dagnam.data.loaders import archive, media
 from dagnam.data.loaders.media import (
     discover_class_folders,
     resolve_split_dir,
     select_split_indices,
     split_indices,
 )
+
+# ---------------------------------------------------------------- moved to ``archive``
+
+
+def test_the_names_that_moved_to_archive_are_still_here() -> None:
+    assert media.ensure_extracted is archive.ensure_extracted
+    assert media.safe_extract_zip is archive.safe_extract_zip
+    with pytest.raises(AttributeError, match="no_such_name"):
+        _ = media.no_such_name  # pyright: ignore[reportAttributeAccessIssue] -- the point of the test
+
 
 # ---------------------------------------------------------------- discover_class_folders
 

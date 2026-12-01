@@ -12,6 +12,14 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 import random
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # Moved to ``archive``; served here by ``__getattr__``, declared for type checkers.
+    from dagnam.data.loaders.archive import (
+        ensure_extracted as ensure_extracted,
+        safe_extract_zip as safe_extract_zip,
+    )
 
 # Standard split folder names recognized by the discovery logic.
 _SPLIT_NAMES = frozenset({"train", "val", "validation", "test", "dev"})
@@ -357,3 +365,13 @@ def select_split_indices(
         )
     start, stop = spans[split]
     return list(indices[start:stop])
+
+
+def __getattr__(name: str) -> object:
+    """``ensure_extracted`` and ``safe_extract_zip`` moved to ``archive`` and are still found here."""
+    if name in ("ensure_extracted", "safe_extract_zip"):
+        # ``archive`` imports this module, so it can only be imported on use.
+        from dagnam.data.loaders import archive
+
+        return getattr(archive, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

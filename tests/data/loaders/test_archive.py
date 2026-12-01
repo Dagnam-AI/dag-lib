@@ -166,6 +166,43 @@ def test_an_extraction_another_process_finished_meanwhile_is_kept(
     assert "theirs.png" in _files(ensure_extracted(tmp_path))
 
 
+def test_a_folder_another_process_finishes_before_it_is_moved_aside_is_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _two_classes(tmp_path)
+    destination = tmp_path / "_extracted"
+    (destination / "cat").mkdir(parents=True)
+    rename = Path.rename
+
+    def finished_meanwhile(source: Path, target: Path) -> Path:
+        if source == destination:
+            (source / "theirs.png").touch()
+            (source / ".dagnam-complete").touch()
+        return rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", finished_meanwhile)
+    assert "theirs.png" in _files(ensure_extracted(tmp_path))
+    assert not list(tmp_path.glob("_stale-*"))
+
+
+def test_the_extraction_folder_is_never_deleted_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _two_classes(tmp_path)
+    (tmp_path / "_extracted" / "cat").mkdir(parents=True)
+    (tmp_path / "_extracted" / "cat" / "0.png").write_bytes(b"x")
+    removed: list[Path] = []
+    rmtree = shutil.rmtree
+
+    def recording(path: Path, ignore_errors: bool = False) -> None:
+        removed.append(Path(path))
+        rmtree(path, ignore_errors=ignore_errors)
+
+    monkeypatch.setattr(shutil, "rmtree", recording)
+    assert _files(ensure_extracted(tmp_path)) == ["cat/0.png", "dog/0.png"]
+    assert tmp_path / "_extracted" not in removed
+
+
 # ---------------------------------------------------------------- archive safety
 
 
