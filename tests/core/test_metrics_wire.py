@@ -28,16 +28,16 @@ def _refusal(event: dict[str, Any]) -> str | None:
     if unknown := set(event) - _FIELDS:
         return f"unknown fields {unknown}"
     for key, limit in _LIMITS.items():
-        if key in event and not (isinstance(event[key], str) and len(event[key]) <= limit):
+        if event.get(key) is not None and len(event[key]) > limit:
             return f"{key} over {limit}"
     for key in ("epoch", "step", "total_epochs", "total_steps"):
-        if key in event and not (isinstance(event[key], int) and event[key] >= 0):
+        if event.get(key) is not None and not (isinstance(event[key], int) and event[key] >= 0):
             return f"{key} is not a count"
     for key in ("gpu_memory_used", "gpu_memory_total", "memory_used", "memory_total"):
-        if key in event and not isinstance(event[key], int):
+        if event.get(key) is not None and not isinstance(event[key], int):
             return f"{key} is not an integer"
     if event["type"] == "metric":
-        if "epoch" not in event or "step" not in event or not event["metrics"]:
+        if event.get("epoch") is None or event.get("step") is None or not event["metrics"]:
             return "metric without epoch, step and metrics"
         if any(len(name) > 100 for name in event["metrics"]):
             return "metric name too long"
@@ -56,7 +56,7 @@ class _StrictSink:
         self.events += events
 
 
-def test_every_reporter_value_reaches_the_server_and_nothing_is_lost(
+def test_every_reporter_value_is_accepted_and_only_the_traceback_stays_local(
     tmp_path: Path, monkeypatch: PytestMonkeyPatch
 ):
     path = tmp_path / "metrics.jsonl"
@@ -73,6 +73,8 @@ def test_every_reporter_value_reaches_the_server_and_nothing_is_lost(
     training.report_metric(0, 0, {"loss": float("nan"), "acc": 0.5, "m" * 120: 2.0})
     training.report_metric(0, -1, {"loss": 1.25})
     training.report_metric(0, 1, {})
+    training.report_metric(None, 3, {"loss": 3.5})  # pyright: ignore[reportArgumentType] -- an unset counter
+    training.report_metric(4, None, {"loss": 4.5})  # pyright: ignore[reportArgumentType] -- an unset counter
     training.report_progress(0, 1, -1, 10)
     training.report_system(gpu_utilization=float("inf"), gpu_memory_used=1234.5)  # pyright: ignore[reportArgumentType] -- what a script passing MB sends
     training._reset()
@@ -83,10 +85,23 @@ def test_every_reporter_value_reaches_the_server_and_nothing_is_lost(
     ids = [event["event_id"] for event in sink.events]
     assert len(set(ids)) == len(ids)
     logs = [event for event in sink.events if event["type"] == "log"]
-    assert "".join(e["message"] for e in logs if e["level"] == "error") == traceback
+    # The traceback holds local paths and source lines: it stays on this machine.
+    assert "Traceback" not in json.dumps(sink.events)
+    assert "x" * 100 not in json.dumps(sink.events)
+    assert [e["technical_summary"] for e in sink.events if e["type"] == "error"] == ["boom"]
+    assert json.loads(path.read_text(encoding="utf-8").splitlines()[0])["traceback"] == traceback
     assert "".join(e["message"] for e in logs if e["level"] == "l" * 20) == long_log
     notes = " | ".join(e["message"] for e in logs if e["level"] == "warning")
-    for lost in ("loss=nan", "m" * 120, "step=-1", "gpu_utilization=inf", "1.25", "'metrics': {}"):
+    for lost in (
+        "loss=nan",
+        "m" * 120,
+        "step=-1",
+        "gpu_utilization=inf",
+        "1.25",
+        "'metrics': {}",
+        "3.5",
+        "4.5",
+    ):
         assert lost in notes
     assert [e["metrics"] for e in sink.events if e["type"] == "metric"] == [{"acc": 0.5}]
     assert [e["gpu_memory_used"] for e in sink.events if e["type"] == "system"] == [1234]

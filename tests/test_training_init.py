@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import threading
 
 import pytest
@@ -770,6 +771,29 @@ def _attached_run(training_mod, monkeypatch, job_id: str, message: str) -> None:
     training_mod.report_log("info", message)
     training_mod._finalize_stream()
     training_mod._reset()
+
+
+def test_a_local_run_writes_no_job_record(training_mod, monkeypatch):
+    _capture_uploads(monkeypatch)
+    training_mod.init(project_id="p1")
+    training_mod._finalize_stream()
+
+    assert not os.path.exists(f"{training_mod._metrics_path}.job")
+
+
+def test_a_new_uploader_does_not_need_an_open_log_to_skip_the_earlier_run(
+    training_mod, monkeypatch
+):
+    uploads = _capture_uploads(monkeypatch)
+    training_mod.init(project_id="p1")
+    training_mod.report_log("info", "first")
+    training_mod._finalize_stream()
+    training_mod._close_file()
+
+    training_mod._start_uploader("p1", "pytorch", "run-b")
+    training_mod._finalize_stream()
+
+    assert [message for run, message in uploads if run == "run-2"] == ["complete"]
 
 
 def test_attached_job_replays_its_own_lines_after_a_restart(training_mod, monkeypatch):

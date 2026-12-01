@@ -1,8 +1,9 @@
 """Shape a logged metrics event into what the ingest endpoint accepts.
 
-The endpoint refuses a whole request (422, terminal) over one unknown field or
-out-of-range value. The log on disk keeps what the script reported; only the upload
-is reshaped, and whatever has no field of its own travels as log text.
+The endpoint refuses a whole request (422, terminal) over one unknown field or bad
+value. Only the upload is reshaped: bad values travel as log text, and a traceback
+is not uploaded at all. The log on disk keeps what the script reported. Any other
+unknown key is sent as written, and refused.
 """
 
 from __future__ import annotations
@@ -34,8 +35,7 @@ def wire_events(event: dict[str, Any]) -> list[dict[str, Any]]:
     """Return the events to upload for one logged *event* (which has its ``event_id``)."""
     wire = dict(event)
     notes: list[tuple[str, str]] = []  # (level, text) for what no field can carry
-    if traceback := wire.pop("traceback", None):
-        notes.append(("error", str(traceback)))
+    wire.pop("traceback", None)  # local paths and source lines: never leaves this machine
 
     for key in (*_COUNTERS, *_BYTE_COUNTS, *_PERCENTS):
         value = wire.get(key)
@@ -62,7 +62,7 @@ def wire_events(event: dict[str, Any]) -> list[dict[str, Any]]:
                 else:
                     sendable[name] = number
         wire["metrics"] = sendable
-        if not sendable or "epoch" not in wire or "step" not in wire:
+        if not sendable or wire.get("epoch") is None or wire.get("step") is None:
             lost = {key: event.get(key) for key in ("epoch", "step", "metrics")}
             notes.append(("warning", f"metric event could not be sent: {lost}"))
             sent = []

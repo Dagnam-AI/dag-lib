@@ -380,7 +380,17 @@ def test_backlog_from_a_long_outage_goes_out_within_the_request_limit(
     assert len(set(sink.received)) == len(sink.received) == 260
 
 
-@pytest.mark.parametrize("marker", ["not json", "{}", "[]", '{"job_id": "job", "start": 99}'])
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "not json",
+        "{}",
+        "[]",
+        '{"job_id": "job", "start": 99}',
+        '{"job_id": "job", "start": 1.5}',
+        pytest.param("[" * 100_000, id="deeply-nested"),
+    ],
+)
 def test_claim_log_ignores_a_marker_it_cannot_trust(tmp_path: Path, marker: str):
     # Unreadable, or pointing past the log (it was deleted and started again).
     path = tmp_path / "metrics.jsonl"
@@ -398,3 +408,20 @@ def test_claim_log_never_raises_when_the_marker_cannot_be_written(
 
     assert claim_log(str(path), "job", 10) == 10
     assert "will not be re-sent after a restart" in capsys.readouterr().err
+
+
+def test_claim_log_keeps_the_old_record_when_the_new_one_cannot_replace_it(
+    tmp_path: Path, monkeypatch: PytestMonkeyPatch
+):
+    # A process killed mid-write must not leave half a record behind.
+    path = tmp_path / "metrics.jsonl"
+    claim_log(str(path), "first", 3)
+
+    def refuse(_src: str, _dst: str) -> None:
+        raise OSError("killed")
+
+    monkeypatch.setattr("dagnam._core.metrics_uploader.os.replace", refuse)
+    claim_log(str(path), "second", 10)
+
+    record = json.loads((tmp_path / "metrics.jsonl.job").read_text(encoding="utf-8"))
+    assert record == {"job_id": "first", "start": 3}

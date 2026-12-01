@@ -215,7 +215,10 @@ def report_error(
     step: int | None = None,
     traceback: str | None = None,
 ) -> None:
-    """Write a structured training failure event before re-raising."""
+    """Write a structured training failure event before re-raising.
+
+    The traceback stays in the local metrics file; it is not uploaded.
+    """
     global _run_failed
     _run_failed = True
     event: dict[str, Any] = {
@@ -399,11 +402,14 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
         refresh_client = _refresh_upload_client
         source_kind = "local_stream"
 
-    if _uploader_thread is not None and _file is not None:  # an earlier run owns what is there
-        _run_offset = os.fstat(_file.fileno()).st_size
+    path = str(_metrics_path)
+    if _uploader_thread is not None:  # an earlier run owns what is there
+        _run_offset = os.path.getsize(path) if os.path.exists(path) else 0
     # Never another run's lines (their `complete` would close this one); a restarted
-    # job gets back where its own began.
-    start_offset = uploader_mod.claim_log(str(_metrics_path), run_id, _run_offset or 0)
+    # platform job gets back where its own began.
+    start_offset = _run_offset or 0
+    if attached_job_id:
+        start_offset = uploader_mod.claim_log(path, run_id, start_offset)
     stop = threading.Event()
     _uploader_stop = stop
     _stream_finalized = False

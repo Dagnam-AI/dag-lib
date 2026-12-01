@@ -91,13 +91,15 @@ def claim_log(path: str, job_id: str, offset: int) -> int:
     try:
         with open(marker, encoding="utf-8") as fh:
             claim = json.load(fh)
-        if claim["job_id"] == job_id and 0 <= claim["start"] <= offset:
-            return int(claim["start"])
-    except (OSError, ValueError, KeyError, TypeError):
+        start = claim["start"]
+        if claim["job_id"] == job_id and type(start) is int and 0 <= start <= offset:
+            return start
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         pass  # no usable marker: nothing earlier is known to be this job's
     try:
-        with open(marker, "w", encoding="utf-8") as fh:
+        with open(f"{marker}.tmp", "w", encoding="utf-8") as fh:
             json.dump({"job_id": job_id, "start": offset}, fh)
+        os.replace(f"{marker}.tmp", marker)
     except OSError as exc:
         sys.stderr.write(
             f"Dagnam: could not write {marker} ({exc}); unsent metrics "
