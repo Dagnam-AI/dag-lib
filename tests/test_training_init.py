@@ -763,17 +763,44 @@ def test_second_run_in_one_process_starts_after_the_first(training_mod, monkeypa
     assert [message for run, message in uploads if run == "run-2"] == ["second", "complete"]
 
 
-def test_attached_job_still_replays_what_its_log_holds(training_mod, monkeypatch):
+def _attached_run(training_mod, monkeypatch, job_id: str, message: str) -> None:
+    """One platform process: attach, log a line, exit, and forget all module state."""
+    monkeypatch.setenv("DAGNAM_JOB_ID", job_id)
+    training_mod.init(project_id="")
+    training_mod.report_log("info", message)
+    training_mod._finalize_stream()
+    training_mod._reset()
+
+
+def test_attached_job_replays_its_own_lines_after_a_restart(training_mod, monkeypatch):
     # DAGNAM_JOB_ID names the same job across restarts; event ids are file offsets,
     # so the platform drops what it already has and keeps what never arrived.
     uploads = _capture_uploads(monkeypatch)
-    monkeypatch.setenv("DAGNAM_JOB_ID", "job-9")
-    _leave_previous_log(training_mod)
+    _attached_run(training_mod, monkeypatch, "job-9", "first attempt")
+    uploads.clear()
 
-    training_mod.init(project_id="")
-    training_mod._finalize_stream()
+    _attached_run(training_mod, monkeypatch, "job-9", "second attempt")
 
-    assert uploads == [("job-9", "previous"), ("job-9", "complete"), ("job-9", "complete")]
+    assert [message for _, message in uploads] == [
+        "first attempt",
+        "complete",
+        "second attempt",
+        "complete",
+    ]
+
+
+def test_another_job_does_not_send_a_leftover_log(training_mod, monkeypatch):
+    uploads = _capture_uploads(monkeypatch)
+    _leave_previous_log(training_mod)  # written by who knows which run
+    _attached_run(training_mod, monkeypatch, "job-a", "from a")
+    _attached_run(training_mod, monkeypatch, "job-b", "from b")
+
+    assert uploads == [
+        ("job-a", "from a"),
+        ("job-a", "complete"),
+        ("job-b", "from b"),
+        ("job-b", "complete"),
+    ]
 
 
 # ---------------------------------------------------------------- _finalize_stream guards

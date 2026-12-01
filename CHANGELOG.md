@@ -9,9 +9,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A new local run no longer re-sends the metrics log an earlier run left in the same file. The old
-  `complete` event closed the new run, so its own metrics were refused. A platform job
-  (`DAGNAM_JOB_ID`) still replays the whole log.
+- A run no longer re-sends the metrics log another run left in the same file. The old `complete`
+  event closed the new run, so its own metrics were refused. A platform job (`DAGNAM_JOB_ID`)
+  restarted with the same id still re-sends its own lines; `<metrics file>.job` records which they are.
+- Values the platform cannot take no longer stop reporting: `report_error(traceback=...)`, long log
+  messages and labels, NaN or infinite values, and out-of-range counters. The traceback and anything
+  that has no field of its own are uploaded as log messages. The local file is unchanged.
 - A backlog built up during a long outage is now sent at most 100 events per request. A larger
   request was refused, which stopped reporting for the rest of the run.
 

@@ -11,6 +11,7 @@ from dagnam._core.metrics_uploader import (
     HTTPSink,
     ListSink,
     UploadRetriesExhaustedError,
+    claim_log,
     drain_jsonl_to_sink,
     is_terminal_upload_error,
     run_upload_loop,
@@ -377,3 +378,23 @@ def test_backlog_from_a_long_outage_goes_out_within_the_request_limit(
 
     assert sent == 260
     assert len(set(sink.received)) == len(sink.received) == 260
+
+
+@pytest.mark.parametrize("marker", ["not json", "{}", "[]", '{"job_id": "job", "start": 99}'])
+def test_claim_log_ignores_a_marker_it_cannot_trust(tmp_path: Path, marker: str):
+    # Unreadable, or pointing past the log (it was deleted and started again).
+    path = tmp_path / "metrics.jsonl"
+    (tmp_path / "metrics.jsonl.job").write_text(marker, encoding="utf-8")
+
+    assert claim_log(str(path), "job", 10) == 10
+    assert claim_log(str(path), "job", 20) == 10
+
+
+def test_claim_log_never_raises_when_the_marker_cannot_be_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    path = tmp_path / "metrics.jsonl"
+    (tmp_path / "metrics.jsonl.job").mkdir()
+
+    assert claim_log(str(path), "job", 10) == 10
+    assert "will not be re-sent after a restart" in capsys.readouterr().err

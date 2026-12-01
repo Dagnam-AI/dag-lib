@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 import os
 import sys
 import time
 from typing import Any, Protocol
 
 from dagnam._core.exceptions import APIError, AuthError, TrainingJobNotFoundError
+from dagnam._core.metrics_wire import wire_events
 from dagnam.training_attach import MetricsJsonlTailer, event_with_id
 
 # The ingest endpoint's per-request limit; more is a 422, which is terminal.
@@ -78,6 +80,32 @@ def is_terminal_upload_error(exc: Exception) -> bool:
     return isinstance(exc, APIError) and 400 <= exc.status_code < 500 and exc.status_code != 429
 
 
+def claim_log(path: str, job_id: str, offset: int) -> int:
+    """Return where *job_id*'s lines begin in the log at *path*.
+
+    The log's lines do not name their run, so ``<path>.job`` records who last wrote
+    from where. The same job gets that position back (a restart re-sends what never
+    arrived); any other job begins at *offset*, past every line it did not write.
+    """
+    marker = f"{path}.job"
+    try:
+        with open(marker, encoding="utf-8") as fh:
+            claim = json.load(fh)
+        if claim["job_id"] == job_id and 0 <= claim["start"] <= offset:
+            return int(claim["start"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # no usable marker: nothing earlier is known to be this job's
+    try:
+        with open(marker, "w", encoding="utf-8") as fh:
+            json.dump({"job_id": job_id, "start": offset}, fh)
+    except OSError as exc:
+        sys.stderr.write(
+            f"Dagnam: could not write {marker} ({exc}); unsent metrics "
+            "will not be re-sent after a restart.\n"
+        )
+    return offset
+
+
 def run_upload_loop(
     *,
     path: str | os.PathLike[str],
@@ -144,10 +172,11 @@ def run_upload_loop(
 
     def drain_once() -> None:
         for item in tailer.read_available():
-            pending.append(event_with_id(job_id, item))
-            cap_pending()
-            if len(pending) >= batch_size:
-                flush_once()
+            for event in wire_events(event_with_id(job_id, item)):
+                pending.append(event)
+                cap_pending()
+                if len(pending) >= batch_size:
+                    flush_once()
 
     if replay:
         drain_once()

@@ -401,9 +401,9 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
 
     if _uploader_thread is not None and _file is not None:  # an earlier run owns what is there
         _run_offset = os.fstat(_file.fileno()).st_size
-    # A new local run must not re-send older runs' lines (their `complete` would
-    # close it). A platform job is one run across restarts, so it replays them all.
-    start_offset = 0 if attached_job_id else _run_offset or 0
+    # Never another run's lines (their `complete` would close this one); a restarted
+    # job gets back where its own began.
+    start_offset = uploader_mod.claim_log(str(_metrics_path), run_id, _run_offset or 0)
     stop = threading.Event()
     _uploader_stop = stop
     _stream_finalized = False
