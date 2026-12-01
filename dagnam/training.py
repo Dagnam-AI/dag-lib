@@ -170,6 +170,12 @@ def report_metric(epoch: int, step: int, metrics: dict[str, float]) -> None:
     )
 
 
+def report_data(position: int, rows: dict[str, int], fingerprint: dict[str, str]) -> None:
+    """Record which rows one source of a data plan gave each split (stays in the local log)."""
+    record = {"type": "data", "timestamp": _utcnow_iso(), "position": position}
+    _write_event({**record, "rows": rows, "fingerprint": fingerprint})
+
+
 def report_progress(epoch: int, total_epochs: int, step: int, total_steps: int) -> None:
     """Write a progress event with epoch and step counters."""
     _write_event(

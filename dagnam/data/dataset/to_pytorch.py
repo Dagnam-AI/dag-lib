@@ -30,7 +30,7 @@ CollateFn = Callable[[object], object]
 TensorFactory = Callable[..., "Tensor"]
 
 
-def _audio_binding_options(binding: dict[str, Any] | None) -> tuple[bool, int | None]:
+def audio_binding_options(binding: dict[str, Any] | None) -> tuple[bool, int | None]:
     """Return whether a binding requests raw audio and its fixed sample count."""
     if not isinstance(binding, dict):
         return False, None
@@ -183,7 +183,7 @@ class PytorchDatasetMixin(DatasetMixinBase):
                 create_pytorch_loader as create_audio_loader,
             )
 
-            return_waveform, target_length = _audio_binding_options(binding)
+            return_waveform, target_length = audio_binding_options(binding)
 
             return create_audio_loader(
                 dagnam_ds=self,

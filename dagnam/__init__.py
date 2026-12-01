@@ -42,6 +42,7 @@ from dagnam.exceptions import (
     CodegenError,
     CodegenValidationError,
     DagnamError,
+    DataPlanError,
     DatasetNotFoundError,
     DeploymentNotFoundError,
     DeploymentStateError,
@@ -138,11 +139,13 @@ if TYPE_CHECKING:
     from dagnam._core.aio import AsyncDagnamClient
     from dagnam.data.dataset import DagnamDataset
     from dagnam.data.load import load_dataset
+    from dagnam.data.sources import load_sources
 
 _LAZY_EXPORTS = {
     "AsyncDagnamClient": ("dagnam._core.aio", "AsyncDagnamClient"),
     "DagnamDataset": ("dagnam.data.dataset", "DagnamDataset"),
     "load_dataset": ("dagnam.data.load", "load_dataset"),
+    "load_sources": ("dagnam.data.sources", "load_sources"),
 }
 
 __all__ = [
@@ -162,6 +165,7 @@ __all__ = [
     "DagnamClient",
     "DagnamDataset",
     "DagnamError",
+    "DataPlanError",
     "DatasetNotFoundError",
     "DeploymentNotFoundError",
     "DeploymentStateError",
@@ -228,6 +232,7 @@ __all__ = [
     "list_training_jobs",
     "load_dataset",
     "load_metadata",
+    "load_sources",
     "models",
     "preview_dataset",
     "projects",

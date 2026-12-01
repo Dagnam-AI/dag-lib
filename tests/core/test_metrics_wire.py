@@ -127,3 +127,9 @@ def test_a_metric_with_nothing_numeric_is_reported_as_text(metrics: object):
 
     assert sent[0]["event_id"] == "run:0"
     assert {e["type"] for e in sent} == {"log"}
+
+
+def test_a_data_record_stays_in_the_log() -> None:
+    # The ingest endpoint refuses a whole request over one unknown type: never upload it.
+    record = {"event_id": "job:0", "type": "data", "position": 0, "rows": {}, "fingerprint": {}}
+    assert wire_events(record) == []

@@ -11,6 +11,7 @@ Server mode contract:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import json
 import logging
 import os
@@ -286,6 +287,10 @@ def _load_internal(
 
         return load_system_dataset(meta, binding=binding)
 
+    root, files = meta.get("root"), meta.get("files")
+    if isinstance(root, str) and root and isinstance(files, list) and files:
+        return DagnamDataset(meta, _listed_root(dataset_id, Path(root), files))
+
     file_path_str = meta.get("file_path")
     if isinstance(file_path_str, str) and file_path_str:
         file_path = Path(file_path_str)
@@ -293,6 +298,22 @@ def _load_internal(
             return DagnamDataset(meta, file_path.parent)
 
     raise FileNotFoundError(f"Dataset file not found for '{dataset_id}': file_path={file_path_str}")
+
+
+def _listed_root(dataset_id: str, root: Path, files: Sequence[object]) -> Path:
+    """Return *root* once every file the sidecar lists is inside it and there."""
+    for entry in files:
+        name = entry.get("path") if isinstance(entry, dict) else None
+        if (
+            not isinstance(name, str)
+            or not name
+            or Path(name).is_absolute()
+            or ".." in Path(name).parts
+        ):
+            raise ValueError(f"Unsafe file path in the sidecar of '{dataset_id}': {name!r}")
+        if not (root / name).is_file():
+            raise FileNotFoundError(f"Dataset file not found for '{dataset_id}': {root / name}")
+    return root
 
 
 def _validate_internal_dataset_id(dataset_id: str) -> None:

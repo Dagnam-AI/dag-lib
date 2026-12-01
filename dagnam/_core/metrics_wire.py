@@ -33,6 +33,8 @@ def _chunks(text: str) -> list[str]:
 
 def wire_events(event: dict[str, Any]) -> list[dict[str, Any]]:
     """Return the events to upload for one logged *event* (which has its ``event_id``)."""
+    if event.get("type") == "data":
+        return []  # the data pool's record of its rows: the endpoint has no such type
     wire = dict(event)
     notes: list[tuple[str, str]] = []  # (level, text) for what no field can carry
     wire.pop("traceback", None)  # local paths and source lines: never leaves this machine

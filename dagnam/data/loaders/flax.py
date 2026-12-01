@@ -11,9 +11,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from dagnam.data._polars_utils import encode_target_series, materialize_feature_matrix
-from dagnam.data.loaders.csv import detect_label_column, split_by_roles
-from dagnam.data.loaders.media import select_split_indices
+from dagnam.data.loaders.csv import Arrays, table_rows
 
 if TYPE_CHECKING:
     import jax
@@ -93,6 +91,7 @@ def create_flax_dataset(
     binding: dict[str, object] | None = None,
     transform_fn: FeatureTransform | None = None,
     batch_transform_fn: BatchTransform | None = None,
+    arrays: Arrays | None = None,
 ) -> list[FlaxBatch]:
     """Create a list of FlaxBatch from a tabular dataset.
 
@@ -103,29 +102,8 @@ def create_flax_dataset(
     import jax.numpy as jnp
 
     as_jax_array = cast("JaxArrayFactory", jnp.array)
-    df = dagnam_ds.to_polars()
-
-    if column_roles is not None:
-        label_col, feature_cols = split_by_roles(df, column_roles)
-    else:
-        label_col = detect_label_column(df, dagnam_ds.feature_schema)
-        feature_cols = [c for c in df.columns if c != label_col]
-
-    # Label encoding
-    label_series = df[label_col]
-    labels = encode_target_series(label_series, dagnam_ds.class_names, binding)
-
-    # Feature encoding
-    features = materialize_feature_matrix(df, feature_cols, binding)
-
-    # Deterministic split
-    split_indices = select_split_indices(
-        df.height,
-        split,
-        val_ratio=val_ratio,
-        test_ratio=test_ratio,
-        seed=seed,
-        membership=dagnam_ds.split_membership or None,
+    features, labels, split_indices = table_rows(
+        dagnam_ds, split, val_ratio, test_ratio, seed, column_roles, binding, arrays
     )
 
     if shuffle:

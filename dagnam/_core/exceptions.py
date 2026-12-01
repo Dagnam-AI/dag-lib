@@ -376,6 +376,10 @@ class ArchitectureValidationError(DagnamError):
         super().__init__(f"Architecture validation failed: {preview}{suffix}")
 
 
+class DataPlanError(DagnamError):
+    """A data plan cannot be honoured exactly, so nothing is loaded from it."""
+
+
 class UploadError(DagnamError):
     """Dataset upload failed (transport or server side)."""
 

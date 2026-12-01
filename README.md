@@ -213,6 +213,23 @@ loader = dataset.to_pytorch_loader(
 )
 ```
 
+### Several Datasets As One
+
+`dagnam.load_sources(plan)` loads the sources of a data plan (the code the platform generates
+passes it in) and pools their rows per split. The pool has the same three converters as a dataset;
+they take `split=`, `batch_size=` and the usual transform hooks, but no ratios or column bindings,
+which the plan already fixes.
+
+```python
+pool = dagnam.load_sources(plan)
+train = pool.to_pytorch_loader(split="train", batch_size=32)
+test = pool.to_pytorch_loader(split="test", batch_size=32)
+```
+
+Which rows a source gives each split depends only on the plan's seed, the dataset id and the row, so
+the same plan selects the same rows every time. A plan that cannot be honoured exactly raises
+`dagnam.DataPlanError`.
+
 ### Supported Dataset Formats
 
 | Format | polars | PyTorch | TensorFlow | Flax/JAX |

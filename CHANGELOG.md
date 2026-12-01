@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `dagnam.load_sources(plan)` loads the datasets of a data plan as one pool with the same three
+  framework converters, taking `split=`. Rows are assigned to train, validation and test by a stable
+  hash (`random`) or by each dataset's own splits (`declared`), and one `data` record per source (row
+  counts and a fingerprint of the rows) is written to the metrics log. A plan this release cannot
+  honour exactly raises `dagnam.DataPlanError`.
+- Under `DAGNAM_INTERNAL`, a dataset sidecar with `root` and `files` is read from those; one with
+  only `file_path` is read as before.
+
 ### Fixed
 
 - A run no longer re-sends the metrics log another run left in the same file. The old `complete`

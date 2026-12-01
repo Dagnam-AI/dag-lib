@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence, Sized
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -117,6 +117,55 @@ def _cardinality_to_int(value: object) -> int:
     raise TypeError(f"Expected TensorFlow cardinality integer, got {type(value).__name__}")
 
 
+class _ImageFiles:
+    """Chosen ``(path, class)`` pairs, read the way ``ImageFolder`` reads them."""
+
+    def __init__(
+        self,
+        samples: list[tuple[Path, int]],
+        transform: TransformFn,
+        target_transform: TransformFn | None,
+    ) -> None:
+        self._samples = samples
+        self._transform = transform
+        self._target_transform = target_transform
+
+    def __len__(self) -> int:
+        return len(self._samples)
+
+    def __getitem__(self, index: int) -> tuple[object, object]:
+        path, label = self._samples[index]
+        with import_module("PIL.Image").open(path) as image:
+            rgb = image.convert("RGB")
+        target = label if self._target_transform is None else self._target_transform(label)
+        return self._transform(rgb), target
+
+
+def _tensorflow_files(
+    samples: list[tuple[Path, int]],
+    image_size: tuple[int, int],
+    shuffle: bool,
+    seed: int,
+) -> TensorflowDataset:
+    """Chosen files as ``image_dataset_from_directory`` yields them (float 0..255)."""
+    tf = cast("Any", _load_tensorflow())
+
+    @tf.autograph.experimental.do_not_convert
+    def _read(path: object, label: object) -> tuple[object, object]:
+        image = tf.io.decode_image(tf.io.read_file(path), channels=3, expand_animations=False)
+        image = tf.image.resize(image, image_size)
+        image.set_shape((*image_size, 3))
+        return image, label
+
+    paths = tf.constant([str(path) for path, _ in samples], dtype=tf.string)
+    labels = tf.constant([label for _, label in samples], dtype=tf.int32)
+    ds = tf.data.Dataset.from_tensor_slices((paths, labels))
+    # Every path is shuffled, not a window: pooled files arrive grouped by source and class.
+    if shuffle:
+        ds = ds.shuffle(buffer_size=max(len(samples), 1), seed=seed)
+    return cast("TensorflowDataset", ds.map(_read, num_parallel_calls=tf.data.AUTOTUNE))
+
+
 def create_pytorch_loader(
     dagnam_ds: DatasetMixinBase,
     split: str = "train",
@@ -130,6 +179,7 @@ def create_pytorch_loader(
     transform: TransformFn | None = None,
     target_transform: TransformFn | None = None,
     collate_fn: CollateFn | None = None,
+    samples: list[tuple[Path, int]] | None = None,
 ) -> DataLoader[object]:
     """Create a PyTorch DataLoader from an image-folder dataset.
 
@@ -172,12 +222,6 @@ def create_pytorch_loader(
     if shuffle is None:
         shuffle = split == "train"
 
-    # Ensure archives are extracted
-    data_root = ensure_extracted(dagnam_ds.data_dir)
-
-    # Discover folder layout
-    layout = discover_class_folders(data_root)
-
     # Build default transforms. Augmentation/normalization are explicit hooks.
     if transform is None:
         transform = transforms.Compose(
@@ -187,36 +231,45 @@ def create_pytorch_loader(
             ]
         )
 
-    if layout.has_explicit_splits:
-        # Use explicit split directories
-        # Normalize split name: 'val' -> check for 'val' or 'validation'
-        split_dir = resolve_split_dir(data_root, split, layout.splits)
-        dataset: object = cast(
-            "Dataset[object]",
-            datasets.ImageFolder(
-                str(split_dir),
-                transform=transform,
-                target_transform=target_transform,
-            ),
-        )
+    if samples is not None:
+        dataset = cast("Dataset[object]", _ImageFiles(samples, transform, target_transform))
     else:
-        # Unsplit: load all images and use deterministic subset
-        base_dataset = cast(
-            "Dataset[object]",
-            datasets.ImageFolder(
-                str(data_root),
-                transform=transform,
-                target_transform=target_transform,
-            ),
-        )
-        keep = select_split_indices(
-            len(cast("Sized", base_dataset)),
-            split,
-            val_ratio=val_ratio,
-            test_ratio=test_ratio,
-            seed=seed,
-        )
-        dataset = cast("Dataset[object]", Subset(base_dataset, keep))
+        # Ensure archives are extracted
+        data_root = ensure_extracted(dagnam_ds.data_dir)
+
+        # Discover folder layout
+        layout = discover_class_folders(data_root)
+
+        if layout.has_explicit_splits:
+            # Use explicit split directories
+            # Normalize split name: 'val' -> check for 'val' or 'validation'
+            split_dir = resolve_split_dir(data_root, split, layout.splits)
+            dataset = cast(
+                "Dataset[object]",
+                datasets.ImageFolder(
+                    str(split_dir),
+                    transform=transform,
+                    target_transform=target_transform,
+                ),
+            )
+        else:
+            # Unsplit: load all images and use deterministic subset
+            base_dataset = cast(
+                "Dataset[object]",
+                datasets.ImageFolder(
+                    str(data_root),
+                    transform=transform,
+                    target_transform=target_transform,
+                ),
+            )
+            keep = select_split_indices(
+                len(cast("Sized", base_dataset)),
+                split,
+                val_ratio=val_ratio,
+                test_ratio=test_ratio,
+                seed=seed,
+            )
+            dataset = cast("Dataset[object]", Subset(base_dataset, keep))
 
     loader = DataLoader(
         dataset,
@@ -241,6 +294,7 @@ def create_tensorflow_dataset(
     image_size: tuple[int, int] = (224, 224),
     map_fn: Callable[..., object] | None = None,
     batch_map_fn: Callable[..., object] | None = None,
+    samples: list[tuple[Path, int]] | None = None,
 ) -> TensorflowDataset:
     """Create a tf.data.Dataset from an image-folder dataset.
 
@@ -261,62 +315,66 @@ def create_tensorflow_dataset(
     if shuffle is None:
         shuffle = split == "train"
 
-    data_root = ensure_extracted(dagnam_ds.data_dir)
-    layout = discover_class_folders(data_root)
-
-    if layout.has_explicit_splits:
-        split_dir = resolve_split_dir(data_root, split, layout.splits)
-        ds: TensorflowDataset = tf.keras.utils.image_dataset_from_directory(
-            str(split_dir),
-            labels="inferred",
-            label_mode="int",
-            batch_size=None,
-            image_size=image_size,
-            shuffle=False,
-            seed=seed,
-        )
+    ds: TensorflowDataset
+    if samples is not None:
+        ds = _tensorflow_files(samples, image_size, shuffle, seed)
     else:
-        # Use Keras' validation_split API for a train/val cut, then further
-        # split the remaining train into a deterministic test subset.
-        # For simplicity and robustness we materialize all samples then apply
-        # a stable index partition.
-        full: TensorflowDataset = tf.keras.utils.image_dataset_from_directory(
-            str(data_root),
-            labels="inferred",
-            label_mode="int",
-            batch_size=None,
-            image_size=image_size,
-            shuffle=False,
-            seed=seed,
-        )
-        # Count cardinality
-        n_raw = tf_data.experimental.cardinality(full).numpy()
-        n = _cardinality_to_int(n_raw)
-        if n == tf_data.experimental.UNKNOWN_CARDINALITY or n < 0:
-            # Fall back to Python iteration for count
-            n = sum(1 for _ in full)
-        keep_indices = set(
-            select_split_indices(
-                int(n),
-                split,
-                val_ratio=val_ratio,
-                test_ratio=test_ratio,
+        data_root = ensure_extracted(dagnam_ds.data_dir)
+        layout = discover_class_folders(data_root)
+
+        if layout.has_explicit_splits:
+            split_dir = resolve_split_dir(data_root, split, layout.splits)
+            ds = tf.keras.utils.image_dataset_from_directory(
+                str(split_dir),
+                labels="inferred",
+                label_mode="int",
+                batch_size=None,
+                image_size=image_size,
+                shuffle=False,
                 seed=seed,
             )
-        )
-        keep_mask = [i in keep_indices for i in range(int(n))]
-        keep_tensor = tf.constant(keep_mask, dtype=tf.bool)
+        else:
+            # Use Keras' validation_split API for a train/val cut, then further
+            # split the remaining train into a deterministic test subset.
+            # For simplicity and robustness we materialize all samples then apply
+            # a stable index partition.
+            full: TensorflowDataset = tf.keras.utils.image_dataset_from_directory(
+                str(data_root),
+                labels="inferred",
+                label_mode="int",
+                batch_size=None,
+                image_size=image_size,
+                shuffle=False,
+                seed=seed,
+            )
+            # Count cardinality
+            n_raw = tf_data.experimental.cardinality(full).numpy()
+            n = _cardinality_to_int(n_raw)
+            if n == tf_data.experimental.UNKNOWN_CARDINALITY or n < 0:
+                # Fall back to Python iteration for count
+                n = sum(1 for _ in full)
+            keep_indices = set(
+                select_split_indices(
+                    int(n),
+                    split,
+                    val_ratio=val_ratio,
+                    test_ratio=test_ratio,
+                    seed=seed,
+                )
+            )
+            keep_mask = [i in keep_indices for i in range(int(n))]
+            keep_tensor = tf.constant(keep_mask, dtype=tf.bool)
 
-        def _keep_index(index: object, _payload: object) -> object:
-            return keep_tensor[index]
+            def _keep_index(index: object, _payload: object) -> object:
+                return keep_tensor[index]
 
-        def _drop_index(_index: object, payload: object) -> object:
-            return payload
+            def _drop_index(_index: object, payload: object) -> object:
+                return payload
 
-        ds = full.enumerate().filter(_keep_index).map(_drop_index)
+            ds = full.enumerate().filter(_keep_index).map(_drop_index)
 
-    if shuffle:
-        ds = ds.shuffle(buffer_size=max(batch_size * 16, 1024), seed=seed)
+        if shuffle:
+            ds = ds.shuffle(buffer_size=max(batch_size * 16, 1024), seed=seed)
 
     if map_fn is not None:
         ds = ds.map(map_fn, num_parallel_calls=tf_data.AUTOTUNE)
@@ -340,6 +398,7 @@ def create_flax_dataset(
     image_size: tuple[int, int] = (224, 224),
     transform_fn: ImageTransform | None = None,
     batch_transform_fn: BatchTransform | None = None,
+    samples: list[tuple[Path, int]] | None = None,
 ) -> list[FlaxBatch]:
     """Create a list of FlaxBatch from an image-folder dataset.
 
@@ -360,24 +419,25 @@ def create_flax_dataset(
     if shuffle is None:
         shuffle = split == "train"
 
-    data_root = ensure_extracted(dagnam_ds.data_dir)
-    layout = discover_class_folders(data_root)
+    if samples is None:
+        data_root = ensure_extracted(dagnam_ds.data_dir)
+        layout = discover_class_folders(data_root)
 
-    if layout.has_explicit_splits:
-        split_dir = resolve_split_dir(data_root, split, layout.splits)
-        samples, _classes = _gather_image_samples(split_dir)
-    else:
-        samples, _classes = _gather_image_samples(data_root)
-        samples = [
-            samples[i]
-            for i in select_split_indices(
-                len(samples),
-                split,
-                val_ratio=val_ratio,
-                test_ratio=test_ratio,
-                seed=seed,
-            )
-        ]
+        if layout.has_explicit_splits:
+            split_dir = resolve_split_dir(data_root, split, layout.splits)
+            samples, _classes = _gather_image_samples(split_dir)
+        else:
+            samples, _classes = _gather_image_samples(data_root)
+            samples = [
+                samples[i]
+                for i in select_split_indices(
+                    len(samples),
+                    split,
+                    val_ratio=val_ratio,
+                    test_ratio=test_ratio,
+                    seed=seed,
+                )
+            ]
 
     def _load_sample(sample: tuple[Path, int]) -> tuple[ImageArray, int]:
         path, label = sample

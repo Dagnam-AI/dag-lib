@@ -1,0 +1,333 @@
+"""``dagnam.load_sources``: load every source of a data plan and divide its rows.
+
+Each source is loaded with :func:`dagnam.data.load.load_dataset` (so binding,
+cache and formats are the ordinary ones), then every row gets a part: by its
+stable number (``random``) or from the dataset's own splits (``declared``).
+:class:`~dagnam.data.pool.DataPool` puts the parts of all sources end to end.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import cast
+
+import numpy as np
+import numpy.typing as npt
+
+from dagnam._core.exceptions import DataPlanError
+from dagnam._types import IndexedDataset
+from dagnam.data._polars_utils import encode_target_series, materialize_feature_matrix
+from dagnam.data.assign import in_range, part, unit
+from dagnam.data.dataset import DagnamDataset
+from dagnam.data.load import load_dataset
+from dagnam.data.loaders.audio.dataset import collect_audio_files
+from dagnam.data.loaders.csv import FEATURE_ROLES
+from dagnam.data.loaders.media import discover_class_folders, ensure_extracted, scan_class_samples
+from dagnam.data.plan import PlanSource, parse_plan
+from dagnam.data.pool import DataPool, LoadedSource, NativeRow
+
+_TABLE_FORMATS = ("csv", "tsv", "json", "jsonl")
+#: The names a dataset's own splits may use for each part. Narrower than the
+#: loaders' ratio-era aliases on purpose: validation rows never stand in for test.
+_ALIASES = {
+    "train": ("train", "training"),
+    "val": ("val", "validation", "dev", "eval_holdout", "eval"),
+    "test": ("test", "eval_holdout", "eval"),
+}
+#: A dataset's own splits: name to row indices, ``None`` when they cannot be used.
+Declared = dict[str, "list[int] | None"]
+
+
+def load_sources(plan: Mapping[str, object]) -> DataPool:
+    """Load the sources of a data plan as one pool with the three framework converters.
+
+    Raises:
+        DataPlanError: the plan cannot be honoured exactly: it needs a newer
+            dagnam, gives shares to a dataset with its own splits, asks for a
+            split a dataset does not have, or misses a class name.
+    """
+    sources = parse_plan(plan)
+    loaded: list[LoadedSource] = []
+    columns: list[str] = []
+    for source in sources:
+        _require_label_map(source, pooled=len(sources) > 1)
+        dataset = load_dataset(source.dataset_id, version=source.version, binding=source.binding)
+        loaded.append(_load(source, dataset, columns))
+    if len({item.kind for item in loaded}) > 1:
+        raise DataPlanError(
+            "Sources stored differently (tables, class folders, built-in datasets) "
+            "cannot be pooled yet."
+        )
+    _require_same_shape(loaded)
+    # ``parse_plan`` checked it: the plan's own seed, whatever a source's split uses.
+    return DataPool(loaded, cast("int", plan.get("seed", 42)))
+
+
+def _require_label_map(source: PlanSource, *, pooled: bool) -> None:
+    """Refuse to pool targets that each source would number in its own way."""
+    transform = source.binding.get("target_transform")
+    kind = cast("dict[str, object]", transform).get("kind") if transform else None
+    # Numbers and masks are stored as they are, and a self-supervised target is the input.
+    as_stored = kind in ("numeric", "mask") or "self_supervised" in source.binding
+    if pooled and source.label_map is None and not as_stored:
+        raise DataPlanError(f"Source {source.position}: pooling classes needs a label_map.")
+
+
+def _require_same_shape(loaded: Sequence[LoadedSource]) -> None:
+    shapes = {
+        (features.shape[1:], features.dtype.kind, labels.shape[1:], labels.dtype.kind)
+        for features, labels in (item.arrays for item in loaded if item.arrays is not None)
+    }
+    if len(shapes) > 1:
+        raise DataPlanError("Sources do not give features and targets of the same shape.")
+
+
+def _load(source: PlanSource, dataset: DagnamDataset, columns: list[str]) -> LoadedSource:
+    if dataset.native_train is not None:
+        return _load_native(source, dataset)
+    fmt = dataset.format.lower()
+    if fmt in _TABLE_FORMATS:
+        return _load_table(source, dataset, columns)
+    if fmt == "image_folder":
+        return _load_folder(source, dataset, "image")
+    if fmt == "audio_folder" or dataset.dataset_type == "audio":
+        return _load_folder(source, dataset, "audio")
+    raise DataPlanError(f"A {dataset.format!r} dataset cannot be pooled by this dagnam.")
+
+
+# -- tables -------------------------------------------------------------------
+
+
+def _load_table(source: PlanSource, dataset: DagnamDataset, columns: list[str]) -> LoadedSource:
+    df = dataset.to_polars()
+    target = source.binding.get("target_column")
+    if not isinstance(target, str) or target not in df.columns:
+        raise DataPlanError(f"Source {source.position}: the binding names no target column here.")
+    features_from = _feature_columns(source, dataset, df.columns, target)
+    # The first source's column order wins when another has the same names.
+    if set(features_from) == set(columns):
+        features_from = list(columns)
+    elif not columns:
+        columns.extend(features_from)
+    features = materialize_feature_matrix(df, features_from, source.binding)
+    if source.label_map is None:
+        labels: npt.NDArray[np.generic] = encode_target_series(
+            df[target], dataset.class_names, source.binding
+        )
+    else:
+        names = [str(value) for value in df[target].to_list()]
+        _require_names(source, names)
+        labels = np.array([source.label_map[name] for name in names], dtype=np.int64)
+    height = df.height
+    declared: Declared = {
+        name.lower(): [i for i in rows if 0 <= i < height]
+        for name, rows in dataset.split_membership.items()
+    }
+    identities = [str(i) for i in range(height)]
+    return LoadedSource(
+        position=source.position,
+        dataset=dataset,
+        binding=source.binding,
+        kind="table",
+        identities=identities,
+        parts=_assign(source, dataset, identities, declared),
+        arrays=(features, labels),
+    )
+
+
+def _feature_columns(
+    source: PlanSource, dataset: DagnamDataset, columns: Sequence[str], target: str
+) -> list[str]:
+    """The bound input column, else the dataset's feature columns, else all but the target."""
+    bound = source.binding.get("input_column")
+    if isinstance(bound, str):
+        if bound not in columns:
+            raise DataPlanError(f"Source {source.position}: input column {bound!r} is missing.")
+        return [bound]
+    raw = dataset.raw_meta.get("column_roles")
+    roles = raw if isinstance(raw, dict) else {}
+    others = [column for column in columns if column != target]
+    return [column for column in others if roles.get(column) in FEATURE_ROLES] or others
+
+
+def _require_names(source: PlanSource, names: Sequence[str]) -> None:
+    if source.label_map is None:
+        return
+    if missing := sorted(set(names) - set(source.label_map)):
+        raise DataPlanError(
+            f"Source {source.position}: class name(s) {missing[:5]} are not in label_map."
+        )
+
+
+# -- class folders ------------------------------------------------------------
+
+
+def _folder_root(data_dir: Path) -> Path:
+    """The dataset's own root, the same on the first load and on every later one."""
+    root = ensure_extracted(data_dir)
+    # A later call answers the extraction directory, not the single folder inside it.
+    if root == data_dir / "_extracted":
+        inside = [d for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")]
+        if len(inside) == 1:
+            return inside[0]
+    return root
+
+
+def _folder_files(directory: Path, kind: str) -> list[Path]:
+    if kind == "image":
+        return [path for path, _ in scan_class_samples(directory)[0]]
+    return collect_audio_files(directory)[0]
+
+
+def _load_folder(source: PlanSource, dataset: DagnamDataset, kind: str) -> LoadedSource:
+    root = _folder_root(dataset.data_dir)
+    layout = discover_class_folders(root)
+    files: list[Path] = []
+    # Row numbers cannot name files, so a membership list is declared but unusable.
+    declared: Declared = {name.lower(): None for name in dataset.split_membership}
+    if layout.has_explicit_splits:
+        for split_dir in layout.splits:
+            found = _folder_files(root / split_dir, kind)
+            declared[split_dir.lower()] = list(range(len(files), len(files) + len(found)))
+            files.extend(found)
+    else:
+        files = _folder_files(root, kind)
+    names = [path.parent.name for path in files]
+    _require_names(source, names)
+    codes = source.label_map or {name: i for i, name in enumerate(sorted(set(names)))}
+    identities = [path.relative_to(root).as_posix() for path in files]
+    return LoadedSource(
+        position=source.position,
+        dataset=dataset,
+        binding=source.binding,
+        kind=kind,
+        identities=identities,
+        parts=_assign(source, dataset, identities, declared),
+        samples=[(path, codes[name]) for path, name in zip(files, names, strict=True)],
+    )
+
+
+# -- built-in datasets --------------------------------------------------------
+
+
+def _load_native(source: PlanSource, dataset: DagnamDataset) -> LoadedSource:
+    train = cast("IndexedDataset", dataset.native_train)
+    test = cast("IndexedDataset | None", dataset.native_test)
+    lookup: npt.NDArray[np.int64] | None = None
+    if source.label_map is not None:
+        if not dataset.class_names:
+            raise DataPlanError(
+                f"Source {source.position}: the dataset has no class names to match."
+            )
+        _require_names(source, dataset.class_names)
+        lookup = np.array([source.label_map[n] for n in dataset.class_names], dtype=np.int64)
+    train_count = len(train)
+    test_count = len(test) if test is not None else 0
+    rows: list[NativeRow] = [(train, i, lookup) for i in range(train_count)]
+    declared: Declared = {"train": list(range(train_count))}
+    if test is not None and test_count:
+        rows += [(test, i, lookup) for i in range(test_count)]
+        declared["test"] = list(range(train_count, train_count + test_count))
+    identities = [str(i) for i in range(train_count)] + [str(i) for i in range(test_count)]
+    return LoadedSource(
+        position=source.position,
+        dataset=dataset,
+        binding=source.binding,
+        kind="native",
+        identities=identities,
+        parts=_assign(source, dataset, identities, declared),
+        native=rows,
+    )
+
+
+# -- which rows go where ------------------------------------------------------
+
+
+def _rules(dataset: DagnamDataset) -> dict[str, dict[str, object]]:
+    """The dataset's rule rows: a split stored as a range of row numbers in ``[0, 1)``."""
+    raw = dataset.raw_meta.get("splits")
+    rules: dict[str, dict[str, object]] = {}
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict) or isinstance(entry.get("member_row_indices"), list):
+            continue
+        name, rule = entry.get("split_name"), entry.get("rule")
+        if isinstance(name, str) and isinstance(rule, dict):
+            rules[name.lower()] = dict(rule)
+    return rules
+
+
+def _rule_rows(
+    source: PlanSource, identities: Sequence[str], rule: Mapping[str, object]
+) -> list[int]:
+    seed, low, high = rule.get("seed"), rule.get("from"), rule.get("to")
+    if (
+        rule.get("method") != "random"
+        or not isinstance(seed, int)
+        or not isinstance(low, int | float)
+        or not isinstance(high, int | float)
+    ):
+        raise DataPlanError("The dataset's split rule needs a newer dagnam.")
+    return [
+        i
+        for i, identity in enumerate(identities)
+        if in_range(unit(seed, source.dataset_id, identity), low, high)
+    ]
+
+
+def _assign(
+    source: PlanSource, dataset: DagnamDataset, identities: Sequence[str], declared: Declared
+) -> dict[str, list[int]]:
+    """Return ``{part: row indices}`` for the parts this source's roles cover."""
+    rules = _rules(dataset)
+    split = source.split
+    who = f"Source {source.position}"
+    if not declared and not rules:
+        if split.method == "declared" or split.shares is None:
+            raise DataPlanError(f"{who}: the dataset has no splits of its own.")
+        assigned: dict[str, list[int]] = {name: [] for name in source.parts}
+        for i, identity in enumerate(identities):
+            where = part(unit(split.seed, source.dataset_id, identity), split.shares)
+            if where in assigned:
+                assigned[where].append(i)
+        return assigned
+
+    def own(wanted: str) -> list[int] | None:
+        # Membership lists (and split folders) first, then a rule row's range.
+        for alias in _ALIASES[wanted]:
+            if alias in declared:
+                rows = declared[alias]
+                if rows is None:
+                    raise DataPlanError(
+                        f"{who}: split {alias!r} lists row numbers, which cannot name files."
+                    )
+                return rows
+        for alias in _ALIASES[wanted]:
+            if alias in rules:
+                return _rule_rows(source, identities, rules[alias])
+        return None
+
+    carved: dict[str, list[int]] = {}
+    if split.shares is not None:
+        # The one share a dataset with its own splits takes: validation cut out of train.
+        share = split.shares.get("val", 0.0)
+        train = own("train")
+        if not share or split.shares.get("test") or train is None or own("val") is not None:
+            raise DataPlanError(
+                f"{who}: the dataset ships its own splits; shares cannot be given for it."
+            )
+        cut = {i for i in train if unit(split.seed, source.dataset_id, identities[i]) < share}
+        carved = {
+            "train": [i for i in train if i not in cut],
+            "val": [i for i in train if i in cut],
+        }
+    assigned = {}
+    for wanted in source.parts:
+        rows = carved[wanted] if wanted in carved else own(wanted)
+        if rows is None:
+            raise DataPlanError(f"{who}: the dataset has no {wanted} split of its own.")
+        assigned[wanted] = rows
+    return assigned
+
+
+__all__ = ["DataPool", "load_sources"]
