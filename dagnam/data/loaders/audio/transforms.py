@@ -11,11 +11,11 @@ import numpy as np
 import numpy.typing as npt
 
 from dagnam._types import SupportsNumpy, TensorflowDataset
+from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import AudioFolderDataset, collect_audio_files
 from dagnam.data.loaders.audio.io import collect_audio_samples, load_waveform_py
 from dagnam.data.loaders.media import (
     discover_class_folders,
-    ensure_extracted,
     resolve_split_dir,
     select_split_indices,
 )

@@ -25,9 +25,10 @@ from dagnam.data._polars_utils import (
 from dagnam.data.assign import in_range, part, unit
 from dagnam.data.dataset import DagnamDataset
 from dagnam.data.load import load_dataset
+from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import collect_audio_files
 from dagnam.data.loaders.csv import FEATURE_ROLES
-from dagnam.data.loaders.media import discover_class_folders, ensure_extracted, scan_class_samples
+from dagnam.data.loaders.media import discover_class_folders, scan_class_samples
 from dagnam.data.plan import PlanSource, parse_plan
 from dagnam.data.pool import DataPool, LoadedSource, NativeRow
 

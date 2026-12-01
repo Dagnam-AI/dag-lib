@@ -16,9 +16,9 @@ import numpy as np
 import numpy.typing as npt
 
 from dagnam._types import TensorflowDataset
+from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.media import (
     discover_class_folders,
-    ensure_extracted,
     resolve_split_dir,
     scan_class_samples,
     select_split_indices,
