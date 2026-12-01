@@ -5,6 +5,7 @@ import tarfile
 import wave
 
 import numpy as np
+import pytest
 
 from dagnam.data.loaders.system.decoders import get_decoder
 
@@ -115,8 +116,6 @@ def test_system_audio_folder_excludes_background_noise_dir(tmp_path: Path) -> No
 
 
 def test_system_audio_folder_rejects_traversal_dir(tmp_path: Path) -> None:
-    import pytest
-
     from dagnam.data.loaders.system.decoders.base import DecodeError
 
     with pytest.raises(DecodeError):
@@ -125,3 +124,25 @@ def test_system_audio_folder_rejects_traversal_dir(tmp_path: Path) -> None:
             {"audio": {"dir": "../../../etc", "ext": [".wav"]}, "label": {"from": "subdir"}},
             "train",
         )
+
+
+def test_system_audio_folder_unpacks_again_after_failing_part_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging = tmp_path / "staging"
+    _write_wav(staging / "yes" / "0.wav")
+    _write_wav(staging / "no" / "0.wav")
+    _make_tarball(tmp_path / "clips.tar.gz", sorted(staging.iterdir()), staging)
+    makefile = tarfile.TarFile.makefile
+    calls: list[int] = []
+
+    def fail_on_the_last(archive: tarfile.TarFile, member: tarfile.TarInfo, path: str) -> None:
+        calls.append(1)
+        if len(calls) == 2:  # one class is out, the other is not
+            raise OSError("disk full")
+        makefile(archive, member, path)
+
+    monkeypatch.setattr(tarfile.TarFile, "makefile", fail_on_the_last)
+    with pytest.raises(OSError, match="disk full"):
+        get_decoder("audio_folder").decode(tmp_path, _LAYOUT_NO_DIR, "train")
+    assert len(get_decoder("audio_folder").decode(tmp_path, _LAYOUT_NO_DIR, "train")) == 2

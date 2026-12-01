@@ -555,7 +555,7 @@ def test_native_pytorch_loader_transposes_bound_video_to_channels_first() -> Non
 
 
 class TestAudioBindingOptions:
-    """`_audio_binding_options` decides whether the PyTorch path hands the audio
+    """`audio_binding_options` decides whether the PyTorch path hands the audio
     loader raw waveforms and, if so, how many samples to pad/trim to.
 
     Every rejection returns `(False, None)` rather than raising: a binding that
@@ -566,7 +566,7 @@ class TestAudioBindingOptions:
     @staticmethod
     def _options(binding: object) -> tuple[bool, int | None]:
         module = import_module("dagnam.data.dataset.to_pytorch")
-        return cast("Any", module)._audio_binding_options(binding)
+        return cast("Any", module).audio_binding_options(binding)
 
     @pytest.mark.parametrize("not_a_binding", [None, "audio", 42, ["audio"]])
     def test_a_non_dict_binding_is_not_audio(self, not_a_binding: object) -> None:

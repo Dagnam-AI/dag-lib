@@ -1,0 +1,34 @@
+"""Stable row assignment: which part a row belongs to depends on the row alone.
+
+Each row gets a fixed number in ``[0, 1]`` from a hash of the seed, the dataset id
+and the row's identity (the decimal row number for row files, the relative POSIX
+path for folder datasets). Adding rows, or adding or removing another dataset,
+moves no existing row. This formula is a contract: changing it changes which rows
+every saved plan trains and tests on.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import hashlib
+
+
+def unit(seed: int, dataset_id: str, row_identity: str) -> float:
+    """Return the row's number: the first 8 bytes of its SHA-256, divided by 2**64."""
+    message = f"{seed}\x1f{dataset_id}\x1f{row_identity}".encode()
+    return int.from_bytes(hashlib.sha256(message).digest()[:8], "big") / 2**64
+
+
+def part(u: float, shares: Mapping[str, float]) -> str:
+    """Return ``"test"``, ``"val"`` or ``"train"``: test takes the lowest numbers."""
+    test = shares.get("test", 0.0)
+    if u < test:
+        return "test"
+    if u < test + shares.get("val", 0.0):
+        return "val"
+    return "train"
+
+
+def in_range(u: float, low: float, high: float) -> bool:
+    """Return whether ``low <= u < high``."""
+    return low <= u < high

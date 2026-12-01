@@ -1,0 +1,159 @@
+"""A data plan is refused, never partly obeyed, when this release cannot honour it."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import copy
+from typing import Any
+
+import pytest
+from tests.data._plan_helpers import A, B, plan, source
+
+from dagnam import DataPlanError
+from dagnam.data.plan import parse_plan
+
+Mutation = Callable[[dict[str, Any]], object]
+
+
+def _first(p: dict[str, Any]) -> dict[str, Any]:
+    return p["sources"][0]
+
+
+def test_a_plan_parses_into_the_shapes_the_loaders_take() -> None:
+    parsed = parse_plan(plan(source(0, A), seed=7))
+    assert len(parsed) == 1
+    only = parsed[0]
+    assert (only.position, only.dataset_id, only.version) == (0, A, None)
+    assert only.parts == ("train", "val", "test")
+    assert (only.split.method, only.split.seed) == ("random", 7)
+    assert only.binding["input_column"] == "x"
+    assert only.binding["target_column"] == "label"
+    assert only.binding["target_transform"] == {"kind": "class_index", "params": {}}
+    assert only.label_map == {"cat": 0, "dog": 1}
+
+
+def test_defaults_sources_ordered_by_position_and_a_split_seed_wins() -> None:
+    second = source(1, B, roles=[], split={"method": "random", "shares": {"train": 1}, "seed": 3})
+    first = source(0, A, split={"method": "declared"}, label_map={})
+    first["binding"] = {"fields": {"input": {}, "target": {"column": None}}}
+    del first["stream"], first["version"], first["roles"]
+    parsed = parse_plan({"plan": 1, "sources": [second, first]})
+    assert [s.position for s in parsed] == [0, 1]
+    assert parsed[0].parts == parsed[1].parts == ("train", "val", "test")
+    assert parsed[0].split.seed == 42
+    assert parsed[0].split.shares is None
+    assert parsed[1].split.seed == 3
+    assert parsed[0].binding == {"input_column": None, "target_column": None}
+    assert parsed[0].label_map is None
+
+
+def test_self_supervised_travels_with_the_binding() -> None:
+    entry = source(0, A)
+    binding: Any = entry["binding"]
+    binding["self_supervised"] = {"kind": "next_token", "where": "loader"}
+    assert parse_plan(plan(entry))[0].binding["self_supervised"] == {
+        "kind": "next_token",
+        "where": "loader",
+    }
+
+
+NEWER: list[tuple[str, Mutation]] = [
+    ("plan 2", lambda p: p.update(plan=2)),
+    ("plan true", lambda p: p.update(plan=True)),
+    ("unknown plan member", lambda p: p.update(mix={})),
+    ("another stream", lambda p: _first(p).update(stream="aux")),
+    ("unknown source member", lambda p: _first(p).update(weight=2)),
+    ("unknown method", lambda p: _first(p).update(split={"method": "stratified"})),
+    ("unknown split member", lambda p: _first(p)["split"].update(by="label")),
+    ("a third field", lambda p: _first(p)["binding"]["fields"].update(mask={})),
+    ("a missing field", lambda p: _first(p)["binding"]["fields"].pop("input")),
+    ("unknown binding member", lambda p: _first(p)["binding"].update(filter={})),
+    ("unknown field member", lambda p: _first(p)["binding"]["fields"]["input"].update(window=1)),
+]
+
+
+@pytest.mark.parametrize(("name", "mutate"), NEWER, ids=[name for name, _ in NEWER])
+def test_what_this_release_does_not_know_needs_a_newer_dagnam(name: str, mutate: Mutation) -> None:
+    broken: dict[str, Any] = copy.deepcopy(plan(source(0, A)))
+    mutate(broken)
+    with pytest.raises(DataPlanError, match="newer dagnam"):
+        parse_plan(broken)
+
+
+MALFORMED: list[tuple[str, Mutation]] = [
+    ("no sources", lambda p: p.update(sources=[])),
+    ("sources not a list", lambda p: p.update(sources={})),
+    ("seed not an integer", lambda p: p.update(seed="42")),
+    ("source not an object", lambda p: p.update(sources=[1])),
+    ("position missing", lambda p: _first(p).pop("position")),
+    ("position twice", lambda p: p["sources"].append(dict(_first(p)))),
+    ("no dataset", lambda p: _first(p).update(dataset_id="")),
+    ("version not text", lambda p: _first(p).update(version=3)),
+    ("roles not a list", lambda p: _first(p).update(roles="training")),
+    ("unknown role", lambda p: _first(p).update(roles=["train"])),
+    ("no split", lambda p: _first(p).pop("split")),
+    ("random without shares", lambda p: _first(p)["split"].pop("shares")),
+    ("share of an unknown part", lambda p: _first(p)["split"].update(shares={"dev": 0.1})),
+    (
+        "share of zero",
+        lambda p: _first(p)["split"].update(shares={"train": 0.9, "val": 0.1, "test": 0}),
+    ),
+    ("share above one", lambda p: _first(p)["split"].update(shares={"test": 1.5})),
+    ("share not a number", lambda p: _first(p)["split"].update(shares={"test": "0.1"})),
+    ("shares over one", lambda p: _first(p)["split"].update(shares={"train": 0.9, "test": 0.2})),
+    ("shares under one", lambda p: _first(p)["split"].update(shares={"train": 0.5, "test": 0.1})),
+    ("only one share", lambda p: _first(p)["split"].update(shares={"val": 0.1})),
+    ("no shares at all", lambda p: _first(p)["split"].update(shares={})),
+    ("a dataset twice", lambda p: p["sources"].append({**_first(p), "position": 1})),
+    ("no binding", lambda p: _first(p).pop("binding")),
+    ("column not text", lambda p: _first(p)["binding"]["fields"]["input"].update(column=1)),
+    (
+        "transform not an object",
+        lambda p: _first(p)["binding"]["fields"]["input"].update(transform=1),
+    ),
+    ("label map not numbers", lambda p: _first(p)["binding"].update(label_map={"cat": "0"})),
+    ("label map a list", lambda p: _first(p)["binding"].update(label_map=[1])),
+    ("negative class", lambda p: _first(p)["binding"].update(label_map={"cat": -1})),
+]
+
+
+@pytest.mark.parametrize(("name", "mutate"), MALFORMED, ids=[name for name, _ in MALFORMED])
+def test_a_malformed_plan_is_refused(name: str, mutate: Mutation) -> None:
+    broken: dict[str, Any] = copy.deepcopy(plan(source(0, A)))
+    mutate(broken)
+    with pytest.raises(DataPlanError):
+        parse_plan(broken)
+
+
+def test_shares_that_add_to_one_within_rounding_are_accepted() -> None:
+    split = {"method": "random", "shares": {"train": 0.7, "val": 0.2, "test": 0.1000001}}
+    assert parse_plan(plan(source(0, A, split=split)))[0].split.shares == split["shares"]
+
+
+def test_a_transform_may_be_left_out() -> None:
+    entry = source(0, A)
+    binding: Any = entry["binding"]
+    del binding["fields"]["input"]["transform"]
+    parsed = parse_plan(plan(entry))[0]
+    assert "input_transform" not in parsed.binding
+    assert "target_transform" in parsed.binding
+
+
+def test_a_plan_that_is_not_an_object_is_refused() -> None:
+    with pytest.raises(DataPlanError, match="must be an object"):
+        parse_plan([])
+
+
+@pytest.mark.parametrize("written", [B, B.upper(), B.replace("-", ""), f"{{{B}}}"])
+def test_a_uuid_is_read_in_the_one_form_the_server_writes(written: str) -> None:
+    # The row hash takes this string, so the lowercase form must stay exactly as it was.
+    assert parse_plan(plan(source(0, written)))[0].dataset_id == B
+
+
+def test_one_dataset_written_in_two_cases_is_still_one_dataset() -> None:
+    with pytest.raises(DataPlanError, match="two sources"):
+        parse_plan(plan(source(0, B), source(1, B.upper())))
+
+
+def test_an_id_that_is_not_a_uuid_is_left_as_written() -> None:
+    assert parse_plan(plan(source(0, "My-Digits")))[0].dataset_id == "My-Digits"

@@ -1,20 +1,25 @@
 """Media utilities for image and audio dataset loaders.
 
-Provides archive extraction, class-folder discovery, and deterministic
-split helpers used by image_folder_loader and audio_loader.
+Provides class-folder discovery and deterministic split helpers used by
+image_folder_loader and audio_loader. Archives are handled in
+:mod:`dagnam.data.loaders.archive`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 import random
-import shutil
-import stat
-import tarfile
-import zipfile
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # Moved to ``archive``; served here by ``__getattr__``, declared for type checkers.
+    from dagnam.data.loaders.archive import (
+        ensure_extracted as ensure_extracted,
+        safe_extract_zip as safe_extract_zip,
+    )
 
 # Standard split folder names recognized by the discovery logic.
 _SPLIT_NAMES = frozenset({"train", "val", "validation", "test", "dev"})
@@ -45,8 +50,6 @@ AUDIO_EXTENSIONS = frozenset(
         ".m4a",
     }
 )
-_MAX_ARCHIVE_UNCOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
-_MAX_ARCHIVE_MEMBERS = 200_000
 
 
 @dataclass(frozen=True)
@@ -364,117 +367,11 @@ def select_split_indices(
     return list(indices[start:stop])
 
 
-def ensure_extracted(data_dir: Path) -> Path:
-    """Extract an archive in data_dir if one exists and return the extraction root.
+def __getattr__(name: str) -> object:
+    """``ensure_extracted`` and ``safe_extract_zip`` moved to ``archive`` and are still found here."""
+    if name in ("ensure_extracted", "safe_extract_zip"):
+        # ``archive`` imports this module, so it can only be imported on use.
+        from dagnam.data.loaders import archive
 
-    Supports .zip, .tar.gz, .tar.bz2, and .tar archives. Extracts into
-    a ``_extracted/`` subdirectory to avoid polluting the cache folder.
-
-    If no archive is found or extraction already happened, returns the
-    data_dir itself (or the _extracted dir if it exists).
-    """
-    extracted_dir = data_dir / "_extracted"
-    if extracted_dir.exists() and any(extracted_dir.iterdir()):
-        return extracted_dir
-
-    # Look for archive files
-    archives = list(data_dir.glob("*.zip")) + list(data_dir.glob("*.tar*"))
-    if not archives:
-        return data_dir
-
-    archive_path = archives[0]
-    extracted_dir.mkdir(parents=True, exist_ok=True)
-
-    if zipfile.is_zipfile(archive_path):
-        with zipfile.ZipFile(archive_path, "r") as zf:
-            safe_extract_zip(zf, extracted_dir)
-    elif tarfile.is_tarfile(archive_path):
-        with tarfile.open(archive_path, "r:*") as tf:
-            _safe_extract_tar(tf, extracted_dir)
-    else:
-        # Not a recognized archive — just use data_dir
-        return data_dir
-
-    # If extraction produced a single top-level directory, use that as root
-    top_level = [d for d in extracted_dir.iterdir() if d.is_dir() and not d.name.startswith(".")]
-    if len(top_level) == 1:
-        return top_level[0]
-
-    return extracted_dir
-
-
-def _is_within_directory(base: Path, target: Path) -> bool:
-    """Return True when target resolves inside base on Python 3.9+."""
-    base_resolved = base.resolve()
-    target_resolved = target.resolve()
-    try:
-        target_resolved.relative_to(base_resolved)
-        return True
-    except ValueError:
-        return False
-
-
-def _validate_archive_target(destination: Path, member_name: str) -> None:
-    target = destination / member_name
-    if Path(member_name).is_absolute() or not _is_within_directory(destination, target):
-        raise ValueError(f"Unsafe archive member path: {member_name}")
-
-
-def safe_extract_zip(archive: zipfile.ZipFile, destination: Path) -> None:
-    members = archive.infolist()
-    _validate_archive_size((member.file_size for member in members), len(members))
-    for member in members:
-        _validate_archive_target(destination, member.filename)
-        if _zip_member_is_symlink(member):
-            raise ValueError(f"Unsafe archive member link: {member.filename}")
-
-    for member in members:
-        target = destination / member.filename
-        if member.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with archive.open(member, "r") as src, open(target, "wb") as dst:
-            shutil.copyfileobj(src, dst)
-
-
-def _safe_extract_tar(archive: tarfile.TarFile, destination: Path) -> None:
-    members = archive.getmembers()
-    _validate_archive_size((member.size for member in members), len(members))
-    for member in members:
-        _validate_archive_target(destination, member.name)
-        if member.issym() or member.islnk():
-            raise ValueError(f"Unsafe archive member link: {member.name}")
-        if not (member.isdir() or member.isfile()):
-            raise ValueError(f"Unsafe archive member type: {member.name}")
-
-    for member in members:
-        target = destination / member.name
-        if member.isdir():
-            target.mkdir(parents=True, exist_ok=True)
-            continue
-        src = archive.extractfile(member)
-        if src is None:
-            raise ValueError(f"Unable to extract archive member: {member.name}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with src, open(target, "wb") as dst:
-            shutil.copyfileobj(src, dst)
-
-
-def _zip_member_is_symlink(member: zipfile.ZipInfo) -> bool:
-    file_type = (member.external_attr >> 16) & 0o170000
-    return file_type == stat.S_IFLNK
-
-
-def _validate_archive_size(member_sizes: Iterable[int], member_count: int) -> None:
-    if member_count > _MAX_ARCHIVE_MEMBERS:
-        raise ValueError(f"Archive has too many members: {member_count}")
-
-    total_size = 0
-    for size in member_sizes:
-        total_size += max(0, int(size or 0))
-        if total_size > _MAX_ARCHIVE_UNCOMPRESSED_BYTES:
-            raise ValueError(
-                "Archive is too large after decompression "
-                f"({total_size} bytes > {_MAX_ARCHIVE_UNCOMPRESSED_BYTES} bytes)"
-            )
+        return getattr(archive, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

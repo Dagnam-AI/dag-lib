@@ -463,8 +463,11 @@ def test_a_402_in_one_shard_stops_the_others_and_keeps_what_they_answered(
     stop_seen: threading.Event,
 ) -> None:
     """No storm of calls against an empty account; a call already in flight still lands."""
+    # No refusal until all three have sent: a shard not yet sent when stop goes up sends nothing.
+    all_in_flight = threading.Barrier(3, timeout=30.0)
 
     def respond(content: str) -> int:
+        all_in_flight.wait()
         if content == "q0":
             return 402
         assert stop_seen.wait(timeout=30.0)  # answered only after the refusal is recorded

@@ -9,11 +9,11 @@ from typing import TYPE_CHECKING, Protocol, cast
 import numpy as np
 import numpy.typing as npt
 
+from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import TorchaudioModule
 from dagnam.data.loaders.media import (
     AUDIO_EXTENSIONS,
     discover_class_folders,
-    ensure_extracted,
     resolve_split_dir,
     select_split_indices,
 )

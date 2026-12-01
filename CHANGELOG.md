@@ -7,8 +7,29 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `dagnam.load_sources(plan)` loads the datasets of a data plan as one pool with the same three
+  framework converters, taking `split=`. Rows are assigned to train, validation and test by a stable
+  hash (`random`) or by each dataset's own splits (`declared`), and one `data` record per source (row
+  counts and a fingerprint of the rows) is written to the metrics log. A plan this release cannot
+  honour exactly raises `dagnam.DataPlanError`: among others a dataset in two sources (a UUID in any
+  letter case is one dataset), shares that are not each above 0 or do not add up to 1, a split the
+  dataset does not have or that comes out empty, rows in two splits, and tables whose feature columns
+  do not match.
+- Under `DAGNAM_INTERNAL`, a dataset sidecar with `root` and `files` loads exactly the listed files,
+  through a temporary directory of links to them, made once per process. A listed path that leaves
+  `root` is refused, and a host that cannot make symbolic links gets a `dagnam.DagnamError` saying so.
+  A sidecar with only `file_path` is read as before.
+
 ### Fixed
 
+- An image or audio dataset in a zip or tar with one wrapper folder now loads from that folder every
+  time. Later runs started one level up and no longer saw the classes. An archive holding a single
+  class folder and no wrapper is read as that one class.
+- An extraction that failed or was killed part way is no longer taken for the whole dataset, for such
+  an archive and for the built-in audio-folder and image-and-mask datasets. An archive extracted by
+  an earlier release is extracted once more.
 - A run no longer re-sends the metrics log another run left in the same file. The old `complete`
   event closed the new run, so its own metrics were refused. A platform job (`DAGNAM_JOB_ID`)
   restarted with the same id still re-sends its own lines; `<metrics file>.job` records which they are.

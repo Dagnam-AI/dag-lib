@@ -168,12 +168,15 @@ def test_image_mask_decoder_error_paths_and_cached_unpack(tmp_path: Path) -> Non
     with pytest.raises(DecodeError, match="no paired"):
         decoder.decode(tmp_path, layout, "train")
 
-    unpacked = tmp_path / "_unpacked_image_mask_folder" / "root"
-    (unpacked / "images").mkdir(parents=True)
-    (unpacked / "masks").mkdir()
-    (tmp_path / "oxford-pets.tar.gz").touch()
-    PIL_Image.new("RGB", (2, 2)).save(unpacked / "images" / "a.jpg")
-    PIL_Image.new("L", (2, 2)).save(unpacked / "masks" / "a.png")
+    # An unmarked folder, as a stopped run leaves it, is unpacked again, not read.
+    (tmp_path / "_unpacked_image_mask_folder" / "root" / "images").mkdir(parents=True)
+    whole = tmp_path / "whole"
+    (whole / "images").mkdir(parents=True)
+    (whole / "masks").mkdir()
+    PIL_Image.new("RGB", (2, 2)).save(whole / "images" / "a.jpg")
+    PIL_Image.new("L", (2, 2)).save(whole / "masks" / "a.png")
+    with tarfile.open(tmp_path / "oxford-pets.tar.gz", "w:gz") as archive:
+        archive.add(whole, arcname="root")
     assert len(decoder.decode(tmp_path, layout, "train")) == 1
 
 

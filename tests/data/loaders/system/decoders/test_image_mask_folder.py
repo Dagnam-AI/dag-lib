@@ -56,3 +56,26 @@ def test_system_image_mask_folder_rejects_traversal_dir(tmp_path: Path) -> None:
     )
     with pytest.raises(DecodeError):
         get_decoder("image_mask_folder").decode(artifact_dir, layout, "train")
+
+
+def test_an_unpack_that_failed_part_way_is_done_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifact_dir = _make_tarball(tmp_path)
+    layout: dict[str, object] = {
+        "image": {"dir": "images/", "ext": [".jpg"]},
+        "mask": {"dir": "masks/", "ext": [".png"]},
+    }
+    makefile = tarfile.TarFile.makefile
+    calls: list[int] = []
+
+    def fail_on_the_last(archive: tarfile.TarFile, member: tarfile.TarInfo, path: str) -> None:
+        calls.append(1)
+        if len(calls) == 4:  # images a and b and mask a are out, mask b is not
+            raise OSError("disk full")
+        makefile(archive, member, path)
+
+    monkeypatch.setattr(tarfile.TarFile, "makefile", fail_on_the_last)
+    with pytest.raises(OSError, match="disk full"):
+        get_decoder("image_mask_folder").decode(artifact_dir, layout, "train")
+    assert len(get_decoder("image_mask_folder").decode(artifact_dir, layout, "train")) == 2

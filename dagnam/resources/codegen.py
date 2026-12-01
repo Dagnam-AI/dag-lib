@@ -18,7 +18,7 @@ from dagnam._core.client import DagnamClient
 from dagnam._core.lro import LongRunningOperation
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject
-from dagnam.data.loaders.media import safe_extract_zip
+from dagnam.data.loaders.archive import safe_extract_zip
 
 
 def generate(

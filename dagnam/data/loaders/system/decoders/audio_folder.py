@@ -11,9 +11,9 @@ import numpy.typing as npt
 from dagnam.data.loaders.system.column_store import Column, ColumnStore
 from dagnam.data.loaders.system.decoders._helpers import (
     extensions,
-    safe_extract_tar,
     safe_subpath,
     spec_dict,
+    unpack_tar_once,
 )
 from dagnam.data.loaders.system.decoders.base import DecodeError
 
@@ -29,11 +29,7 @@ def _audio_root(artifact_dir: Path, configured_dir: str) -> Path:
     base = artifact_dir
     tarballs = sorted(artifact_dir.glob("*.tar.gz"))
     if tarballs:
-        unpacked = artifact_dir / "_unpacked_audio_folder"
-        if not unpacked.exists():
-            safe_extract_tar(tarballs[0], unpacked)
-        roots = [item for item in unpacked.iterdir() if item.is_dir()]
-        base = roots[0] if len(roots) == 1 else unpacked
+        base = unpack_tar_once(tarballs[0], artifact_dir / "_unpacked_audio_folder")
     if configured_dir:
         candidate = safe_subpath(base, configured_dir)
         if candidate.exists():

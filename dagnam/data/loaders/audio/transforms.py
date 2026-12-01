@@ -11,11 +11,11 @@ import numpy as np
 import numpy.typing as npt
 
 from dagnam._types import SupportsNumpy, TensorflowDataset
+from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import AudioFolderDataset, collect_audio_files
 from dagnam.data.loaders.audio.io import collect_audio_samples, load_waveform_py
 from dagnam.data.loaders.media import (
     discover_class_folders,
-    ensure_extracted,
     resolve_split_dir,
     select_split_indices,
 )
@@ -121,6 +121,7 @@ def create_pytorch_loader(
     spectrogram_transform: SampleTransform | None = None,
     target_transform: SampleTransform | None = None,
     collate_fn: Callable[[object], object] | None = None,
+    samples: list[tuple[Path, int]] | None = None,
 ) -> DataLoader[object]:
     """Create a PyTorch DataLoader from an audio-folder dataset.
 
@@ -182,18 +183,24 @@ def create_pytorch_loader(
                 sample_rate = _int_setting(audio_cfg.get("sample_rate"), 16000)
                 n_mels = _int_setting(audio_cfg.get("n_mels"), n_mels)
 
-    # Ensure archives are extracted
-    data_root = ensure_extracted(dagnam_ds.data_dir)
-
-    # Discover folder layout
-    layout = discover_class_folders(data_root)
-
-    # Build the dataset
-    if layout.has_explicit_splits:
-        split_dir = resolve_split_dir(data_root, split, layout.splits)
-        files, labels, _class_names = collect_audio_files(split_dir)
+    unsplit = False  # pooled samples are already the split
+    if samples is not None:
+        files = [path for path, _ in samples]
+        labels = [label for _, label in samples]
     else:
-        files, labels, _class_names = collect_audio_files(data_root)
+        # Ensure archives are extracted
+        data_root = ensure_extracted(dagnam_ds.data_dir)
+
+        # Discover folder layout
+        layout = discover_class_folders(data_root)
+        unsplit = not layout.has_explicit_splits
+
+        # Build the dataset
+        if layout.has_explicit_splits:
+            split_dir = resolve_split_dir(data_root, split, layout.splits)
+            files, labels, _class_names = collect_audio_files(split_dir)
+        else:
+            files, labels, _class_names = collect_audio_files(data_root)
 
     dataset: object = AudioFolderDataset(
         file_paths=files,
@@ -209,7 +216,7 @@ def create_pytorch_loader(
     )
 
     # Apply deterministic split if unsplit
-    if not layout.has_explicit_splits:
+    if unsplit:
         n = len(dataset)
         indices = select_split_indices(
             n,
@@ -244,6 +251,7 @@ def create_tensorflow_dataset(
     max_duration_sec: float = 5.0,
     map_fn: TensorflowMapTransform | None = None,
     batch_map_fn: TensorflowMapTransform | None = None,
+    samples: list[tuple[Path, int]] | None = None,
 ) -> TensorflowDataset:
     """Create a tf.data.Dataset from an audio-folder dataset.
 
@@ -257,7 +265,8 @@ def create_tensorflow_dataset(
     if shuffle is None:
         shuffle = split == "train"
 
-    samples, _classes = collect_audio_samples(dagnam_ds, split, val_ratio, test_ratio, seed)
+    if samples is None:
+        samples, _classes = collect_audio_samples(dagnam_ds, split, val_ratio, test_ratio, seed)
     target_len = int(max_duration_sec * sample_rate)
 
     paths = np.array([str(s[0]) for s in samples])
@@ -298,6 +307,7 @@ def create_flax_dataset(
     max_duration_sec: float = 5.0,
     transform_fn: WaveformTransform | None = None,
     batch_transform_fn: BatchTransform | None = None,
+    samples: list[tuple[Path, int]] | None = None,
 ) -> list[FlaxBatch]:
     """Create a list of FlaxBatch from an audio-folder dataset.
 
@@ -310,7 +320,8 @@ def create_flax_dataset(
     if shuffle is None:
         shuffle = split == "train"
 
-    samples, _classes = collect_audio_samples(dagnam_ds, split, val_ratio, test_ratio, seed)
+    if samples is None:
+        samples, _classes = collect_audio_samples(dagnam_ds, split, val_ratio, test_ratio, seed)
     target_len = int(max_duration_sec * sample_rate)
 
     def _load_sample(sample: tuple[Path, int]) -> tuple[WaveformArray, int]:

@@ -6,6 +6,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Protocol, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from dagnam._types import JsonObject
 from dagnam.data._polars_utils import encode_target_series, materialize_feature_matrix
@@ -17,6 +18,9 @@ if TYPE_CHECKING:
     from torch.utils.data import DataLoader, Dataset
 
     from dagnam.data.dataset._typing import DatasetMixinBase
+
+#: Rows already chosen and encoded: ``(features, labels)``.
+Arrays = tuple[npt.NDArray[np.generic], npt.NDArray[np.generic]]
 
 
 class TorchTensor(Protocol):
@@ -68,6 +72,7 @@ def create_pytorch_loader(
     seed: int,
     column_roles: dict[str, str] | None = None,
     binding: dict[str, object] | None = None,
+    arrays: Arrays | None = None,
 ) -> DataLoader[object]:
     """Create a PyTorch DataLoader from a CSV/TSV dataset.
 
@@ -82,34 +87,12 @@ def create_pytorch_loader(
     from torch.utils.data import DataLoader
 
     torch = _load_torch()
-    df = dagnam_ds.to_polars()
-
-    if column_roles is not None:
-        label_col, feature_cols = split_by_roles(df, column_roles)
-    else:
-        # ---- legacy heuristic path ----
-        label_col = detect_label_column(df, dagnam_ds.feature_schema)
-        feature_cols = [c for c in df.columns if c != label_col]
-
-    # ---- label encoding ----
-    labels = _encode_labels(df[label_col], dagnam_ds.class_names, binding)
-
-    # ---- binding-driven feature encoding ----
-    feature_matrix = materialize_feature_matrix(df, feature_cols, binding)
+    feature_matrix, label_array, split_indices = table_rows(
+        dagnam_ds, split, val_ratio, test_ratio, seed, column_roles, binding, arrays
+    )
     feature_dtype = torch.long if np.issubdtype(feature_matrix.dtype, np.integer) else torch.float32
     features = torch.tensor(feature_matrix, dtype=feature_dtype)
-
-    # ---- split selection ----
-    # Server-declared membership wins when the dataset has any; the ratio
-    # partition is the fallback for a dataset the platform never split.
-    split_indices = select_split_indices(
-        df.height,
-        split,
-        val_ratio=val_ratio,
-        test_ratio=test_ratio,
-        seed=seed,
-        membership=dagnam_ds.split_membership or None,
-    )
+    labels = _label_tensor(torch, label_array)
 
     # ---- build dataset & loader ----
     ds = _TabularDataset(features[split_indices], labels[split_indices])
@@ -141,6 +124,45 @@ FEATURE_ROLES = frozenset(
     }
 )
 TARGET_ROLES = frozenset({"target", "text_target", "completion", "label"})
+
+
+def table_rows(
+    dagnam_ds: DatasetMixinBase,
+    split: str,
+    val_ratio: float,
+    test_ratio: float,
+    seed: int,
+    column_roles: dict[str, str] | None,
+    binding: dict[str, object] | None,
+    arrays: Arrays | None = None,
+) -> tuple[npt.NDArray[np.generic], npt.NDArray[np.generic], list[int]]:
+    """Encoded features and labels, and the row numbers of *split*.
+
+    The three tabular loaders share this. With *arrays* (a data plan's pooled
+    rows) every row belongs to the split and the table is not read again.
+    """
+    if arrays is not None:
+        return arrays[0], arrays[1], list(range(len(arrays[1])))
+    df = dagnam_ds.to_polars()
+    if column_roles is not None:
+        label_col, feature_cols = split_by_roles(df, column_roles)
+    else:
+        # ---- legacy heuristic path ----
+        label_col = detect_label_column(df, dagnam_ds.feature_schema)
+        feature_cols = [c for c in df.columns if c != label_col]
+    labels = encode_target_series(df[label_col], dagnam_ds.class_names, binding)
+    features = materialize_feature_matrix(df, feature_cols, binding)
+    # Server-declared membership wins when the dataset has any; the ratio
+    # partition is the fallback for a dataset the platform never split.
+    split_indices = select_split_indices(
+        df.height,
+        split,
+        val_ratio=val_ratio,
+        test_ratio=test_ratio,
+        seed=seed,
+        membership=dagnam_ds.split_membership or None,
+    )
+    return features, labels, list(split_indices)
 
 
 def split_by_roles(
@@ -220,8 +242,10 @@ def _encode_labels(
     Numeric regression targets become ``[samples, 1]`` float32 tensors. All
     other targets retain the canonical long class-index behavior.
     """
-    encoded = encode_target_series(series, class_names, binding)
-    torch = _load_torch()
+    return _label_tensor(_load_torch(), encode_target_series(series, class_names, binding))
+
+
+def _label_tensor(torch: TorchModule, encoded: npt.NDArray[np.generic]) -> TorchTensor:
     dtype = torch.float32 if np.issubdtype(encoded.dtype, np.floating) else torch.long
     return torch.tensor(encoded, dtype=dtype)
 

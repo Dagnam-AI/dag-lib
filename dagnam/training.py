@@ -17,7 +17,6 @@ reporting must not crash a training script.
 from __future__ import annotations
 
 import atexit
-from collections.abc import Callable
 import datetime
 import json
 import os
@@ -168,6 +167,12 @@ def report_metric(epoch: int, step: int, metrics: dict[str, float]) -> None:
             "metrics": metrics,
         }
     )
+
+
+def report_data(position: int, rows: dict[str, int], fingerprint: dict[str, str]) -> None:
+    """Record which rows one source of a data plan gave each split (stays in the local log)."""
+    record = {"type": "data", "timestamp": _utcnow_iso(), "position": position}
+    _write_event({**record, "rows": rows, "fingerprint": fingerprint})
 
 
 def report_progress(epoch: int, total_epochs: int, step: int, total_steps: int) -> None:
@@ -326,14 +331,7 @@ def _sdk_version() -> str:
 
 
 def _start_uploader(project_id: str, framework: str, name: str) -> None:
-    """Register a local run (or attach to a platform job) and start its uploader.
-
-    With ``DAGNAM_JOB_ID`` set the script runs inside a platform worker: the
-    job already exists and the API key is a short-lived run token scoped to
-    it. That token can neither register a run nor mint another token, and its
-    holder cannot refresh it, so the uploader attaches with the key as-is and
-    an expired token surfaces through the terminal-error path.
-    """
+    """Register a local run (or attach to a platform job) and start its uploader."""
     global _stream_finalized, _uploader_stop, _uploader_thread, _finalize_registered, _run_offset
 
     auth_mod = __import__("dagnam._core.auth", fromlist=["get_api_key", "get_api_url"])
@@ -342,65 +340,24 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
         "dagnam._core.metrics_uploader",
         fromlist=["HTTPSink", "run_upload_loop"],
     )
+    registration_mod = __import__("dagnam._core.run_registration", fromlist=["upload_target"])
     client_class = client_mod.DagnamClient
 
     if _uploader_thread is not None and _uploader_thread.is_alive():
         return
 
     api_url = auth_mod.get_api_url()
-    api_key = auth_mod.get_api_key()
-    attached_job_id = os.environ.get("DAGNAM_JOB_ID")
-    refresh_client: Callable[[], Any] | None = None
-    if attached_job_id:
-        run_id = attached_job_id
-        token = api_key
-        # "local_attach" is the kind the platform's ingest already accepts for
-        # an attached run; an unknown kind is refused with a 422.
-        source_kind = "local_attach"
-    else:
-        machine_client = client_class(api_url, api_key)
-        # The producer doesn't know the real hyperparameters — generated train.py
-        # only emits metrics. These are schema-satisfying placeholders for the
-        # backend's TrainingConfig (learning_rate must be >0, batch_size >=1); the
-        # platform never trains a local run, so they have no compute effect.
-        config = {
-            "epochs": int(os.environ.get("DAGNAM_TOTAL_EPOCHS", "1") or 1),
-            "batch_size": 1,
-            "learning_rate": 0.001,
-            "optimizer": "adam",
-            "loss_function": "unknown",
-            "dataset_config": {
-                "training_dataset_id": os.environ.get(
-                    "DAGNAM_DATASET_ID",
-                    "00000000-0000-0000-0000-000000000000",
-                ),
-                "train_split": 0.8,
-                "val_split": 0.1,
-                "test_split": 0.1,
-            },
-            "run_name": name,
-        }
-        try:
-            run = machine_client.register_local_run(
-                project_id=project_id,
-                framework=framework,
-                config=config,
-            )
-            run_id = str(run["id"])
-            token = str(machine_client.mint_run_token(run_id)["token"])
-        except Exception as exc:
-            sys.stderr.write(
-                f"Dagnam: could not register local run ({exc}); "
-                "streaming disabled, metrics still saved locally.\n"
-            )
-            return
-
-        def _refresh_upload_client() -> Any:
-            refreshed_token = str(machine_client.mint_run_token(run_id)["token"])
-            return client_class(api_url, refreshed_token)
-
-        refresh_client = _refresh_upload_client
-        source_kind = "local_stream"
+    target = registration_mod.upload_target(
+        client_class,
+        api_url,
+        auth_mod.get_api_key(),
+        project_id=project_id,
+        framework=framework,
+        name=name,
+    )
+    if target is None:
+        return
+    run_id, token, source_kind, refresh_client = target
 
     path = str(_metrics_path)
     if _uploader_thread is not None:  # an earlier run owns what is there
@@ -446,7 +403,7 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
 
     _uploader_thread = threading.Thread(target=_loop, name="dagnam-uploader", daemon=True)
     _uploader_thread.start()
-    if attached_job_id:
+    if source_kind == "local_attach":
         sys.stdout.write(f"Dagnam: attached to platform job '{run_id}'; streaming metrics live.\n")
     else:
         sys.stdout.write(f"Dagnam: streaming local run '{name}' live to the platform.\n")

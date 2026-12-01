@@ -10,9 +10,9 @@ from dagnam.data.loaders.system.decoders._helpers import (
     extensions,
     read_mask,
     read_rgb,
-    safe_extract_tar,
     safe_subpath,
     spec_dict,
+    unpack_tar_once,
 )
 from dagnam.data.loaders.system.decoders.base import DecodeError
 
@@ -21,11 +21,7 @@ def _artifact_root(artifact_dir: Path) -> Path:
     tarballs = sorted(artifact_dir.glob("*.tar.gz"))
     if not tarballs:
         return artifact_dir
-    unpacked = artifact_dir / "_unpacked_image_mask_folder"
-    if not unpacked.exists():
-        return safe_extract_tar(tarballs[0], unpacked)
-    roots = [item for item in unpacked.iterdir() if item.is_dir()]
-    return roots[0] if len(roots) == 1 else unpacked
+    return unpack_tar_once(tarballs[0], artifact_dir / "_unpacked_image_mask_folder")
 
 
 class ImageMaskFolderDecoder:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path, PurePosixPath
 import tarfile
 from typing import Any, cast
@@ -10,9 +11,10 @@ import numpy as np
 import numpy.typing as npt
 from PIL import Image
 
+from dagnam.data.loaders.archive import extract_once
 from dagnam.data.loaders.system.decoders.base import DecodeError
 
-# Decompression-bomb bounds, matching dagnam.data.loaders.media: a malicious
+# Decompression-bomb bounds, matching dagnam.data.loaders.archive: a malicious
 # server can serve a checksum-matching tar that expands to exhaust disk/inodes.
 _MAX_TAR_MEMBERS = 200_000
 _MAX_TAR_UNCOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
@@ -74,7 +76,7 @@ def extensions(spec: dict[str, Any]) -> tuple[str, ...]:
     return tuple(raw)
 
 
-def safe_extract_tar(tarball: Path, destination: Path) -> Path:
+def safe_extract_tar(tarball: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     resolved_destination = destination.resolve()
     with tarfile.open(tarball, "r:gz") as archive:
@@ -93,6 +95,11 @@ def safe_extract_tar(tarball: Path, destination: Path) -> Path:
                     f"({total_size} > {_MAX_TAR_UNCOMPRESSED_BYTES} bytes)"
                 )
         archive.extractall(destination, filter="data")
+
+
+def unpack_tar_once(tarball: Path, destination: Path) -> Path:
+    """Unpack ``tarball`` into ``destination``, whole and once, and return its root folder."""
+    extract_once(destination, partial(safe_extract_tar, tarball))
     roots = [item for item in destination.iterdir() if item.is_dir()]
     return roots[0] if len(roots) == 1 else destination
 

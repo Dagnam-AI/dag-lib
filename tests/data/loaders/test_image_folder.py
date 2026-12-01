@@ -11,12 +11,14 @@ import zipfile
 import pytest
 
 from dagnam.data.dataset import DagnamDataset
-from dagnam.data.loaders.media import (
-    FolderLayout,
+from dagnam.data.loaders.archive import (
     _safe_extract_tar,
-    discover_class_folders,
     ensure_extracted,
     safe_extract_zip,
+)
+from dagnam.data.loaders.media import (
+    FolderLayout,
+    discover_class_folders,
     scan_class_samples,
     select_split_indices,
     split_indices,
