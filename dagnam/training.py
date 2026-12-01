@@ -406,10 +406,8 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
     if _uploader_thread is not None:  # an earlier run owns what is there
         _run_offset = os.path.getsize(path) if os.path.exists(path) else 0
     # Never another run's lines (their `complete` would close this one); a restarted
-    # platform job gets back where its own began.
-    start_offset = _run_offset or 0
-    if attached_job_id:
-        start_offset = uploader_mod.claim_log(path, run_id, start_offset)
+    # job gets back where its own began. Local runs claim too, to end an older claim.
+    start_offset = uploader_mod.claim_log(path, run_id, _run_offset or 0)
     stop = threading.Event()
     _uploader_stop = stop
     _stream_finalized = False
