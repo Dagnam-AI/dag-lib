@@ -20,9 +20,11 @@ DEFAULT_ATTACH_METRICS_PATH = "dagnam_metrics.jsonl"
 class MetricsJsonlTailer:
     """Read complete JSONL events from a metrics file without losing partial lines."""
 
-    def __init__(self, path: str | os.PathLike[str], *, replay: bool = False) -> None:
+    def __init__(
+        self, path: str | os.PathLike[str], *, replay: bool = False, start_offset: int = 0
+    ) -> None:
         self.path = Path(path)
-        self._offset = 0
+        self._offset = start_offset  # where a replay begins
         self._partial = b""
         if self.path.exists() and not replay:
             self._offset = self.path.stat().st_size

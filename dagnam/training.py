@@ -28,6 +28,7 @@ from typing import Any
 _DEFAULT_METRICS_PATH = "./dagnam_metrics.jsonl"
 _metrics_path: str | None = None
 _file = None
+_run_offset: int | None = None  # log size before the current run's first event
 _using_fallback_path = False
 _fallback_warning_emitted = False
 SCHEMA_VERSION = "1"
@@ -99,7 +100,7 @@ def _warn_once(key: str, message: str) -> None:
 
 def _get_file():
     """Return the open file handle, opening it lazily on first call."""
-    global _file, _metrics_path, _using_fallback_path
+    global _file, _metrics_path, _using_fallback_path, _run_offset
     if _metrics_path is None:
         _metrics_path, _using_fallback_path = _resolve_metrics_path()
     if _file is None or _file.closed:
@@ -110,6 +111,8 @@ def _get_file():
             os.makedirs(parent, exist_ok=True)
         _file = open(_metrics_path, "a", encoding="utf-8")  # noqa: SIM115
         atexit.register(_close_file)
+        if _run_offset is None:
+            _run_offset = os.fstat(_file.fileno()).st_size
     return _file
 
 
@@ -212,7 +215,10 @@ def report_error(
     step: int | None = None,
     traceback: str | None = None,
 ) -> None:
-    """Write a structured training failure event before re-raising."""
+    """Write a structured training failure event before re-raising.
+
+    The traceback stays in the local metrics file; it is not uploaded.
+    """
     global _run_failed
     _run_failed = True
     event: dict[str, Any] = {
@@ -328,7 +334,7 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
     holder cannot refresh it, so the uploader attaches with the key as-is and
     an expired token surfaces through the terminal-error path.
     """
-    global _stream_finalized, _uploader_stop, _uploader_thread, _finalize_registered
+    global _stream_finalized, _uploader_stop, _uploader_thread, _finalize_registered, _run_offset
 
     auth_mod = __import__("dagnam._core.auth", fromlist=["get_api_key", "get_api_url"])
     client_mod = __import__("dagnam._core.client", fromlist=["DagnamClient"])
@@ -396,6 +402,12 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
         refresh_client = _refresh_upload_client
         source_kind = "local_stream"
 
+    path = str(_metrics_path)
+    if _uploader_thread is not None:  # an earlier run owns what is there
+        _run_offset = os.path.getsize(path) if os.path.exists(path) else 0
+    # Never another run's lines (their `complete` would close this one); a restarted
+    # job gets back where its own began. Local runs claim too, to end an older claim.
+    start_offset = uploader_mod.claim_log(path, run_id, _run_offset or 0)
     stop = threading.Event()
     _uploader_stop = stop
     _stream_finalized = False
@@ -419,6 +431,7 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
                 sink=sink,
                 should_continue=lambda: not stop.is_set(),
                 replay_existing=True,
+                start_offset=start_offset,
             )
         except Exception as exc:
             # A terminal ingest response (e.g. 409 after the run is cancelled or
@@ -483,8 +496,9 @@ def _reset() -> None:  # pyright: ignore[reportUnusedFunction]
     """Reset module state and re-read the metrics path for tests."""
     global _metrics_path, _file, _using_fallback_path, _fallback_warning_emitted
     global _project_id, _schema_version, _uploader_thread, _uploader_stop
-    global _stream_finalized, _run_failed
+    global _stream_finalized, _run_failed, _run_offset
     _close_file()
+    _run_offset = None
     _metrics_path, _using_fallback_path = _resolve_metrics_path()
     _fallback_warning_emitted = False
     _warned_keys.clear()

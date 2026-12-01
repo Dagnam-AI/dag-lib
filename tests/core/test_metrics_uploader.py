@@ -11,6 +11,7 @@ from dagnam._core.metrics_uploader import (
     HTTPSink,
     ListSink,
     UploadRetriesExhaustedError,
+    claim_log,
     drain_jsonl_to_sink,
     is_terminal_upload_error,
     run_upload_loop,
@@ -345,3 +346,82 @@ def test_streaming_loop_final_flush_failure_raises_exhausted(
             retry_initial_interval=0.0,
             final_upload_attempts=1,
         )
+
+
+def test_backlog_from_a_long_outage_goes_out_within_the_request_limit(
+    tmp_path: Path, monkeypatch: PytestMonkeyPatch
+):
+    # The ingest endpoint takes at most 100 events per request and answers more
+    # with a 422, which is terminal. Each failed flush lets the backlog grow by
+    # one event, so a long outage used to end reporting for good on recovery.
+    path = tmp_path / "metrics.jsonl"
+    _write_metrics(path, 260)
+    monkeypatch.setattr("dagnam._core.metrics_uploader.time.sleep", lambda _s: None)
+
+    class RecoveringServer:
+        def __init__(self) -> None:
+            self.outage = 60
+            self.received: list[str] = []
+
+        def send(self, events):
+            if self.outage:
+                self.outage -= 1
+                raise APIError(503, "unavailable")
+            if len(events) > 100:
+                raise APIError(422, "List should have at most 100 items")
+            self.received += [event["event_id"] for event in events]
+
+    sink = RecoveringServer()
+    sent = run_upload_loop(
+        path=path, job_id="run_x", sink=sink, should_continue=lambda: False, replay=True
+    )
+
+    assert sent == 260
+    assert len(set(sink.received)) == len(sink.received) == 260
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "not json",
+        "{}",
+        "[]",
+        '{"job_id": "job", "start": 99}',
+        '{"job_id": "job", "start": 1.5}',
+        pytest.param("[" * 100_000, id="deeply-nested"),
+    ],
+)
+def test_claim_log_ignores_a_marker_it_cannot_trust(tmp_path: Path, marker: str):
+    # Unreadable, or pointing past the log (it was deleted and started again).
+    path = tmp_path / "metrics.jsonl"
+    (tmp_path / "metrics.jsonl.job").write_text(marker, encoding="utf-8")
+
+    assert claim_log(str(path), "job", 10) == 10
+    assert claim_log(str(path), "job", 20) == 10
+
+
+def test_claim_log_never_raises_when_the_marker_cannot_be_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    path = tmp_path / "metrics.jsonl"
+    (tmp_path / "metrics.jsonl.job").mkdir()
+
+    assert claim_log(str(path), "job", 10) == 10
+    assert "will not be re-sent after a restart" in capsys.readouterr().err
+
+
+def test_claim_log_keeps_the_old_record_when_the_new_one_cannot_replace_it(
+    tmp_path: Path, monkeypatch: PytestMonkeyPatch
+):
+    # A process killed mid-write must not leave half a record behind.
+    path = tmp_path / "metrics.jsonl"
+    claim_log(str(path), "first", 3)
+
+    def refuse(_src: str, _dst: str) -> None:
+        raise OSError("killed")
+
+    monkeypatch.setattr("dagnam._core.metrics_uploader.os.replace", refuse)
+    claim_log(str(path), "second", 10)
+
+    record = json.loads((tmp_path / "metrics.jsonl.job").read_text(encoding="utf-8"))
+    assert record == {"job_id": "first", "start": 3}

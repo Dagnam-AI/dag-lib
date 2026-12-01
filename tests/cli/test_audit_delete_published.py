@@ -212,7 +212,8 @@ def test_the_adopted_code_on_a_row_that_is_not_kept_is_shown_as_sent_and_never_c
 
     captured = capsys.readouterr()
     assert f"{status} [deployment_adopted] (what the platform said)" in captured.out
-    err = " ".join(captured.err.split())
+    # The temp path may itself contain "-1" (pytest-16, say).
+    err = " ".join(captured.err.replace(str(published), "").split())
     assert "-1" not in err
     assert "you chose to keep" not in err
     assert "1 more was kept on purpose" in err or "except 1 item kept on purpose" in err
