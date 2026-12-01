@@ -94,6 +94,10 @@ MALFORMED: list[tuple[str, Mutation]] = [
     ("no split", lambda p: _first(p).pop("split")),
     ("random without shares", lambda p: _first(p)["split"].pop("shares")),
     ("share of an unknown part", lambda p: _first(p)["split"].update(shares={"dev": 0.1})),
+    (
+        "share of zero",
+        lambda p: _first(p)["split"].update(shares={"train": 0.9, "val": 0.1, "test": 0}),
+    ),
     ("share above one", lambda p: _first(p)["split"].update(shares={"test": 1.5})),
     ("share not a number", lambda p: _first(p)["split"].update(shares={"test": "0.1"})),
     ("shares over one", lambda p: _first(p)["split"].update(shares={"train": 0.9, "test": 0.2})),
@@ -138,3 +142,18 @@ def test_a_transform_may_be_left_out() -> None:
 def test_a_plan_that_is_not_an_object_is_refused() -> None:
     with pytest.raises(DataPlanError, match="must be an object"):
         parse_plan([])
+
+
+@pytest.mark.parametrize("written", [B, B.upper(), B.replace("-", ""), f"{{{B}}}"])
+def test_a_uuid_is_read_in_the_one_form_the_server_writes(written: str) -> None:
+    # The row hash takes this string, so the lowercase form must stay exactly as it was.
+    assert parse_plan(plan(source(0, written)))[0].dataset_id == B
+
+
+def test_one_dataset_written_in_two_cases_is_still_one_dataset() -> None:
+    with pytest.raises(DataPlanError, match="two sources"):
+        parse_plan(plan(source(0, B), source(1, B.upper())))
+
+
+def test_an_id_that_is_not_a_uuid_is_left_as_written() -> None:
+    assert parse_plan(plan(source(0, "My-Digits")))[0].dataset_id == "My-Digits"

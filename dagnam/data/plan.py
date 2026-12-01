@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
 from typing import cast
+import uuid
 
 from dagnam._core.exceptions import DataPlanError
 
@@ -102,13 +103,21 @@ def _source(value: object, seed: int) -> PlanSource:
     binding, label_map = _binding(members.get("binding"))
     return PlanSource(
         position=position,
-        dataset_id=dataset_id,
+        dataset_id=_canonical(dataset_id),
         version=version,
         parts=_parts(members.get("roles")),
         split=_split(members.get("split"), seed),
         binding=binding,
         label_map=label_map,
     )
+
+
+def _canonical(dataset_id: str) -> str:
+    """A UUID in the one form the server writes; any other id as it was given."""
+    try:
+        return str(uuid.UUID(dataset_id))
+    except ValueError:
+        return dataset_id
 
 
 def _parts(roles: object) -> tuple[str, ...]:
@@ -135,8 +144,8 @@ def _shares(value: object) -> dict[str, float] | None:
         return None
     shares: dict[str, float] = {}
     for part, share in _object(value, "shares", PARTS).items():
-        if isinstance(share, bool) or not isinstance(share, int | float) or not 0 <= share <= 1:
-            raise DataPlanError(f"Data plan: the {part} share must be a number from 0 to 1.")
+        if isinstance(share, bool) or not isinstance(share, int | float) or not 0 < share <= 1:
+            raise DataPlanError(f"Data plan: the {part} share must be a number above 0, at most 1.")
         shares[part] = float(share)
     if abs(math.fsum(shares.values()) - 1) > 1e-6:
         raise DataPlanError("Data plan: shares must add up to 1.")
