@@ -119,6 +119,28 @@ def test_ensure_extracted_tar(tmp_path: Path) -> None:
     assert (result / "file.txt").read_text() == "hello"
 
 
+@pytest.mark.parametrize(
+    ("members", "root"),
+    [
+        (["pets/cat/0.png", "pets/dog/0.png"], "_extracted/pets"),
+        (["pets/train/cat/0.png"], "_extracted/pets"),
+        (["pets/cat/0.png"], "_extracted/pets"),
+        (["root/file.txt"], "_extracted/root"),
+        (["cat/0.png", "dog/0.png"], "_extracted"),
+        # One class and no wrapper: the folder is the class, not something to step into.
+        (["cat/0.png", "cat/1.PNG"], "_extracted"),
+        (["dog/0.wav"], "_extracted"),
+    ],
+)
+def test_ensure_extracted_answers_the_same_root_on_every_call(
+    tmp_path: Path, members: list[str], root: str
+) -> None:
+    with zipfile.ZipFile(tmp_path / "data.zip", "w") as zf:
+        for member in members:
+            zf.writestr(member, "x")
+    assert [ensure_extracted(tmp_path) for _ in range(2)] == [tmp_path / root] * 2
+
+
 def test_ensure_extracted_unknown_archive_returns_data_dir(tmp_path: Path) -> None:
     # File matches the glob but is neither zip nor tar.
     (tmp_path / "stray.zip").write_bytes(b"not really a zip")

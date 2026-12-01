@@ -370,12 +370,12 @@ def ensure_extracted(data_dir: Path) -> Path:
     Supports .zip, .tar.gz, .tar.bz2, and .tar archives. Extracts into
     a ``_extracted/`` subdirectory to avoid polluting the cache folder.
 
-    If no archive is found or extraction already happened, returns the
-    data_dir itself (or the _extracted dir if it exists).
+    Without an archive, returns data_dir itself. The root is the same on the
+    first call and on every later one.
     """
     extracted_dir = data_dir / "_extracted"
     if extracted_dir.exists() and any(extracted_dir.iterdir()):
-        return extracted_dir
+        return _extraction_root(extracted_dir)
 
     # Look for archive files
     archives = list(data_dir.glob("*.zip")) + list(data_dir.glob("*.tar*"))
@@ -395,12 +395,20 @@ def ensure_extracted(data_dir: Path) -> Path:
         # Not a recognized archive — just use data_dir
         return data_dir
 
-    # If extraction produced a single top-level directory, use that as root
-    top_level = [d for d in extracted_dir.iterdir() if d.is_dir() and not d.name.startswith(".")]
-    if len(top_level) == 1:
-        return top_level[0]
+    return _extraction_root(extracted_dir)
 
-    return extracted_dir
+
+def _extraction_root(extracted_dir: Path) -> Path:
+    """Step into a single top-level wrapper folder.
+
+    A lone folder holding only images or audio is a class, not a wrapper.
+    """
+    top_level = [d for d in extracted_dir.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    if len(top_level) != 1:
+        return extracted_dir
+    media = IMAGE_EXTENSIONS | AUDIO_EXTENSIONS
+    wraps = any(p.is_dir() or p.suffix.lower() not in media for p in top_level[0].iterdir())
+    return top_level[0] if wraps else extracted_dir
 
 
 def _is_within_directory(base: Path, target: Path) -> bool:

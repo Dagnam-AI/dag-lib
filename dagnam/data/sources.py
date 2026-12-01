@@ -163,17 +163,6 @@ def _require_names(source: PlanSource, names: Sequence[str]) -> None:
 # -- class folders ------------------------------------------------------------
 
 
-def _folder_root(data_dir: Path) -> Path:
-    """The dataset's own root, the same on the first load and on every later one."""
-    root = ensure_extracted(data_dir)
-    # A later call answers the extraction directory, not the single folder inside it.
-    if root == data_dir / "_extracted":
-        inside = [d for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")]
-        if len(inside) == 1:
-            return inside[0]
-    return root
-
-
 def _folder_files(directory: Path, kind: str) -> list[Path]:
     if kind == "image":
         return [path for path, _ in scan_class_samples(directory)[0]]
@@ -181,7 +170,7 @@ def _folder_files(directory: Path, kind: str) -> list[Path]:
 
 
 def _load_folder(source: PlanSource, dataset: DagnamDataset, kind: str) -> LoadedSource:
-    root = _folder_root(dataset.data_dir)
+    root = ensure_extracted(dataset.data_dir)
     layout = discover_class_folders(root)
     files: list[Path] = []
     # Row numbers cannot name files, so a membership list is declared but unusable.
