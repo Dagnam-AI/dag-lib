@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 from typing import Any
 import zipfile
 
@@ -184,3 +185,25 @@ def test_links_that_cannot_be_made_say_why(
     write_sidecar(server_mode, A, server_mode, ["data.csv"])
     with pytest.raises(DagnamError, match=r"privilege is not held.*symbolic links"):
         load_dataset(A)
+
+
+def test_a_second_load_does_not_train_on_half_an_archive(
+    server_mode: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = server_mode / "root"
+    root.mkdir()
+    with zipfile.ZipFile(root / "data.zip", "w") as archive:
+        for name in ("cat/0.png", "cat/1.png"):
+            archive.writestr(name, "x")
+    write_sidecar(server_mode, A, root, ["data.zip"], format="image_folder", dataset_type="image")
+    entry = source(0, A, split={"method": "random", "shares": {"train": 1}}, roles=["training"])
+
+    def disk_full(*_: object) -> None:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(shutil, "copyfileobj", disk_full)
+        with pytest.raises(OSError, match="disk full"):
+            load_sources(plan(entry))
+    loader: Any = load_sources(plan(entry)).to_pytorch_loader(num_workers=0)
+    assert len(loader.dataset) == 2

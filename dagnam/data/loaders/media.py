@@ -14,6 +14,7 @@ import random
 import shutil
 import stat
 import tarfile
+from uuid import uuid4
 import zipfile
 
 # Standard split folder names recognized by the discovery logic.
@@ -47,6 +48,8 @@ AUDIO_EXTENSIONS = frozenset(
 )
 _MAX_ARCHIVE_UNCOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 _MAX_ARCHIVE_MEMBERS = 200_000
+# Written inside ``_extracted/`` once the whole archive is there.
+_COMPLETE = ".dagnam-complete"
 
 
 @dataclass(frozen=True)
@@ -374,26 +377,41 @@ def ensure_extracted(data_dir: Path) -> Path:
     first call and on every later one.
     """
     extracted_dir = data_dir / "_extracted"
-    if extracted_dir.exists() and any(extracted_dir.iterdir()):
+    complete = extracted_dir / _COMPLETE
+    if complete.exists():
         return _extraction_root(extracted_dir)
 
     # Look for archive files
     archives = list(data_dir.glob("*.zip")) + list(data_dir.glob("*.tar*"))
     if not archives:
-        return data_dir
+        # Nothing to extract again from, so what is there is used.
+        found = extracted_dir.exists() and any(extracted_dir.iterdir())
+        return _extraction_root(extracted_dir) if found else data_dir
 
     archive_path = archives[0]
-    extracted_dir.mkdir(parents=True, exist_ok=True)
-
-    if zipfile.is_zipfile(archive_path):
-        with zipfile.ZipFile(archive_path, "r") as zf:
-            safe_extract_zip(zf, extracted_dir)
-    elif tarfile.is_tarfile(archive_path):
-        with tarfile.open(archive_path, "r:*") as tf:
-            _safe_extract_tar(tf, extracted_dir)
-    else:
-        # Not a recognized archive — just use data_dir
-        return data_dir
+    # Extracted aside and renamed: a failed or killed run never leaves a part in ``_extracted``.
+    staging = data_dir / f"_extracting-{uuid4().hex}"
+    staging.mkdir()
+    try:
+        if zipfile.is_zipfile(archive_path):
+            with zipfile.ZipFile(archive_path, "r") as zf:
+                safe_extract_zip(zf, staging)
+        elif tarfile.is_tarfile(archive_path):
+            with tarfile.open(archive_path, "r:*") as tf:
+                _safe_extract_tar(tf, staging)
+        else:
+            # Not a recognized archive — just use data_dir
+            return data_dir
+        (staging / _COMPLETE).touch()
+        if not complete.exists():  # else another process finished first
+            shutil.rmtree(extracted_dir, ignore_errors=True)  # a part an earlier release left
+            try:
+                staging.rename(extracted_dir)
+            except OSError:
+                if not complete.exists():
+                    raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
     return _extraction_root(extracted_dir)
 

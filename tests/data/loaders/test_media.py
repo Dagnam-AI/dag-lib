@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+import shutil
 import tarfile
+from typing import IO
 import zipfile
 
 import pytest
@@ -145,6 +147,81 @@ def test_ensure_extracted_unknown_archive_returns_data_dir(tmp_path: Path) -> No
     # File matches the glob but is neither zip nor tar.
     (tmp_path / "stray.zip").write_bytes(b"not really a zip")
     assert ensure_extracted(tmp_path) == tmp_path
+
+
+def _two_classes(data_dir: Path) -> None:
+    with zipfile.ZipFile(data_dir / "data.zip", "w") as zf:
+        zf.writestr("cat/0.png", "x")
+        zf.writestr("dog/0.png", "x")
+
+
+def _files(root: Path) -> list[str]:
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*.png"))
+
+
+def test_an_extraction_that_failed_part_way_is_done_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _two_classes(tmp_path)
+    copy = shutil.copyfileobj
+    calls: list[int] = []
+
+    def fail_on_the_second(source: IO[bytes], target: IO[bytes]) -> None:
+        calls.append(1)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        copy(source, target)
+
+    monkeypatch.setattr(shutil, "copyfileobj", fail_on_the_second)
+    with pytest.raises(OSError, match="disk full"):
+        ensure_extracted(tmp_path)
+    assert [p.name for p in tmp_path.iterdir()] == ["data.zip"]
+    assert _files(ensure_extracted(tmp_path)) == ["cat/0.png", "dog/0.png"]
+
+
+def test_a_part_left_by_an_earlier_run_is_not_taken_for_the_whole(tmp_path: Path) -> None:
+    _two_classes(tmp_path)
+    (tmp_path / "_extracted" / "cat").mkdir(parents=True)
+    (tmp_path / "_extracted" / "cat" / "0.png").write_bytes(b"x")
+    assert _files(ensure_extracted(tmp_path)) == ["cat/0.png", "dog/0.png"]
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_only_another_finished_extraction_excuses_a_failed_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, finished: bool
+) -> None:
+    _two_classes(tmp_path)
+    rename = Path.rename
+
+    def lose(staging: Path, target: Path) -> Path:
+        if finished:  # another process put its own complete folder there first
+            shutil.copytree(staging, target)
+            return rename(staging, target)  # fails: the target is not empty
+        raise OSError("cannot rename")
+
+    monkeypatch.setattr(Path, "rename", lose)
+    if finished:
+        assert _files(ensure_extracted(tmp_path)) == ["cat/0.png", "dog/0.png"]
+    else:
+        with pytest.raises(OSError, match="cannot rename"):
+            ensure_extracted(tmp_path)
+    assert not list(tmp_path.glob("_extracting-*"))
+
+
+def test_an_extraction_another_process_finished_meanwhile_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _two_classes(tmp_path)
+    copy = shutil.copyfileobj
+
+    def after_the_other_one(source: IO[bytes], target: IO[bytes]) -> None:
+        monkeypatch.setattr(shutil, "copyfileobj", copy)
+        ensure_extracted(tmp_path)
+        (tmp_path / "_extracted" / "theirs.png").touch()
+        copy(source, target)
+
+    monkeypatch.setattr(shutil, "copyfileobj", after_the_other_one)
+    assert "theirs.png" in _files(ensure_extracted(tmp_path))
 
 
 # ---------------------------------------------------------------- archive safety

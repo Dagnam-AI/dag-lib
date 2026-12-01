@@ -27,6 +27,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - An image or audio dataset in a zip or tar with one wrapper folder now loads from that folder every
   time. Later runs started one level up and no longer saw the classes. An archive holding a single
   class folder and no wrapper is read as that one class.
+- An extraction of such an archive that failed or was killed part way is no longer taken for the whole
+  dataset. An archive extracted by an earlier release is extracted once more.
 - A run no longer re-sends the metrics log another run left in the same file. The old `complete`
   event closed the new run, so its own metrics were refused. A platform job (`DAGNAM_JOB_ID`)
   restarted with the same id still re-sends its own lines; `<metrics file>.job` records which they are.
