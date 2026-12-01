@@ -345,3 +345,35 @@ def test_streaming_loop_final_flush_failure_raises_exhausted(
             retry_initial_interval=0.0,
             final_upload_attempts=1,
         )
+
+
+def test_backlog_from_a_long_outage_goes_out_within_the_request_limit(
+    tmp_path: Path, monkeypatch: PytestMonkeyPatch
+):
+    # The ingest endpoint takes at most 100 events per request and answers more
+    # with a 422, which is terminal. Each failed flush lets the backlog grow by
+    # one event, so a long outage used to end reporting for good on recovery.
+    path = tmp_path / "metrics.jsonl"
+    _write_metrics(path, 260)
+    monkeypatch.setattr("dagnam._core.metrics_uploader.time.sleep", lambda _s: None)
+
+    class RecoveringServer:
+        def __init__(self) -> None:
+            self.outage = 60
+            self.received: list[str] = []
+
+        def send(self, events):
+            if self.outage:
+                self.outage -= 1
+                raise APIError(503, "unavailable")
+            if len(events) > 100:
+                raise APIError(422, "List should have at most 100 items")
+            self.received += [event["event_id"] for event in events]
+
+    sink = RecoveringServer()
+    sent = run_upload_loop(
+        path=path, job_id="run_x", sink=sink, should_continue=lambda: False, replay=True
+    )
+
+    assert sent == 260
+    assert len(set(sink.received)) == len(sink.received) == 260

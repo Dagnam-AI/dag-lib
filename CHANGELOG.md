@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A new local run no longer re-sends the metrics log an earlier run left in the same file. The old
+  `complete` event closed the new run, so its own metrics were refused. A platform job
+  (`DAGNAM_JOB_ID`) still replays the whole log.
+- A backlog built up during a long outage is now sent at most 100 events per request. A larger
+  request was refused, which stopped reporting for the rest of the run.
+
 ### Changed
 
 - The `dagnam-record` local recorder now lives in its own repository,

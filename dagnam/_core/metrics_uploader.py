@@ -11,6 +11,9 @@ from typing import Any, Protocol
 from dagnam._core.exceptions import APIError, AuthError, TrainingJobNotFoundError
 from dagnam.training_attach import MetricsJsonlTailer, event_with_id
 
+# The ingest endpoint's per-request limit; more is a 422, which is terminal.
+MAX_EVENTS_PER_REQUEST = 100
+
 
 class Sink(Protocol):
     """Transport boundary for a batch of metric events."""
@@ -83,6 +86,7 @@ def run_upload_loop(
     should_continue: Callable[[], bool],
     replay: bool = False,
     replay_existing: bool = False,
+    start_offset: int = 0,
     poll_interval: float = 1.0,
     batch_size: int = 50,
     retry_initial_interval: float = 1.0,
@@ -91,7 +95,7 @@ def run_upload_loop(
     final_upload_attempts: int = 3,
 ) -> int:
     """Tail complete JSONL events and upload batches until told to stop."""
-    tailer = MetricsJsonlTailer(path, replay=replay or replay_existing)
+    tailer = MetricsJsonlTailer(path, replay=replay or replay_existing, start_offset=start_offset)
     pending: list[dict[str, Any]] = []
     upload_backoff = retry_initial_interval
     overflow_warned = False
@@ -112,24 +116,24 @@ def run_upload_loop(
 
     def flush_once() -> bool:
         nonlocal sent, upload_backoff
-        if not pending:
-            return True
-        try:
-            sink.send(pending.copy())
-        except Exception as exc:
-            if is_terminal_upload_error(exc):
-                raise
-            sys.stderr.write(f"Failed to upload Dagnam training metrics; retrying: {exc}\n")
-            if upload_backoff > 0:
-                time.sleep(upload_backoff)
-            upload_backoff = min(
-                max(upload_backoff * 2, retry_initial_interval),
-                retry_max_interval,
-            )
-            return False
-        sent += len(pending)
-        pending.clear()
-        upload_backoff = retry_initial_interval
+        while pending:
+            batch = pending[:MAX_EVENTS_PER_REQUEST]
+            try:
+                sink.send(batch)
+            except Exception as exc:
+                if is_terminal_upload_error(exc):
+                    raise
+                sys.stderr.write(f"Failed to upload Dagnam training metrics; retrying: {exc}\n")
+                if upload_backoff > 0:
+                    time.sleep(upload_backoff)
+                upload_backoff = min(
+                    max(upload_backoff * 2, retry_initial_interval),
+                    retry_max_interval,
+                )
+                return False
+            sent += len(batch)
+            del pending[: len(batch)]
+            upload_backoff = retry_initial_interval
         return True
 
     def flush_final() -> bool:

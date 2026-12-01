@@ -698,6 +698,84 @@ def test_start_uploader_local_mode_unaffected_by_missing_job_id(training_mod, mo
     assert "streaming local run 'run-x'" in capsys.readouterr().out
 
 
+# ---------------------------------------------------------------- which log lines a run uploads
+
+
+def _capture_uploads(monkeypatch) -> list[tuple[str, str]]:
+    """Run the real uploader against a client that records (run id, message or type)."""
+    import dagnam._core.auth as auth_mod
+    import dagnam._core.client as client_mod
+
+    monkeypatch.delenv("DAGNAM_INTERNAL", raising=False)
+    monkeypatch.delenv("DAGNAM_JOB_ID", raising=False)
+    monkeypatch.setattr(auth_mod, "get_api_url", lambda: "https://api.test")
+    monkeypatch.setattr(auth_mod, "get_api_key", lambda: "sk_test")
+    uploads: list[tuple[str, str]] = []
+    runs = iter(["run-1", "run-2"])
+
+    class _RecordingClient:
+        def __init__(self, _url, _key):
+            pass
+
+        def register_local_run(self, **_kw):
+            return {"id": next(runs)}
+
+        def mint_run_token(self, _run_id):
+            return {"token": "tok"}
+
+        def upload_training_events(self, job_id, events, **_kw):
+            uploads.extend((job_id, e.get("message", e["type"])) for e in events)
+
+    monkeypatch.setattr(client_mod, "DagnamClient", _RecordingClient)
+    return uploads
+
+
+def _leave_previous_log(training_mod) -> None:
+    with open(training_mod._metrics_path, "w", encoding="utf-8") as fh:
+        fh.write('{"type": "log", "message": "previous"}\n{"type": "complete"}\n')
+
+
+def test_new_local_run_does_not_resend_the_previous_log(training_mod, monkeypatch):
+    # A second script run from the same folder appends to the same file. Re-sending
+    # the old lines would hand the new run the old `complete` and close it.
+    uploads = _capture_uploads(monkeypatch)
+    _leave_previous_log(training_mod)
+
+    training_mod.report_log("info", "before init")
+    training_mod._close_file()  # reopening must not move where this run begins
+    training_mod.init(project_id="p1")
+    training_mod.report_log("info", "after init")
+    training_mod._finalize_stream()
+
+    assert uploads == [("run-1", "before init"), ("run-1", "after init"), ("run-1", "complete")]
+
+
+def test_second_run_in_one_process_starts_after_the_first(training_mod, monkeypatch):
+    uploads = _capture_uploads(monkeypatch)
+    training_mod.init(project_id="p1")
+    training_mod.report_log("info", "first")
+    training_mod._finalize_stream()
+
+    training_mod.init(project_id="p1")
+    training_mod.report_log("info", "second")
+    training_mod._finalize_stream()
+
+    assert [message for run, message in uploads if run == "run-2"] == ["second", "complete"]
+
+
+def test_attached_job_still_replays_what_its_log_holds(training_mod, monkeypatch):
+    # DAGNAM_JOB_ID names the same job across restarts; event ids are file offsets,
+    # so the platform drops what it already has and keeps what never arrived.
+    uploads = _capture_uploads(monkeypatch)
+    monkeypatch.setenv("DAGNAM_JOB_ID", "job-9")
+    _leave_previous_log(training_mod)
+
+    training_mod.init(project_id="")
+    training_mod._finalize_stream()
+
+    assert uploads == [("job-9", "previous"), ("job-9", "complete"), ("job-9", "complete")]
+
+
 # ---------------------------------------------------------------- _finalize_stream guards
 
 
