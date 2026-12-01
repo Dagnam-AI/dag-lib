@@ -11,6 +11,7 @@ Server mode contract:
 
 from __future__ import annotations
 
+import atexit
 from collections.abc import Sequence
 import json
 import logging
@@ -18,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import tempfile
 
 import filelock
 
@@ -289,7 +291,7 @@ def _load_internal(
 
     root, files = meta.get("root"), meta.get("files")
     if isinstance(root, str) and root and isinstance(files, list) and files:
-        return DagnamDataset(meta, _listed_root(dataset_id, Path(root), files))
+        return DagnamDataset(meta, _listed_view(dataset_id, meta.get("format"), Path(root), files))
 
     file_path_str = meta.get("file_path")
     if isinstance(file_path_str, str) and file_path_str:
@@ -300,8 +302,22 @@ def _load_internal(
     raise FileNotFoundError(f"Dataset file not found for '{dataset_id}': file_path={file_path_str}")
 
 
-def _listed_root(dataset_id: str, root: Path, files: Sequence[object]) -> Path:
-    """Return *root* once every file the sidecar lists is inside it and there."""
+#: The formats read as a table, and the file suffixes each is looked for under.
+_TABLE_SUFFIXES = {
+    "csv": (".csv",),
+    "tsv": (".tsv",),
+    "json": (".json", ".jsonl"),
+    "jsonl": (".jsonl",),
+}
+
+
+def _listed_view(dataset_id: str, fmt: object, root: Path, files: Sequence[object]) -> Path:
+    """Return a directory holding exactly the files the sidecar lists, linked from *root*.
+
+    Loading searches its directory for data files, archives and class folders, so
+    it is given one with nothing else in it, removed when the process exits.
+    """
+    names: set[str] = set()
     for entry in files:
         name = entry.get("path") if isinstance(entry, dict) else None
         if (
@@ -313,7 +329,19 @@ def _listed_root(dataset_id: str, root: Path, files: Sequence[object]) -> Path:
             raise ValueError(f"Unsafe file path in the sidecar of '{dataset_id}': {name!r}")
         if not (root / name).is_file():
             raise FileNotFoundError(f"Dataset file not found for '{dataset_id}': {root / name}")
-    return root
+        names.add(Path(name).as_posix())
+    # A table is read from one file, so a second one would be silently left out.
+    suffixes = _TABLE_SUFFIXES.get(str(fmt).lower(), ())
+    if sum(name.lower().endswith(suffixes) for name in names) > 1:
+        raise ValueError(f"The sidecar of '{dataset_id}' lists more than one data file.")
+    view = Path(tempfile.mkdtemp(prefix="dagnam-files-"))
+    atexit.register(shutil.rmtree, view, ignore_errors=True)
+    for name in sorted(names):
+        link = view / name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        # ponytail: symbolic links, so server mode needs a filesystem and user that may make them.
+        link.symlink_to((root / name).absolute())
+    return view
 
 
 def _validate_internal_dataset_id(dataset_id: str) -> None:

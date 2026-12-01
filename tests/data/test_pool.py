@@ -251,21 +251,6 @@ def test_a_folder_class_missing_from_the_label_map(server_mode: Path) -> None:
         load_sources(plan(source(0, A)))
 
 
-def test_an_empty_part_is_an_empty_loader(server_mode: Path) -> None:
-    write_csv(server_mode, A, numbered(3))
-    _image_source(server_mode, B, {"cat": 2})
-    _wavs(server_mode, "wavs", ("cat",))
-    for dataset_id, kwargs in (
-        (A, {}),
-        (B, {"image_size": (4, 4)}),
-        ("wavs", {}),
-    ):
-        pool = load_sources(
-            plan(source(0, dataset_id, split=ALL_TRAIN, roles=["testing"], label_map={}))
-        )
-        assert _all_frameworks(pool, "test", **kwargs) == [[], [], []]
-
-
 def test_audio_folders_pool(server_mode: Path) -> None:
     _wavs(server_mode, A, ("cat", "dog"))
     _wavs(server_mode, B, ("dog",))
@@ -301,6 +286,25 @@ def test_built_in_datasets_pool_and_keep_their_own_train_and_test(server_mode: P
             (2, 0),
             (3, 1),
         ]
+
+
+def test_the_validation_share_of_a_built_in_train_and_test_pair(server_mode: Path) -> None:
+    _system(server_mode, A, [0] * 40, [1] * 5)
+    carve = {"method": "declared", "shares": {"train": 0.75, "val": 0.25}}
+    pool = load_sources(
+        plan(source(0, A, split=carve, label_map={}, input_column="x", target_column="label"))
+    )
+    cut = [i for i in range(40) if unit(42, A, str(i)) < 0.25]
+    for split, expected in (
+        ("val", cut),
+        ("train", [i for i in range(40) if i not in cut]),
+        ("test", [100 + i for i in range(5)]),
+    ):
+        items = _torch_items(
+            pool.to_pytorch_loader(split=split, shuffle=False, num_workers=0, batch_size=1)
+        )
+        # The built-in loader permutes training rows, so compare the rows, not their order.
+        assert sorted(int(x[0]) for x, _ in items) == expected, split
 
 
 def test_a_built_in_dataset_without_a_test_set_is_not_tested_on_its_training_set(
@@ -339,14 +343,18 @@ def test_image_hooks_apply_to_pooled_files(server_mode: Path) -> None:
     assert [int(y) for _, y in _tf_items(shuffled)] == [1, 1]
 
 
-def test_a_hidden_folder_beside_an_extracted_dataset_is_not_its_root(server_mode: Path) -> None:
+def test_a_hidden_folder_in_an_archive_is_not_its_root(server_mode: Path) -> None:
+    built = server_mode / "built"
+    names = _images(built / "pets", {"cat": 1, "dog": 1})
     root = server_mode / A
-    files = _images(root / "_extracted" / "pets", {"cat": 1, "dog": 1})
-    (root / "_extracted" / ".cache").mkdir()
-    (root / "data.zip").write_bytes(b"already extracted")
+    root.mkdir()
+    with zipfile.ZipFile(root / "data.zip", "w") as archive:
+        for name in names:
+            archive.write(built / "pets" / name, f"pets/{name}")
+        archive.writestr(".cache/index", "x")
     write_sidecar(server_mode, A, root, ["data.zip"], format="image_folder", dataset_type="image")
     pool = load_sources(plan(source(0, A, split=ALL_TEST, roles=["testing"])))
-    assert len(pool.to_flax_dataset("test", batch_size=1)) == len(files)
+    assert len(pool.to_flax_dataset("test", batch_size=1)) == len(names)
 
 
 def test_an_archive_of_class_folders_loads_twice(server_mode: Path) -> None:

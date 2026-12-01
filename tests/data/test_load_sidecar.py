@@ -1,14 +1,17 @@
-"""Server mode reads a sidecar's ``root`` and ``files``, and ``file_path`` when there are none."""
+"""Server mode reads exactly the files a sidecar lists, and ``file_path`` when it lists none."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+import zipfile
 
+from PIL import Image
 import pytest
-from tests.data._plan_helpers import A
+from tests.data._plan_helpers import A, plan, source, write_sidecar
 
-from dagnam import load_dataset
+from dagnam import load_dataset, load_sources
 
 META = {"id": A, "name": "d", "format": "csv", "dataset_type": "tabular"}
 COUNTS = {"num_samples": 1, "num_classes": 1}
@@ -31,7 +34,7 @@ def test_root_and_files_win_over_file_path(server_mode: Path) -> None:
         file_path="/nowhere/data.csv",
     )
     dataset = load_dataset(A)
-    assert dataset.data_dir == root
+    assert dataset.data_dir != root
     assert dataset.to_polars()["x"].to_list() == [1]
 
 
@@ -61,3 +64,66 @@ def test_a_files_entry_that_is_not_an_object(server_mode: Path) -> None:
     _sidecar(server_mode, root=str(server_mode), files=["data.csv"])
     with pytest.raises(ValueError, match="Unsafe"):
         load_dataset(A)
+
+
+def test_only_the_listed_data_file_is_read(server_mode: Path) -> None:
+    root = server_mode / "root"
+    root.mkdir()
+    (root / "a_unlisted.csv").write_text("x\n666\n", encoding="utf-8")
+    (root / "b.csv").write_text("x\n1\n", encoding="utf-8")
+    write_sidecar(server_mode, A, root, ["b.csv"])
+    dataset = load_dataset(A)
+    # The directory, not just the rows: which of two files a glob finds first is not fixed.
+    assert [path.name for path in dataset.data_dir.iterdir()] == ["b.csv"]
+    assert dataset.to_polars()["x"].to_list() == [1]
+
+
+@pytest.mark.parametrize(
+    ("fmt", "names"), [("csv", ["a.csv", "b.CSV"]), ("json", ["a.json", "b.jsonl"])]
+)
+def test_two_listed_data_files_are_refused_rather_than_one_ignored(
+    server_mode: Path, fmt: str, names: list[str]
+) -> None:
+    for name in names:
+        (server_mode / name).write_text("x\n1\n", encoding="utf-8")
+    write_sidecar(server_mode, A, server_mode, names, format=fmt)
+    with pytest.raises(ValueError, match="more than one data file"):
+        load_dataset(A)
+
+
+def test_a_media_dataset_may_list_many_files_of_its_format(server_mode: Path) -> None:
+    names = ["cat/0.wav", "cat/1.wav"]
+    for name in names:
+        (server_mode / "root" / name).parent.mkdir(parents=True, exist_ok=True)
+        (server_mode / "root" / name).write_bytes(b"x")
+    write_sidecar(server_mode, A, server_mode / "root", names, format="wav", dataset_type="audio")
+    assert sorted(p.name for p in (load_dataset(A).data_dir / "cat").iterdir()) == [
+        "0.wav",
+        "1.wav",
+    ]
+
+
+def test_a_folder_dataset_holds_only_the_listed_files(server_mode: Path) -> None:
+    root = server_mode / "root"
+    for name in ("cat/0.png", "cat/unlisted.png", "eel/unlisted.png", "_extracted/dog/old.png"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (4, 4)).save(root / name)
+    write_sidecar(server_mode, A, root, ["cat/0.png"], format="image_folder", dataset_type="image")
+    data_dir = load_dataset(A).data_dir
+    found = sorted(p.relative_to(data_dir).as_posix() for p in data_dir.rglob("*") if p.is_file())
+    assert found == ["cat/0.png"]
+
+
+def test_a_listed_archive_is_not_extracted_beside_the_platforms_files(server_mode: Path) -> None:
+    root = server_mode / "root"
+    root.mkdir()
+    Image.new("RGB", (4, 4)).save(server_mode / "one.png")
+    with zipfile.ZipFile(root / "data.zip", "w") as archive:
+        archive.write(server_mode / "one.png", "cat/0.png")
+    write_sidecar(server_mode, A, root, ["data.zip"], format="image_folder", dataset_type="image")
+    pool = load_sources(
+        plan(source(0, A, split={"method": "random", "shares": {"train": 1}}, roles=["training"]))
+    )
+    loader: Any = pool.to_pytorch_loader(num_workers=0, image_size=(4, 4), batch_size=1)
+    assert len(loader.dataset) == 1
+    assert sorted(p.name for p in root.iterdir()) == ["data.zip"]
