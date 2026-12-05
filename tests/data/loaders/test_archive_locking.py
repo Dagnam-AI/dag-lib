@@ -278,3 +278,18 @@ def test_a_busy_process_is_not_swept_under(tmp_path: Path) -> None:
         assert leftover.exists()
 
     extract_once(tmp_path / "_other", meanwhile)
+
+
+def test_what_was_finished_while_waiting_for_the_turn_is_not_extracted_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination = tmp_path / "_extracted"
+
+    def another_run_finished(_: Path) -> None:
+        """Runs once the lock is ours, before the second look for the marker."""
+        destination.mkdir()
+        (destination / ".dagnam-complete").touch()
+
+    monkeypatch.setattr(archive_module, "_remove_leftovers", another_run_finished)
+    extract_once(destination, lambda _: pytest.fail("extracted again"))
+    assert _names(tmp_path) == [".dagnam-extract.lock", "_extracted"]
