@@ -97,6 +97,8 @@ def _source(value: object, seed: int) -> PlanSource:
     dataset_id = members.get("dataset_id")
     if not isinstance(dataset_id, str) or not dataset_id:
         raise DataPlanError(f"Data plan: source {position} names no dataset.")
+    if "\x1f" in dataset_id:  # ``assign.unit`` separates the fields it hashes with it
+        raise DataPlanError(f"Data plan: source {position} has a dataset id with a control byte.")
     version = members.get("version")
     if version is not None and not isinstance(version, str):
         raise DataPlanError(f"Data plan: source {position} has a version that is not text.")
