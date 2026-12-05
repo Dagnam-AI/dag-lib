@@ -77,7 +77,6 @@ def extensions(spec: dict[str, Any]) -> tuple[str, ...]:
 
 
 def safe_extract_tar(tarball: Path, destination: Path) -> None:
-    destination.mkdir(parents=True, exist_ok=True)
     resolved_destination = destination.resolve()
     written = 0
 

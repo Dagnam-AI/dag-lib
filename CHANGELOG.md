@@ -25,11 +25,18 @@ and this project follows [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - A run killed while extracting an archive no longer leaves `_extracting-*` or `_stale-*` folders
-  behind for good: the next run removes them. Processes extracting beside each other now take turns,
-  using a `.dagnam-extract.lock` file next to the archive.
+  behind for good: a later run removes the ones nothing was added to for an hour. Processes
+  extracting beside each other now take turns, using a `.dagnam-extract.lock` file next to the
+  archive, and say which file they wait on. Where that file cannot be locked (a filesystem without
+  `flock`, or another user's file) they extract without it and remove no leftovers. A part of an
+  archive is never published as the whole, even where the lock does not keep others out.
 - Archive size limits are also enforced on the bytes actually written, and tar member limits while the
-  archive is being read. When `safe_extract_zip` or `dagnam.codegen.download` into a folder refuses
-  an archive, it adds nothing to that folder.
+  archive is being read. A refused archive adds nothing to the folder given to `safe_extract_zip`
+  or `dagnam.codegen.download`.
+- `safe_extract_zip` and `dagnam.codegen.download` into a folder now unpack into a temporary
+  `.dagnam-unzip-*` folder inside it and move the files into place. Existing files are written into
+  as before. A failure while moving can leave some of the files there, and a run killed meanwhile can
+  leave the temporary folder. A zip name with `..` that leads out of the temporary folder is refused.
 - Losing every race to move an extraction into place raises `dagnam.DagnamError`, not a bare
   `OSError`.
 - A folder holding several archives is always read from the first by name (zip files first).

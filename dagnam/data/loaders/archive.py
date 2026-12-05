@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Buffer, Callable, Iterable, Iterator
-from contextlib import suppress
+from collections.abc import Buffer, Callable, Generator, Iterable, Iterator
+from contextlib import contextmanager, suppress
+import errno
 from functools import partial
+import logging
 import os
 from pathlib import Path
 import re
@@ -12,6 +14,8 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import threading
+import time
 from typing import IO
 from uuid import uuid4
 import zipfile
@@ -29,6 +33,13 @@ _COMPLETE = ".dagnam-complete"
 _LOCK = ".dagnam-extract.lock"
 # The folders ``extract_once`` makes for itself, and no others.
 _LEFTOVER = re.compile(r"_(extracting|stale)-[0-9a-f]{32}")
+# Younger leftovers stay: the lock may not reach whoever is filling them.
+_LEFTOVER_MIN_AGE = 3600.0
+# How long a wait for another extraction goes without saying what it waits on.
+_QUIET_WAIT = 5.0
+# One turn at a time in this process, whatever the file lock is worth here.
+_THREAD_LOCKS: dict[Path, threading.Lock] = {}
+_LOG = logging.getLogger(__name__)
 
 
 def extract_once(destination: Path, extract: Callable[[Path], None]) -> None:
@@ -38,30 +49,98 @@ def extract_once(destination: Path, extract: Callable[[Path], None]) -> None:
     complete and renamed into place: a failed or killed run never leaves a part
     there. A folder without the mark (a part, or one from an earlier release) is
     replaced; a marked one is never deleted, so processes extracting at once all
-    read a whole folder. One process at a time extracts beside ``destination``,
-    so what a killed one left there is removed by the next. ``destination``'s
-    parent must exist.
+    read a whole folder. Where a lock file works, one process at a time extracts
+    beside ``destination`` and a later one removes what a killed one left.
+    Nothing here relies on the lock to keep a part from being published.
+    ``destination``'s parent must exist.
+
+    Raises:
+        DagnamError: the folder being filled was removed, or could not be moved into place.
     """
     parent = destination.parent
-    if (destination / _COMPLETE).exists():
+    complete = destination / _COMPLETE
+    if complete.exists():
         _sweep(parent)
         return
-    with _extraction_lock(parent):
-        _remove_leftovers(parent)
-        if (destination / _COMPLETE).exists():  # done while we waited
+    with _extraction_lock(parent, wait=True) as locked:
+        if locked:
+            _remove_leftovers(parent)
+        if complete.exists():  # done while we waited
             return
         staging = destination.with_name(f"_extracting-{uuid4().hex}")
         staging.mkdir()
+        # A folder that was removed, and then made again by a writer, does not have this.
+        proof = staging / f".{staging.name}"
         try:
-            extract(staging)
-            (staging / _COMPLETE).touch()
-            _publish(staging, destination)
+            proof.touch()
+            try:
+                extract(staging)
+            except OSError:
+                if proof.exists():
+                    raise
+            try:
+                proof.unlink()
+                (staging / _COMPLETE).touch()
+            except FileNotFoundError as exc:
+                if not complete.exists():
+                    raise DagnamError(
+                        f"The folder {staging} was removed while files were being extracted "
+                        "into it, probably by another run. Try again."
+                    ) from exc
+            else:
+                _publish(staging, destination)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
 
-def _extraction_lock(parent: Path) -> filelock.BaseFileLock:
-    return filelock.FileLock(str(parent / _LOCK))
+@contextmanager
+def _extraction_lock(parent: Path, *, wait: bool) -> Generator[bool]:
+    """Take the turn to extract in ``parent``, and yield whether its lock file is held.
+
+    Without the file (no ``flock`` on this filesystem, or another user's file) the
+    turn covers this process only. With ``wait=False`` a busy turn is not waited for.
+    """
+    path = parent / _LOCK
+    mutex = _THREAD_LOCKS.setdefault(parent.resolve(), threading.Lock())
+    if not mutex.acquire(blocking=False):
+        if not wait:
+            yield False
+            return
+        _wait_saying(lambda seconds: mutex.acquire(timeout=seconds), path)
+    try:
+        # No soft lock: one left by a killed run on another host would block for ever.
+        lock = filelock.FileLock(str(path), mode=0o666, fallback_to_soft=False)
+        held = False
+        try:
+            if wait:
+                _wait_saying(partial(_try_lock, lock), path)
+                held = True
+            else:
+                held = _try_lock(lock, 0)
+        except OSError as exc:
+            _LOG.debug("Extracting without the lock file %s: %s", path, exc)
+        try:
+            yield held
+        finally:
+            if held:
+                lock.release()
+    finally:
+        mutex.release()
+
+
+def _try_lock(lock: filelock.BaseFileLock, seconds: float) -> bool:
+    try:
+        lock.acquire(timeout=seconds)
+    except filelock.Timeout:
+        return False
+    return True
+
+
+def _wait_saying(attempt: Callable[[float], bool], path: Path) -> None:
+    """Wait for as long as it takes, saying what for if that is more than a moment."""
+    if not attempt(_QUIET_WAIT):
+        _LOG.warning("Waiting for another extraction to finish (lock file %s)", path)
+        attempt(-1)
 
 
 def _leftovers(parent: Path) -> Iterator[Path]:
@@ -69,18 +148,34 @@ def _leftovers(parent: Path) -> Iterator[Path]:
 
 
 def _remove_leftovers(parent: Path) -> None:
-    """Remove what killed runs left in ``parent``. Only call while holding its lock."""
+    """Remove what killed runs left in ``parent``. Only call while holding its lock file."""
+    cutoff = time.time() - _LEFTOVER_MIN_AGE
     for path in list(_leftovers(parent)):
-        shutil.rmtree(path, ignore_errors=True)  # refuses a symlink, and follows none
+        with suppress(OSError):  # gone already, or not ours to move
+            if path.is_symlink() or path.lstat().st_mtime > cutoff:
+                continue
+            doomed = parent / f"_stale-{uuid4().hex}"
+            path.rename(doomed)  # first, so that an owner after all can no longer publish it
+            shutil.rmtree(doomed, ignore_errors=True)
 
 
 def _sweep(parent: Path) -> None:
-    """Remove leftovers, unless someone is extracting now or the folder cannot be written."""
-    if not any(_leftovers(parent)):
-        return
-    # ``filelock.Timeout`` is an ``OSError`` too.
-    with suppress(OSError), _extraction_lock(parent).acquire(blocking=False):
-        _remove_leftovers(parent)
+    """Remove leftovers, unless someone is extracting now or there is no lock to be had."""
+    if any(_leftovers(parent)):
+        with _extraction_lock(parent, wait=False) as locked:
+            if locked:
+                _remove_leftovers(parent)
+
+
+def _rename(source: Path, destination: Path) -> None:
+    """Rename, giving whatever holds a file in the folder open (on Windows) a moment."""
+    for pause in (0.1, 0.5, 1.0):
+        try:
+            source.rename(destination)
+            return
+        except PermissionError:
+            time.sleep(pause)
+    source.rename(destination)
 
 
 def _publish(staging: Path, destination: Path) -> None:
@@ -97,7 +192,7 @@ def _publish(staging: Path, destination: Path) -> None:
         if complete.exists():
             return
         try:
-            staging.rename(destination)  # replaces nothing but an empty folder
+            _rename(staging, destination)  # replaces nothing but an empty folder
             return
         except OSError:
             if complete.exists():
@@ -115,7 +210,7 @@ def _publish(staging: Path, destination: Path) -> None:
             return
         shutil.rmtree(stale, ignore_errors=True)
     try:
-        staging.rename(destination)
+        _rename(staging, destination)
     except OSError as exc:
         if not complete.exists():
             raise DagnamError(
@@ -159,7 +254,7 @@ def ensure_extracted(data_dir: Path) -> Path:
 
 def _extract_zip_file(path: Path, destination: Path) -> None:
     with zipfile.ZipFile(path, "r") as archive:
-        safe_extract_zip(archive, destination)
+        _write_zip(archive, _checked_zip_members(archive, destination), destination)
 
 
 def _extract_tar_file(path: Path, destination: Path) -> None:
@@ -216,30 +311,44 @@ class _CountedWriter:
 
 def safe_extract_zip(archive: zipfile.ZipFile, destination: Path) -> None:
     """Add the archive's files to ``destination``; a refused archive changes nothing there."""
+    members = _checked_zip_members(archive, destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".dagnam-unzip-", dir=destination) as temporary:
+        staging = Path(temporary)
+        # Again from where the files are written first: ``..`` leads elsewhere from there.
+        for member in members:
+            _validate_archive_target(staging, member.filename)
+        _write_zip(archive, members, staging)
+        _move_into(staging, destination)
+
+
+def _checked_zip_members(archive: zipfile.ZipFile, destination: Path) -> list[zipfile.ZipInfo]:
     members = archive.infolist()
     _validate_archive_size((member.file_size for member in members), len(members))
     for member in members:
         _validate_archive_target(destination, member.filename)
         if _zip_member_is_symlink(member):
             raise ValueError(f"Unsafe archive member link: {member.filename}")
+    return members
 
-    destination.mkdir(parents=True, exist_ok=True)
-    # Inside ``destination``, so that moving into place is a rename on one filesystem.
-    with tempfile.TemporaryDirectory(prefix=".dagnam-unzip-", dir=destination) as temporary:
-        staging = Path(temporary)
-        # Again from where the files are written first: ``..`` leads elsewhere from there.
-        for member in members:
-            _validate_archive_target(staging, member.filename)
-        writer = _CountedWriter()
-        for member in members:
-            target = staging / member.filename
-            if member.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(member, "r") as src:
-                writer.copy(src, target)
-        _move_into(staging, destination)
+
+def _write_zip(archive: zipfile.ZipFile, members: list[zipfile.ZipInfo], root: Path) -> None:
+    writer = _CountedWriter()
+    for member in members:
+        target = root / member.filename
+        if member.is_dir():
+            _make_folders(root, target)
+            continue
+        _make_folders(root, target.parent)
+        with archive.open(member, "r") as src:
+            writer.copy(src, target)
+
+
+def _make_folders(root: Path, folder: Path) -> None:
+    """Make ``folder`` below ``root``, but never ``root``: a folder taken away stays away."""
+    for part in folder.relative_to(root).parts:
+        root = root / part
+        root.mkdir(exist_ok=True)
 
 
 def _move_into(staging: Path, destination: Path) -> None:
@@ -248,8 +357,17 @@ def _move_into(staging: Path, destination: Path) -> None:
         target = destination / source.relative_to(staging)
         if source.is_dir():
             target.mkdir(exist_ok=True)
-        else:
-            os.replace(source, target)
+            continue
+        if not (target.exists() or target.is_symlink()):
+            try:
+                os.replace(source, target)
+                continue
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:  # a mount point on the way: copy across it
+                    raise
+        # An existing file is written into, so it keeps its mode, links and permissions.
+        shutil.copyfile(source, target)
+        source.unlink()
 
 
 def _safe_extract_tar(archive: tarfile.TarFile, destination: Path) -> None:
@@ -271,12 +389,12 @@ def _safe_extract_tar(archive: tarfile.TarFile, destination: Path) -> None:
     for member in members:
         target = destination / member.name
         if member.isdir():
-            target.mkdir(parents=True, exist_ok=True)
+            _make_folders(destination, target)
             continue
         src = archive.extractfile(member)
         if src is None:
             raise ValueError(f"Unable to extract archive member: {member.name}")
-        target.parent.mkdir(parents=True, exist_ok=True)
+        _make_folders(destination, target.parent)
         with src:
             writer.copy(src, target)
 
