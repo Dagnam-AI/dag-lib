@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-05
+
 ### Added
 
 - `dagnam.load_sources(plan)` loads the datasets of a data plan as one pool with the same three
