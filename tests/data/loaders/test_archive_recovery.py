@@ -213,6 +213,25 @@ def test_two_threads_extracting_one_archive_extract_it_once(
     assert len(copied) == 2  # the two members, once each
 
 
+def test_an_extraction_finished_while_waiting_for_the_lock_is_used(tmp_path: Path) -> None:
+    destination = tmp_path / "_extracted"
+    held = filelock.FileLock(str(tmp_path / ".dagnam-extract.lock"))
+    held.acquire()
+
+    def finish_then_release() -> None:
+        destination.mkdir()
+        (destination / ".dagnam-complete").touch()
+        held.release()
+
+    timer = threading.Timer(0.2, finish_then_release)
+    timer.start()
+    try:
+        extract_once(destination, lambda _: pytest.fail("already extracted"))
+    finally:
+        timer.join()
+    assert (destination / ".dagnam-complete").exists()
+
+
 # ---------------------------------------------------------------- a rename that is held up
 
 
