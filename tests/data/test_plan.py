@@ -88,6 +88,8 @@ MALFORMED: list[tuple[str, Mutation]] = [
     ("position missing", lambda p: _first(p).pop("position")),
     ("position twice", lambda p: p["sources"].append(dict(_first(p)))),
     ("no dataset", lambda p: _first(p).update(dataset_id="")),
+    # The row hash joins its fields with this character: two (id, row) pairs would hash alike.
+    ("separator in the dataset id", lambda p: _first(p).update(dataset_id="a\x1fb")),
     ("version not text", lambda p: _first(p).update(version=3)),
     ("roles not a list", lambda p: _first(p).update(roles="training")),
     ("unknown role", lambda p: _first(p).update(roles=["train"])),

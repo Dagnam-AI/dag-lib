@@ -294,10 +294,10 @@ class TestSafeArchiveExtraction:
 
     def test_tar_decompression_bomb_is_rejected(self, tmp_path: Path) -> None:
         class Archive:
-            def getmembers(self):
+            def __iter__(self):
                 info = tarfile.TarInfo("huge.bin")
                 info.size = 10 * 1024 * 1024 * 1024
-                return [info]
+                return iter([info])
 
             def extractall(self, destination: Path):
                 raise AssertionError("unsafe archive should not be extracted")
@@ -321,10 +321,10 @@ class TestSafeArchiveExtraction:
 
     def test_tar_special_member_is_rejected(self, tmp_path: Path) -> None:
         class Archive:
-            def getmembers(self):
+            def __iter__(self):
                 info = tarfile.TarInfo("device")
                 info.type = tarfile.CHRTYPE
-                return [info]
+                return iter([info])
 
             def extractall(self, destination: Path):
                 raise AssertionError("unsafe archive should not be extracted")
