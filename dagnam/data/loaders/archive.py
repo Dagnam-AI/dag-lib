@@ -2,21 +2,33 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Buffer, Callable, Iterable, Iterator
+from contextlib import suppress
 from functools import partial
+import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import tarfile
+import tempfile
+from typing import IO
 from uuid import uuid4
 import zipfile
 
+import filelock
+
+from dagnam._core.exceptions import DagnamError
 from dagnam.data.loaders.media import AUDIO_EXTENSIONS, IMAGE_EXTENSIONS
 
 _MAX_ARCHIVE_UNCOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 _MAX_ARCHIVE_MEMBERS = 200_000
 # Written inside ``_extracted/`` once the whole archive is there.
 _COMPLETE = ".dagnam-complete"
+# Held by whoever is extracting beside it; the system frees it when a process dies.
+_LOCK = ".dagnam-extract.lock"
+# The folders ``extract_once`` makes for itself, and no others.
+_LEFTOVER = re.compile(r"_(extracting|stale)-[0-9a-f]{32}")
 
 
 def extract_once(destination: Path, extract: Callable[[Path], None]) -> None:
@@ -26,18 +38,49 @@ def extract_once(destination: Path, extract: Callable[[Path], None]) -> None:
     complete and renamed into place: a failed or killed run never leaves a part
     there. A folder without the mark (a part, or one from an earlier release) is
     replaced; a marked one is never deleted, so processes extracting at once all
-    read a whole folder. ``destination``'s parent must exist.
+    read a whole folder. One process at a time extracts beside ``destination``,
+    so what a killed one left there is removed by the next. ``destination``'s
+    parent must exist.
     """
+    parent = destination.parent
     if (destination / _COMPLETE).exists():
+        _sweep(parent)
         return
-    staging = destination.with_name(f"_extracting-{uuid4().hex}")
-    staging.mkdir()
-    try:
-        extract(staging)
-        (staging / _COMPLETE).touch()
-        _publish(staging, destination)
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
+    with _extraction_lock(parent):
+        _remove_leftovers(parent)
+        if (destination / _COMPLETE).exists():  # done while we waited
+            return
+        staging = destination.with_name(f"_extracting-{uuid4().hex}")
+        staging.mkdir()
+        try:
+            extract(staging)
+            (staging / _COMPLETE).touch()
+            _publish(staging, destination)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def _extraction_lock(parent: Path) -> filelock.BaseFileLock:
+    return filelock.FileLock(str(parent / _LOCK))
+
+
+def _leftovers(parent: Path) -> Iterator[Path]:
+    return (path for path in parent.glob("_*") if _LEFTOVER.fullmatch(path.name))
+
+
+def _remove_leftovers(parent: Path) -> None:
+    """Remove what killed runs left in ``parent``. Only call while holding its lock."""
+    for path in list(_leftovers(parent)):
+        shutil.rmtree(path, ignore_errors=True)  # refuses a symlink, and follows none
+
+
+def _sweep(parent: Path) -> None:
+    """Remove leftovers, unless someone is extracting now or the folder cannot be written."""
+    if not any(_leftovers(parent)):
+        return
+    # ``filelock.Timeout`` is an ``OSError`` too.
+    with suppress(OSError), _extraction_lock(parent).acquire(blocking=False):
+        _remove_leftovers(parent)
 
 
 def _publish(staging: Path, destination: Path) -> None:
@@ -45,6 +88,9 @@ def _publish(staging: Path, destination: Path) -> None:
 
     Nothing is deleted in place: an unmarked folder is first moved aside, and put
     back if another process finished it in between.
+
+    Raises:
+        DagnamError: other processes kept getting in the way.
     """
     complete = destination / _COMPLETE
     for _ in range(3):
@@ -62,10 +108,20 @@ def _publish(staging: Path, destination: Path) -> None:
         except OSError:  # gone already, or in use: look again
             continue
         if (stale / _COMPLETE).exists():
-            stale.rename(destination)
+            try:
+                stale.rename(destination)
+            except OSError:  # taken again: look again
+                continue
             return
         shutil.rmtree(stale, ignore_errors=True)
-    staging.rename(destination)
+    try:
+        staging.rename(destination)
+    except OSError as exc:
+        if not complete.exists():
+            raise DagnamError(
+                f"Could not move the extracted files to {destination}: {exc}. "
+                "Check that no other program is using that folder, then try again."
+            ) from exc
 
 
 def ensure_extracted(data_dir: Path) -> Path:
@@ -78,11 +134,12 @@ def ensure_extracted(data_dir: Path) -> Path:
     first call and on every later one.
     """
     extracted_dir = data_dir / "_extracted"
+    _sweep(data_dir)
     if (extracted_dir / _COMPLETE).exists():
         return _extraction_root(extracted_dir)
 
     # Look for archive files
-    archives = list(data_dir.glob("*.zip")) + list(data_dir.glob("*.tar*"))
+    archives = sorted(data_dir.glob("*.zip")) + sorted(data_dir.glob("*.tar*"))
     if not archives:
         # Nothing to extract again from, so what is there is used.
         found = extracted_dir.exists() and any(extracted_dir.iterdir())
@@ -140,7 +197,25 @@ def _validate_archive_target(destination: Path, member_name: str) -> None:
         raise ValueError(f"Unsafe archive member path: {member_name}")
 
 
+class _CountedWriter:
+    """Write an archive's members, refusing the first byte over the limit."""
+
+    def __init__(self) -> None:
+        self.written = 0
+
+    def copy(self, source: IO[bytes], target: Path) -> None:
+        with open(target, "wb") as out:
+            self._out = out
+            shutil.copyfileobj(source, self)
+
+    def write(self, data: Buffer) -> int:
+        self.written += memoryview(data).nbytes
+        _validate_archive_total(self.written)
+        return self._out.write(data)
+
+
 def safe_extract_zip(archive: zipfile.ZipFile, destination: Path) -> None:
+    """Add the archive's files to ``destination``; a refused archive changes nothing there."""
     members = archive.infolist()
     _validate_archive_size((member.file_size for member in members), len(members))
     for member in members:
@@ -148,26 +223,51 @@ def safe_extract_zip(archive: zipfile.ZipFile, destination: Path) -> None:
         if _zip_member_is_symlink(member):
             raise ValueError(f"Unsafe archive member link: {member.filename}")
 
-    for member in members:
-        target = destination / member.filename
-        if member.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with archive.open(member, "r") as src, open(target, "wb") as dst:
-            shutil.copyfileobj(src, dst)
+    destination.mkdir(parents=True, exist_ok=True)
+    # Inside ``destination``, so that moving into place is a rename on one filesystem.
+    with tempfile.TemporaryDirectory(prefix=".dagnam-unzip-", dir=destination) as temporary:
+        staging = Path(temporary)
+        # Again from where the files are written first: ``..`` leads elsewhere from there.
+        for member in members:
+            _validate_archive_target(staging, member.filename)
+        writer = _CountedWriter()
+        for member in members:
+            target = staging / member.filename
+            if member.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(member, "r") as src:
+                writer.copy(src, target)
+        _move_into(staging, destination)
+
+
+def _move_into(staging: Path, destination: Path) -> None:
+    """Move everything under ``staging`` to the same place under ``destination``."""
+    for source in sorted(staging.rglob("*")):  # a folder sorts before what is in it
+        target = destination / source.relative_to(staging)
+        if source.is_dir():
+            target.mkdir(exist_ok=True)
+        else:
+            os.replace(source, target)
 
 
 def _safe_extract_tar(archive: tarfile.TarFile, destination: Path) -> None:
-    members = archive.getmembers()
-    _validate_archive_size((member.size for member in members), len(members))
-    for member in members:
+    members: list[tarfile.TarInfo] = []
+    declared = 0
+    # One header at a time, so that a limit stops the reading too.
+    for member in archive:
+        members.append(member)
+        declared += max(0, member.size)
+        _validate_archive_count(len(members))
+        _validate_archive_total(declared)
         _validate_archive_target(destination, member.name)
         if member.issym() or member.islnk():
             raise ValueError(f"Unsafe archive member link: {member.name}")
         if not (member.isdir() or member.isfile()):
             raise ValueError(f"Unsafe archive member type: {member.name}")
 
+    writer = _CountedWriter()
     for member in members:
         target = destination / member.name
         if member.isdir():
@@ -177,8 +277,8 @@ def _safe_extract_tar(archive: tarfile.TarFile, destination: Path) -> None:
         if src is None:
             raise ValueError(f"Unable to extract archive member: {member.name}")
         target.parent.mkdir(parents=True, exist_ok=True)
-        with src, open(target, "wb") as dst:
-            shutil.copyfileobj(src, dst)
+        with src:
+            writer.copy(src, target)
 
 
 def _zip_member_is_symlink(member: zipfile.ZipInfo) -> bool:
@@ -187,14 +287,21 @@ def _zip_member_is_symlink(member: zipfile.ZipInfo) -> bool:
 
 
 def _validate_archive_size(member_sizes: Iterable[int], member_count: int) -> None:
-    if member_count > _MAX_ARCHIVE_MEMBERS:
-        raise ValueError(f"Archive has too many members: {member_count}")
-
+    _validate_archive_count(member_count)
     total_size = 0
     for size in member_sizes:
         total_size += max(0, int(size or 0))
-        if total_size > _MAX_ARCHIVE_UNCOMPRESSED_BYTES:
-            raise ValueError(
-                "Archive is too large after decompression "
-                f"({total_size} bytes > {_MAX_ARCHIVE_UNCOMPRESSED_BYTES} bytes)"
-            )
+        _validate_archive_total(total_size)
+
+
+def _validate_archive_count(member_count: int) -> None:
+    if member_count > _MAX_ARCHIVE_MEMBERS:
+        raise ValueError(f"Archive has too many members: {member_count}")
+
+
+def _validate_archive_total(total_size: int) -> None:
+    if total_size > _MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+        raise ValueError(
+            "Archive is too large after decompression "
+            f"({total_size} bytes > {_MAX_ARCHIVE_UNCOMPRESSED_BYTES} bytes)"
+        )

@@ -7,10 +7,12 @@ from pathlib import Path
 import shutil
 import tarfile
 from typing import IO
+from unittest.mock import MagicMock
 import zipfile
 
 import pytest
 
+from dagnam._core.exceptions import DagnamError
 from dagnam.data.loaders.archive import (
     _MAX_ARCHIVE_MEMBERS,
     _safe_extract_tar,
@@ -97,6 +99,10 @@ def _two_classes(data_dir: Path) -> None:
         zf.writestr("dog/0.png", "x")
 
 
+def _names(folder: Path) -> list[str]:
+    return sorted(p.name for p in folder.iterdir())
+
+
 def _files(root: Path) -> list[str]:
     return sorted(p.relative_to(root).as_posix() for p in root.rglob("*.png"))
 
@@ -117,7 +123,7 @@ def test_an_extraction_that_failed_part_way_is_done_again(
     monkeypatch.setattr(shutil, "copyfileobj", fail_on_the_second)
     with pytest.raises(OSError, match="disk full"):
         ensure_extracted(tmp_path)
-    assert [p.name for p in tmp_path.iterdir()] == ["data.zip"]
+    assert _names(tmp_path) == [".dagnam-extract.lock", "data.zip"]
     assert _files(ensure_extracted(tmp_path)) == ["cat/0.png", "dog/0.png"]
 
 
@@ -145,7 +151,7 @@ def test_only_another_finished_extraction_excuses_a_failed_rename(
     if finished:
         assert _files(ensure_extracted(tmp_path)) == ["cat/0.png", "dog/0.png"]
     else:
-        with pytest.raises(OSError, match="cannot rename"):
+        with pytest.raises(DagnamError, match="cannot rename"):
             ensure_extracted(tmp_path)
     assert not list(tmp_path.glob("_extracting-*"))
 
@@ -158,8 +164,11 @@ def test_an_extraction_another_process_finished_meanwhile_is_kept(
 
     def after_the_other_one(source: IO[bytes], target: IO[bytes]) -> None:
         monkeypatch.setattr(shutil, "copyfileobj", copy)
-        ensure_extracted(tmp_path)
-        (tmp_path / "_extracted" / "theirs.png").touch()
+        # One that does not take the lock, such as on a filesystem shared between hosts.
+        theirs = tmp_path / "_extracted"
+        theirs.mkdir()
+        (theirs / "theirs.png").touch()
+        (theirs / ".dagnam-complete").touch()
         copy(source, target)
 
     monkeypatch.setattr(shutil, "copyfileobj", after_the_other_one)
@@ -191,16 +200,10 @@ def test_the_extraction_folder_is_never_deleted_in_place(
     _two_classes(tmp_path)
     (tmp_path / "_extracted" / "cat").mkdir(parents=True)
     (tmp_path / "_extracted" / "cat" / "0.png").write_bytes(b"x")
-    removed: list[Path] = []
-    rmtree = shutil.rmtree
-
-    def recording(path: Path, ignore_errors: bool = False) -> None:
-        removed.append(Path(path))
-        rmtree(path, ignore_errors=ignore_errors)
-
-    monkeypatch.setattr(shutil, "rmtree", recording)
+    spy = MagicMock(side_effect=shutil.rmtree)
+    monkeypatch.setattr(shutil, "rmtree", spy)
     assert _files(ensure_extracted(tmp_path)) == ["cat/0.png", "dog/0.png"]
-    assert tmp_path / "_extracted" not in removed
+    assert tmp_path / "_extracted" not in [Path(call.args[0]) for call in spy.call_args_list]
 
 
 # ---------------------------------------------------------------- archive safety

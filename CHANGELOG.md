@@ -24,6 +24,17 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A run killed while extracting an archive no longer leaves `_extracting-*` or `_stale-*` folders
+  behind for good: the next run removes them. Processes extracting beside each other now take turns,
+  using a `.dagnam-extract.lock` file next to the archive.
+- Archive size limits are also enforced on the bytes actually written, and tar member limits while the
+  archive is being read. When `safe_extract_zip` or `dagnam.codegen.download` into a folder refuses
+  an archive, it adds nothing to that folder.
+- Losing every race to move an extraction into place raises `dagnam.DagnamError`, not a bare
+  `OSError`.
+- A folder holding several archives is always read from the first by name (zip files first).
+- A data plan refuses a dataset id containing the `\x1f` character, which separates the fields of the
+  row hash.
 - An image or audio dataset in a zip or tar with one wrapper folder now loads from that folder every
   time. Later runs started one level up and no longer saw the classes. An archive holding a single
   class folder and no wrapper is read as that one class.

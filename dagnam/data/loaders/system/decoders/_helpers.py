@@ -79,22 +79,38 @@ def extensions(spec: dict[str, Any]) -> tuple[str, ...]:
 def safe_extract_tar(tarball: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     resolved_destination = destination.resolve()
+    written = 0
+
+    def counted(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo:
+        # Asked for everything ``extractall`` writes, including the copy it makes
+        # of a linked file where links cannot be made.
+        nonlocal written
+        member = tarfile.data_filter(member, path)
+        if member.isreg():
+            written += member.size
+            _check_tar_size(written)
+        return member
+
     with tarfile.open(tarball, "r:gz") as archive:
-        members = archive.getmembers()
-        if len(members) > _MAX_TAR_MEMBERS:
-            raise DecodeError(f"tar has too many members: {len(members)}")
         total_size = 0
-        for member in members:
+        # One header at a time, so that a limit stops the reading too.
+        for count, member in enumerate(archive, 1):
+            if count > _MAX_TAR_MEMBERS:
+                raise DecodeError(f"tar has too many members: {count}")
             resolved_member = (destination / member.name).resolve()
             if resolved_destination not in (resolved_member, *resolved_member.parents):
                 raise DecodeError(f"tar member escapes destination: {member.name}")
             total_size += member.size
-            if total_size > _MAX_TAR_UNCOMPRESSED_BYTES:
-                raise DecodeError(
-                    f"tar uncompressed size exceeds limit "
-                    f"({total_size} > {_MAX_TAR_UNCOMPRESSED_BYTES} bytes)"
-                )
-        archive.extractall(destination, filter="data")
+            _check_tar_size(total_size)
+        archive.extractall(destination, filter=counted)
+
+
+def _check_tar_size(total_size: int) -> None:
+    if total_size > _MAX_TAR_UNCOMPRESSED_BYTES:
+        raise DecodeError(
+            f"tar uncompressed size exceeds limit "
+            f"({total_size} > {_MAX_TAR_UNCOMPRESSED_BYTES} bytes)"
+        )
 
 
 def unpack_tar_once(tarball: Path, destination: Path) -> Path:
