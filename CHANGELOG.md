@@ -27,7 +27,7 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - A run killed while extracting an archive no longer leaves `_extracting-*` or `_stale-*` folders
   behind for good: a later run removes the ones nothing was added to for an hour. Processes
   extracting beside each other now take turns, using a `.dagnam-extract.lock` file next to the
-  archive, and say which file they wait on. Where that file cannot be locked (a filesystem without
+  archive, and log which file they wait on (the `dagnam` logger). Where that file cannot be locked (a filesystem without
   `flock`, or another user's file) they extract without it and remove no leftovers. A part of an
   archive is never published as the whole, even where the lock does not keep others out.
 - Archive size limits are also enforced on the bytes actually written, and tar member limits while the
