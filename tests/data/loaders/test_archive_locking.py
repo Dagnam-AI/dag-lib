@@ -198,13 +198,18 @@ def _extract_with_an_old_leftover(data_dir: Path) -> Path:
 def test_without_flock_a_lock_file_left_by_another_host_blocks_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def no_flock(_fd: int) -> bool:
+    calls: list[int] = []
+
+    def no_flock(_fd: int, _operation: int) -> None:
+        calls.append(_fd)
         raise OSError(errno.ENOSYS, "no flock on this filesystem")
 
-    monkeypatch.setattr("filelock._unix._lock_fd_nonblocking", no_flock)
+    # The system call itself, not a filelock internal: its module layout changes between releases.
+    monkeypatch.setattr("fcntl.flock", no_flock)
     _two_classes(tmp_path)
     (tmp_path / ".dagnam-extract.lock").write_text("123\nanother-host\n")
     assert _extract_with_an_old_leftover(tmp_path).exists()  # nobody to say it is dead
+    assert calls  # the missing system call was really reached
 
 
 @pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
