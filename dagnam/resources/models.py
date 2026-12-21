@@ -22,12 +22,11 @@ import requests
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.client.base import (
-    ALLOW_REDIRECTS,
     is_success_response,
     safe_download_basename,
     safe_error_body_from_response,
-    scrub_secret_params,
 )
+from dagnam._core.client.base_download import ALLOW_REDIRECTS, scrub_secret_params
 from dagnam._core.config import load_config
 from dagnam._core.exceptions import APIError, ChecksumError, ModelError, ModelNotFoundError
 from dagnam._core.resolver import resolve_client
@@ -287,10 +286,9 @@ def push_run_artifacts(
     for entry in ensure_json_array(opened.get("artifacts") or []):
         target = ensure_json_object(entry)
         if target.get("committed"):
-            # Already uploaded and verified by an earlier attempt. The entry
-            # carries no write capability at all — no route, and on object
-            # storage no presigned URL — because those bytes are frozen: the
-            # version's digest is computed over them at finalize.
+            # Already uploaded and verified by an earlier attempt: the entry carries no
+            # write capability (no route, no presigned URL), because those bytes are
+            # frozen, their digest computed at finalize.
             continue
         file_path = by_name[str(target["filename"])]
         artifact_id = str(target["artifact_id"])
@@ -476,10 +474,9 @@ def download(
         os.replace(written, dest_path)  # atomic promotion; never expose a partial file
         touch_cache(version_id, base_dir=base_dir)
 
-    # Evict OUTSIDE the per-artifact lock, under evict_lru_locked's own
-    # separate global eviction lock -- best-effort, and only when a budget is
-    # explicitly configured (never falls back to evict_lru's default dataset
-    # budget). Padding the budget by the fresh entry's own size means
+    # Evict OUTSIDE the per-artifact lock, under evict_lru_locked's own global lock --
+    # best-effort, and only when a budget is explicitly configured (never evict_lru's
+    # default dataset budget). Padding the budget by the fresh entry's own size means
     # the sweep can evict every older entry but never this one.
     max_bytes = _resolve_model_cache_budget()
     if max_bytes is not None:

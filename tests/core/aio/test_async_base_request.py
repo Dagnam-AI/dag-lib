@@ -9,6 +9,7 @@ import respx
 from dagnam._core.aio.base import BaseAsyncDagnamClient
 from dagnam._core.client.common import raise_for_generic
 from dagnam._core.exceptions import APIError
+from dagnam._core.wire import USER_AGENT
 
 API = "https://api.test"
 
@@ -245,5 +246,22 @@ async def test_async_post_409_with_the_idempotency_marker_retries_into_replay() 
             )
         assert resp.status_code == 201
         assert len(calls) == 2
+    finally:
+        await base._client.aclose()
+
+
+async def test_every_async_request_sends_the_client_name() -> None:
+    base = BaseAsyncDagnamClient(API, "k")
+    try:
+        with respx.mock(base_url=API) as r:
+            route = r.get("/v2/ping").mock(return_value=httpx.Response(200, json={}))
+            await base._request("GET", "/v2/ping", raise_for=_raise_for)
+            assert route.called
+            assert route.calls.last.request.headers["User-Agent"] == USER_AGENT
+            custom = await base._request(
+                "GET", "/v2/ping", headers={"Authorization": "Bearer other"}, raise_for=_raise_for
+            )
+            assert custom.status_code == 200
+            assert route.calls.last.request.headers["User-Agent"] == USER_AGENT
     finally:
         await base._client.aclose()

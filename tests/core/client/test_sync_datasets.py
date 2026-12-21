@@ -174,7 +174,7 @@ def test_upload_dataset_uses_bounded_timeout(
 ) -> None:
     # timeout=None would hang forever on a dead socket; a (connect, read) tuple
     # fails fast while a progressing upload keeps resetting the read timeout.
-    from dagnam._core.client.base import STREAM_CONNECT_TIMEOUT, STREAM_READ_TIMEOUT
+    from dagnam._core.client.base_download import STREAM_CONNECT_TIMEOUT, STREAM_READ_TIMEOUT
 
     f = tmp_path / "data.csv"
     f.write_text("x")

@@ -287,7 +287,7 @@ def test_open_training_stream_uses_sse_read_timeout(
     # a quiet or slow-to-start stream trips a spurious ReadTimeout.
     from unittest.mock import MagicMock
 
-    from dagnam._core.client import base as base_mod, training as training_mod
+    from dagnam._core.client import base_download, training as training_mod
 
     captured: dict[str, object] = {}
 
@@ -301,7 +301,10 @@ def test_open_training_stream_uses_sse_read_timeout(
     monkeypatch.setattr(client, "mint_training_stream_token", lambda _job_id: "stream-t")
     monkeypatch.setattr(training_mod.requests, "get", fake_get)
     client.open_training_stream("j1")
-    assert captured["timeout"] == (base_mod.STREAM_CONNECT_TIMEOUT, base_mod.SSE_READ_TIMEOUT)
+    assert captured["timeout"] == (
+        base_download.STREAM_CONNECT_TIMEOUT,
+        base_download.SSE_READ_TIMEOUT,
+    )
 
 
 def test_open_training_stream_with_last_event_id(

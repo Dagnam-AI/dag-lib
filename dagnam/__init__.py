@@ -18,6 +18,7 @@ from dagnam._core.auth import configure, get_api_key, get_api_url
 from dagnam._core.client import DagnamClient
 from dagnam._core.config import get_config_value
 from dagnam._core.lro import LongRunningOperation
+from dagnam._core.pagination import iter_items
 from dagnam.data.cache import (
     compute_file_checksum,
     evict_lru,
@@ -39,8 +40,10 @@ from dagnam.exceptions import (
     CheckpointError,
     CheckpointNotFoundError,
     ChecksumError,
+    ClientTooOldError,
     CodegenError,
     CodegenValidationError,
+    ComputeNotSelectableError,
     DagnamError,
     DataPlanError,
     DatasetNotFoundError,
@@ -62,6 +65,8 @@ from dagnam.exceptions import (
     ModelNotFoundError,
     PayloadTooLargeError,
     PermissionDeniedError,
+    PlatformTooOldError,
+    PriceChangedError,
     ProjectNotFoundError,
     QuotaExceededError,
     ResponseError,
@@ -131,7 +136,7 @@ from dagnam.training import (
     write_training_state,
 )
 
-__version__ = "0.25.0"
+__version__ = "0.26.0.dev0"
 
 if TYPE_CHECKING:
     # Declared for type checkers and ``__all__``; loaded lazily at runtime via
@@ -160,8 +165,10 @@ __all__ = [
     "CheckpointError",
     "CheckpointNotFoundError",
     "ChecksumError",
+    "ClientTooOldError",
     "CodegenError",
     "CodegenValidationError",
+    "ComputeNotSelectableError",
     "DagnamClient",
     "DagnamDataset",
     "DagnamError",
@@ -186,6 +193,8 @@ __all__ = [
     "ModelNotFoundError",
     "PayloadTooLargeError",
     "PermissionDeniedError",
+    "PlatformTooOldError",
+    "PriceChangedError",
     "ProjectNotFoundError",
     "QuotaExceededError",
     "ResponseError",
@@ -229,6 +238,7 @@ __all__ = [
     "inference_stream",
     "init",
     "is_cached",
+    "iter_items",
     "list_training_jobs",
     "load_dataset",
     "load_metadata",

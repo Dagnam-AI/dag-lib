@@ -101,12 +101,26 @@ class CheckpointError(DagnamError):
 
 
 class APIError(DagnamError):
-    """General API communication failure."""
+    """General API communication failure.
 
-    def __init__(self, status_code: int, message: str, *, retry_after_header: str | None = None):
+    ``code`` is the platform's machine-readable error code and ``request_id`` the id to quote to
+    support; both are ``None`` when the answer carried none.
+    """
+
+    def __init__(
+        self,
+        status_code: int,
+        message: str,
+        *,
+        retry_after_header: str | None = None,
+        code: str | None = None,
+        request_id: str | None = None,
+    ):
         self.status_code = status_code
         self.message = message
         self.retry_after_header = retry_after_header
+        self.code = code
+        self.request_id = request_id
         self.retry_after_cap: float | None = None
         """A larger ceiling than the client's backoff cap for honouring ``retry_after_header``, when
         the platform's answer says the wait is worth it (see ``idempotency_unavailable``)."""
@@ -231,11 +245,16 @@ class PermissionDeniedError(APIError):
     """
 
     def __init__(
-        self, message: str, *, reason: str, required_scopes: list[str] | None = None
+        self,
+        message: str,
+        *,
+        reason: str,
+        required_scopes: list[str] | None = None,
+        status_code: int = 403,
     ) -> None:
         self.reason = reason
         self.required_scopes = required_scopes
-        super().__init__(403, message)
+        super().__init__(status_code, message, code=reason)
 
 
 class AccountLockedError(APIError):
@@ -280,8 +299,7 @@ class HubRuleError(APIError):
     """
 
     def __init__(self, status_code: int, message: str, *, code: str) -> None:
-        super().__init__(status_code, message)
-        self.code = code
+        super().__init__(status_code, message, code=code)
 
 
 class InspectionTimeoutError(HubError):
@@ -394,15 +412,26 @@ class InvalidURLError(UploadError):
 
 
 class QuotaExceededError(DagnamError):
-    """Plan/usage limit reached: a storage quota (413) or a plan resource limit (402)."""
+    """Plan/usage limit reached: a storage quota (413) or a plan resource limit (402).
+
+    ``limit`` is the figure that was reached and ``required_plan`` the plan the platform says
+    would allow more; both are ``None`` when the answer named none. The text is the platform's.
+    """
+
+    def __init__(
+        self, message: str, *, limit: int | None = None, required_plan: str | None = None
+    ) -> None:
+        self.limit = limit
+        self.required_plan = required_plan
+        super().__init__(message)
 
 
 class InsufficientCreditsError(QuotaExceededError):
     """The account's credits do not cover the work (402 ``insufficient_credits``).
 
     ``message`` is the platform's own complete sentence and is also ``str(exc)``; it is printed
-    once and nothing is appended to it. ``required_credits`` is what the work needs to start;
-    ``available_credits`` is the balance, ``None`` when the platform did not disclose it (the
+    once and nothing is appended to it. ``required_credits`` is what the work needs to start
+    (``None`` when the platform did not say, as for an inference call); ``available_credits`` is the balance, ``None`` when the platform did not disclose it (the
     caller is not the account's owner). ``next_steps`` are the platform's tokens for what to do
     about it (for example ``request_credits``, ``top_up_credits``, ``add_payment_method``,
     ``reduce_job_size``).
@@ -415,7 +444,7 @@ class InsufficientCreditsError(QuotaExceededError):
         self,
         message: str,
         *,
-        required_credits: int,
+        required_credits: int | None = None,
         available_credits: int | None = None,
         next_steps: tuple[str, ...] = (),
     ) -> None:

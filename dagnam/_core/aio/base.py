@@ -14,21 +14,26 @@ import logging
 from pathlib import Path, PurePosixPath
 import random
 import re
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, override
 import uuid
 
 from dagnam._core._resume import UNAVAILABLE_WAIT_CAP, idempotency_unavailable
 from dagnam._core._retry import RetryBudget, run_with_retry_async
-from dagnam._core.client.base import resolve_max_download_bytes, scrub_secret_params
+from dagnam._core.aio.base_stream import AsyncStreamMixin
+from dagnam._core.client.base_download import (
+    REDIRECT_STATUSES,
+    REFUSED_REDIRECT,
+    resolve_max_download_bytes,
+    scrub_secret_params,
+)
 from dagnam._core.client.common import bearer_headers
+from dagnam._core.client.rejections import annotate_api_error, register_api_prefix
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
+from dagnam._core.transfer import is_safe_target
+from dagnam._core.wire import USER_AGENT
 from dagnam._types import FormData, JsonValue, QueryParams, UploadFiles
 
 DEFAULT_TIMEOUT = 30
-# SSE streams are quiet between events (~30s server heartbeat); a read timeout
-# comfortably above that avoids spurious ReadTimeouts that would churn the
-# reconnect loop and re-mint a stream token. Mirrors the sync SSE_READ_TIMEOUT.
-SSE_READ_TIMEOUT = 90
 _WINDOWS_RESERVED_FILENAMES = {
     "con",
     "prn",
@@ -39,7 +44,7 @@ _WINDOWS_RESERVED_FILENAMES = {
 }
 
 
-class BaseAsyncDagnamClient:
+class BaseAsyncDagnamClient(AsyncStreamMixin):
     """Shared httpx transport helpers for the async Dagnam client."""
 
     def __init__(
@@ -49,9 +54,12 @@ class BaseAsyncDagnamClient:
         timeout: int = DEFAULT_TIMEOUT,
     ) -> None:
         self.api_url = api_url.rstrip("/")
+        register_api_prefix(self.api_url)
         self.api_key = api_key
         self.timeout = timeout
-        self._client = httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+        self._client = httpx.AsyncClient(
+            timeout=timeout, follow_redirects=False, headers={"User-Agent": USER_AGENT}
+        )
         self._retry_budget = RetryBudget()
         self._async_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
         self._rng: Callable[[], float] = random.random
@@ -62,6 +70,7 @@ class BaseAsyncDagnamClient:
     async def __aexit__(self, *exc: object) -> None:
         await self._client.aclose()
 
+    @override
     def _headers(self) -> dict[str, str]:
         return bearer_headers(self.api_key)
 
@@ -127,6 +136,7 @@ class BaseAsyncDagnamClient:
                 try:
                     raise_for(resp)
                 except APIError as exc:
+                    annotate_api_error(exc, resp)
                     exc.retry_after_header = resp.headers.get("Retry-After")
                     if idempotency_unavailable(resp):
                         exc.retry_after_cap = UNAVAILABLE_WAIT_CAP
@@ -185,6 +195,29 @@ def _extract_content_disposition_raw(header: str | None) -> str | None:
         return None
     m = re.search(r'filename="([^"]*)"', header) or re.search(r"filename=([^\s;]+)", header)
     return m.group(1) if m else None
+
+
+def redirect_location(resp: httpx.Response, api_url: str) -> str | None:
+    """The absolute ``Location`` of a 302, 303, 307 or 308 answer, else ``None``.
+
+    A target that is neither ``https`` nor the API's own origin is an ``APIError`` (its text
+    never names the URL: it carries a signature).
+    """
+    location = resp.headers.get("location")
+    if resp.status_code not in REDIRECT_STATUSES or not location:
+        return None
+    target = str(resp.url.join(location))  # a relative Location is joined
+    if not is_safe_target(target, api_url):
+        raise APIError(0, REFUSED_REDIRECT)
+    return target
+
+
+def refuse_second_redirect(resp: httpx.Response) -> None:
+    """A download follows one redirect; a second is an ``APIError``."""
+    if resp.status_code in REDIRECT_STATUSES and resp.headers.get("location"):
+        raise APIError(
+            resp.status_code, "The download redirected more than once; refusing to follow it."
+        )
 
 
 def parse_content_disposition_filename(header: str | None) -> str:

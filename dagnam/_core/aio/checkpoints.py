@@ -6,8 +6,8 @@ from pathlib import Path
 
 import httpx
 
-from dagnam._core.aio.base import BaseAsyncDagnamClient
-from dagnam._core.client.base import scrub_secret_params
+from dagnam._core.aio.base import BaseAsyncDagnamClient, redirect_location, refuse_second_redirect
+from dagnam._core.client.base_download import scrub_secret_params
 from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_checkpoint,
@@ -65,9 +65,8 @@ class AsyncCheckpointsMixin(BaseAsyncDagnamClient):
         try:
             async with self._client.stream("GET", url, headers=self._headers()) as resp:
                 expected_checksum = resp.headers.get("x-checksum-sha256")
-                if resp.is_redirect and resp.headers.get("location"):
-                    location = resp.headers["location"]
-                else:
+                location = redirect_location(resp, self.api_url)
+                if location is None:
                     if not resp.is_success:
                         await self._raise_for_checkpoint(resp, checkpoint_id)
                     await self._stream_response_to_file(resp, dest)
@@ -76,6 +75,7 @@ class AsyncCheckpointsMixin(BaseAsyncDagnamClient):
             # Presigned redirect: stream the object-storage URL without auth
             # (the signature is in the query string, never a forwarded header).
             async with self._client.stream("GET", location) as resp:
+                refuse_second_redirect(resp)
                 expected_checksum = resp.headers.get("x-checksum-sha256") or expected_checksum
                 if not resp.is_success:
                     await self._raise_for_checkpoint(resp, checkpoint_id)

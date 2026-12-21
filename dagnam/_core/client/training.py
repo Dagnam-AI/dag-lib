@@ -7,16 +7,18 @@ from pathlib import Path
 
 from dagnam._core._resume import created_body
 from dagnam._core.client.base import (
-    ALLOW_REDIRECTS,
     DEFAULT_TIMEOUT,
-    SSE_READ_TIMEOUT,
-    STREAM_CONNECT_TIMEOUT,
     APIError,
     BaseDagnamClient,
     content_disposition_safe_name,
     is_success_response,
     requests,
     safe_error_body_from_response,
+)
+from dagnam._core.client.base_download import (
+    ALLOW_REDIRECTS,
+    SSE_READ_TIMEOUT,
+    STREAM_CONNECT_TIMEOUT,
     scrub_secret_params,
 )
 from dagnam._core.client.common import (

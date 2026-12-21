@@ -8,6 +8,7 @@ import requests
 from dagnam._core.client.base import BaseDagnamClient
 from dagnam._core.client.common import raise_for_generic
 from dagnam._core.exceptions import APIError, DatasetNotFoundError
+from dagnam._core.wire import USER_AGENT
 
 _IN_PROGRESS = {"detail": "A request with this Idempotency-Key is in progress"}
 
@@ -277,3 +278,13 @@ def test_post_409_with_the_idempotency_marker_retries_into_replay(requests_mock)
     )
     assert resp.json() == {"id": "j1"}
     assert requests_mock.call_count == 2
+
+
+def test_every_request_sends_the_client_name(requests_mock):
+    requests_mock.get("https://api.test/v2/ping", json={})
+    c = _client()
+    c._request("GET", "/v2/ping", raise_for=lambda r: raise_for_generic(r))
+    assert requests_mock.called
+    assert requests_mock.last_request.headers["User-Agent"] == USER_AGENT
+    assert USER_AGENT.startswith("dagnam/")
+    assert c._headers()["User-Agent"] == USER_AGENT

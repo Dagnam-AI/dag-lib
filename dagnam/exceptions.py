@@ -53,6 +53,12 @@ from dagnam._core.exceptions import (
     TrainingStateError,
     UploadError,
 )
+from dagnam._core.exceptions_platform import (
+    ClientTooOldError,
+    ComputeNotSelectableError,
+    PlatformTooOldError,
+    PriceChangedError,
+)
 
 __all__ = [
     "APIError",
@@ -65,8 +71,10 @@ __all__ = [
     "CheckpointError",
     "CheckpointNotFoundError",
     "ChecksumError",
+    "ClientTooOldError",
     "CodegenError",
     "CodegenValidationError",
+    "ComputeNotSelectableError",
     "DagnamError",
     "DataPlanError",
     "DatasetNotFoundError",
@@ -88,6 +96,8 @@ __all__ = [
     "ModelNotFoundError",
     "PayloadTooLargeError",
     "PermissionDeniedError",
+    "PlatformTooOldError",
+    "PriceChangedError",
     "ProjectNotFoundError",
     "QuotaExceededError",
     "ResponseError",

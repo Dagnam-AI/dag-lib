@@ -21,8 +21,8 @@ _VERBS = {"get", "post", "put", "delete", "patch", "request"}
 # directly because ``_request()`` cannot express what they need.
 _ALLOWED_SITES = {
     # Streaming reads — a streamed body cannot be replayed on retry.
-    ("base.py", "_get_stream"),  # streaming GET, (connect, read) timeout tuple
-    ("base.py", "_get_stream_no_auth"),  # streaming GET, no auth header
+    ("base_download.py", "_get_stream"),  # streaming GET, (connect, read) timeout tuple
+    ("base_download.py", "_get_stream_no_auth"),  # streaming GET, no auth header
     ("datasets.py", "download_dataset"),  # streaming download with Range/resume
     ("codegen.py", "download_code"),  # conditional streaming: stream=bool(dest_path)
     ("deployments.py", "open_deployment_stream"),  # stream=True SSE read

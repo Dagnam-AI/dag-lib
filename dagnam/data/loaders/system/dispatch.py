@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import requests
 
 from dagnam._core._retry import RetryBudget, run_with_retry
-from dagnam._core.client.base import resolve_max_download_bytes, scrub_secret_params
+from dagnam._core.client.base_download import resolve_max_download_bytes, scrub_secret_params
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
 from dagnam._types import JsonObject
 from dagnam.data.cache import cache_dir_name

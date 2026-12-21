@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from dagnam._core.client.base import (
-    ALLOW_REDIRECTS,
     DEFAULT_PREDICT_TIMEOUT,
     DEFAULT_TIMEOUT,
-    SSE_READ_TIMEOUT,
-    STREAM_CONNECT_TIMEOUT,
     APIError,
     BaseDagnamClient,
     requests,
+)
+from dagnam._core.client.base_download import (
+    ALLOW_REDIRECTS,
+    SSE_READ_TIMEOUT,
+    STREAM_CONNECT_TIMEOUT,
 )
 from dagnam._core.client.common import (
     quote_path_segment,

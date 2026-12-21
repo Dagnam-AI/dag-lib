@@ -253,3 +253,16 @@ def test_deployment_state_error_carries_reason():
         "deployment_limit_reached"
     )
     assert DeploymentStateError("bad state").reason is None
+
+
+def test_an_api_error_carries_the_code_and_request_id_when_given() -> None:
+    plain = APIError(500, "boom")
+    assert (plain.code, plain.request_id) == (None, None)
+    coded = APIError(503, "busy", code="busy", request_id="req_1")
+    assert (coded.code, coded.request_id) == ("busy", "req_1")
+
+
+def test_the_two_wrong_version_errors_are_api_errors() -> None:
+    assert isinstance(dagnam.PlatformTooOldError(), APIError)
+    assert isinstance(dagnam.ClientTooOldError(), APIError)
+    assert dagnam.exceptions.PlatformTooOldError is dagnam.PlatformTooOldError

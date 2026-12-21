@@ -12,7 +12,8 @@ from __future__ import annotations
 import importlib
 
 import dagnam
-from dagnam._core import exceptions as _core_exceptions
+from dagnam._core import exceptions as _core_exceptions, exceptions_platform as _platform_exceptions
+from dagnam._core.pagination import aiter_items, iter_items
 
 # Every user-catchable exception, re-exported at the top level so callers can
 # write ``except dagnam.APIError`` without reaching into the private
@@ -28,8 +29,10 @@ EXCEPTION_EXPORTS = [
     "CheckpointError",
     "CheckpointNotFoundError",
     "ChecksumError",
+    "ClientTooOldError",
     "CodegenError",
     "CodegenValidationError",
+    "ComputeNotSelectableError",
     "DagnamError",
     "DataPlanError",
     "DatasetNotFoundError",
@@ -51,6 +54,8 @@ EXCEPTION_EXPORTS = [
     "ModelNotFoundError",
     "PayloadTooLargeError",
     "PermissionDeniedError",
+    "PlatformTooOldError",
+    "PriceChangedError",
     "ProjectNotFoundError",
     "QuotaExceededError",
     "ResponseError",
@@ -105,6 +110,7 @@ EXPECTED_ALL = sorted(
         "inference_stream",
         "init",
         "is_cached",
+        "iter_items",
         "list_training_jobs",
         "load_dataset",
         "load_metadata",
@@ -185,17 +191,27 @@ def test_lazy_exports_resolve() -> None:
     assert load_dataset is not None
 
 
+def _canonical(name: str) -> object:
+    """The class a public exception name is defined as, in whichever private module holds it."""
+    return getattr(_platform_exceptions, name, None) or getattr(_core_exceptions, name)
+
+
 def test_exception_hierarchy_is_exported_at_top_level() -> None:
     # Every catchable exception is reachable as ``dagnam.<Name>`` and is the
     # SAME object as the canonical one in the private module.
     for name in EXCEPTION_EXPORTS:
         exported = getattr(dagnam, name)
-        assert exported is getattr(_core_exceptions, name)
+        assert exported is _canonical(name)
         assert issubclass(exported, dagnam.DagnamError)
 
 
 def test_exceptions_submodule_reexports_full_hierarchy() -> None:
     exceptions_module = importlib.import_module("dagnam.exceptions")
     for name in EXCEPTION_EXPORTS:
-        assert getattr(exceptions_module, name) is getattr(_core_exceptions, name)
+        assert getattr(exceptions_module, name) is _canonical(name)
     assert sorted(exceptions_module.__all__) == sorted(EXCEPTION_EXPORTS)
+
+
+def test_the_page_walkers_are_public() -> None:
+    assert dagnam.iter_items is iter_items
+    assert importlib.import_module("dagnam.aio").aiter_items is aiter_items
