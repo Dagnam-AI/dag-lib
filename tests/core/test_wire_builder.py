@@ -47,7 +47,7 @@ def test_the_user_agent_survives_a_missing_distribution(monkeypatch: pytest.Monk
         raise metadata.PackageNotFoundError
 
     monkeypatch.setattr(wire.metadata, "version", missing)
-    assert wire.installed_version() == "0"
+    assert wire.installed_version() == "unknown"
 
 
 def test_the_constants() -> None:

@@ -163,8 +163,6 @@ def _quota(source: JsonObject, text: str) -> QuotaExceededError:
 
 def _credits(source: JsonObject, text: str) -> Exception:
     required = _whole(source, "required")
-    if required is None:
-        return _quota(source, text)
     steps = source.get("next_steps")
     return InsufficientCreditsError(
         text,

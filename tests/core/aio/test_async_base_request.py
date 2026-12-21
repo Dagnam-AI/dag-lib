@@ -9,6 +9,7 @@ import respx
 from dagnam._core.aio.base import BaseAsyncDagnamClient
 from dagnam._core.client.common import raise_for_generic
 from dagnam._core.exceptions import APIError
+from dagnam._core.wire import USER_AGENT
 
 API = "https://api.test"
 
@@ -250,8 +251,6 @@ async def test_async_post_409_with_the_idempotency_marker_retries_into_replay() 
 
 
 async def test_every_async_request_sends_the_client_name() -> None:
-    from dagnam._core.wire import USER_AGENT
-
     base = BaseAsyncDagnamClient(API, "k")
     try:
         with respx.mock(base_url=API) as r:

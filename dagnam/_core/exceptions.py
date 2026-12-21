@@ -430,8 +430,8 @@ class InsufficientCreditsError(QuotaExceededError):
     """The account's credits do not cover the work (402 ``insufficient_credits``).
 
     ``message`` is the platform's own complete sentence and is also ``str(exc)``; it is printed
-    once and nothing is appended to it. ``required_credits`` is what the work needs to start;
-    ``available_credits`` is the balance, ``None`` when the platform did not disclose it (the
+    once and nothing is appended to it. ``required_credits`` is what the work needs to start
+    (``None`` when the platform did not say, as for an inference call); ``available_credits`` is the balance, ``None`` when the platform did not disclose it (the
     caller is not the account's owner). ``next_steps`` are the platform's tokens for what to do
     about it (for example ``request_credits``, ``top_up_credits``, ``add_payment_method``,
     ``reduce_job_size``).
@@ -444,7 +444,7 @@ class InsufficientCreditsError(QuotaExceededError):
         self,
         message: str,
         *,
-        required_credits: int,
+        required_credits: int | None = None,
         available_credits: int | None = None,
         next_steps: tuple[str, ...] = (),
     ) -> None:

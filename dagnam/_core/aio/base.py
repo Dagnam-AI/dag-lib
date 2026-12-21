@@ -22,12 +22,14 @@ from dagnam._core._retry import RetryBudget, run_with_retry_async
 from dagnam._core.aio.base_stream import AsyncStreamMixin
 from dagnam._core.client.base_download import (
     REDIRECT_STATUSES,
+    REFUSED_REDIRECT,
     resolve_max_download_bytes,
     scrub_secret_params,
 )
 from dagnam._core.client.common import bearer_headers
-from dagnam._core.client.rejections import annotate_api_error
+from dagnam._core.client.rejections import annotate_api_error, register_api_prefix
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
+from dagnam._core.transfer import is_safe_target
 from dagnam._core.wire import USER_AGENT
 from dagnam._types import FormData, JsonValue, QueryParams, UploadFiles
 
@@ -52,6 +54,7 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
         timeout: int = DEFAULT_TIMEOUT,
     ) -> None:
         self.api_url = api_url.rstrip("/")
+        register_api_prefix(self.api_url)
         self.api_key = api_key
         self.timeout = timeout
         self._client = httpx.AsyncClient(
@@ -194,17 +197,24 @@ def _extract_content_disposition_raw(header: str | None) -> str | None:
     return m.group(1) if m else None
 
 
-def redirect_location(resp: httpx.Response) -> str | None:
-    """The absolute ``Location`` of a 302, 303, 307 or 308 answer, else ``None``."""
+def redirect_location(resp: httpx.Response, api_url: str) -> str | None:
+    """The absolute ``Location`` of a 302, 303, 307 or 308 answer, else ``None``.
+
+    A target that is neither ``https`` nor the API's own origin is an ``APIError`` (its text
+    never names the URL: it carries a signature).
+    """
     location = resp.headers.get("location")
     if resp.status_code not in REDIRECT_STATUSES or not location:
         return None
-    return str(resp.url.join(location))  # a relative Location is joined
+    target = str(resp.url.join(location))  # a relative Location is joined
+    if not is_safe_target(target, api_url):
+        raise APIError(0, REFUSED_REDIRECT)
+    return target
 
 
 def refuse_second_redirect(resp: httpx.Response) -> None:
     """A download follows one redirect; a second is an ``APIError``."""
-    if redirect_location(resp) is not None:
+    if resp.status_code in REDIRECT_STATUSES and resp.headers.get("location"):
         raise APIError(
             resp.status_code, "The download redirected more than once; refusing to follow it."
         )

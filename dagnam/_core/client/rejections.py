@@ -266,6 +266,15 @@ def _content_type(resp: ResponseLike) -> str:
     return value.split(";")[0].strip().lower()
 
 
+API_PATH_PREFIXES: set[str] = {""}
+"""Path prefixes the platform may sit behind (``/api`` for ``https://host/api``); every client adds its own."""
+
+
+def register_api_prefix(api_url: str) -> None:
+    """Remember the path ``api_url`` carries, so its answers are still read as API v2."""
+    API_PATH_PREFIXES.add(urlparse(api_url).path.rstrip("/"))
+
+
 def is_v2_response(resp: ResponseLike) -> bool:
     """Whether ``resp`` answers a request for an API v2 route (or the build report).
 
@@ -277,7 +286,10 @@ def is_v2_response(resp: ResponseLike) -> bool:
     except RuntimeError:
         url = None
     path = urlparse(str(url)).path if url else ""
-    return path in (BUILD_PATH, API_BASE) or path.startswith(f"{API_BASE}/")
+    return any(
+        path in (prefix + BUILD_PATH, prefix + API_BASE) or path.startswith(f"{prefix}{API_BASE}/")
+        for prefix in API_PATH_PREFIXES
+    )
 
 
 def _header(resp: ResponseLike, name: str) -> str | None:

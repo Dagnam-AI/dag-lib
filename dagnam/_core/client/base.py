@@ -24,7 +24,7 @@ from dagnam._core._retry import RetryBudget, run_with_retry
 from dagnam._core.client.base_download import scrub_secret_params
 from dagnam._core.client.base_stream import StreamMixin
 from dagnam._core.client.common import build_url, safe_response_text
-from dagnam._core.client.rejections import annotate_api_error
+from dagnam._core.client.rejections import annotate_api_error, register_api_prefix
 from dagnam._core.exceptions import APIError, ResponseError
 from dagnam._core.wire import USER_AGENT
 from dagnam._types import JsonArray, JsonObject, JsonValue, ResponseLike, StatusResponseLike
@@ -63,6 +63,7 @@ class BaseDagnamClient(StreamMixin):
 
     def __init__(self, api_url: str, api_key: str) -> None:
         self.api_url = api_url.rstrip("/")
+        register_api_prefix(self.api_url)
         self.api_key = api_key
         self.resume_creates = False
         """Let a create this caller repeats find what its first ask made, across processes.

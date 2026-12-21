@@ -17,6 +17,7 @@ from tqdm import tqdm
 
 from dagnam._core.config import get_config_value
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
+from dagnam._core.transfer import is_safe_target
 from dagnam._types import ResponseLike
 
 _CHUNK_SIZE = 8192  # 8KB
@@ -40,6 +41,7 @@ STREAM_READ_TIMEOUT = 60  # seconds — per-chunk read timeout
 SSE_READ_TIMEOUT = 90  # seconds
 ALLOW_REDIRECTS = False
 REDIRECT_STATUSES = frozenset({302, 303, 307, 308})
+REFUSED_REDIRECT = "Refused to follow a download redirect to a URL that is not https."
 
 # Query-parameter names whose VALUES are secrets (SSE stream tokens, presigned
 # object-storage signatures). requests/urllib3 embed the full request URL in
@@ -84,6 +86,8 @@ def is_redirect_response(response: ResponseLike) -> bool:
 
 class DownloadMixin:
     """Streaming GETs and the bounded writers that save them; mixed into the sync client."""
+
+    api_url: str
 
     def _headers(self) -> dict[str, str]:
         """The headers every API request carries (the client supplies them)."""
@@ -158,6 +162,10 @@ class DownloadMixin:
             raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
         except requests.Timeout as exc:
             raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
+        except requests.RequestException as exc:
+            raise APIError(
+                0, f"Request failed: {type(exc).__name__}"
+            ) from exc  # its text holds the URL
 
     @staticmethod
     def _get_stream_no_auth(url: str) -> requests.Response:
@@ -178,6 +186,10 @@ class DownloadMixin:
             raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
         except requests.Timeout as exc:
             raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
+        except requests.RequestException as exc:
+            raise APIError(
+                0, f"Request failed: {type(exc).__name__}"
+            ) from exc  # its text holds the URL
 
     @staticmethod
     def _append_stream_to_file(
@@ -237,6 +249,8 @@ class DownloadMixin:
             return resp
         location = urljoin(resp.url, resp.headers["Location"])
         resp.close()
+        if not is_safe_target(location, self.api_url):
+            raise APIError(0, REFUSED_REDIRECT)  # the URL carries a signature: never name it
         followed = self._get_stream_no_auth(location)
         if is_redirect_response(followed):
             status = followed.status_code

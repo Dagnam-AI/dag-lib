@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import json
-from typing import NoReturn
-
-import httpx
 import pytest
-import requests
+from tests.core.client.problem_stubs import (
+    Resp as _Resp,
+    exc as _exc,
+    problem as _problem,
+)
 
 from dagnam._core._resume import IN_PROGRESS_TEXT
-from dagnam._core.aio.base import BaseAsyncDagnamClient
-from dagnam._core.client import common, common_raise
-from dagnam._core.client.base import BaseDagnamClient
+from dagnam._core.client import common
 from dagnam._core.exceptions import (
     AccountLockedError,
     AccountPendingDeletionError,
@@ -37,45 +35,6 @@ from dagnam._core.exceptions import (
 )
 from dagnam._core.exceptions_platform import ComputeNotSelectableError, PriceChangedError
 
-URL = "https://api.test/v2/things/t1"
-PROBLEM = "application/problem+json"
-
-
-class _Resp:
-    """The surface of a response the mappers read."""
-
-    def __init__(self, status: int, body: object, headers: dict[str, str] | None = None) -> None:
-        self.status_code = status
-        self.url = URL
-        self.text = body if isinstance(body, str) else json.dumps(body)
-        self.content = self.text.encode()
-        self._content = self.content
-        self.headers = {"Content-Type": PROBLEM, **(headers or {})}
-        self.ok = False
-
-
-def _problem(status: int, code: str, **members: object) -> dict[str, object]:
-    return {
-        "type": "about:blank",
-        "title": "A title",
-        "status": status,
-        "code": code,
-        **members,
-    }
-
-
-def _raise(status: int, code: str, **members: object) -> NoReturn:
-    resp = _Resp(status, _problem(status, code, **members))
-    common.raise_for_generic(resp)
-    raise AssertionError("nothing was raised")
-
-
-def _exc(status: int, code: str, **members: object) -> Exception:
-    with pytest.raises(Exception) as caught:
-        _raise(status, code, **members)
-    return caught.value
-
-
 # 401, 402 ----------------------------------------------------------------------
 
 
@@ -98,10 +57,20 @@ def test_insufficient_credits_carries_the_figures() -> None:
     assert str(exc) == "You need 50 credits."
 
 
-def test_insufficient_credits_without_figures_is_a_plain_quota_error() -> None:
-    exc = _exc(402, "insufficient_credits", detail="Not enough credits.", next_steps="add")
-    assert type(exc) is QuotaExceededError
+def test_insufficient_credits_without_figures_is_still_insufficient_credits() -> None:
+    exc = _exc(
+        402, "insufficient_credits", detail="Not enough credits.", next_steps=["add_credits"]
+    )
+    assert isinstance(exc, InsufficientCreditsError)
+    assert (exc.required_credits, exc.available_credits) == (None, None)
+    assert exc.next_steps == ("add_credits",)
     assert str(exc) == "Not enough credits."
+
+
+def test_insufficient_credits_with_malformed_steps_has_none() -> None:
+    exc = _exc(402, "insufficient_credits", detail="Not enough credits.", next_steps="add")
+    assert isinstance(exc, InsufficientCreditsError)
+    assert exc.next_steps == ()
 
 
 @pytest.mark.parametrize(
@@ -428,122 +397,3 @@ def test_the_request_id_prefers_the_body() -> None:
             _Resp(500, _problem(500, "internal_error"), {"X-Request-Id": "from-header"})
         )
     assert caught.value.request_id == "from-header"
-
-
-# the sentence, the cap, the old shapes -----------------------------------------
-
-
-def test_the_message_is_detail_then_title() -> None:
-    assert common_raise.problem_message({"detail": "D", "message": "M", "title": "T"}) == "D"
-    assert common_raise.problem_message({"message": "M", "title": "T"}) == "M"
-    assert common_raise.problem_message({"title": "T"}) == "T"
-    assert common_raise.problem_message({"detail": 3}) is None
-    resp = _Resp(422, _problem(422, "other_code", title="Unprocessable"))
-    with pytest.raises(APIError) as caught:
-        common.raise_for_generic(resp)
-    assert caught.value.message == "Unprocessable"
-
-
-def test_a_body_over_the_cap_is_not_parsed() -> None:
-    assert common_raise.decode_problem("x" * (common_raise.MAX_PROBLEM_BODY + 1)) is None
-    big = json.dumps(_problem(402, "insufficient_credits", pad="x" * common_raise.MAX_PROBLEM_BODY))
-    assert common_raise.decode_problem(big) is None
-    with pytest.raises(QuotaExceededError) as caught:
-        common.raise_for_generic(_Resp(402, big))
-    assert type(caught.value) is QuotaExceededError
-    assert common_raise.decode_problem('{"code": "x"}') == {"code": "x"}
-    assert common_raise.decode_problem("[1]") is None
-    assert common_raise.decode_problem("nope") is None
-
-
-def test_a_v1_shaped_error_body_is_no_longer_understood() -> None:
-    old_email = {"detail": {"error": "email_not_verified", "message": "Verify."}}
-    with pytest.raises(APIError) as caught:
-        common.raise_for_generic(_Resp(403, old_email))
-    assert type(caught.value) is APIError
-    old_scope = {"error": "insufficient_scope", "message": "Scope."}
-    with pytest.raises(APIError) as caught:
-        common.raise_for_generic(_Resp(403, old_scope))
-    assert type(caught.value) is APIError
-    old_state = {"error": "not_paused", "message": "Nope."}
-    with pytest.raises(APIError):
-        common.raise_for_generic(_Resp(409, old_state))
-
-
-# what _request attaches --------------------------------------------------------
-
-
-def test_request_gives_a_mapped_error_the_code_and_the_request_id(requests_mock) -> None:
-    body = _problem(422, "validation_failed", detail="name: required")
-    requests_mock.post(
-        URL,
-        status_code=422,
-        json=body,
-        headers={"Content-Type": PROBLEM, "X-Request-Id": "req_h"},
-    )
-    client = BaseDagnamClient("https://api.test", "k")
-    with pytest.raises(APIError) as caught:
-        client._request("POST", "/v2/things/t1", raise_for=common.raise_for_generic)
-    assert (caught.value.code, caught.value.request_id) == ("validation_failed", "req_h")
-    assert requests_mock.called
-
-
-def test_request_leaves_what_the_mapper_already_set(requests_mock) -> None:
-    requests_mock.get(
-        URL,
-        status_code=503,
-        json=_problem(503, "busy", request_id="r"),
-        headers={"Content-Type": PROBLEM},
-    )
-    client = BaseDagnamClient("https://api.test", "k")
-    client._sleep = lambda _s: None
-    client._rng = lambda: 1.0
-    with pytest.raises(APIError) as caught:
-        client._request("GET", "/v2/things/t1", raise_for=common.raise_for_generic)
-    assert (caught.value.code, caught.value.request_id) == ("busy", "r")
-
-
-def test_request_does_not_read_an_older_route_body(requests_mock) -> None:
-    requests_mock.get(
-        "https://api.test/api/v1/things",
-        status_code=422,
-        json={"code": "looks_like_a_code"},
-    )
-    client = BaseDagnamClient("https://api.test", "k")
-    with pytest.raises(APIError) as caught:
-        client._request("GET", "/api/v1/things", raise_for=common.raise_for_generic)
-    assert caught.value.code is None
-
-
-@pytest.mark.anyio
-async def test_async_request_gives_a_mapped_error_the_code_and_the_request_id() -> None:
-    import respx
-
-    body = _problem(422, "validation_failed", detail="name: required")
-    base = BaseAsyncDagnamClient("https://api.test", "k")
-    try:
-        with respx.mock(base_url="https://api.test") as router:
-            route = router.get("/v2/things/t1").mock(
-                return_value=httpx.Response(
-                    422, json=body, headers={"Content-Type": PROBLEM, "X-Request-Id": "req_h"}
-                )
-            )
-            with pytest.raises(APIError) as caught:
-                await base._request("GET", "/v2/things/t1", raise_for=common.raise_for_generic)
-            assert route.called
-        assert (caught.value.code, caught.value.request_id) == ("validation_failed", "req_h")
-    finally:
-        await base._client.aclose()
-
-
-def test_a_real_requests_response_is_read_the_same(requests_mock) -> None:
-    requests_mock.get(
-        URL,
-        status_code=402,
-        json=_problem(402, "limit_exceeded", message="Full.", limit=2),
-        headers={"Content-Type": PROBLEM},
-    )
-    resp = requests.get(URL, timeout=5)
-    with pytest.raises(QuotaExceededError) as caught:
-        common.raise_for_generic(resp)
-    assert caught.value.limit == 2

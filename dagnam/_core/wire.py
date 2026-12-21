@@ -17,11 +17,15 @@ _SEGMENT = re.compile(r"\{(\w+)\}")
 
 
 def installed_version() -> str:
-    """The version of the installed ``dagnam`` distribution, ``"0"`` when it is not installed."""
+    """The version of the installed ``dagnam`` distribution, ``"unknown"`` when it is not installed.
+
+    Not a number on purpose: a platform that decides whether a library is too old from its
+    ``User-Agent`` must read an unparseable version as "not too old", never as version 0.
+    """
     try:
         return metadata.version("dagnam")
     except metadata.PackageNotFoundError:
-        return "0"
+        return "unknown"
 
 
 USER_AGENT = f"dagnam/{installed_version()}"

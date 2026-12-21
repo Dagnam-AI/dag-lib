@@ -103,14 +103,19 @@ def parse_ticket(body: JsonObject) -> Ticket:
     return Ticket(upload_id, None, size, _count(multipart.get("part_count")))
 
 
-def check_target(signed: Presigned, api_url: str) -> None:
-    """Refuse a URL that is neither ``https`` nor on the API's own origin, before any byte."""
-    target, home = urlparse(signed.url), urlparse(api_url)
+def is_safe_target(url: str, api_url: str) -> bool:
+    """Whether storage may be reached at ``url``: ``https``, or the API's own origin (local development)."""
+    target, home = urlparse(url), urlparse(api_url)
     same = (target.scheme.lower(), target.netloc.lower()) == (
         home.scheme.lower(),
         home.netloc.lower(),
     )
-    if target.scheme.lower() != "https" and not same:
+    return target.scheme.lower() == "https" or same
+
+
+def check_target(signed: Presigned, api_url: str) -> None:
+    """Refuse a URL that is neither ``https`` nor on the API's own origin, before any byte."""
+    if not is_safe_target(signed.url, api_url):
         raise UploadError("refused upload URL: storage must be reached over https")
 
 

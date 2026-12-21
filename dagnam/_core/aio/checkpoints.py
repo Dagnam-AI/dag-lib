@@ -65,7 +65,7 @@ class AsyncCheckpointsMixin(BaseAsyncDagnamClient):
         try:
             async with self._client.stream("GET", url, headers=self._headers()) as resp:
                 expected_checksum = resp.headers.get("x-checksum-sha256")
-                location = redirect_location(resp)
+                location = redirect_location(resp, self.api_url)
                 if location is None:
                     if not resp.is_success:
                         await self._raise_for_checkpoint(resp, checkpoint_id)

@@ -13,6 +13,7 @@ import importlib
 
 import dagnam
 from dagnam._core import exceptions as _core_exceptions, exceptions_platform as _platform_exceptions
+from dagnam._core.pagination import aiter_items, iter_items
 
 # Every user-catchable exception, re-exported at the top level so callers can
 # write ``except dagnam.APIError`` without reaching into the private
@@ -212,7 +213,5 @@ def test_exceptions_submodule_reexports_full_hierarchy() -> None:
 
 
 def test_the_page_walkers_are_public() -> None:
-    from dagnam._core.pagination import aiter_items, iter_items
-
     assert dagnam.iter_items is iter_items
     assert importlib.import_module("dagnam.aio").aiter_items is aiter_items

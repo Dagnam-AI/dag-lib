@@ -16,11 +16,31 @@ from dagnam._core.client.base_download import (
     DownloadMixin,
     scrub_secret_params,
 )
-from dagnam._core.client.common import build_url, safe_response_text
+from dagnam._core.client.common import build_url, read_error_prefix, safe_response_text
 from dagnam._core.client.rejections import annotate_api_error
 from dagnam._core.exceptions import APIError
 
 _LOGGER = logging.getLogger("dagnam.http")
+NOTHING_STARTED = frozenset({429, 503})
+"""Answers that prove a refused open started nothing, so even a POST may be sent again."""
+
+
+class StartedError(Exception):
+    """An open that may have started work: it must not be sent again."""
+
+    def __init__(self, error: APIError) -> None:
+        self.error = error
+        super().__init__(str(error))
+
+
+def guard_retry(method: str, error: APIError) -> None:
+    """Stop the retry loop for a non-GET open unless the platform's answer proves nothing began.
+
+    A transport error or a timeout may have happened after the platform accepted the request
+    (a cold predict stream waits minutes): sending it again would start the work twice.
+    """
+    if method.upper() != "GET" and error.status_code not in NOTHING_STARTED:
+        raise StartedError(error) from error
 
 
 class StreamMixin(DownloadMixin):
@@ -72,26 +92,37 @@ class StreamMixin(DownloadMixin):
                 raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
             except requests.Timeout as exc:
                 raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
+            except requests.RequestException as exc:
+                raise APIError(
+                    0, f"Request failed: {type(exc).__name__}"
+                ) from exc  # its text holds the URL
             if 200 <= resp.status_code < 300:
                 return resp
+            refusal = read_error_prefix(resp)  # a refusal is small, and a hostile body is not
             try:
-                _ = resp.content  # a refusal is small: read it so the mapper sees its markers
-                try:
-                    raise_for(resp)
-                except APIError as exc:
-                    annotate_api_error(exc, resp)
-                    exc.retry_after_header = resp.headers.get("Retry-After")
-                    raise
-                raise APIError(resp.status_code, safe_response_text(resp))
-            finally:
-                resp.close()
+                raise_for(refusal)
+            except APIError as exc:
+                annotate_api_error(exc, refusal)
+                exc.retry_after_header = refusal.headers.get("Retry-After")
+                raise
+            raise APIError(refusal.status_code, safe_response_text(refusal))
 
-        return run_with_retry(
-            attempt,
-            retryable=True,
-            budget=self._retry_budget,
-            sleep=self._sleep,
-            rng=self._rng,
-            logger=_LOGGER,
-            label=f"{method.upper()} {path}",
-        )
+        def guarded() -> requests.Response:
+            try:
+                return attempt()
+            except APIError as exc:
+                guard_retry(method, exc)
+                raise
+
+        try:
+            return run_with_retry(
+                guarded,
+                retryable=True,
+                budget=self._retry_budget,
+                sleep=self._sleep,
+                rng=self._rng,
+                logger=_LOGGER,
+                label=f"{method.upper()} {path}",
+            )
+        except StartedError as started:
+            raise started.error from None

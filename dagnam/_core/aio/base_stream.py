@@ -16,11 +16,38 @@ from typing import Any
 
 from dagnam._core._retry import RetryBudget, run_with_retry_async
 from dagnam._core.client.base_download import SSE_READ_TIMEOUT, scrub_secret_params
-from dagnam._core.client.common import build_url, safe_response_text
+from dagnam._core.client.base_stream import StartedError, guard_retry
+from dagnam._core.client.common import (
+    ERROR_READ_CHUNK,
+    MAX_ERROR_READ,
+    build_url,
+    safe_response_text,
+)
 from dagnam._core.client.rejections import annotate_api_error
 from dagnam._core.exceptions import APIError
 
 _LOGGER = logging.getLogger("dagnam.http")
+
+
+async def aread_error_prefix(resp: httpx.Response) -> httpx.Response:
+    """Async twin of ``read_error_prefix``: a copy of an open ``httpx`` stream holding at most ``MAX_ERROR_READ`` bytes."""
+    body = bytearray()
+    async for chunk in resp.aiter_bytes(ERROR_READ_CHUNK):
+        body += chunk
+        if len(body) >= MAX_ERROR_READ:
+            break
+    # The prefix is already decoded, so the copy must not claim an encoding or a length.
+    headers = {
+        name: value
+        for name, value in resp.headers.items()
+        if name.lower() not in {"content-encoding", "content-length", "transfer-encoding"}
+    }
+    return httpx.Response(
+        resp.status_code,
+        headers=headers,
+        content=bytes(body[:MAX_ERROR_READ]),
+        request=resp.request,
+    )
 
 
 class AsyncStreamMixin:
@@ -75,29 +102,43 @@ class AsyncStreamMixin:
                 raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
             except httpx.TimeoutException as exc:
                 raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
+            except httpx.TransportError as exc:
+                raise APIError(
+                    0, f"Request failed: {type(exc).__name__}"
+                ) from exc  # its text holds the URL
             if resp.is_success:
                 return resp
             try:
-                await resp.aread()  # a refusal is small: read it so the mapper sees its markers
-                try:
-                    raise_for(resp)
-                except APIError as exc:
-                    annotate_api_error(exc, resp)
-                    exc.retry_after_header = resp.headers.get("retry-after")
-                    raise
-                raise APIError(resp.status_code, safe_response_text(resp))
+                refusal = await aread_error_prefix(resp)  # a hostile body must not be drained whole
             finally:
                 await resp.aclose()
+            try:
+                raise_for(refusal)
+            except APIError as exc:
+                annotate_api_error(exc, refusal)
+                exc.retry_after_header = refusal.headers.get("retry-after")
+                raise
+            raise APIError(refusal.status_code, safe_response_text(refusal))
 
-        resp = await run_with_retry_async(
-            attempt,
-            retryable=True,
-            budget=self._retry_budget,
-            sleep=self._async_sleep,
-            rng=self._rng,
-            logger=_LOGGER,
-            label=f"{method.upper()} {path}",
-        )
+        async def guarded() -> httpx.Response:
+            try:
+                return await attempt()
+            except APIError as exc:
+                guard_retry(method, exc)
+                raise
+
+        try:
+            resp = await run_with_retry_async(
+                guarded,
+                retryable=True,
+                budget=self._retry_budget,
+                sleep=self._async_sleep,
+                rng=self._rng,
+                logger=_LOGGER,
+                label=f"{method.upper()} {path}",
+            )
+        except StartedError as started:
+            raise started.error from None
         try:
             yield resp
         finally:
