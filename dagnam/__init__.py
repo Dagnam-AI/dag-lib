@@ -39,6 +39,7 @@ from dagnam.exceptions import (
     CheckpointError,
     CheckpointNotFoundError,
     ChecksumError,
+    ClientTooOldError,
     CodegenError,
     CodegenValidationError,
     DagnamError,
@@ -62,6 +63,7 @@ from dagnam.exceptions import (
     ModelNotFoundError,
     PayloadTooLargeError,
     PermissionDeniedError,
+    PlatformTooOldError,
     ProjectNotFoundError,
     QuotaExceededError,
     ResponseError,
@@ -131,7 +133,7 @@ from dagnam.training import (
     write_training_state,
 )
 
-__version__ = "0.25.0"
+__version__ = "0.26.0.dev0"
 
 if TYPE_CHECKING:
     # Declared for type checkers and ``__all__``; loaded lazily at runtime via
@@ -160,6 +162,7 @@ __all__ = [
     "CheckpointError",
     "CheckpointNotFoundError",
     "ChecksumError",
+    "ClientTooOldError",
     "CodegenError",
     "CodegenValidationError",
     "DagnamClient",
@@ -186,6 +189,7 @@ __all__ = [
     "ModelNotFoundError",
     "PayloadTooLargeError",
     "PermissionDeniedError",
+    "PlatformTooOldError",
     "ProjectNotFoundError",
     "QuotaExceededError",
     "ResponseError",

@@ -20,17 +20,29 @@ from dagnam._core.exceptions import (
     AccountSuspendedError,
     APIError,
     AuthError,
+    ClientTooOldError,
+    DatasetNotFoundError,
     DeploymentStateError,
     EmailNotVerifiedError,
     InsufficientCreditsError,
     PermissionDeniedError,
+    PlatformTooOldError,
     QuotaExceededError,
 )
 
 
 class _Resp:
-    def __init__(self, status: int, *, text: str = "", content_type: str | None = None) -> None:
+    def __init__(
+        self,
+        status: int,
+        *,
+        text: str = "",
+        content_type: str | None = None,
+        url: str | None = None,
+    ) -> None:
         self.status_code = status
+        if url is not None:
+            self.url = url
         self.ok = 200 <= status < 300
         self.text = text
         self.content = text.encode()
@@ -651,3 +663,87 @@ def test_idempotency_marker_on_another_status_is_not_misread() -> None:
 def test_check_common_returns_the_decoded_detail_when_nothing_matches() -> None:
     source = rejections.check_common(_json(400, {"detail": {"error": "invalid_url"}}))
     assert source == {"error": "invalid_url"}
+
+
+# API v2: a platform and a library of different versions ----------------------------
+
+V2 = "https://api.test/v2/datasets/d1"
+PROBLEM = "application/problem+json"
+
+
+def _v2(status: int, *, text: str = "", content_type: str | None = PROBLEM, url: str = V2) -> _Resp:
+    return _Resp(status, text=text, content_type=content_type, url=url)
+
+
+def test_a_404_that_is_not_a_problem_document_means_the_platform_has_no_api_v2() -> None:
+    with pytest.raises(PlatformTooOldError) as ei:
+        rejections.check_common(_v2(404, text="Not Found", content_type="text/plain"))
+    assert ei.value.status_code == 404
+    assert "dagnam<0.26" in str(ei.value)
+
+
+def test_a_problem_404_is_left_for_the_domain_mapper() -> None:
+    body = '{"type": "about:blank", "title": "Not Found", "status": 404, "code": "not_found"}'
+    source = rejections.check_common(_v2(404, text=body))
+    assert source is not None
+    assert source["code"] == "not_found"
+    with pytest.raises(DatasetNotFoundError):
+        common.raise_for_dataset(_v2(404, text=body), "d1")
+
+
+def test_a_404_with_no_content_type_is_also_too_old() -> None:
+    with pytest.raises(PlatformTooOldError):
+        rejections.check_common(_v2(404, content_type=None))
+
+
+def test_the_content_type_parameters_are_ignored() -> None:
+    body = '{"code": "not_found"}'
+    resp = _v2(404, text=body, content_type="Application/Problem+JSON; charset=utf-8")
+    assert rejections.check_common(resp) == {"code": "not_found"}
+
+
+def test_the_build_report_is_an_api_v2_route() -> None:
+    with pytest.raises(PlatformTooOldError):
+        rejections.check_common(
+            _v2(404, content_type="text/html", url="https://api.test/health/build")
+        )
+
+
+def test_a_404_on_an_older_route_is_not_a_version_statement() -> None:
+    old = _Resp(404, url="https://api.test/api/v1/datasets/d1")
+    assert rejections.check_common(old) is None
+    assert rejections.check_common(_Resp(404)) is None
+
+
+def test_a_426_client_too_old_names_the_minimum_version() -> None:
+    body = '{"code": "client_too_old", "title": "Upgrade Required", "minimum_version": "0.26.1"}'
+    with pytest.raises(ClientTooOldError) as ei:
+        rejections.check_common(_v2(426, text=body))
+    assert ei.value.minimum_version == "0.26.1"
+    assert ei.value.status_code == 426
+    assert ei.value.code == "client_too_old"
+    assert "0.26.1" in str(ei.value)
+    assert "pip install -U dagnam" in str(ei.value)
+
+
+def test_a_426_client_too_old_without_the_minimum_still_says_how_to_upgrade() -> None:
+    with pytest.raises(ClientTooOldError) as ei:
+        rejections.check_common(_v2(426, text='{"code": "client_too_old", "minimum_version": 3}'))
+    assert ei.value.minimum_version is None
+    assert "pip install -U dagnam" in str(ei.value)
+
+
+def test_a_426_without_the_code_is_a_plain_api_error() -> None:
+    resp = _v2(426, text='{"code": "something_else"}')
+    assert rejections.check_common(resp) == {"code": "something_else"}
+    with pytest.raises(APIError) as ei:
+        common.raise_for_generic(resp)
+    assert type(ei.value) is APIError
+
+
+def test_a_response_never_attached_to_a_request_is_not_an_api_v2_answer() -> None:
+    import httpx
+
+    assert rejections.is_v2_response(httpx.Response(404)) is False
+    attached = httpx.Response(404, request=httpx.Request("GET", "https://api.test/v2/x"))
+    assert rejections.is_v2_response(attached) is True

@@ -31,6 +31,7 @@ from dagnam._core.exceptions import (
     DownloadTooLargeError,
     ResponseError,
 )
+from dagnam._core.wire import USER_AGENT
 from dagnam._types import JsonArray, JsonObject, JsonValue, ResponseLike, StatusResponseLike
 
 _HTTP_LOGGER = logging.getLogger("dagnam.http")
@@ -156,7 +157,7 @@ class BaseDagnamClient:
         return hashlib.sha256(f"{self.api_url}\n{self.api_key}".encode()).hexdigest()[:16]
 
     def _headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.api_key}"}
+        return {"Authorization": f"Bearer {self.api_key}", "User-Agent": USER_AGENT}
 
     def _request(
         self,

@@ -101,16 +101,58 @@ class CheckpointError(DagnamError):
 
 
 class APIError(DagnamError):
-    """General API communication failure."""
+    """General API communication failure.
 
-    def __init__(self, status_code: int, message: str, *, retry_after_header: str | None = None):
+    ``code`` is the platform's machine-readable error code and ``request_id`` the id to quote to
+    support; both are ``None`` when the answer carried none.
+    """
+
+    def __init__(
+        self,
+        status_code: int,
+        message: str,
+        *,
+        retry_after_header: str | None = None,
+        code: str | None = None,
+        request_id: str | None = None,
+    ):
         self.status_code = status_code
         self.message = message
         self.retry_after_header = retry_after_header
+        self.code = code
+        self.request_id = request_id
         self.retry_after_cap: float | None = None
         """A larger ceiling than the client's backoff cap for honouring ``retry_after_header``, when
         the platform's answer says the wait is worth it (see ``idempotency_unavailable``)."""
         super().__init__(f"API error {status_code}: {message}")
+
+
+class PlatformTooOldError(APIError):
+    """The platform does not serve API v2 (a 404 that is not a problem document)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            404,
+            "This platform does not serve API v2 yet. Install 'dagnam<0.26', "
+            "or set DAGNAM_API_URL to a platform that does.",
+        )
+
+
+class ClientTooOldError(APIError):
+    """The platform refuses this version of the library (``426 client_too_old``).
+
+    ``minimum_version`` is the oldest version the platform accepts, ``None`` when it did not say.
+    """
+
+    def __init__(self, *, minimum_version: str | None = None) -> None:
+        self.minimum_version = minimum_version
+        needs = f" It needs dagnam {minimum_version} or newer." if minimum_version else ""
+        super().__init__(
+            426,
+            f"This version of dagnam is too old for the platform.{needs} "
+            "Upgrade with: pip install -U dagnam",
+            code="client_too_old",
+        )
 
 
 class PlatformAnswerError(DagnamError):
@@ -280,8 +322,7 @@ class HubRuleError(APIError):
     """
 
     def __init__(self, status_code: int, message: str, *, code: str) -> None:
-        super().__init__(status_code, message)
-        self.code = code
+        super().__init__(status_code, message, code=code)
 
 
 class InspectionTimeoutError(HubError):

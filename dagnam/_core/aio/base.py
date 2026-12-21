@@ -22,6 +22,7 @@ from dagnam._core._retry import RetryBudget, run_with_retry_async
 from dagnam._core.client.base import resolve_max_download_bytes, scrub_secret_params
 from dagnam._core.client.common import bearer_headers
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
+from dagnam._core.wire import USER_AGENT
 from dagnam._types import FormData, JsonValue, QueryParams, UploadFiles
 
 DEFAULT_TIMEOUT = 30
@@ -51,7 +52,9 @@ class BaseAsyncDagnamClient:
         self.api_url = api_url.rstrip("/")
         self.api_key = api_key
         self.timeout = timeout
-        self._client = httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+        self._client = httpx.AsyncClient(
+            timeout=timeout, follow_redirects=False, headers={"User-Agent": USER_AGENT}
+        )
         self._retry_budget = RetryBudget()
         self._async_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
         self._rng: Callable[[], float] = random.random

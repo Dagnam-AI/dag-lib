@@ -22,10 +22,13 @@ from dagnam._core.exceptions import (
     AccountSuspendedError,
     APIError,
     AuthError,
+    ClientTooOldError,
     EmailNotVerifiedError,
     PermissionDeniedError,
+    PlatformTooOldError,
     QuotaExceededError,
 )
+from dagnam._core.wire import API_BASE, BUILD_PATH, PROBLEM_JSON
 from dagnam._types import JsonObject, ResponseLike
 
 MAX_ERROR_BODY = 2048
@@ -67,6 +70,7 @@ def _check_entitlement(resp: ResponseLike, source: JsonObject | None) -> None:
 
 
 EMAIL_NOT_VERIFIED_CODE = "email_not_verified"
+CLIENT_TOO_OLD_CODE = "client_too_old"
 
 
 def _raw_text(resp: ResponseLike) -> str:
@@ -132,10 +136,13 @@ def _error_detail_source(resp: ResponseLike) -> JsonObject | None:
 
 
 def error_marker(source: JsonObject | None) -> str | None:
-    """The machine-readable error marker carried by a decoded error body, or None."""
+    """The machine-readable error marker carried by a decoded error body, or None.
+
+    An API v2 problem document names it ``code``; the older bodies named it ``error``.
+    """
     if source is None:
         return None
-    code = source.get("error")
+    code = source.get("code", source.get("error"))
     return code if isinstance(code, str) else None
 
 
@@ -275,6 +282,46 @@ def _check_idempotency_conflict(resp: ResponseLike, source: JsonObject | None) -
         raise APIError(409, IN_PROGRESS_TEXT)
 
 
+def _content_type(resp: ResponseLike) -> str:
+    """The media type of the response, lower-cased, without its parameters."""
+    headers = resp.headers
+    value = headers.get("Content-Type") or headers.get("content-type") or ""
+    return value.split(";")[0].strip().lower()
+
+
+def is_v2_response(resp: ResponseLike) -> bool:
+    """Whether ``resp`` answers a request for an API v2 route (or the build report).
+
+    The request's own path says so: a response without one (a hand-made stand-in, or an httpx
+    response that was never attached to a request) is not.
+    """
+    try:
+        url = getattr(resp, "url", None)
+    except RuntimeError:
+        url = None
+    path = urlparse(str(url)).path if url else ""
+    return path in (BUILD_PATH, API_BASE) or path.startswith(f"{API_BASE}/")
+
+
+def _minimum_version(source: JsonObject | None) -> str | None:
+    """The oldest library version a ``client_too_old`` body names, or None."""
+    minimum = source.get("minimum_version") if source is not None else None
+    return minimum if isinstance(minimum, str) and minimum else None
+
+
+def _check_platform(resp: ResponseLike, source: JsonObject | None) -> None:
+    """Raise when the platform and this library do not speak the same version.
+
+    A 404 that is not a problem document is the platform's router saying the route does not
+    exist: it predates API v2. A problem 404 is a missing object and is left for the mapper.
+    """
+    code = status_code(resp)
+    if code == 404 and _content_type(resp) != PROBLEM_JSON:
+        raise PlatformTooOldError
+    if code == 426 and error_marker(source) == CLIENT_TOO_OLD_CODE:
+        raise ClientTooOldError(minimum_version=_minimum_version(source))
+
+
 def check_common(resp: ResponseLike) -> JsonObject | None:
     """Raise the typed error for any cross-cutting rejection in ``resp``.
 
@@ -282,6 +329,10 @@ def check_common(resp: ResponseLike) -> JsonObject | None:
     marker (e.g. the upload URL-rejection codes) does not decode the body
     again.
     """
+    if is_v2_response(resp):
+        source = _response_payload(resp)
+        _check_platform(resp, source)
+        return source
     source = _error_detail_source(resp)
     _check_entitlement(resp, source)
     _check_email_verification(resp, source)

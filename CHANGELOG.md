@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- dagnam 0.26 speaks API v2 only; see MIGRATING.md. A platform that does not serve API v2 raises
+  `dagnam.PlatformTooOldError`, and one that no longer accepts this version raises
+  `dagnam.ClientTooOldError`. Every request now sends `User-Agent: dagnam/<version>`.
+
 ## [0.25.0] - 2026-12-05
 
 ### Added
