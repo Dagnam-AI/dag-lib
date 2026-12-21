@@ -19,7 +19,11 @@ import uuid
 
 from dagnam._core._resume import UNAVAILABLE_WAIT_CAP, idempotency_unavailable
 from dagnam._core._retry import RetryBudget, run_with_retry_async
-from dagnam._core.client.base import resolve_max_download_bytes, scrub_secret_params
+from dagnam._core.client.base_download import (
+    REDIRECT_STATUSES,
+    resolve_max_download_bytes,
+    scrub_secret_params,
+)
 from dagnam._core.client.common import bearer_headers
 from dagnam._core.client.rejections import annotate_api_error
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
@@ -190,6 +194,22 @@ def _extract_content_disposition_raw(header: str | None) -> str | None:
         return None
     m = re.search(r'filename="([^"]*)"', header) or re.search(r"filename=([^\s;]+)", header)
     return m.group(1) if m else None
+
+
+def redirect_location(resp: httpx.Response) -> str | None:
+    """The absolute ``Location`` of a 302, 303, 307 or 308 answer, else ``None``."""
+    location = resp.headers.get("location")
+    if resp.status_code not in REDIRECT_STATUSES or not location:
+        return None
+    return str(resp.url.join(location))  # a relative Location is joined
+
+
+def refuse_second_redirect(resp: httpx.Response) -> None:
+    """A download follows one redirect; a second is an ``APIError``."""
+    if redirect_location(resp) is not None:
+        raise APIError(
+            resp.status_code, "The download redirected more than once; refusing to follow it."
+        )
 
 
 def parse_content_disposition_filename(header: str | None) -> str:

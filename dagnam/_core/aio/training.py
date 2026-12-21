@@ -26,7 +26,7 @@ from dagnam._core.aio.base import (
     BaseAsyncDagnamClient,
     content_disposition_safe_name,
 )
-from dagnam._core.client.base import scrub_secret_params
+from dagnam._core.client.base_download import scrub_secret_params
 from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_generic,

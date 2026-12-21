@@ -6,14 +6,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 from dagnam._core.client.base import (
-    ALLOW_REDIRECTS,
     DEFAULT_TIMEOUT,
     APIError,
     BaseDagnamClient,
-    is_redirect_response,
     is_success_response,
     requests,
 )
+from dagnam._core.client.base_download import ALLOW_REDIRECTS, is_redirect_response
 from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_generic,
@@ -254,9 +253,7 @@ class ModelsClientMixin(BaseDagnamClient):
         expected_checksum = resp.headers.get("X-Checksum-SHA256")
 
         if is_redirect_response(resp):
-            location = resp.headers["Location"]
-            resp.close()
-            resp = self._get_stream_no_auth(location)
+            resp = self._follow_one_redirect(resp)
             expected_checksum = expected_checksum or resp.headers.get("X-Checksum-SHA256")
 
         if not is_success_response(resp):

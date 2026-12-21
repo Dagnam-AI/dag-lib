@@ -22,12 +22,11 @@ import requests
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.client.base import (
-    ALLOW_REDIRECTS,
     is_success_response,
     safe_download_basename,
     safe_error_body_from_response,
-    scrub_secret_params,
 )
+from dagnam._core.client.base_download import ALLOW_REDIRECTS, scrub_secret_params
 from dagnam._core.config import load_config
 from dagnam._core.exceptions import APIError, ChecksumError, ModelError, ModelNotFoundError
 from dagnam._core.resolver import resolve_client

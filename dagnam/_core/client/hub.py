@@ -5,19 +5,18 @@ from __future__ import annotations
 from collections.abc import Iterator
 import os
 from pathlib import Path
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode
 import uuid
 
 from dagnam._core.client.base import (
-    ALLOW_REDIRECTS,
     DEFAULT_TIMEOUT,
     APIError,
     BaseDagnamClient,
-    is_redirect_response,
     is_success_response,
     requests,
     safe_download_basename,
 )
+from dagnam._core.client.base_download import ALLOW_REDIRECTS
 from dagnam._core.client.common import (
     build_url,
     quote_path_segment,
@@ -309,10 +308,7 @@ class HubClientMixin(BaseDagnamClient):
                 self._get_stream if same_origin(self.api_url, link) else self._get_stream_no_auth
             )
             resp = fetch(link)
-            if is_redirect_response(resp):
-                location = urljoin(link, resp.headers["Location"])
-                resp.close()
-                resp = self._get_stream_no_auth(location)
+            resp = self._follow_one_redirect(resp)
             if not is_success_response(resp):
                 # Read a bounded prefix of the error body so the mapper sees its markers.
                 resp = read_error_prefix(resp)

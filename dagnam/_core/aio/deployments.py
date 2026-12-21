@@ -8,7 +8,7 @@ import httpx
 from httpx_sse import aconnect_sse
 
 from dagnam._core.aio.base import SSE_READ_TIMEOUT, BaseAsyncDagnamClient
-from dagnam._core.client.base import scrub_secret_params
+from dagnam._core.client.base_download import scrub_secret_params
 from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_deployment,

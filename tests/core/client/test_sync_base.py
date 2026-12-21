@@ -10,18 +10,17 @@ from unittest.mock import MagicMock
 import pytest
 from tests.typing_helpers import PytestMonkeyPatch
 
-from dagnam._core.client import DagnamClient, base as base_mod
+from dagnam._core.client import DagnamClient, base_download as base_mod
 from dagnam._core.client.base import (
     BaseDagnamClient,
-    _progress_disabled,
     _sanitize_filename,
     content_disposition_safe_name,
-    is_redirect_response,
     is_success_response,
     parse_content_disposition_filename,
     safe_download_basename,
     safe_error_body_from_response,
 )
+from dagnam._core.client.base_download import _progress_disabled, is_redirect_response
 from dagnam._core.client.common import raise_for_dataset
 from dagnam._core.exceptions import APIError, AuthError
 

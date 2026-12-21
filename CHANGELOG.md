@@ -18,6 +18,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `dagnam.PriceChangedError`, name a compute choice that cannot be made and a price that moved.
 - `dagnam.iter_items(fetch)` (and `dagnam.aio.aiter_items`) walk a list the platform serves a page at a
   time, as `{items, next_cursor}`; a cursor that does not advance is an error, never a loop.
+- Downloads follow one redirect (302, 303, 307 or 308) to storage without the API credential; a second
+  redirect is an error. Uploads go straight to storage through the presigned URLs the platform
+  reserves, in one `PUT` or in parts, and a signed URL never appears in an error or a log.
 
 ## [0.25.0] - 2026-12-05
 

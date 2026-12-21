@@ -6,8 +6,9 @@ from pathlib import Path
 
 import httpx
 
-from dagnam._core.aio.base import BaseAsyncDagnamClient
-from dagnam._core.client.base import safe_download_basename, scrub_secret_params
+from dagnam._core.aio.base import BaseAsyncDagnamClient, redirect_location, refuse_second_redirect
+from dagnam._core.client.base import safe_download_basename
+from dagnam._core.client.base_download import scrub_secret_params
 from dagnam._core.client.common import (
     ERROR_READ_CHUNK,
     MAX_ERROR_READ,
@@ -221,14 +222,14 @@ class AsyncHubMixin(BaseAsyncDagnamClient):
         headers = self._headers() if same_origin(self.api_url, url) else None
         try:
             async with self._client.stream("GET", url, headers=headers) as resp:
-                location = resp.headers.get("location") if resp.is_redirect else None
+                location = redirect_location(resp)
                 if location is None:
                     if not resp.is_success:
                         raise_for_hub(await _aread_error_prefix(resp), model_id)
                     await self._stream_response_to_file(resp, dest)
                     return dest
-                location = str(resp.url.join(location))  # a relative Location is joined
             async with self._client.stream("GET", location) as resp:
+                refuse_second_redirect(resp)
                 if not resp.is_success:
                     raise_for_hub(await _aread_error_prefix(resp), model_id)
                 await self._stream_response_to_file(resp, dest)

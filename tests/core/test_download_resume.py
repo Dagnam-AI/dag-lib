@@ -35,7 +35,7 @@ class TestSignedDownload:
             },
             [b"hello"],
         )
-        with patch("dagnam._core.client.base.requests.get", return_value=resp) as mock_get:
+        with patch("dagnam._core.client.base_download.requests.get", return_value=resp) as mock_get:
             path = client.download_dataset("ds1", tmp_path, download_url="https://signed.test/file")
 
         assert path.read_bytes() == b"hello"
@@ -54,7 +54,7 @@ class TestSignedDownload:
             },
             [b"hello"],
         )
-        with patch("dagnam._core.client.base.requests.get", return_value=resp) as mock_get:
+        with patch("dagnam._core.client.base_download.requests.get", return_value=resp) as mock_get:
             client.download_dataset(
                 "ds1", tmp_path, download_url="https://signed.test/file?token=abc"
             )
@@ -74,7 +74,7 @@ class TestSignedDownload:
             },
             [b"hello"],
         )
-        with patch("dagnam._core.client.base.requests.get", return_value=resp) as mock_get:
+        with patch("dagnam._core.client.base_download.requests.get", return_value=resp) as mock_get:
             client.download_dataset("ds1", tmp_path)
 
         call_kwargs = mock_get.call_args.kwargs
@@ -101,7 +101,7 @@ class TestResumableDownload:
             },
             chunks(),
         )
-        with patch("dagnam._core.client.base.requests.get", return_value=resp):
+        with patch("dagnam._core.client.base_download.requests.get", return_value=resp):
             path = client.download_dataset("ds1", tmp_path, filename="data.csv")
 
         assert path == tmp_path / "data.csv"
@@ -124,7 +124,7 @@ class TestResumableDownload:
             },
             [b"world"],
         )
-        with patch("dagnam._core.client.base.requests.get", return_value=resp) as mock_get:
+        with patch("dagnam._core.client.base_download.requests.get", return_value=resp) as mock_get:
             path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=True)
 
         # Verify Range header was sent
@@ -155,7 +155,9 @@ class TestResumableDownload:
             {"Content-Disposition": 'attachment; filename="data.csv"', "Content-Length": "11"},
             [b"hello world"],
         )
-        with patch("dagnam._core.client.base.requests.get", side_effect=[bad, full]) as mock_get:
+        with patch(
+            "dagnam._core.client.base_download.requests.get", side_effect=[bad, full]
+        ) as mock_get:
             path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=True)
 
         assert path.read_bytes() == b"hello world"  # not the misaligned append
@@ -178,7 +180,7 @@ class TestResumableDownload:
             {"Content-Disposition": 'attachment; filename="data.csv"', "Content-Length": "11"},
             [b"hello world"],
         )
-        with patch("dagnam._core.client.base.requests.get", side_effect=[bad, full]):
+        with patch("dagnam._core.client.base_download.requests.get", side_effect=[bad, full]):
             path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=True)
 
         assert path.read_bytes() == b"hello world"
@@ -198,7 +200,7 @@ class TestResumableDownload:
             },
             [b"hello world"],
         )
-        with patch("dagnam._core.client.base.requests.get", return_value=resp):
+        with patch("dagnam._core.client.base_download.requests.get", return_value=resp):
             path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=True)
 
         # Full content replaces partial
@@ -215,7 +217,7 @@ class TestResumableDownload:
             },
             [b"hello"],
         )
-        with patch("dagnam._core.client.base.requests.get", return_value=resp) as mock_get:
+        with patch("dagnam._core.client.base_download.requests.get", return_value=resp) as mock_get:
             path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=True)
 
         # No Range header
@@ -237,7 +239,7 @@ class TestResumableDownload:
             },
             [b"fresh"],
         )
-        with patch("dagnam._core.client.base.requests.get", return_value=resp):
+        with patch("dagnam._core.client.base_download.requests.get", return_value=resp):
             path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=False)
 
         assert path.read_bytes() == b"fresh"
@@ -255,7 +257,7 @@ class TestResumableDownload:
             },
             [b"hello"],
         )
-        with patch("dagnam._core.client.base.requests.get", return_value=resp):
+        with patch("dagnam._core.client.base_download.requests.get", return_value=resp):
             path = client.download_dataset("ds1", tmp_path)
 
         assert path.name == "my_data.csv"
@@ -272,7 +274,7 @@ class TestResumableDownload:
             [b"hello"],
         )
 
-        with patch("dagnam._core.client.base.requests.get", return_value=resp):
+        with patch("dagnam._core.client.base_download.requests.get", return_value=resp):
             with pytest.raises(ValueError, match="Unsafe filename"):
                 client.download_dataset("ds1", tmp_path)
 

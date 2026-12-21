@@ -19,12 +19,8 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from dagnam._core._resume import confirmed_by, created_body, gone
-from dagnam._core.client.base import (
-    ALLOW_REDIRECTS,
-    DEFAULT_TIMEOUT,
-    BaseDagnamClient,
-    requests,
-)
+from dagnam._core.client.base import DEFAULT_TIMEOUT, BaseDagnamClient, requests
+from dagnam._core.client.base_download import ALLOW_REDIRECTS
 from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_generic,
