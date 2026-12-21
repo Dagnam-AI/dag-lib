@@ -14,11 +14,12 @@ import logging
 from pathlib import Path, PurePosixPath
 import random
 import re
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, override
 import uuid
 
 from dagnam._core._resume import UNAVAILABLE_WAIT_CAP, idempotency_unavailable
 from dagnam._core._retry import RetryBudget, run_with_retry_async
+from dagnam._core.aio.base_stream import AsyncStreamMixin
 from dagnam._core.client.base_download import (
     REDIRECT_STATUSES,
     resolve_max_download_bytes,
@@ -31,10 +32,6 @@ from dagnam._core.wire import USER_AGENT
 from dagnam._types import FormData, JsonValue, QueryParams, UploadFiles
 
 DEFAULT_TIMEOUT = 30
-# SSE streams are quiet between events (~30s server heartbeat); a read timeout
-# comfortably above that avoids spurious ReadTimeouts that would churn the
-# reconnect loop and re-mint a stream token. Mirrors the sync SSE_READ_TIMEOUT.
-SSE_READ_TIMEOUT = 90
 _WINDOWS_RESERVED_FILENAMES = {
     "con",
     "prn",
@@ -45,7 +42,7 @@ _WINDOWS_RESERVED_FILENAMES = {
 }
 
 
-class BaseAsyncDagnamClient:
+class BaseAsyncDagnamClient(AsyncStreamMixin):
     """Shared httpx transport helpers for the async Dagnam client."""
 
     def __init__(
@@ -70,6 +67,7 @@ class BaseAsyncDagnamClient:
     async def __aexit__(self, *exc: object) -> None:
         await self._client.aclose()
 
+    @override
     def _headers(self) -> dict[str, str]:
         return bearer_headers(self.api_key)
 

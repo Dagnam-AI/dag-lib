@@ -20,7 +20,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   time, as `{items, next_cursor}`; a cursor that does not advance is an error, never a loop.
 - Downloads follow one redirect (302, 303, 307 or 308) to storage without the API credential; a second
   redirect is an error. Uploads go straight to storage through the presigned URLs the platform
-  reserves, in one `PUT` or in parts, and a signed URL never appears in an error or a log.
+  reserves, in one `PUT` or in parts, and a signed URL never appears in an error or a log. Event streams are opened with the credential in
+  an `Authorization` header (and `Last-Event-ID` to resume), never in the URL.
 
 ## [0.25.0] - 2026-12-05
 

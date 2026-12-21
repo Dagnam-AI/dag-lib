@@ -33,6 +33,11 @@ DEFAULT_MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024 * 1024  # 100 GiB
 # on dead sockets mid-download and the loop can fail fast.
 STREAM_CONNECT_TIMEOUT = 30  # seconds
 STREAM_READ_TIMEOUT = 60  # seconds — per-chunk read timeout
+# SSE streams are long-lived and quiet between events; the server sends a
+# heartbeat every ~30s. A read timeout comfortably above that (3x) tolerates a
+# missed heartbeat / a slow-to-start stream without a spurious ReadTimeout, while
+# still failing a genuinely dead socket so the reconnect loop can recover.
+SSE_READ_TIMEOUT = 90  # seconds
 ALLOW_REDIRECTS = False
 REDIRECT_STATUSES = frozenset({302, 303, 307, 308})
 

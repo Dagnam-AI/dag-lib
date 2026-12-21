@@ -8,7 +8,6 @@ from pathlib import Path
 from dagnam._core._resume import created_body
 from dagnam._core.client.base import (
     DEFAULT_TIMEOUT,
-    SSE_READ_TIMEOUT,
     APIError,
     BaseDagnamClient,
     content_disposition_safe_name,
@@ -18,6 +17,7 @@ from dagnam._core.client.base import (
 )
 from dagnam._core.client.base_download import (
     ALLOW_REDIRECTS,
+    SSE_READ_TIMEOUT,
     STREAM_CONNECT_TIMEOUT,
     scrub_secret_params,
 )

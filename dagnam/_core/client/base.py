@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 import random
 import re
 import time
-from typing import Any
+from typing import Any, override
 import uuid
 
 import requests
@@ -21,7 +21,8 @@ from dagnam._core._resume import (
     resume_create,
 )
 from dagnam._core._retry import RetryBudget, run_with_retry
-from dagnam._core.client.base_download import DownloadMixin, scrub_secret_params
+from dagnam._core.client.base_download import scrub_secret_params
+from dagnam._core.client.base_stream import StreamMixin
 from dagnam._core.client.common import build_url, safe_response_text
 from dagnam._core.client.rejections import annotate_api_error
 from dagnam._core.exceptions import APIError, ResponseError
@@ -33,12 +34,6 @@ _HTTP_LOGGER = logging.getLogger("dagnam.http")
 DEFAULT_TIMEOUT = 30  # seconds (used for both connect and per-read on non-streaming calls)
 # A first predict after idle waits out a cold start (minutes), so predict calls get a longer read timeout.
 DEFAULT_PREDICT_TIMEOUT = 600  # seconds
-
-# SSE streams are long-lived and quiet between events; the server sends a
-# heartbeat every ~30s. A read timeout comfortably above that (3x) tolerates a
-# missed heartbeat / a slow-to-start stream without a spurious ReadTimeout, while
-# still failing a genuinely dead socket so the reconnect loop can recover.
-SSE_READ_TIMEOUT = 90  # seconds
 
 
 _WINDOWS_RESERVED_FILENAMES = {
@@ -63,7 +58,7 @@ def safe_error_body_from_response(response: ResponseLike) -> str:
     return safe_response_text(response)
 
 
-class BaseDagnamClient(DownloadMixin):
+class BaseDagnamClient(StreamMixin):
     """Shared transport helpers for the synchronous Dagnam client."""
 
     def __init__(self, api_url: str, api_key: str) -> None:
@@ -94,6 +89,7 @@ class BaseDagnamClient(DownloadMixin):
         """
         return hashlib.sha256(f"{self.api_url}\n{self.api_key}".encode()).hexdigest()[:16]
 
+    @override
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.api_key}", "User-Agent": USER_AGENT}
 
