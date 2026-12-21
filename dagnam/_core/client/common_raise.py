@@ -24,19 +24,18 @@ from dagnam._core.exceptions import (
     AuthError,
     CodegenError,
     CodegenValidationError,
-    ComputeNotSelectableError,
     DeploymentStateError,
     EmailNotVerifiedError,
     InsufficientCreditsError,
     InvalidURLError,
     PayloadTooLargeError,
     PermissionDeniedError,
-    PriceChangedError,
     QuotaExceededError,
     TeardownInProgressError,
     TrainingStateError,
     UploadError,
 )
+from dagnam._core.exceptions_platform import ComputeNotSelectableError, PriceChangedError
 from dagnam._types import JsonObject
 
 MAX_PROBLEM_BODY = 64 * 1024

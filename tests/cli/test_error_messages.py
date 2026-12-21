@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from dagnam._core.exceptions import (
+from dagnam._core.exceptions import TrainingStateError
+from dagnam._core.exceptions_platform import (
     ClientTooOldError,
     ComputeNotSelectableError,
     PlatformTooOldError,
     PriceChangedError,
-    TrainingStateError,
 )
 from dagnam.cli import error_messages, errors
 

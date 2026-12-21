@@ -20,15 +20,14 @@ from dagnam._core.exceptions import (
     AccountSuspendedError,
     APIError,
     AuthError,
-    ClientTooOldError,
     DatasetNotFoundError,
     DeploymentStateError,
     EmailNotVerifiedError,
     InsufficientCreditsError,
     PermissionDeniedError,
-    PlatformTooOldError,
     QuotaExceededError,
 )
+from dagnam._core.exceptions_platform import ClientTooOldError, PlatformTooOldError
 
 
 class _Resp:

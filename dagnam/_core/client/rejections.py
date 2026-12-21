@@ -30,12 +30,11 @@ from dagnam._core.exceptions import (
     AccountSuspendedError,
     APIError,
     AuthError,
-    ClientTooOldError,
     EmailNotVerifiedError,
     PermissionDeniedError,
-    PlatformTooOldError,
     QuotaExceededError,
 )
+from dagnam._core.exceptions_platform import ClientTooOldError, PlatformTooOldError
 from dagnam._core.wire import API_BASE, BUILD_PATH, PROBLEM_JSON
 from dagnam._types import JsonObject, ResponseLike
 

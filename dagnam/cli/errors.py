@@ -383,7 +383,7 @@ def _unexpected_report(exc: BaseException) -> ErrorReport:
 @cache
 def _registry() -> tuple[tuple[type[BaseException], Callable[[BaseException], ErrorReport]], ...]:
     """Ordered (type, builder) table — most specific first, fallbacks last."""
-    from dagnam._core import exceptions as m
+    from dagnam._core import exceptions as m, exceptions_platform as platform
 
     return (
         (m.AuthError, _auth_report),
@@ -416,10 +416,10 @@ def _registry() -> tuple[tuple[type[BaseException], Callable[[BaseException], Er
         (m.AccountPendingDeletionError, pending_deletion_report),
         (m.AccountSuspendedError, suspended_report),
         (m.PermissionDeniedError, permission_report),
-        (m.PlatformTooOldError, platform_too_old_report),
-        (m.ClientTooOldError, client_too_old_report),
-        (m.ComputeNotSelectableError, compute_refusal_report),
-        (m.PriceChangedError, price_changed_report),
+        (platform.PlatformTooOldError, platform_too_old_report),
+        (platform.ClientTooOldError, client_too_old_report),
+        (platform.ComputeNotSelectableError, compute_refusal_report),
+        (platform.PriceChangedError, price_changed_report),
         (m.APIError, _api_report),
         (m.DagnamError, _plain_report),
     )

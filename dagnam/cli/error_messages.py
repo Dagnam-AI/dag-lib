@@ -12,11 +12,11 @@ from typing import TYPE_CHECKING, cast
 from dagnam.cli.presentation import ErrorReport
 
 if TYPE_CHECKING:
-    from dagnam._core.exceptions import (
+    from dagnam._core.exceptions import TrainingStateError
+    from dagnam._core.exceptions_platform import (
         ClientTooOldError,
         ComputeNotSelectableError,
         PriceChangedError,
-        TrainingStateError,
     )
 
 _JOB_GET_TRY = ("dagnam training get <id>", "check the job's current status")

@@ -23,7 +23,6 @@ from dagnam._core.exceptions import (
     CheckpointNotFoundError,
     CodegenError,
     CodegenValidationError,
-    ComputeNotSelectableError,
     DeploymentStateError,
     DeploymentValidationError,
     EmailNotVerifiedError,
@@ -31,12 +30,12 @@ from dagnam._core.exceptions import (
     InvalidURLError,
     PayloadTooLargeError,
     PermissionDeniedError,
-    PriceChangedError,
     QuotaExceededError,
     TeardownInProgressError,
     TrainingStateError,
     UploadError,
 )
+from dagnam._core.exceptions_platform import ComputeNotSelectableError, PriceChangedError
 
 URL = "https://api.test/v2/things/t1"
 PROBLEM = "application/problem+json"

@@ -20,10 +20,8 @@ from dagnam._core.exceptions import (
     CheckpointError,
     CheckpointNotFoundError,
     ChecksumError,
-    ClientTooOldError,
     CodegenError,
     CodegenValidationError,
-    ComputeNotSelectableError,
     DagnamError,
     DataPlanError,
     DatasetNotFoundError,
@@ -45,8 +43,6 @@ from dagnam._core.exceptions import (
     ModelNotFoundError,
     PayloadTooLargeError,
     PermissionDeniedError,
-    PlatformTooOldError,
-    PriceChangedError,
     ProjectNotFoundError,
     QuotaExceededError,
     ResponseError,
@@ -56,6 +52,12 @@ from dagnam._core.exceptions import (
     TrainingJobNotFoundError,
     TrainingStateError,
     UploadError,
+)
+from dagnam._core.exceptions_platform import (
+    ClientTooOldError,
+    ComputeNotSelectableError,
+    PlatformTooOldError,
+    PriceChangedError,
 )
 
 __all__ = [
