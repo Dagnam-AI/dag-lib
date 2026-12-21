@@ -109,6 +109,7 @@ EXPECTED_ALL = sorted(
         "inference_stream",
         "init",
         "is_cached",
+        "iter_items",
         "list_training_jobs",
         "load_dataset",
         "load_metadata",
@@ -203,3 +204,10 @@ def test_exceptions_submodule_reexports_full_hierarchy() -> None:
     for name in EXCEPTION_EXPORTS:
         assert getattr(exceptions_module, name) is getattr(_core_exceptions, name)
     assert sorted(exceptions_module.__all__) == sorted(EXCEPTION_EXPORTS)
+
+
+def test_the_page_walkers_are_public() -> None:
+    from dagnam._core.pagination import aiter_items, iter_items
+
+    assert dagnam.iter_items is iter_items
+    assert importlib.import_module("dagnam.aio").aiter_items is aiter_items

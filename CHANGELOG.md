@@ -16,6 +16,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `APIError` gains `code` and `request_id`, `QuotaExceededError` gains `limit` and `required_plan`,
   and two new errors, `dagnam.ComputeNotSelectableError` (with the platform's suggestion) and
   `dagnam.PriceChangedError`, name a compute choice that cannot be made and a price that moved.
+- `dagnam.iter_items(fetch)` (and `dagnam.aio.aiter_items`) walk a list the platform serves a page at a
+  time, as `{items, next_cursor}`; a cursor that does not advance is an error, never a loop.
 
 ## [0.25.0] - 2026-12-05
 

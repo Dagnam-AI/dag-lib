@@ -18,6 +18,7 @@ from dagnam._core.auth import configure, get_api_key, get_api_url
 from dagnam._core.client import DagnamClient
 from dagnam._core.config import get_config_value
 from dagnam._core.lro import LongRunningOperation
+from dagnam._core.pagination import iter_items
 from dagnam.data.cache import (
     compute_file_checksum,
     evict_lru,
@@ -237,6 +238,7 @@ __all__ = [
     "inference_stream",
     "init",
     "is_cached",
+    "iter_items",
     "list_training_jobs",
     "load_dataset",
     "load_metadata",
