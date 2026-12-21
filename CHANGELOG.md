@@ -12,6 +12,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - dagnam 0.26 speaks API v2 only; see MIGRATING.md. A platform that does not serve API v2 raises
   `dagnam.PlatformTooOldError`, and one that no longer accepts this version raises
   `dagnam.ClientTooOldError`. Every request now sends `User-Agent: dagnam/<version>`.
+- API v2 errors are read from the platform's problem document and matched on its `code`:
+  `APIError` gains `code` and `request_id`, `QuotaExceededError` gains `limit` and `required_plan`,
+  and two new errors, `dagnam.ComputeNotSelectableError` (with the platform's suggestion) and
+  `dagnam.PriceChangedError`, name a compute choice that cannot be made and a price that moved.
 
 ## [0.25.0] - 2026-12-05
 

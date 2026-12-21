@@ -25,6 +25,7 @@ from dagnam._core._resume import (
 )
 from dagnam._core._retry import RetryBudget, run_with_retry
 from dagnam._core.client.common import build_url, safe_response_text
+from dagnam._core.client.rejections import annotate_api_error
 from dagnam._core.config import get_config_value
 from dagnam._core.exceptions import (
     APIError,
@@ -230,6 +231,7 @@ class BaseDagnamClient:
                 try:
                     raise_for(resp)
                 except APIError as exc:
+                    annotate_api_error(exc, resp)
                     exc.retry_after_header = resp.headers.get("Retry-After")
                     if idempotency_unavailable(resp):
                         exc.retry_after_cap = UNAVAILABLE_WAIT_CAP

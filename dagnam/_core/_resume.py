@@ -46,7 +46,7 @@ CONFLICT = 409
 NOT_FOUND = 404
 SERVICE_UNAVAILABLE = 503
 IN_PROGRESS_MARKER = "idempotency_in_progress"
-"""The ``error`` a platform that marks its "in progress" answer sends in the body."""
+"""The ``code`` (``error`` on older platforms) a platform that marks its "in progress" answer sends."""
 IN_PROGRESS_TEXT = "A request with this Idempotency-Key is in progress"
 """The ``detail`` every platform sends for it; older ones send nothing else."""
 REPLAYED = "Idempotency-Replayed"
@@ -85,7 +85,8 @@ def idempotency_in_progress(response: Any) -> bool:
     """
     body = _error_body(response, CONFLICT)
     return body is not None and (
-        body.get("error") == IN_PROGRESS_MARKER or body.get("detail") == IN_PROGRESS_TEXT
+        body.get("code", body.get("error")) == IN_PROGRESS_MARKER
+        or body.get("detail") == IN_PROGRESS_TEXT
     )
 
 
@@ -95,7 +96,7 @@ def idempotency_unavailable(response: Any) -> bool:
     Only the body's marker counts: any other 503 keeps the client's ordinary backoff cap.
     """
     body = _error_body(response, SERVICE_UNAVAILABLE)
-    return body is not None and body.get("error") == UNAVAILABLE_MARKER
+    return body is not None and body.get("code", body.get("error")) == UNAVAILABLE_MARKER
 
 
 def replay_pointer(response: Any, body: dict[str, Any]) -> str | None:

@@ -15,6 +15,14 @@ import json
 from urllib.parse import urlparse
 
 from dagnam._core._resume import IN_PROGRESS_MARKER, IN_PROGRESS_TEXT
+from dagnam._core.client.common_raise import (
+    MAX_PROBLEM_BODY,
+    decode_problem,
+    problem_request_id,
+    raise_problem,
+    required_scopes as _required_scopes,
+    safe_verification_url as _safe_verification_url,
+)
 from dagnam._core.client.credits import credit_refusal
 from dagnam._core.exceptions import (
     AccountLockedError,
@@ -73,8 +81,8 @@ EMAIL_NOT_VERIFIED_CODE = "email_not_verified"
 CLIENT_TOO_OLD_CODE = "client_too_old"
 
 
-def _raw_text(resp: ResponseLike) -> str:
-    """Up to ``MAX_ERROR_BODY`` characters of the body, or "" when it cannot be read.
+def _raw_text(resp: ResponseLike, limit: int = MAX_ERROR_BODY) -> str:
+    """Up to ``limit`` characters of the body, or "" when it cannot be read.
 
     An unread streaming body (``stream=True``) counts as unreadable: touching
     ``.text`` would force an uncapped synchronous drain of the whole body.
@@ -83,7 +91,7 @@ def _raw_text(resp: ResponseLike) -> str:
     if getattr(resp, "_content", None) is False:
         return ""
     try:
-        return str(resp.text)[:MAX_ERROR_BODY]
+        return str(resp.text)[:limit]
     except Exception:
         return ""
 
@@ -159,28 +167,6 @@ def _error_message(source: JsonObject | None) -> str | None:
         if isinstance(message, str) and message:
             return message
     return None
-
-
-def _safe_verification_url(source: JsonObject | None) -> str | None:
-    """The server-supplied verification link, but only when it is safe to echo.
-
-    The message built around this URL tells the user to go there, and the API
-    base URL is caller-configurable (``DAGNAM_API_URL``), so a hostile or
-    misconfigured host could otherwise have the SDK present a ``javascript:``
-    URL or a plaintext phishing origin as authoritative. Only an absolute
-    ``https`` URL is surfaced; anything else is dropped and the caller keeps
-    the bare message.
-    """
-    url = source.get("verification_url") if source is not None else None
-    if not isinstance(url, str) or not url:
-        return None
-    try:
-        parsed = urlparse(url)
-    except ValueError:
-        return None
-    if parsed.scheme.lower() != "https" or not parsed.netloc:
-        return None
-    return url
 
 
 def _check_email_verification(resp: ResponseLike, source: JsonObject | None) -> None:
@@ -259,14 +245,6 @@ def _check_permission(resp: ResponseLike, source: JsonObject | None) -> None:
     raise PermissionDeniedError(text, reason=marker, required_scopes=_required_scopes(source))
 
 
-def _required_scopes(source: JsonObject) -> list[str] | None:
-    """The ``required_scopes`` an ``insufficient_scope`` 403 names, or None."""
-    scopes = source.get("required_scopes")
-    if not isinstance(scopes, list):
-        return None
-    return [scope for scope in scopes if isinstance(scope, str)]
-
-
 def _check_idempotency_conflict(resp: ResponseLike, source: JsonObject | None) -> None:
     """Raise the retryable ``APIError(409)`` for the idempotency conflict.
 
@@ -303,6 +281,25 @@ def is_v2_response(resp: ResponseLike) -> bool:
     return path in (BUILD_PATH, API_BASE) or path.startswith(f"{API_BASE}/")
 
 
+def _header(resp: ResponseLike, name: str) -> str | None:
+    headers = resp.headers
+    return headers.get(name) or headers.get(name.lower()) or None
+
+
+def _problem_source(resp: ResponseLike) -> JsonObject | None:
+    """The problem document of an API v2 answer, or None when it is too long or is not one."""
+    return decode_problem(_raw_text(resp, MAX_PROBLEM_BODY + 1))
+
+
+def annotate_api_error(exc: APIError, resp: ResponseLike) -> None:
+    """Give an ``APIError`` the ``code`` and ``request_id`` of the API v2 answer it came from."""
+    if not is_v2_response(resp) or (exc.code is not None and exc.request_id is not None):
+        return
+    source = _problem_source(resp)
+    exc.code = exc.code or error_marker(source)
+    exc.request_id = exc.request_id or problem_request_id(source, _header(resp, "X-Request-Id"))
+
+
 def _minimum_version(source: JsonObject | None) -> str | None:
     """The oldest library version a ``client_too_old`` body names, or None."""
     minimum = source.get("minimum_version") if source is not None else None
@@ -330,8 +327,14 @@ def check_common(resp: ResponseLike) -> JsonObject | None:
     again.
     """
     if is_v2_response(resp):
-        source = _response_payload(resp)
+        source = _problem_source(resp)
         _check_platform(resp, source)
+        raise_problem(
+            status_code(resp),
+            source,
+            retry_after=_header(resp, "Retry-After"),
+            header_request_id=_header(resp, "X-Request-Id"),
+        )
         return source
     source = _error_detail_source(resp)
     _check_entitlement(resp, source)

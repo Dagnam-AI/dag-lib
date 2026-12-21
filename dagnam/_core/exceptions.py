@@ -155,6 +155,52 @@ class ClientTooOldError(APIError):
         )
 
 
+class PriceChangedError(APIError):
+    """The price moved between looking at the options and creating the run (``409 price_changed``).
+
+    ``rate_id`` is the rate now in force and ``credits_per_hour`` what the whole row costs an
+    hour at it. Look at the options again and confirm; nothing was started or charged.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        rate_id: str | None = None,
+        credits_per_hour: int | None = None,
+        request_id: str | None = None,
+    ) -> None:
+        self.rate_id = rate_id
+        self.credits_per_hour = credits_per_hour
+        super().__init__(409, message, code="price_changed", request_id=request_id)
+
+
+class ComputeNotSelectableError(APIError):
+    """The compute choice cannot be made (``422 compute_not_selectable`` and its siblings).
+
+    ``reason_code`` says why (``weights_do_not_fit``, ``training_does_not_fit``, ...), the byte
+    figures are what the fit needs and what each GPU offers, and ``suggestion`` is the platform's
+    one change that would fit, passed through untouched (``None`` when no change would).
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str,
+        reason_code: str | None = None,
+        needed_bytes: int | None = None,
+        have_bytes: int | None = None,
+        suggestion: JsonObject | None = None,
+        request_id: str | None = None,
+    ) -> None:
+        self.reason_code = reason_code
+        self.needed_bytes = needed_bytes
+        self.have_bytes = have_bytes
+        self.suggestion = suggestion
+        super().__init__(422, message, code=code, request_id=request_id)
+
+
 class PlatformAnswerError(DagnamError):
     """The platform answered 200 with a document that lacks what the answer is for."""
 
@@ -273,11 +319,16 @@ class PermissionDeniedError(APIError):
     """
 
     def __init__(
-        self, message: str, *, reason: str, required_scopes: list[str] | None = None
+        self,
+        message: str,
+        *,
+        reason: str,
+        required_scopes: list[str] | None = None,
+        status_code: int = 403,
     ) -> None:
         self.reason = reason
         self.required_scopes = required_scopes
-        super().__init__(403, message)
+        super().__init__(status_code, message, code=reason)
 
 
 class AccountLockedError(APIError):
@@ -435,7 +486,18 @@ class InvalidURLError(UploadError):
 
 
 class QuotaExceededError(DagnamError):
-    """Plan/usage limit reached: a storage quota (413) or a plan resource limit (402)."""
+    """Plan/usage limit reached: a storage quota (413) or a plan resource limit (402).
+
+    ``limit`` is the figure that was reached and ``required_plan`` the plan the platform says
+    would allow more; both are ``None`` when the answer named none. The text is the platform's.
+    """
+
+    def __init__(
+        self, message: str, *, limit: int | None = None, required_plan: str | None = None
+    ) -> None:
+        self.limit = limit
+        self.required_plan = required_plan
+        super().__init__(message)
 
 
 class InsufficientCreditsError(QuotaExceededError):

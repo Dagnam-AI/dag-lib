@@ -21,6 +21,7 @@ from dagnam._core._resume import UNAVAILABLE_WAIT_CAP, idempotency_unavailable
 from dagnam._core._retry import RetryBudget, run_with_retry_async
 from dagnam._core.client.base import resolve_max_download_bytes, scrub_secret_params
 from dagnam._core.client.common import bearer_headers
+from dagnam._core.client.rejections import annotate_api_error
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
 from dagnam._core.wire import USER_AGENT
 from dagnam._types import FormData, JsonValue, QueryParams, UploadFiles
@@ -130,6 +131,7 @@ class BaseAsyncDagnamClient:
                 try:
                     raise_for(resp)
                 except APIError as exc:
+                    annotate_api_error(exc, resp)
                     exc.retry_after_header = resp.headers.get("Retry-After")
                     if idempotency_unavailable(resp):
                         exc.retry_after_cap = UNAVAILABLE_WAIT_CAP

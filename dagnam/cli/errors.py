@@ -21,6 +21,13 @@ import sys
 from typing import TYPE_CHECKING, cast
 
 from dagnam.cli.common import DOCS_URL
+from dagnam.cli.error_messages import (
+    client_too_old_report,
+    compute_refusal_report,
+    platform_too_old_report,
+    price_changed_report,
+    training_state_report,
+)
 from dagnam.cli.presentation import ErrorReport, sanitize_terminal_text
 from dagnam.cli.refusal_reports import (
     credits_report,
@@ -37,7 +44,6 @@ if TYPE_CHECKING:
         APIError,
         ArchitectureValidationError,
         HubRuleError,
-        TrainingStateError,
     )
 
 _RESET = "\x1b[0m"
@@ -319,27 +325,6 @@ def _architecture_report(exc: BaseException) -> ErrorReport:
     )
 
 
-_JOB_GET_TRY = ("dagnam training get <id>", "check the job's current status")
-_TRAINING_STATE_TITLES: dict[str | None, tuple[str, tuple[str, str]]] = {
-    "not_paused": ("the training job is not paused", _JOB_GET_TRY),
-    "checkpoint_unavailable": (
-        "the paused job's saved checkpoint cannot be read",
-        ("dagnam checkpoint list <id>", "see which checkpoints are saved, then restore one"),
-    ),
-    "not_accepting_checkpoints": ("the training job is not accepting checkpoints", _JOB_GET_TRY),
-}
-_TRAINING_NOT_READY = (
-    "the training job is not ready for that yet",
-    ("", "Wait a few minutes, then retry."),
-)
-
-
-def _training_state_report(exc: BaseException) -> ErrorReport:
-    state = cast("TrainingStateError", exc)
-    title, hint = _TRAINING_STATE_TITLES.get(state.reason, _TRAINING_NOT_READY)
-    return ErrorReport(title=title, fields=[("Detail", state.message)], tries=[hint])
-
-
 def _stream_report(exc: BaseException) -> ErrorReport:
     return ErrorReport(
         title="the live event stream failed",
@@ -408,7 +393,7 @@ def _registry() -> tuple[tuple[type[BaseException], Callable[[BaseException], Er
         (m.DeploymentValidationError, _validation_report),
         (m.CodegenValidationError, _validation_report),
         (m.DeploymentStateError, state_report),
-        (m.TrainingStateError, _training_state_report),
+        (m.TrainingStateError, training_state_report),
         (m.ProjectNotFoundError, _not_found_report("dagnam projects list")),
         (
             m.ArchitectureVersionNotFoundError,
@@ -431,6 +416,10 @@ def _registry() -> tuple[tuple[type[BaseException], Callable[[BaseException], Er
         (m.AccountPendingDeletionError, pending_deletion_report),
         (m.AccountSuspendedError, suspended_report),
         (m.PermissionDeniedError, permission_report),
+        (m.PlatformTooOldError, platform_too_old_report),
+        (m.ClientTooOldError, client_too_old_report),
+        (m.ComputeNotSelectableError, compute_refusal_report),
+        (m.PriceChangedError, price_changed_report),
         (m.APIError, _api_report),
         (m.DagnamError, _plain_report),
     )

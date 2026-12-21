@@ -21,6 +21,7 @@ from dagnam._core.client.rejections import (
     UNPARSEABLE_BODY,
     check_common,
     error_marker,
+    is_v2_response,
     status_code as _status_code,
 )
 from dagnam._core.exceptions import (
@@ -204,8 +205,12 @@ def _format_fastapi_detail(text: str) -> str:
         payload = json.loads(text)
     except UNPARSEABLE_BODY:
         return text
-    if not isinstance(payload, dict) or "detail" not in payload:
+    if not isinstance(payload, dict):
         return text
+    if "detail" not in payload:
+        # An API v2 problem without a ``detail``: its title is the sentence.
+        title = payload.get("title")
+        return title if isinstance(title, str) and "code" in payload else text
 
     detail = payload["detail"]
     if isinstance(detail, str):
@@ -292,7 +297,8 @@ def raise_for_generic(
     code = _status_code(resp)
     if code == 401:
         raise AuthError("Authentication failed: invalid or expired API key")
-    if code == 404 and not_found_exc is not None:
+    gone = code == 410 and is_v2_response(resp)  # an API v2 route says a deleted object is gone
+    if (code == 404 or gone) and not_found_exc is not None:
         if not_found_arg is not None:
             raise not_found_exc(not_found_arg)
         raise not_found_exc("not found")
