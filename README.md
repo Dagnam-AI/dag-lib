@@ -32,6 +32,7 @@ pip install "dagnam[tensorflow]"   # tensorflow
 pip install "dagnam[flax]"         # jax + flax
 pip install "dagnam[streaming]"    # SSE training/deployment streams
 pip install "dagnam[aio]"          # async client
+pip install "dagnam[convert]"      # torch + safetensors, for convert-to-safetensors
 pip install "dagnam[audit]"        # workload audit: OS-keyring storage for deployment keys
 pip install "dagnam[all]"          # all optional integrations
 ```
@@ -368,6 +369,16 @@ lineage = dagnam.models.get_lineage(version["id"])
 artifacts = dagnam.models.list_artifacts(version["id"])["items"]
 path = dagnam.models.download(version["id"], artifacts[0]["id"])
 ```
+
+The registry and the hub take `.safetensors` and `.onnx` weights. Convert a PyTorch
+checkpoint on your machine first (`pip install 'dagnam[convert]'`):
+
+```bash
+dagnam convert-to-safetensors model.pt --out model.safetensors
+```
+
+It reads `.pt`, `.pth`, `.bin` and `.ckpt` with `torch.load(weights_only=True)` and keeps the
+tensors of a `state_dict`; `.pkl` and `.h5` files are refused, because loading them can run code.
 
 `push` creates a model entry and draft version, uploads every file (each
 artifact's registry type inferred from its filename), waits for the platform to
