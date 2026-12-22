@@ -62,7 +62,6 @@ EXCEPTION_EXPORTS = [
     "ResponseError",
     "RunFailedError",
     "StreamError",
-    "TaskNotFoundError",
     "TrainingJobNotFoundError",
     "TrainingStateError",
     "UploadError",

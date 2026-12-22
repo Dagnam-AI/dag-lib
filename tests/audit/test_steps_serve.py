@@ -355,3 +355,30 @@ def test_a_create_with_no_answer_stays_marked_as_asked_for(
         create_deployment(state, ctx)
 
     assert ctx.step(state).deploy_status == left
+
+
+def test_a_refused_claim_of_the_new_endpoint_is_said(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform
+) -> None:
+    platform.claim_answer = {"results": [{"id": "dep-1", "result": "refused", "code": "x"}]}
+    said: list[str] = []
+    state = _trained()
+    state.audit_id = "audit-1"
+    create_deployment(state, make_ctx(notice=said.append))
+    assert any("could not be handed to this audit" in line for line in said)
+    assert "dep-1" in state.unclaimed_ids
+
+
+def test_a_timeout_whose_pause_does_not_finish_says_it_may_bill(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def accepted_only(deployment_id: str) -> dict[str, str]:
+        return {"id": deployment_id}
+
+    platform.revision_final = "stuck"
+    monkeypatch.setattr(platform, "pause_deployment", accepted_only)
+    ctx = make_ctx(deploy_timeout=5.0)
+
+    step = ctx.step(_served(_trained(), ctx))
+
+    assert "may be billing: run `dagnam audit cancel" in str(step.error)

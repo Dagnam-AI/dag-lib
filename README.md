@@ -386,9 +386,11 @@ path = dagnam.models.download(version["id"], artifacts[0]["id"])
 
 `push` creates a model entry and draft version, uploads every file (each
 artifact's registry type inferred from its filename), waits for the platform to
-verify them, and finalizes the version in one call. Pickle and HDF5 files are refused. `resolve` and `get_lineage` fetch version metadata and
-lineage; `download` caches artifacts under `~/.dagnam/models/`, named from
-the artifact's real filename when the server provides one, with the same
+verify them, and finalizes the version in one call. If it fails after the draft exists, the error
+names the draft: `dagnam.models.continue_push(version_id, files=[...])` finishes it. Pickle and
+HDF5 files are refused. `resolve` and `get_lineage` fetch version metadata and lineage; `download`
+caches artifacts under `~/.dagnam/models/`, named from the artifact's real filename when the
+server provides one, with the same
 checksum verification as checkpoints.
 
 The registry takes `.safetensors` and `.onnx` weights; the hub also takes `.gguf`. Convert a PyTorch

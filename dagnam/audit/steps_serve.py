@@ -39,7 +39,7 @@ from dagnam.audit.frontier import (
     latency_of,
     replay_holdout,
 )
-from dagnam.audit.never_served import delete_never_served
+from dagnam.audit.never_served import delete_never_served, pause_unconfirmed
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
 from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import (
@@ -122,7 +122,7 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
         step.deployment_id = exc.deployment_id
         step.deploy_status = None
         with suppress(ClaimError):
-            claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep)
+            claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep, ctx.notice)
         raise
     except DagnamError as exc:
         # No answer, or a server error, says nothing about what was made; a refusal does.
@@ -154,7 +154,7 @@ def _keep_key(state: AuditState, ctx: StepContext, answer: JsonObject) -> None:
     if key is not None:
         ctx.secrets.store(ctx.label, key)
         ctx.step(state).key_ref = ctx.label
-    claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep)
+    claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep, ctx.notice)
 
 
 def create_revision(state: AuditState, ctx: StepContext) -> AuditState:
@@ -227,7 +227,10 @@ def _shut(ctx: StepContext, step: StepState, deployment_id: str) -> str:
         except DagnamError as exc:
             why = str(exc)
         else:
-            return "paused"
+            unconfirmed = pause_unconfirmed(ctx.client, deployment_id, ctx.sleep)
+            if unconfirmed is None:
+                return "paused"
+            return f"{unconfirmed}: run `dagnam audit cancel {ctx.audit_dir}`"
         try:
             if delete_never_served(ctx.client, deployment_id):
                 step.deploy_status = DEPLOY_DELETED

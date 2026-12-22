@@ -18,6 +18,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   asks for confirmation before any of these.
 - `dagnam.datasets.runs` and `dagnam dataset runs` list your workspace's training runs that read a
   dataset.
+- `dagnam.models.continue_push` finishes the draft a failed `models.push` left; the failure names
+  the draft.
 - A license that no Hub page presents (a catalogue base model or a registry version) is accepted
   with `dagnam hub accept-license --catalog-entry-id` or `--version-id`, which shows the recorded
   terms first (SDK: `dagnam.hub.recorded_license_terms` and `accept_recorded_license`). The
@@ -107,6 +109,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
   is not known is not reported as "nothing was touched". A run stopped before the answer to its
   endpoint create arrives names that endpoint, and a cancel first met while the run is publishing
   its halt is handled as a cancel.
+- **Stopping and publishing:** an endpoint is reported paused only once it reads so, `delete` of a
+  deployment is sent once, and an audit says when a resource it made could not be handed to it.
+  `push_run_artifacts` stops at once for a file that was never pushed, and `TaskNotFoundError`,
+  which nothing raised, is removed.
 
 ## [0.25.0] - 2026-12-05
 

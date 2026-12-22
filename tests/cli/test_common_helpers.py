@@ -461,3 +461,13 @@ def test_confirm_destructive_mismatch_exits_1(
         confirm_destructive("delete 2", yes=False, prompt="Type 'delete 2' to continue: ")
     assert exc_info.value.code == 1
     assert "did not match" in capsys.readouterr().err
+
+
+def test_an_interrupt_prints_what_it_left_behind(capsys: StrCapture) -> None:
+    def interrupted(_args: argparse.Namespace) -> None:
+        exc = KeyboardInterrupt()
+        exc.add_note("draft version v1 is kept")
+        raise exc
+
+    assert common.run_command(argparse.Namespace(func=interrupted)) == 130
+    assert "draft version v1 is kept" in capsys.readouterr().err

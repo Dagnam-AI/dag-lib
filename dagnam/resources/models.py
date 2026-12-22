@@ -31,7 +31,7 @@ from dagnam.data.cache import (
     get_cache_size,
     touch_cache,
 )
-from dagnam.resources.model_artifacts import push, push_run_artifacts
+from dagnam.resources.model_artifacts import continue_push, push, push_run_artifacts
 
 logger = logging.getLogger(__name__)
 
@@ -246,6 +246,7 @@ def download(
 
 
 __all__ = [
+    "continue_push",
     "download",
     "get_lineage",
     "get_task_contract",

@@ -227,6 +227,8 @@ class StepContext:
     task_timeout: float = TASK_TIMEOUT_SECONDS
     platform_contracts: str | None = None
     """The ``dagnam-contracts`` version the platform reported before the run; ``None`` if it did not."""
+    notice: Callable[[str], None] = lambda _line: None
+    """Where a step says what the user must hear, such as a refused claim."""
 
     @property
     def workload_dir(self) -> Path:

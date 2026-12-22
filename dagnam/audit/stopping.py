@@ -25,7 +25,7 @@ from dagnam._core.exceptions import (
     TrainingStateError,
 )
 from dagnam.audit.cleanup import ask_platform
-from dagnam.audit.cleanup_kinds import JOB_ENDED, PAUSED_STATUSES
+from dagnam.audit.cleanup_kinds import JOB_ENDED
 from dagnam.audit.cleanup_local import (
     TERMINAL_RUN,
     live,
@@ -34,7 +34,12 @@ from dagnam.audit.cleanup_local import (
     settle_cancel,
 )
 from dagnam.audit.cleanup_walk import unclaimed
-from dagnam.audit.never_served import FIRST_ROLLOUT_STATUSES, delete_never_served
+from dagnam.audit.never_served import (
+    FIRST_ROLLOUT_STATUSES,
+    OFF_STATUSES,
+    delete_never_served,
+    pause_unconfirmed,
+)
 from dagnam.audit.publish import CANCELLED, DELETED, Publisher
 from dagnam.audit.receipt_rows import NOT_CREATED_HERE, Verdict, decide
 from dagnam.audit.state import AuditState, StepState, save_state
@@ -44,7 +49,6 @@ from dagnam.audit.steps_serve import DEPLOY_REQUESTED
 NOT_FOUND_HALT = "audit_not_found"
 """``halted`` when the platform answers 404 for the audit: this key cannot see it. NOT the deleted
 state, which only the platform's own completed delete writes."""
-_OFF = (*PAUSED_STATUSES, "failed")
 
 type Outcome = tuple[str | None, str | None]
 """``("stopped" | "gone" | None, the sentence for the halt | None)``."""
@@ -116,15 +120,22 @@ def _stop_job(client: PlatformClient, job_id: str) -> Outcome:
     return "stopped", f"training run {job_id} was cancelled"
 
 
-def _stop_endpoint(client: PlatformClient, deployment_id: str, step: StepState) -> Outcome:
+def _stop_endpoint(
+    client: PlatformClient,
+    deployment_id: str,
+    step: StepState,
+    sleep: Callable[[float], None],
+) -> Outcome:
     by_hand = _command("deployment", deployment_id)
     try:
         status = client.get_deployment(deployment_id).get("status")
-        if status in _OFF:
+        if status in OFF_STATUSES:
             return "stopped", None
         if status not in FIRST_ROLLOUT_STATUSES:
             client.pause_deployment(deployment_id)
-            return "stopped", f"endpoint {deployment_id} was asked to pause"
+            if why := pause_unconfirmed(client, deployment_id, sleep):
+                return None, f"{why}: {by_hand}"
+            return "stopped", f"endpoint {deployment_id} was paused"
         # One that has served is the owner's to delete.
         if step.deploy_status == "running" or not delete_never_served(client, deployment_id):
             return None, f"left, and it may be billing: {by_hand}"
@@ -197,7 +208,7 @@ def stop_cancelled(
             if kind == "training_job":
                 outcome, sentence = _stop_job(client, made)
             else:
-                outcome, sentence = _stop_endpoint(client, made, step)
+                outcome, sentence = _stop_endpoint(client, made, step, sleep)
             if outcome is not None:
                 (stopped if outcome == "stopped" else gone).add(made)
             if sentence is not None:

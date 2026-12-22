@@ -5,8 +5,14 @@ from __future__ import annotations
 import pytest
 from tests.audit._cleanup import FakeCleanup
 
+from dagnam._core.exceptions import APIError
 from dagnam._types import JsonObject
-from dagnam.audit.never_served import delete_never_served
+from dagnam.audit.never_served import (
+    PAUSE_READS,
+    PAUSE_UNCONFIRMED,
+    delete_never_served,
+    pause_unconfirmed,
+)
 
 
 @pytest.mark.parametrize(
@@ -66,3 +72,32 @@ def test_a_list_not_read_whole_and_clear_deletes_nothing(
 
     assert delete_never_served(platform, "d1") is False
     assert platform.present["deployment"] == {"d1"}
+
+
+def test_a_pause_is_finished_only_when_the_endpoint_reads_off() -> None:
+    platform = FakeCleanup(deployment=["d1"])
+    platform.statuses = {"d1": "paused"}
+    assert pause_unconfirmed(platform, "d1", _no_wait) is None
+
+    platform.statuses = {"d1": "running"}
+    waits: list[float] = []
+    assert pause_unconfirmed(platform, "d1", waits.append) == PAUSE_UNCONFIRMED
+    assert len(waits) == PAUSE_READS - 1
+
+
+def test_an_endpoint_gone_after_a_pause_bills_nothing() -> None:
+    assert pause_unconfirmed(FakeCleanup(), "d1", _no_wait) is None
+
+
+def test_a_pause_nobody_can_read_back_is_unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    platform = FakeCleanup(deployment=["d1"])
+
+    def down(_deployment_id: str) -> JsonObject:
+        raise APIError(503, "down")
+
+    monkeypatch.setattr(platform, "get_deployment", down)
+    assert pause_unconfirmed(platform, "d1", _no_wait) == PAUSE_UNCONFIRMED
+
+
+def _no_wait(_seconds: float) -> None:
+    return None

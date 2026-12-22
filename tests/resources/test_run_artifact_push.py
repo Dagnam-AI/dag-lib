@@ -145,3 +145,17 @@ def test_a_pickle_is_refused_before_any_network_call(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="convert-to-safetensors"):
         models.push_run_artifacts(job_id="j", files=[str(path)], client=client)
     client.upload_run_artifact.assert_not_called()
+
+
+def test_a_file_that_was_never_pushed_is_not_waited_for(
+    tmp_path: Path, monkeypatch: PytestMonkeyPatch
+) -> None:
+    path = tmp_path / "config.json"
+    path.write_bytes(b"{}")
+    client = _client()
+    client.finalize_run_artifacts.side_effect = APIError(422, "artifacts")
+    waits: list[float] = []
+    monkeypatch.setattr(model_artifacts.time, "sleep", waits.append)
+    with pytest.raises(ModelError, match="never pushed"):
+        models.push_run_artifacts(job_id="j", files=[str(path)], client=client)
+    assert waits == []

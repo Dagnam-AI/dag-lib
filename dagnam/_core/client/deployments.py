@@ -93,6 +93,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
         json_body: JsonValue = None,
         idempotent: bool = False,
         idempotency_key: str | None = None,
+        retry: bool = True,
     ) -> JsonObject:
         """One authenticated deployment request answered with a JSON object."""
         resp = self._request(
@@ -105,6 +106,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
             allow_redirects=ALLOW_REDIRECTS,
             idempotent=idempotent,
             idempotency_key=idempotency_key,
+            retry=retry,
         )
         return response_json_object(resp)
 
@@ -226,9 +228,16 @@ class DeploymentsClientMixin(BaseDagnamClient):
         )
 
     def delete_deployment(self, deployment_id: str) -> JsonObject:
-        """``DELETE /v2/deployments/{id}``: accepted; answers the teardown operation."""
+        """``DELETE /v2/deployments/{id}``: accepted; answers the teardown operation.
+
+        Sent once: after a lost answer a second send would report "not found" for a delete that
+        worked.
+        """
         return self._deployment_object(
-            "DELETE", deployment_path(deployment_id), deployment_id=deployment_id
+            "DELETE",
+            deployment_path(deployment_id),
+            deployment_id=deployment_id,
+            retry=False,
         )
 
     def set_deployment_warm(self, deployment_id: str, warm: bool) -> JsonObject:

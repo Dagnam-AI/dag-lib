@@ -9,6 +9,7 @@ from tests.audit._cleanup import FakeCleanup, as_cleanup_client
 
 from dagnam._core.exceptions import APIError, DagnamError
 from dagnam._types import JsonObject
+from dagnam.audit import cleanup_kinds
 from dagnam.audit.cleanup_kinds import (
     BY_KIND,
     KINDS,
@@ -114,7 +115,11 @@ def test_a_live_run_is_cancelled_and_a_live_endpoint_paused() -> None:
         "status": STOPPED,
     }
     assert STOPS["deployment"](client, "dep-1")["status"] == STOPPED
-    assert platform.call_log == [("cancel_training_job", "job-1"), ("pause_deployment", "dep-1")]
+    assert platform.call_log == [
+        ("cancel_training_job", "job-1"),
+        ("pause_deployment", "dep-1"),
+        ("get_deployment", "dep-1"),
+    ]
 
 
 class _OddClient(FakeCleanup):
@@ -325,3 +330,23 @@ def test_an_endpoint_that_never_served_is_deleted_not_left_billing(status: str) 
 
     assert row == {"kind": "deployment", "id": "d1", "status": "deleted"}
     assert platform.present["deployment"] == set()
+
+
+def test_a_pause_the_platform_only_accepted_is_not_reported_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    platform = FakeCleanup(deployment=["d1"])
+    platform.statuses = {"d1": "running"}
+
+    def accepted_only(deployment_id: str) -> JsonObject:
+        return {"id": deployment_id}
+
+    def no_wait(_client: object, _deployment_id: str) -> str:
+        return "not paused yet"
+
+    monkeypatch.setattr(platform, "pause_deployment", accepted_only)
+    monkeypatch.setattr(cleanup_kinds, "pause_unconfirmed", no_wait)
+
+    row = STOPS["deployment"](as_cleanup_client(platform), "d1")
+
+    assert (row["status"], row["reason"]) == ("blocked", "not paused yet")

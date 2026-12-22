@@ -210,3 +210,14 @@ def test_a_claim_waits_out_a_teardown_that_holds_the_audit(refusals: int, claime
         with pytest.raises(ClaimError):
             claim_recorded(client, state, sleep=slept.append)
         assert sum(slept) <= BUSY_WAIT
+
+
+def test_a_refusal_already_recorded_is_not_said_again() -> None:
+    state = _state()
+    client = _Client(refuse={"ds-2", "job-1"}, codes={"job-1": "in_use_elsewhere"})
+    claim_recorded(client, state)
+    said: list[str] = []
+
+    claim_recorded(client, state, said.append)
+
+    assert said == []

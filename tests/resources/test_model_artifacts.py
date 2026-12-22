@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.exceptions import APIError, ChecksumError, ModelError
+from dagnam._core.exceptions import APIError, ChecksumError, ModelError, UploadError
 from dagnam.resources import models
 from dagnam.resources.model_artifacts import (
     _infer_artifact_type,  # pyright: ignore[reportPrivateUsage]  # the naming table under test
@@ -145,3 +146,48 @@ def test_a_failed_finalize_is_raised(tmp_path: Path, status: int, found: str) ->
     client.get_model_version.return_value = {"id": "version-1", "status": found}
     with pytest.raises(APIError):
         _push(client, [_file(tmp_path, "w.onnx")], _Clock())
+
+
+def test_a_failed_upload_names_the_draft_and_how_to_continue_it(tmp_path: Path) -> None:
+    client = _client()
+    client.upload_model_artifact.side_effect = UploadError("storage said no")
+    with pytest.raises(UploadError) as raised:
+        _push(client, [_file(tmp_path, "w.onnx")], _Clock())
+    (note,) = raised.value.__notes__
+    assert "version-1" in note
+    assert "continue_push" in note
+
+
+def _draft(*rows: tuple[str, str, str]) -> MagicMock:
+    """A client whose draft holds ``(logical_key, status, sha256)`` rows, then verifies all."""
+    client = _client()
+    held = [{"logical_key": k, "verification_status": s, "sha256": d} for k, s, d in rows]
+    client.list_model_version_artifacts.side_effect = [{"items": held}, {"items": []}]
+    return client
+
+
+def test_continue_push_sends_only_what_the_draft_does_not_hold(tmp_path: Path) -> None:
+    held = _file(tmp_path, "w.onnx")
+    missing = _file(tmp_path, "config.json")
+    failed = _file(tmp_path, "README.md")
+    client = _draft(
+        ("weights/w.onnx", "verified", hashlib.sha256(b"w").hexdigest()),
+        ("readme/README.md", "failed", hashlib.sha256(b"w").hexdigest()),
+    )
+    assert models.continue_push(
+        "version-1", files=[str(held), str(missing), str(failed)], client=client
+    ) == {"id": "version-1", "status": "ready"}
+    assert [c.kwargs["logical_key"] for c in client.upload_model_artifact.call_args_list] == [
+        "architecture_config/config.json",
+        "readme/README.md",
+    ]
+    client.create_model_entry.assert_not_called()
+    client.finalize_model_version.assert_called_once_with("version-1")
+
+
+def test_continue_push_refuses_to_publish_older_bytes_than_the_file(tmp_path: Path) -> None:
+    client = _draft(("weights/w.onnx", "verified", "0" * 64))
+    with pytest.raises(ModelError, match="different content"):
+        models.continue_push("version-1", files=[str(_file(tmp_path, "w.onnx"))], client=client)
+    client.upload_model_artifact.assert_not_called()
+    client.finalize_model_version.assert_not_called()

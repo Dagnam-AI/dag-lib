@@ -328,7 +328,9 @@ def run_command(args: argparse.Namespace) -> int:
     debug = bool(getattr(args, "debug", False)) or bool(os.environ.get("DAGNAM_DEBUG"))
     try:
         args.func(args)
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as exc:
+        for note in getattr(exc, "__notes__", ()):
+            print(note, file=sys.stderr)
         return 130
     except BrokenPipeError:
         # Downstream pipe closed (e.g. `dagnam ... | head`): exit quietly, and

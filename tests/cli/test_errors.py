@@ -410,3 +410,15 @@ def test_an_inherited_license_points_at_the_base_models_files() -> None:
         "Accept it", model_id="m1", license="custom", base_model_id="b1"
     )
     assert "dagnam hub files b1" in errors_mod.render_error(exc)
+
+
+def test_a_note_on_an_sdk_error_is_shown() -> None:
+    exc = DagnamError("the upload failed")
+    exc.add_note("draft version v1 is kept")
+    assert "draft version v1 is kept" in errors_mod.render_error(exc)
+
+
+def test_notes_on_an_unexpected_error_stay_hidden() -> None:
+    exc = RuntimeError("boom")
+    exc.add_note("internal detail")
+    assert "internal detail" not in errors_mod.render_error(exc)

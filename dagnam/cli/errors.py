@@ -138,8 +138,16 @@ def render_report(report: ErrorReport, *, color: bool) -> str:
 
 
 def render_error(exc: BaseException) -> str:
-    """Render any exception into the unified error block."""
-    return render_report(_report_for(exc), color=color_enabled())
+    """Render any exception into the unified error block.
+
+    An SDK error's notes (what it left behind, and how to finish or remove it) are bullets.
+    """
+    from dagnam._core.exceptions import DagnamError
+
+    report = _report_for(exc)
+    if isinstance(exc, DagnamError):
+        report.bullets.extend(getattr(exc, "__notes__", ()))
+    return render_report(report, color=color_enabled())
 
 
 def render_message(message: str, *, hint: str | None = None) -> str:

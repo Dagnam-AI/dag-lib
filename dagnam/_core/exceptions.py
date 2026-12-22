@@ -466,14 +466,6 @@ class PayloadTooLargeError(QuotaExceededError):
     """
 
 
-class TaskNotFoundError(DagnamError):
-    """Async task ID not found (404)."""
-
-    def __init__(self, task_id: str):
-        self.task_id = task_id
-        super().__init__(f"Task '{task_id}' not found")
-
-
 class LROTimeoutError(DagnamError):
     """Long-running operation did not reach a terminal state within the timeout."""
 

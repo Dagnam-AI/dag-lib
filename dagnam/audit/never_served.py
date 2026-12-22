@@ -1,16 +1,27 @@
-"""An endpoint on its first rollout cannot be paused: it is deleted, as the platform's own cancel does.
+"""How an endpoint is known to be off, and what is done with one that cannot be paused.
 
-A pause is taken from ``running`` only. Left alone, an endpoint still provisioning comes up and is
-billed, so wherever this library would only pause, a refused pause ends here.
+A pause is accepted (202) and finishes later, so nothing is reported paused until the endpoint
+reads so. It is taken from ``running`` only: an endpoint on its first rollout cannot be paused and,
+left alone, comes up and is billed, so wherever this library would only pause, a refused pause ends
+in a delete, as the platform's own cancel does.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import time
 from typing import Protocol
 
+from dagnam._core.exceptions import DagnamError, DeploymentNotFoundError
 from dagnam._types import JsonObject
 
 FIRST_ROLLOUT_STATUSES = frozenset({"deploying", "not_provisioned"})
+OFF_STATUSES = frozenset({"paused", "stopped", "failed"})
+"""Statuses in which nothing runs."""
+PAUSE_READS = 12
+PAUSE_POLL = 5.0
+"""A pause is read back this many times, this far apart: about a minute."""
+PAUSE_UNCONFIRMED = "the platform accepted the pause but the endpoint does not read paused yet, and it may be billing"
 
 
 class EndpointClient(Protocol):
@@ -27,6 +38,25 @@ class EndpointClient(Protocol):
     def delete_deployment(self, deployment_id: str) -> JsonObject | None:
         """``DELETE /v2/deployments/{id}``."""
         ...
+
+
+def pause_unconfirmed(
+    client: EndpointClient,
+    deployment_id: str,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str | None:
+    """Why an accepted pause cannot be reported done; ``None`` once the endpoint is off or gone."""
+    for attempt in range(PAUSE_READS):
+        if attempt:
+            sleep(PAUSE_POLL)
+        try:
+            if client.get_deployment(deployment_id).get("status") in OFF_STATUSES:
+                return None
+        except DeploymentNotFoundError:
+            return None
+        except DagnamError:
+            continue
+    return PAUSE_UNCONFIRMED
 
 
 def delete_never_served(client: EndpointClient, deployment_id: str) -> bool:
@@ -54,4 +84,13 @@ def delete_never_served(client: EndpointClient, deployment_id: str) -> bool:
     return True
 
 
-__all__ = ["FIRST_ROLLOUT_STATUSES", "EndpointClient", "delete_never_served"]
+__all__ = [
+    "FIRST_ROLLOUT_STATUSES",
+    "OFF_STATUSES",
+    "PAUSE_POLL",
+    "PAUSE_READS",
+    "PAUSE_UNCONFIRMED",
+    "EndpointClient",
+    "delete_never_served",
+    "pause_unconfirmed",
+]

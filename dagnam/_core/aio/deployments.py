@@ -36,6 +36,7 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         json_body: JsonValue = None,
         idempotent: bool = False,
         idempotency_key: str | None = None,
+        retry: bool = True,
     ) -> JsonObject:
         resp = await self._request(
             method,
@@ -45,6 +46,7 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
             raise_for=lambda r: raise_for_deployment(r, deployment_id),
             idempotent=idempotent,
             idempotency_key=idempotency_key,
+            retry=retry,
         )
         return response_json_object(resp)
 
@@ -141,8 +143,12 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         )
 
     async def delete_deployment(self, deployment_id: str) -> JsonObject:
+        """Sent once: a second send would report "not found" for a delete that worked."""
         return await self._deployment_object(
-            "DELETE", deployment_path(deployment_id), deployment_id=deployment_id
+            "DELETE",
+            deployment_path(deployment_id),
+            deployment_id=deployment_id,
+            retry=False,
         )
 
     async def set_deployment_warm(self, deployment_id: str, warm: bool) -> JsonObject:

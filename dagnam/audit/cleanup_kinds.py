@@ -30,7 +30,7 @@ from dagnam._core.exceptions import (
     VersionKeptError,
 )
 from dagnam._types import JsonObject
-from dagnam.audit.never_served import EndpointClient, delete_never_served
+from dagnam.audit.never_served import EndpointClient, delete_never_served, pause_unconfirmed
 from dagnam.audit.receipt_rows import ALREADY_STOPPED, NOT_ANSWERED, PLATFORM_ONLY, blocked
 from dagnam.audit.steps import CONFLICT_STATUS
 
@@ -463,6 +463,8 @@ def _stop_deployment(client: CleanupClient, deployment_id: str) -> dict[str, Any
         ):  # nothing runs: as the platform counts it
             return {**row, "status": STOPPED, "code": ALREADY_STOPPED}
         return blocked("deployment", deployment_id, _say(exc))
+    if why := pause_unconfirmed(client, deployment_id):
+        return blocked("deployment", deployment_id, why)
     return {**row, "status": STOPPED}
 
 

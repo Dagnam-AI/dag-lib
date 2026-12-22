@@ -102,7 +102,80 @@ def push(
             verification did not finish in ``inspection_timeout`` seconds.
         ChecksumError: an artifact failed verification.
         UploadError: storage did not take a file.
+
+    A failure after the draft version exists carries a note naming it; continue it with
+    :func:`continue_push`.
     """
+    keys = _checked_files(files)
+    resolved = resolve_client(client, api_key, api_url)
+    entry = resolved.create_model_entry(
+        {"name": name, "slug": slug, "description": description, "visibility": visibility}
+    )
+    version = resolved.create_model_version(
+        str(entry["id"]), {"origin": origin, "license": license}
+    )
+    return _fill_draft(
+        resolved,
+        str(version["id"]),
+        keys,
+        timeout=inspection_timeout,
+        poll=poll_seconds,
+        sleep=sleep,
+        now=now,
+    )
+
+
+def continue_push(
+    version_id: str,
+    *,
+    files: Sequence[str],
+    inspection_timeout: float = 600.0,
+    poll_seconds: float = 3.0,
+    sleep: Callable[[float], None] = time.sleep,
+    now: Callable[[], float] = time.monotonic,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Finish a draft version a failed :func:`push` left: upload what it lacks and finalize.
+
+    Give the same ``files`` as the push. One the draft already holds is not sent again.
+
+    Raises:
+        FileNotFoundError, ValueError, ChecksumError, UploadError: as :func:`push`.
+        ModelError: as :func:`push`, or the draft holds different content under a file's name.
+    """
+    keys = _checked_files(files)
+    resolved = resolve_client(client, api_key, api_url)
+    page = resolved.list_model_version_artifacts(version_id)
+    held = {
+        str(row.get("logical_key")): row.get("sha256")
+        for row in map(ensure_json_object, ensure_json_array(page.get("items")))
+        if row.get("verification_status") != "failed"
+    }
+    missing: list[tuple[str, Path]] = []
+    for kind, path in keys:
+        key = f"{kind}/{path.name}"
+        if key not in held:
+            missing.append((kind, path))
+        elif held[key] not in (None, compute_file_checksum(path)):
+            raise ModelError(
+                f"Model version {version_id} already holds different content as {key}; "
+                "push a new version instead"
+            )
+    return _fill_draft(
+        resolved,
+        version_id,
+        missing,
+        timeout=inspection_timeout,
+        poll=poll_seconds,
+        sleep=sleep,
+        now=now,
+    )
+
+
+def _checked_files(files: Sequence[str]) -> list[tuple[str, Path]]:
+    """``(artifact type, path)`` per file; refused here, so a typo never leaves an orphaned draft."""
     paths = [Path(file_str) for file_str in files]
     for path in paths:
         check_artifact_format(path)
@@ -115,22 +188,38 @@ def push(
     keys = [(_infer_artifact_type(path), path) for path in paths]
     if len({f"{kind}/{path.name}" for kind, path in keys}) != len(paths):
         raise ModelError("two files would be stored under one name; rename one")
+    return keys
 
-    resolved = resolve_client(client, api_key, api_url)
-    entry = resolved.create_model_entry(
-        {"name": name, "slug": slug, "description": description, "visibility": visibility}
-    )
-    version = resolved.create_model_version(
-        str(entry["id"]), {"origin": origin, "license": license}
-    )
-    version_id = str(version["id"])
-    for kind, path in keys:
-        resolved.upload_model_artifact(
-            version_id, path, artifact_type=kind, logical_key=f"{kind}/{path.name}"
+
+def _fill_draft(
+    resolved: DagnamClient,
+    version_id: str,
+    keys: Sequence[tuple[str, Path]],
+    *,
+    timeout: float,
+    poll: float,
+    sleep: Callable[[float], None],
+    now: Callable[[], float],
+) -> JsonObject:
+    """Upload, verify and finalize; whatever stops it, the error names the draft."""
+    try:
+        for kind, path in keys:
+            resolved.upload_model_artifact(
+                version_id, path, artifact_type=kind, logical_key=f"{kind}/{path.name}"
+            )
+        _wait_for_verification(
+            resolved, version_id, timeout=timeout, poll=poll, sleep=sleep, now=now
         )
-    _wait_for_verification(
-        resolved, version_id, timeout=inspection_timeout, poll=poll_seconds, sleep=sleep, now=now
-    )
+        return _finalize(resolved, version_id)
+    except BaseException as exc:
+        exc.add_note(
+            f"Draft version {version_id} is kept: finish it with "
+            f"dagnam.models.continue_push({version_id!r}, files=[...])."
+        )
+        raise
+
+
+def _finalize(resolved: DagnamClient, version_id: str) -> JsonObject:
     try:
         return resolved.finalize_model_version(version_id)
     except APIError as exc:
@@ -174,7 +263,8 @@ def push_run_artifacts(
     Raises:
         FileNotFoundError: a path in ``files`` does not exist, before any request.
         ValueError: a pickle or HDF5 file, before any request.
-        ModelError: no job id, or two files of one artifact type.
+        ModelError: no job id, two files of one artifact type, or a file the run's recipe
+            expects was never pushed.
         UploadError: storage did not take a file.
         AuthError: no usable run token.
         TrainingJobNotFoundError: no such job, or the run token opens nothing now.
@@ -218,10 +308,16 @@ def push_run_artifacts(
             return resolved.finalize_run_artifacts(run_id)
         except APIError as exc:
             # A dropped connection and a server error are as worth asking again as "not yet".
+            # The platform names ``artifacts`` for a file never pushed: waiting cannot help.
+            if exc.status_code == 422 and exc.message == "artifacts":
+                raise ModelError(
+                    "a file this run's recipe expects was never pushed: name every expected "
+                    "file in `files` and push again"
+                ) from exc
             if exc.status_code not in (0, 422) and exc.status_code < 500:
                 raise
         time.sleep(wait)
     return resolved.finalize_run_artifacts(run_id)
 
 
-__all__ = ["push", "push_run_artifacts"]
+__all__ = ["continue_push", "push", "push_run_artifacts"]

@@ -378,6 +378,7 @@ def run_audit_held(
                     run_timeout=run_timeout,
                     deploy_timeout=deploy_timeout,
                     platform_contracts=check.contracts,
+                    notice=notice,
                 )
                 if publisher is not None:
                     publisher.candidate(ctx, step)

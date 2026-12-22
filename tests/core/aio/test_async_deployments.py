@@ -115,3 +115,12 @@ async def test_async_a_create_with_no_answer_names_the_key_that_replays_it(
     mock.post(f"{BASE}/from-model-version").mock(side_effect=httpx.ConnectError("lost"))
     with pytest.raises(APIError, match="idempotency key k-1"):
         await client.deploy_model_version("mv", name="n", project_id="p", idempotency_key="k-1")
+
+
+async def test_async_a_delete_with_no_answer_is_not_sent_again(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    route = mock.delete(f"{BASE}/d1").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError):
+        await client.delete_deployment("d1")
+    assert route.call_count == 1

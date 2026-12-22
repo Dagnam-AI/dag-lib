@@ -217,3 +217,12 @@ def test_a_create_with_no_answer_names_the_key_that_replays_it(
     with pytest.raises(APIError) as exc:
         client.deploy_model_version("mv", name="n", project_id="p", idempotency_key="k-1")
     assert "idempotency key k-1" in str(exc.value)
+
+
+def test_a_delete_with_no_answer_is_not_sent_again(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.delete(f"{BASE}/d1", exc=requests_lib.ConnectionError("lost"))
+    with pytest.raises(APIError):
+        client.delete_deployment("d1")
+    assert rmock.call_count == 1

@@ -93,6 +93,7 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
         raise_for: Callable[[httpx.Response], None] | None = None,
         idempotent: bool = False,
         idempotency_key: str | None = None,
+        retry: bool = True,
     ) -> httpx.Response:
         """Issue an async request, retrying transient failures when ``raise_for`` is set.
 
@@ -101,6 +102,7 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
         mixin opts in. When ``raise_for`` is supplied, transient 429/5xx (and
         status-0 transport failures) retry per the shared policy; the mapper
         still runs on the final response so domain 404s keep their exact types.
+        ``retry=False`` sends the request once, whatever it answers.
         """
         url = f"{self.api_url}{path}"
         req_headers = dict(headers or self._headers())
@@ -111,8 +113,10 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
         method_upper = method.upper()
         original = self.api_key
         refreshed = False
-        retryable = raise_for is not None and (
-            method_upper in {"GET", "HEAD", "PUT", "DELETE"} or bool(idempotency_key)
+        retryable = (
+            retry
+            and raise_for is not None
+            and (method_upper in {"GET", "HEAD", "PUT", "DELETE"} or bool(idempotency_key))
         )
 
         async def _send() -> httpx.Response:

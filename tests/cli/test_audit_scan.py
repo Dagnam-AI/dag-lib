@@ -447,7 +447,11 @@ def test_a_forced_rescan_names_what_it_retired_that_is_still_live_and_how_to_sto
     platform = FakeCleanup(job=["job-1", "job-2"], deployment=["dep-2"])
     monkeypatch.setattr("dagnam.cli.audit_cleanup.client_from_env", lambda: platform)
     assert run_cli(["audit", "cancel", str(out)]) == 0
-    assert platform.call_log == [("cancel_training_job", "job-1"), ("pause_deployment", "dep-2")]
+    assert platform.call_log == [
+        ("cancel_training_job", "job-1"),
+        ("pause_deployment", "dep-2"),
+        ("get_deployment", "dep-2"),
+    ]
     capsys.readouterr()
 
     assert run_cli(argv) == 0  # and a scan with nothing live left to name says nothing

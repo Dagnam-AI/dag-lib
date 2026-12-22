@@ -133,8 +133,11 @@ def claim_recorded(
         for ids in (refused, kept):
             if step.training_job_id in ids and step.model_version_id is not None:
                 ids.add(step.model_version_id)  # its weights follow its run
-    state.unclaimed_ids += sorted(refused - set(state.unclaimed_ids))
-    state.kept_ids += sorted(kept - set(state.kept_ids))
+    # Every recorded id is sent each time: only what is newly refused is said.
+    refused -= set(state.unclaimed_ids)
+    kept -= set(state.kept_ids)
+    state.unclaimed_ids += sorted(refused)
+    state.kept_ids += sorted(kept)
     state.claim_pending = False
     if kept:
         count = len(kept)
@@ -157,6 +160,7 @@ def claim_created(
     state: AuditState,
     audit_dir: Path,
     sleep: Callable[[float], None] = time.sleep,
+    say: Callable[[str], None] = lambda _line: None,
 ) -> None:
     """Hand a published audit what was just made; nothing for an unpublished one.
 
@@ -167,7 +171,7 @@ def claim_created(
         return
     state.claim_pending = True
     save_state(audit_dir, state)
-    claim_recorded(client, state, sleep=sleep)
+    claim_recorded(client, state, say, sleep)
 
 
 __all__ = [

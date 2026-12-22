@@ -65,6 +65,7 @@ def test_cancel_cancels_running_jobs_pauses_deployments_and_nothing_else(
         mock.call.get_deployment("dep-2"),  # saved as paused: its live status is read, not trusted
         mock.call.cancel_training_job("job-1"),
         mock.call.pause_deployment("dep-1"),
+        mock.call.get_deployment("dep-1"),  # read back: a pause finishes later
     ]
     out = capsys.readouterr().out
     assert "training_job job-1: stopped" in out
@@ -263,8 +264,12 @@ def test_cancel_pauses_a_scored_candidates_live_endpoint_exactly_once(
     save_state(root, state)
 
     with mock.patch("dagnam._core.client.DagnamClient") as client:
+        client.return_value.get_deployment.return_value = {"status": "paused"}
         assert run_cli(["audit", "cancel", str(root)]) == 0
-    assert client.return_value.method_calls == [mock.call.pause_deployment("dep-1")]
+    assert client.return_value.method_calls == [
+        mock.call.pause_deployment("dep-1"),
+        mock.call.get_deployment("dep-1"),
+    ]
     step = load_state(root).workloads["w1"][SFT]
     assert (step.run_status, step.deploy_status, step.error) == ("completed", "paused", None)
 

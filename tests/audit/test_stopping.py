@@ -342,3 +342,19 @@ def test_an_endpoint_asked_for_but_never_answered_is_named(
     assert "audit-w1-head_tune" in said
     assert "dagnam deployments list" in said
     assert "audit-w1-head_tune" in still_live(state)[0]
+
+
+def test_a_pause_still_running_is_not_recorded_as_paused(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def accepted_only(deployment_id: str) -> dict[str, str]:
+        return {"id": deployment_id}
+
+    monkeypatch.setattr(platform, "pause_deployment", accepted_only)
+    state = _state(deployment_id="dep-1")
+
+    said = _stop(audit_dir, state, platform)
+
+    assert _step(state).deploy_status != "paused"
+    assert "may be billing" in said
+    assert "dagnam deployments delete dep-1" in said
