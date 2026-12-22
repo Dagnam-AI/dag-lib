@@ -304,7 +304,8 @@ def test_an_endpoint_the_owner_paused_already_is_already_stopped_not_blocked(
     row = STOPS["deployment"](as_cleanup_client(platform), "d1")
     assert row == {"kind": "deployment", "id": "d1", "status": STOPPED, "code": ALREADY_STOPPED}
 
-    platform.statuses = {"d1": "deploying"}  # one that will not pause and is not paused
+    platform.statuses = {"d1": "deploying"}  # redeploying after it served: left alone
+    platform.served = {"d1"}
     assert STOPS["deployment"](as_cleanup_client(platform), "d1")["status"] == "blocked"
 
     def unreadable(_: str) -> JsonObject:
@@ -312,3 +313,15 @@ def test_an_endpoint_the_owner_paused_already_is_already_stopped_not_blocked(
 
     monkeypatch.setattr(platform, "get_deployment", unreadable)
     assert STOPS["deployment"](as_cleanup_client(platform), "d1")["status"] == "blocked"
+
+
+@pytest.mark.parametrize("status", ["deploying", "not_provisioned"])
+def test_an_endpoint_that_never_served_is_deleted_not_left_billing(status: str) -> None:
+    """The fake refuses the pause, as the server does for anything that is not running."""
+    platform = FakeCleanup(deployment=["d1"])
+    platform.statuses = {"d1": status}
+
+    row = STOPS["deployment"](as_cleanup_client(platform), "d1")
+
+    assert row == {"kind": "deployment", "id": "d1", "status": "deleted"}
+    assert platform.present["deployment"] == set()

@@ -245,7 +245,7 @@ def test_wait_active_records_a_failed_revision(
     assert platform.paused == []
 
 
-def test_wait_active_timeout_cannot_pause_a_first_rollout(
+def test_wait_active_timeout_deletes_an_endpoint_that_never_served(
     make_ctx: Callable[..., StepContext], platform: FakePlatform, clock: Clock
 ) -> None:
     platform.revision_final = "stuck"
@@ -253,9 +253,9 @@ def test_wait_active_timeout_cannot_pause_a_first_rollout(
     step = ctx.step(_served(_trained(), ctx))
     assert (step.deploy_status, step.error) == (
         "timeout",
-        "deploy_timeout: not active after 5s; it could not be paused",
+        "deploy_timeout: not active after 5s; it never served and was deleted",
     )
-    assert platform.paused == []
+    assert (platform.paused, platform.deleted) == ([], ["dep-1"])
     assert clock.t >= 5.0
 
 
@@ -276,25 +276,14 @@ def test_wait_active_timeout_of_a_published_audit_pauses_nothing_the_audits_canc
     assert "pause_deployment" not in platform.call_log
 
 
-def test_wait_active_timeout_tolerates_a_deployment_that_cannot_be_paused(
-    make_ctx: Callable[..., StepContext],
-    platform: FakePlatform,
-    clock: Clock,
-    monkeypatch: pytest.MonkeyPatch,
+def test_wait_active_timeout_says_an_endpoint_it_could_not_shut_may_be_billing(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A revision that never activated leaves the deployment unpausable; the timeout still records."""
-    from dagnam._core.exceptions import DeploymentStateError
-
-    def refuse(deployment_id: str) -> None:
-        raise DeploymentStateError("Invalid status transition from not_provisioned to paused")
+    def fail(_deployment_id: str) -> None:
+        raise APIError(503, "down")
 
     platform.revision_final = "stuck"
-    monkeypatch.setattr(platform, "pause_deployment", refuse)
+    monkeypatch.setattr(platform, "delete_deployment", fail)
     ctx = make_ctx(deploy_timeout=5.0)
     step = ctx.step(_served(_trained(), ctx))
-    assert (step.deploy_status, step.error) == (
-        "timeout",
-        "deploy_timeout: not active after 5s; it could not be paused",
-    )
-    assert platform.paused == []
-    assert clock.t >= 5.0
+    assert "it may be billing" in str(step.error)

@@ -30,6 +30,7 @@ from dagnam._core.exceptions import (
     VersionKeptError,
 )
 from dagnam._types import JsonObject
+from dagnam.audit.never_served import EndpointClient, delete_never_served
 from dagnam.audit.receipt_rows import ALREADY_STOPPED, NOT_ANSWERED, PLATFORM_ONLY, blocked
 from dagnam.audit.steps import CONFLICT_STATUS
 
@@ -54,7 +55,7 @@ class PlatformOnlyError(CleanupBlockedError):
     """The platform has no route this client can use for it; only the platform can remove it."""
 
 
-class CleanupClient(Protocol):
+class CleanupClient(EndpointClient, Protocol):
     """The ``DagnamClient`` methods deletion drives; a fake implements these and no more."""
 
     @property
@@ -80,14 +81,6 @@ class CleanupClient(Protocol):
 
     def pause_deployment(self, deployment_id: str) -> JsonObject:
         """``POST /v2/deployments/{id}/pause``; raises ``DeploymentStateError`` when it cannot."""
-        ...
-
-    def get_deployment(self, deployment_id: str) -> JsonObject:
-        """``GET /v2/deployments/{id}``; raises ``DeploymentNotFoundError``."""
-        ...
-
-    def delete_deployment(self, deployment_id: str) -> JsonObject | None:
-        """``DELETE /v2/deployments/{id}``; a refusal is a ``DeploymentStateError``."""
         ...
 
     def get_model_version(self, version_id: str) -> JsonObject:
@@ -444,9 +437,9 @@ def _stop_job(client: CleanupClient, job_id: str) -> dict[str, Any]:
 
 
 def _stop_deployment(client: CleanupClient, deployment_id: str) -> dict[str, Any]:
-    """Pause one deployment: ``stopped``, ``already_absent`` or ``blocked`` with why -- never a raise.
+    """Pause one deployment: ``stopped``, ``deleted``, ``already_absent`` or ``blocked`` with why.
 
-    One whose revision never activated cannot be paused, and says why.
+    One still on its first rollout cannot be paused and is deleted; never a raise.
     """
     row: dict[str, Any] = {"kind": "deployment", "id": deployment_id}
     try:
@@ -456,6 +449,11 @@ def _stop_deployment(client: CleanupClient, deployment_id: str) -> dict[str, Any
     except _ANSWERS as exc:
         if _is_paused(client, deployment_id):  # the owner paused it already: nothing to stop
             return {**row, "status": STOPPED, "code": ALREADY_STOPPED}
+        try:
+            if delete_never_served(client, deployment_id):
+                return {**row, "status": "deleted"}
+        except _ANSWERS as failed:
+            return blocked("deployment", deployment_id, _say(failed))
         return blocked("deployment", deployment_id, _say(exc))
     return {**row, "status": STOPPED}
 

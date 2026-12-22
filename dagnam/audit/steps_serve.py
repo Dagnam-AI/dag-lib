@@ -23,6 +23,7 @@ from dagnam_contracts.prompts import parse_chat_prompt
 
 from dagnam._core.exceptions import (
     APIError,
+    DagnamError,
     DeploymentNotFoundError,
     DeploymentStateError,
     InsufficientCreditsError,
@@ -33,6 +34,7 @@ from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject
 from dagnam.audit.claims import ClaimError, claim_created
 from dagnam.audit.frontier import Endpoint, latency_of, replay_holdout
+from dagnam.audit.never_served import delete_never_served
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
 from dagnam.audit.state import AuditState, save_state
 from dagnam.audit.steps import (
@@ -157,7 +159,7 @@ def _revision_status(ctx: StepContext, deployment_id: str) -> JsonObject:
 
 
 def wait_active(state: AuditState, ctx: StepContext) -> AuditState:
-    """Wait for the revision to go active; a failure or timeout is recorded (an unpublished audit's endpoint is paused).
+    """Wait for the revision to go active; a failure or timeout is recorded (an unpublished audit's endpoint is paused or deleted).
 
     A candidate that already scored waits for nothing: it was deployed,
     replayed and scored on an earlier run, and ``dagnam audit cancel`` may
@@ -190,16 +192,26 @@ def wait_active(state: AuditState, ctx: StepContext) -> AuditState:
             # A published audit's endpoint is paused by the audit's own cancel and nothing else.
             step.error = f"{waited}; `dagnam audit cancel` stops it"
             return state
-        # A revision that never activated leaves the deployment unpausable; the timeout is
-        # recorded either way, and says which it was.
-        try:
-            ctx.client.pause_deployment(deployment_id)
-            step.error = f"{waited}; paused"
-        except DeploymentStateError:
-            step.error = f"{waited}; it could not be paused"
+        # The timeout is recorded either way, and says what became of the endpoint.
+        step.error = f"{waited}; {_shut(ctx, deployment_id)}"
         return state
     step.deploy_status = DEPLOY_RUNNING
     return state
+
+
+def _shut(ctx: StepContext, deployment_id: str) -> str:
+    """Pause the endpoint, or delete one that never served; the words for the candidate's error."""
+    try:
+        ctx.client.pause_deployment(deployment_id)
+        return "paused"
+    except DeploymentStateError:
+        pass
+    try:
+        if delete_never_served(ctx.client, deployment_id):
+            return "it never served and was deleted"
+    except DagnamError as exc:
+        return f"it could not be paused or deleted ({exc}): it may be billing"
+    return "it could not be paused"
 
 
 def _balance(ctx: StepContext) -> int | None:

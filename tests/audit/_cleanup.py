@@ -80,6 +80,8 @@ class FakeCleanup:
         """Job ids that already ended: cancelling one is the platform's 400."""
         self.unpausable: set[str] = set()
         """Deployment ids whose revision never activated: pausing one is a 409."""
+        self.served: set[str] = set()
+        """Deployment ids with an active revision."""
         self.statuses: dict[str, str] = {}
         """id -> the ``status`` a read of a job or an endpoint reports (else: a run that has not
         ended is ``running``; an endpoint is ``paused`` unless it cannot be paused, which a delete of
@@ -164,7 +166,8 @@ class FakeCleanup:
         self.call_log.append(("pause_deployment", deployment_id))
         if deployment_id not in self.present["deployment"]:
             raise DeploymentNotFoundError(deployment_id)
-        if deployment_id in self.unpausable:
+        running = self.statuses.get(deployment_id, "running") == "running"
+        if deployment_id in self.unpausable or not running:
             raise DeploymentStateError("Invalid status transition from not_provisioned to paused")
         self.statuses[deployment_id] = "paused"  # what a read says from now on
         return {"id": deployment_id, "status": "paused"}
@@ -174,6 +177,10 @@ class FakeCleanup:
         found = self._need("deployment", deployment_id, DeploymentNotFoundError)
         default = "running" if deployment_id in self.unpausable else "paused"
         return {**found, "status": self.statuses.get(deployment_id, default)}
+
+    def get_deployment_revisions(self, deployment_id: str) -> JsonObject:
+        self.call_log.append(("get_deployment_revisions", deployment_id))
+        return {"items": [{"id": "rev-1", "is_active": deployment_id in self.served}]}
 
     def delete_deployment(self, deployment_id: str) -> JsonObject | None:
         self.call_log.append(("delete_deployment", deployment_id))

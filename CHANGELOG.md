@@ -71,7 +71,7 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `stream_events` are removed.
 - **Audit:** runs on API v2; `cancel` and `delete` wait for the platform's receipt.
   A run that meets a cancel stops the training run and endpoint it started (an endpoint that
-  never served is deleted) and names them in the halt, a failed scan upload carries the reserved
+  never served is deleted, here and on a local audit's cancel or deploy timeout) and names them in the halt, a failed scan upload carries the reserved
   `audit_id` (`complete_audit_scan` repeats the last step), and a cancel or delete whose outcome
   is not known is not reported as "nothing was touched".
 

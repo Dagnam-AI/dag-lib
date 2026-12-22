@@ -20,6 +20,7 @@ from dagnam._core.exceptions import (
 )
 from dagnam.audit.cleanup_kinds import JOB_ENDED, PAUSED_STATUSES
 from dagnam.audit.cleanup_local import live, mark_cancelled
+from dagnam.audit.never_served import FIRST_ROLLOUT_STATUSES, delete_never_served
 from dagnam.audit.publish import DELETED
 from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import PlatformClient
@@ -27,7 +28,6 @@ from dagnam.audit.steps import PlatformClient
 NOT_FOUND_HALT = "audit_not_found"
 """``halted`` when the platform answers 404 for the audit: this key cannot see it. NOT the deleted
 state, which only the platform's own completed delete writes."""
-_NEVER_SERVED = ("deploying", "not_provisioned")
 _OFF = (*PAUSED_STATUSES, "failed")
 
 type Outcome = tuple[str | None, str | None]
@@ -62,12 +62,12 @@ def _stop_endpoint(client: PlatformClient, deployment_id: str, step: StepState) 
         status = client.get_deployment(deployment_id).get("status")
         if status in _OFF:
             return "stopped", None
-        if status not in _NEVER_SERVED:
+        if status not in FIRST_ROLLOUT_STATUSES:
             client.pause_deployment(deployment_id)
             return "stopped", f"{named} was asked to pause"
-        if step.deploy_status == "running":  # it has served: deleting it is the owner's call
+        # One that has served is the owner's to delete.
+        if step.deploy_status == "running" or not delete_never_served(client, deployment_id):
             return None, f"{named} is redeploying and was left: {by_hand}"
-        client.delete_deployment(deployment_id)
     except DeploymentNotFoundError:
         return "gone", None
     except DagnamError as exc:

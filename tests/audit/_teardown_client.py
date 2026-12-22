@@ -134,6 +134,9 @@ class WorldClient:
             "status": "paused" if paused else "running",
         }
 
+    def get_deployment_revisions(self, deployment_id: str) -> JsonObject:
+        return {"items": [{"id": "rev-1", "is_active": True}]}
+
     def delete_deployment(self, deployment_id: str) -> JsonObject | None:
         self.calls.append(f"delete_deployment:{deployment_id}")
         if not self._owned("deployment", deployment_id):
