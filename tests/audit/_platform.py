@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from tests.audit._platform_cancel import cancel_walk, endpoint_status
+from tests.audit._platform_cancel import cancel_walk, endpoint_status, halt_status
 
 from dagnam._core.exceptions import APIError, DeploymentStateError
 from dagnam._types import JsonArray, JsonObject, JsonValue
@@ -431,12 +431,7 @@ class FakePlatform:
         self._publish("get_audit")
         self._gone()
         owner: JsonObject = {} if self.omit_provenance else {"owner_id": self.owner_id}
-        halted: JsonObject = {"status": "running"}
-        if self.audit_halted:
-            halted = {
-                "status": "halted",
-                "halted_reason": (self.halts or [("", "cancelled")])[-1][1],
-            }
+        halted = halt_status(self)
         return {"id": audit_id, **halted, **owner}
 
     def cancel_audit(self, audit_id: str) -> JsonObject:

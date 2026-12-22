@@ -38,3 +38,11 @@ def cancel_walk(platform: FakePlatform) -> JsonObject:
             row.update(status="stopped")
         rows.append(row)
     return {"schema": "dagnam.audit.cancelled/1", "entries": rows}
+
+
+def halt_status(platform: FakePlatform) -> JsonObject:
+    """The audit read's status: a halt nobody published is the owner's cancel."""
+    if not platform.audit_halted:
+        return {"status": "running"}
+    reason = platform.halts[-1][1] if platform.halts else "cancelled"
+    return {"status": "halted", "halted_reason": reason}
