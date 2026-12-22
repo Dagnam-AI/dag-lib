@@ -1,10 +1,19 @@
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import requests
 from tests.typing_helpers import RequestsMocker
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.exceptions import ResponseError, UploadError
+from dagnam._core.exceptions import (
+    APIError,
+    HubError,
+    HubModelNotFoundError,
+    HubRuleError,
+    ResponseError,
+    UploadError,
+)
 
 ROOT = "https://api.test/v2/hub/models"
 URL = "https://store.test/object"
@@ -282,5 +291,101 @@ def test_a_pending_or_refused_file_is_not_downloaded(
         {"id": "b", "file_name": "b", "scan_status": "rejected"},
     ]
     rmock.get(ROOT + "/m/files", status_code=200, json={"items": items})
-    assert client.download_hub_model_files("m", tmp_path) == []
+    with pytest.warns(UserWarning, match=r"Not downloaded: 'a' \(pending\), 'b' \(rejected\)"):
+        assert client.download_hub_model_files("m", tmp_path) == []
     assert rmock.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error"),
+    [
+        (404, {}, HubModelNotFoundError),
+        (409, {"code": "version_published", "detail": "no"}, HubRuleError),
+        (400, {"detail": "no"}, HubError),
+    ],
+)
+def test_a_refusal_is_the_typed_error(
+    client: DagnamClient,
+    rmock: RequestsMocker,
+    status: int,
+    body: dict[str, str],
+    error: type[Exception],
+) -> None:
+    rmock.delete(
+        ROOT + "/m/files/f",
+        status_code=status,
+        json=body,
+        headers={"Content-Type": "application/problem+json"},
+    )
+    with pytest.raises(error):
+        client.delete_hub_model_file("m", "f")
+
+
+@pytest.mark.parametrize(
+    ("path", "call", "keyed"),
+    [
+        ("", lambda c: c.create_hub_model({}), True),
+        ("/m/versions", lambda c: c.create_hub_model_version("m", {"version": "1.0.0"}), True),
+        ("/m/use-in-studio", lambda c: c.use_hub_model_in_studio("m"), True),
+        ("/m/report", lambda c: c.report_hub_model("m", "spam"), True),
+        ("/m/finalize", lambda c: c.finalize_hub_model("m"), False),
+        ("/m/files/from-training", lambda c: c.add_file_from_training("m", "j"), False),
+    ],
+)
+def test_only_a_keyed_post_is_retried_and_with_the_same_key(
+    client: DagnamClient,
+    rmock: RequestsMocker,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    call: Callable[[DagnamClient], object],
+    keyed: bool,
+) -> None:
+    monkeypatch.setattr(client, "_sleep", lambda _seconds: None)
+    rmock.post(
+        ROOT + path, [{"status_code": 503, "json": {}}, {"status_code": 201, "json": {"id": "x"}}]
+    )
+    if keyed:
+        call(client)
+        keys = [r.headers["Idempotency-Key"] for r in rmock.request_history]
+        assert len(keys) == 2
+        assert keys[0] == keys[1]
+    else:
+        with pytest.raises(APIError):
+            call(client)
+        assert rmock.call_count == 1
+
+
+def test_a_get_is_retried_and_a_transport_failure_is_wrapped(
+    client: DagnamClient, rmock: RequestsMocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client, "_sleep", lambda _seconds: None)
+    rmock.get(ROOT + "/m", [{"status_code": 503, "json": {}}, {"json": {"id": "m"}}])
+    assert client.get_hub_model("m") == {"id": "m"}
+    rmock.get(ROOT + "/n", exc=requests.ConnectionError("down"))
+    with pytest.raises(APIError):
+        client.get_hub_model("n")
+
+
+def test_a_full_inspection_queue_is_waited_out(
+    client: DagnamClient,
+    rmock: RequestsMocker,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr(client, "_sleep", waits.append)
+    path = tmp_path / "w.onnx"
+    path.write_bytes(b"x")
+    root = ROOT + "/m/files/uploads"
+    put = {"method": "PUT", "url": URL, "headers": {}}
+    rmock.post(root, status_code=201, json={"upload": {"id": "u"}, "put": put})
+    rmock.put(URL)
+    rmock.post(
+        root + "/u/complete",
+        [
+            {"status_code": 429, "headers": {"Retry-After": "30"}, "json": {}},
+            {"json": {"id": "f"}},
+        ],
+    )
+    assert client.upload_model_file("m", str(path)) == {"id": "f"}
+    assert waits == [30]

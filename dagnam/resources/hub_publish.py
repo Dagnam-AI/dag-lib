@@ -15,10 +15,10 @@ from dagnam._core.client import DagnamClient
 from dagnam._core.client.hub import check_format
 from dagnam._core.exceptions import (
     APIError,
+    DagnamError,
     HubError,
     HubModelNotFoundError,
     HubRuleError,
-    PayloadTooLargeError,
     UploadError,
 )
 from dagnam._core.resolver import resolve_client
@@ -98,11 +98,7 @@ def _source_fields(
 
 
 def _retryable(exc: Exception) -> bool:
-    """Only a transport failure (0), a timeout (408), a rate limit (429) or a 5xx can succeed again.
-
-    A rejected file, a conflict, a request above the size ceiling (413) and a local file that
-    changed mid-send (``OSError``) answer the same way on every attempt.
-    """
+    """Only a transport failure (0), a timeout (408), a rate limit (429) or a 5xx can succeed again."""
     return isinstance(exc, APIError) and (
         exc.status_code in _RETRYABLE_STATUS or exc.status_code >= 500
     )
@@ -184,6 +180,22 @@ def _draft(model_id: str, version_id: Optional[str]) -> tuple[str, str]:
     )
 
 
+def _finalize_or_read(resolved: DagnamClient, model_id: str) -> JsonObject:
+    """Finalize; when the answer is lost, read the page before calling it a draft."""
+    try:
+        return finalize(model_id, client=resolved)
+    except APIError as exc:
+        if exc.status_code != 0:
+            raise
+        try:
+            page = resolved.get_hub_model(model_id)
+        except DagnamError:
+            raise exc from None
+        if page.get("status") != "published":
+            raise
+        return page
+
+
 def _upload_all(
     resolved: DagnamClient,
     model_id: str,
@@ -199,8 +211,17 @@ def _upload_all(
     for index, file_path in enumerate(files, start=1):
         if on_file_progress is not None:
             on_file_progress(file_path, index, total, "uploading")
+        if resume:
+            # A refused copy from an earlier run keeps its row; the platform answers no 409 for it.
+            try:
+                replace_refused_copy(resolved, model_id, version_id, file_path)
+            except (APIError, HubError, HubModelNotFoundError) as cleanup:
+                subject, advice = _draft(model_id, version_id)
+                raise UploadError(
+                    f"Publish of {subject} halted: could not remove the refused copy "
+                    f"of {file_path} ({cleanup}). Fix the issue, then {advice}."
+                ) from cleanup
         attempts = 0
-        replaced = False
         while True:
             try:
                 record = resolved.upload_model_file(model_id, file_path, version_id)
@@ -210,27 +231,13 @@ def _upload_all(
                     if record.get("scan_status") == "pending":
                         on_file_progress(file_path, index, total, "inspecting")
                 break
-            except (APIError, HubError, UploadError, PayloadTooLargeError, OSError) as exc:
+            except (DagnamError, OSError) as exc:
                 if (
                     isinstance(exc, APIError)
                     and (not isinstance(exc, HubRuleError) or exc.code == "duplicate_file")
                     and exc.status_code == 409
                     and (resume or attempts)
                 ):
-                    # A refused copy from an earlier run is not "already there": remove it, retry once.
-                    if resume and not replaced:
-                        try:
-                            replaced = replace_refused_copy(
-                                resolved, model_id, version_id, file_path
-                            )
-                        except (APIError, HubError, HubModelNotFoundError) as cleanup:
-                            subject, advice = _draft(model_id, version_id)
-                            raise UploadError(
-                                f"Publish of {subject} halted: could not remove the refused copy "
-                                f"of {file_path} ({cleanup}). Fix the issue, then {advice}."
-                            ) from cleanup
-                        if replaced:
-                            continue
                     if on_file_progress is not None:
                         on_file_progress(file_path, index, total, "skipped")
                     break
@@ -305,10 +312,10 @@ def publish(
     ``UploadError`` names it with the platform's reason; ``InspectionTimeoutError`` says the
     wait ran out and the draft is kept.
 
-    An upload is retried up to ``max_retries_per_file`` times, and only on a transport
-    failure, a timeout (408), a rate limit (429) or a server error; any other 4xx, a file
-    above the size ceiling and a local file that changed mid-send halt at once. A 409 after
-    such a retry means the first attempt stored the file; it is ``skipped``.
+    An upload is retried up to ``max_retries_per_file`` times when an API call fails on
+    transport, a timeout (408), a rate limit (429) or a server error; anything else halts at
+    once. A failed send to storage gets its own three attempts and is not retried here. A 409
+    after a retry means the first attempt stored the file; it is ``skipped``.
 
     Only ``.safetensors`` and ``.onnx`` weights and the JSON sidecars (``config.json``,
     ``tokenizer.json``, ...) are taken; convert other weights first
@@ -384,7 +391,7 @@ def publish(
         f"resume with hub.publish(..., model_id={model_id!r})",
     )
     try:
-        model = finalize(model_id, client=resolved)
+        model = _finalize_or_read(resolved, model_id)
     except HubRuleError as exc:
         raise HubError(
             f"Hub model {model_id} is still a draft: {exc.message} ({exc.code}). "
@@ -392,8 +399,9 @@ def publish(
         ) from exc
     except (HubModelNotFoundError, APIError) as exc:
         code, detail = (exc.status_code, exc.message) if isinstance(exc, APIError) else (404, exc)
+        state = "may be published" if code == 0 else "is still a draft"
         raise HubError(
-            f"Hub model {model_id} has its files but is still a draft: the platform answered "
+            f"Hub model {model_id} has its files but {state}: the platform answered "
             f"HTTP {code} to the finalize call ({detail}). Fix what it names (hub.update can "
             f"change the base or licence), then retry that step with hub.finalize({model_id!r})."
         ) from exc

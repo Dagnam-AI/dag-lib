@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import io
 import json
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 import requests
 
@@ -77,15 +77,6 @@ def build_url(api_url: str, path: str) -> str:
 def quote_path_segment(value: str) -> str:
     """Percent-encode an untrusted value for use as one URL path segment."""
     return quote(str(value), safe="")
-
-
-def same_origin(api_url: str, url: str) -> bool:
-    """True when ``url`` has the API's scheme and host: the only origin the API key may go to."""
-    base, other = urlparse(api_url), urlparse(url)
-    return (base.scheme.lower(), base.netloc.lower()) == (
-        other.scheme.lower(),
-        other.netloc.lower(),
-    )
 
 
 def _response_status(resp: JsonResponseLike) -> int:

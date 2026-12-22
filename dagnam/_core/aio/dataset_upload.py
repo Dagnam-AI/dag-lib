@@ -9,7 +9,7 @@ from pathlib import Path
 from dagnam._core.aio.base import BaseAsyncDagnamClient
 from dagnam._core.aio.transfer import asend
 from dagnam._core.client.common import raise_for_upload, response_json_object
-from dagnam._core.client.dataset_upload import FileSource, fields, signed_parts
+from dagnam._core.client.dataset_upload import FileSource, fields, patient, signed_parts
 from dagnam._core.exceptions import ResponseError
 from dagnam._core.transfer import Presigned, parse_ticket
 from dagnam._core.wire import v2
@@ -67,7 +67,7 @@ class AsyncDatasetUploadMixin(BaseAsyncDagnamClient):
                 target + "/complete",
                 json={"parts": list(rows)},
                 idempotent=True,
-                raise_for=raise_for,
+                raise_for=patient(raise_for),
             )
             return response_json_object(done)
         except BaseException:

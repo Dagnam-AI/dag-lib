@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 
 from dagnam._core.aio.base import redirect_location, refuse_second_redirect
+from dagnam._core.aio.base_stream import aread_error_prefix
 from dagnam._core.aio.dataset_upload import AsyncDatasetUploadMixin
 from dagnam._core.client.common import raise_for_hub, response_json_object
 from dagnam._core.client.dataset_upload import FileSource, fields
@@ -17,6 +18,7 @@ from dagnam._core.client.hub import (
     download_targets,
     filters,
     model,
+    staged,
     training_body,
     version_path,
 )
@@ -121,15 +123,14 @@ class AsyncHubMixin(AsyncDatasetUploadMixin):
     ) -> list[Path]:
         page = await self.list_hub_model_files(model_id, version_id)
         targets = download_targets(page, dest_dir, file_id)
-        for fid, dest in targets:
+        for fid, dest, checksum in targets:
             url = self.api_url + v2("/hub/models/{m}/files/{f}/content", m=model_id, f=fid)
             try:
                 async with self._client.stream("GET", url, headers=self._headers()) as response:
                     location = redirect_location(response, self.api_url)
                     if location is None:
                         if response.is_error:
-                            await response.aread()
-                            raise_for_hub(response, model_id)
+                            raise_for_hub(await aread_error_prefix(response), model_id)
                         raise ResponseError(response.status_code, "Missing storage redirect")
                 async with (
                     httpx.AsyncClient(timeout=self.timeout) as storage,
@@ -138,10 +139,11 @@ class AsyncHubMixin(AsyncDatasetUploadMixin):
                     refuse_second_redirect(data)
                     if data.status_code != 200:
                         raise APIError(data.status_code, "Storage download refused")
-                    await self._stream_response_to_file(data, dest)
+                    with staged(dest, checksum) as part:
+                        await self._stream_response_to_file(data, part)
             except httpx.HTTPError:
                 raise APIError(0, "Hub download interrupted") from None
-        return [dest for _, dest in targets]
+        return [dest for _, dest, _ in targets]
 
     async def delete_hub_model_file(self, model_id: str, file_id: str) -> None:
         await self._hub("DELETE", v2("/hub/models/{m}/files/{f}", m=model_id, f=file_id), model_id)

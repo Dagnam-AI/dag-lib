@@ -8,7 +8,7 @@ from pathlib import Path
 
 from dagnam._core.client.base import BaseDagnamClient
 from dagnam._core.client.common import raise_for_upload, response_json_object
-from dagnam._core.exceptions import ResponseError
+from dagnam._core.exceptions import APIError, ResponseError
 from dagnam._core.transfer import Presigned, parse_ticket, send
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, JsonValue, ResponseLike, ensure_json_object
@@ -44,6 +44,24 @@ def signed_parts(body: JsonObject) -> list[tuple[int, Presigned]]:
         assert ticket.put is not None
         result.append((number, ticket.put))
     return result
+
+
+QUEUE_WAIT = 30.0
+"""Seconds a full inspection queue may ask us to wait: the server keeps the upload meanwhile."""
+
+
+def patient(raise_for: Callable[[ResponseLike], None]) -> Callable[[ResponseLike], None]:
+    """``raise_for``, honouring a long ``Retry-After`` on a 429 instead of the usual short cap."""
+
+    def check(response: ResponseLike) -> None:
+        try:
+            raise_for(response)
+        except APIError as exc:
+            if exc.status_code == 429:
+                exc.retry_after_cap = QUEUE_WAIT
+            raise
+
+    return check
 
 
 class DatasetUploadMixin(BaseDagnamClient):
@@ -104,7 +122,7 @@ class DatasetUploadMixin(BaseDagnamClient):
                 target + "/complete",
                 json={"parts": rows},
                 idempotent=True,
-                raise_for=raise_for,
+                raise_for=patient(raise_for),
                 allow_redirects=False,
             )
             return response_json_object(done)

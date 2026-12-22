@@ -1,12 +1,15 @@
+from collections.abc import AsyncIterator
+import hashlib
 import json
 from pathlib import Path
+from typing import override
 
 import httpx
 import pytest
 from respx import MockRouter as RespxMockRouter
 
 from dagnam._core.aio import AsyncDagnamClient
-from dagnam._core.exceptions import ResponseError, UploadError
+from dagnam._core.exceptions import APIError, ChecksumError, ResponseError, UploadError
 
 pytestmark = pytest.mark.anyio
 ROOT = "https://api.test/v2/hub/models"
@@ -298,3 +301,82 @@ async def test_drafts_and_report(client: AsyncDagnamClient, mock: RespxMockRoute
     route = mock.post(ROOT + "/m/report").mock(return_value=httpx.Response(201, json={"id": "r"}))
     assert await client.report_hub_model("m", "spam") == {"id": "r"}
     assert json.loads(route.calls[-1].request.content) == {"reason": "spam"}
+
+
+def _one_file(mock: RespxMockRouter, checksum: str | None = None) -> None:
+    item = {"id": "f", "file_name": "config.json", "checksum": checksum}
+    mock.get(ROOT + "/m/files").mock(return_value=httpx.Response(200, json={"items": [item]}))
+    mock.get(ROOT + "/m/files/f/content").mock(
+        return_value=httpx.Response(302, headers={"Location": URL})
+    )
+
+
+class _Stream(httpx.AsyncByteStream):
+    """A body of ``count`` chunks that then breaks (or ends); counts what was pulled."""
+
+    def __init__(self, count: int, *, breaks: bool) -> None:
+        self.count = count
+        self.breaks = breaks
+        self.served = 0
+
+    @override
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for _ in range(self.count):
+            self.served += 8192
+            yield b"x" * 8192
+        if self.breaks:
+            raise httpx.ReadError("dropped")
+
+
+def _saved(folder: Path) -> dict[str, bytes]:
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
+
+
+async def test_a_download_is_verified_before_it_replaces_a_file(
+    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
+) -> None:
+    _one_file(mock, hashlib.sha256(b"new").hexdigest())
+    mock.get(URL).mock(
+        side_effect=[httpx.Response(200, content=b"bad"), httpx.Response(200, content=b"new")]
+    )
+    (tmp_path / "config.json").write_bytes(b"old")
+    with pytest.raises(ChecksumError):
+        await client.download_hub_model_files("m", tmp_path)
+    assert (tmp_path / "config.json").read_bytes() == b"old"
+    paths = await client.download_hub_model_files("m", tmp_path)
+    assert paths[0].read_bytes() == b"new"
+    assert list(_saved(tmp_path)) == ["config.json"]
+
+
+async def test_an_interrupted_download_keeps_the_existing_file(
+    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
+) -> None:
+    _one_file(mock)
+    mock.get(URL).mock(return_value=httpx.Response(200, stream=_Stream(2, breaks=True)))
+    (tmp_path / "config.json").write_bytes(b"old")
+    with pytest.raises(APIError, match="interrupted"):
+        await client.download_hub_model_files("m", tmp_path)
+    assert _saved(tmp_path) == {"config.json": b"old"}
+
+
+async def test_a_refused_contents_error_body_is_read_for_a_bounded_prefix(
+    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
+) -> None:
+    body = _Stream(4096, breaks=False)  # 32 MiB
+    mock.get(ROOT + "/m/files").mock(
+        return_value=httpx.Response(200, json={"items": [{"id": "f", "file_name": "w.onnx"}]})
+    )
+    mock.get(ROOT + "/m/files/f/content").mock(return_value=httpx.Response(502, stream=body))
+    with pytest.raises(APIError):
+        await client.download_hub_model_files("m", tmp_path)
+    assert body.served <= 80 * 1024
+
+
+async def test_boolean_filters_are_sent_lower_case(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    route = mock.get(ROOT + "?is_official=true").mock(
+        return_value=httpx.Response(200, json={"items": []})
+    )
+    await client.list_hub_models(is_official=True)
+    assert route.called

@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
+import hashlib
 from pathlib import Path
 import re
+import warnings
 
 import requests
 
+from dagnam._core.client.base import safe_download_basename
 from dagnam._core.client.base_download import is_redirect_response
 from dagnam._core.client.common import (
     raise_for_hub,
@@ -15,7 +20,7 @@ from dagnam._core.client.common import (
     response_json_object,
 )
 from dagnam._core.client.dataset_upload import DatasetUploadMixin, FileSource, fields
-from dagnam._core.exceptions import APIError, ResponseError
+from dagnam._core.exceptions import APIError, ChecksumError, ResponseError
 from dagnam._core.pagination import page_params
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, QueryParams, QueryValue
@@ -111,26 +116,47 @@ def training_body(job_id: str, artifact: str | None, checkpoint_id: str | None) 
 
 
 def safe_dest(dest_dir: str | Path, name: str) -> Path:
-    """Refuse traversal, absolute paths, Windows separators and symlinks."""
+    """Refuse traversal, absolute paths, Windows separators and device names, and symlinks."""
     root = Path(dest_dir)
     if (
         not name
-        or name in {".", ".."}
-        or any(c in name for c in "/\\:\x00")
+        or "\x00" in name
+        or name != name.rstrip(" .")  # Windows drops a trailing dot or space
+        or safe_download_basename(name, default="") != name
         or (root / name).is_symlink()
     ):
         raise ResponseError(200, "Unsafe hub file name")
     return root / name
 
 
+@contextmanager
+def staged(dest: Path, checksum: str | None) -> Generator[Path]:
+    """Yield ``<dest>.part`` to write into; it replaces ``dest`` only once complete and verified."""
+    part = safe_dest(dest.parent, dest.name + ".part")
+    try:
+        yield part
+        if checksum is not None:
+            with part.open("rb") as handle:
+                found = hashlib.file_digest(handle, "sha256").hexdigest()
+            if found != checksum.removeprefix("sha256:"):
+                raise ChecksumError(
+                    f"Checksum mismatch for {dest.name}: the download was discarded"
+                )
+        part.replace(dest)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def download_targets(
     page: JsonObject, dest_dir: str | Path, file_id: str | None
-) -> list[tuple[str, Path]]:
+) -> list[tuple[str, Path, str | None]]:
+    """``(file id, destination, listed SHA-256)`` of each file to save; warns of those left out."""
     items = page.get("items")
     if not isinstance(items, list):
         raise ResponseError(200, "Missing hub file list")
-    targets: list[tuple[str, Path]] = []
+    targets: list[tuple[str, Path, str | None]] = []
     names: set[str] = set()
+    skipped: list[str] = []
     for item in items:
         if not isinstance(item, dict) or not isinstance(fid := item.get("id"), str):
             raise ResponseError(200, "Missing file id")
@@ -138,14 +164,20 @@ def download_targets(
             continue
         # A pending or refused file has no bytes to give.
         if file_id is None and item.get("scan_status") in {"pending", "rejected"}:
+            skipped.append(f"{item.get('file_name')!r} ({item.get('scan_status')})")
             continue
         name = item.get("file_name")
         if not isinstance(name, str) or name.casefold() in names:
             raise ResponseError(200, "Missing or duplicate file name")
         names.add(name.casefold())
-        targets.append((fid, safe_dest(dest_dir, name)))
+        checksum = item.get("checksum")
+        targets.append(
+            (fid, safe_dest(dest_dir, name), checksum if isinstance(checksum, str) else None)
+        )
     if file_id is not None and not targets:
         raise ValueError("No such file on the selected version")
+    if skipped:
+        warnings.warn(f"Not downloaded: {', '.join(skipped)}", stacklevel=3)
     return targets
 
 
@@ -243,7 +275,7 @@ class HubClientMixin(DatasetUploadMixin):
     ) -> list[Path]:
         page = self.list_hub_model_files(model_id, version_id)
         targets = download_targets(page, dest_dir, file_id)
-        for fid, dest in targets:
+        for fid, dest, checksum in targets:
             url = self.api_url + v2("/hub/models/{m}/files/{f}/content", m=model_id, f=fid)
             try:
                 with self._get_stream(url) as response:
@@ -253,10 +285,11 @@ class HubClientMixin(DatasetUploadMixin):
                     with self._follow_one_redirect(response) as data:
                         if data.status_code != 200:
                             raise APIError(data.status_code, "Storage download refused")
-                        self._stream_response_to_file(data, dest)
+                        with staged(dest, checksum) as part:
+                            self._stream_response_to_file(data, part)
             except requests.RequestException:
                 raise APIError(0, "Hub download interrupted") from None
-        return [dest for _, dest in targets]
+        return [dest for _, dest, _ in targets]
 
     def delete_hub_model_file(self, model_id: str, file_id: str) -> None:
         self._hub("DELETE", v2("/hub/models/{m}/files/{f}", m=model_id, f=file_id), model_id)

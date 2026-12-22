@@ -79,7 +79,8 @@ def stored_name(file_path: str) -> str:
 def replace_refused_copy(
     resolved: DagnamClient, model_id: str, version_id: Optional[str], file_path: str
 ) -> bool:
-    """Remove the server's refused file of this name, so a resumed upload can try again."""
+    """Remove the server's refused files of this name, so a resumed upload can try again."""
+    removed = False
     name = stored_name(file_path).casefold()
     for entry in listed_files(resolved, model_id, version_id):
         file_name = entry.get("file_name")
@@ -89,8 +90,8 @@ def replace_refused_copy(
             and file_name.casefold() == name
         ):
             resolved.delete_hub_model_file(model_id, str(entry["id"]))
-            return True
-    return False
+            removed = True
+    return removed
 
 
 def _refusal(entry: JsonObject) -> str:
