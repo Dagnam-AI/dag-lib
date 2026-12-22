@@ -251,6 +251,8 @@ def test_a_torch_past_the_floor_is_accepted(version: str) -> None:
         ({"weight": FakeTensor()}, {"tensors": 1, "wrapper": None, "dropped": None}),
         (EOFError(), {"error": "ValueError"}),
         (RuntimeError("can't allocate memory"), {"error": "MemoryError"}),
+        (MemoryError(), {"error": "MemoryError", "message": "there is not enough memory."}),
+        (OSError("/x"), {"error": "ValueError", "message": "reading it failed with OSError."}),
     ],
 )
 def test_main_prints_one_reply(

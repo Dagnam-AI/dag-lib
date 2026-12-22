@@ -5,27 +5,33 @@ loading a pickle can run code, so it is read with ``torch.load(weights_only=True
 else: what that loader refuses is refused here, with no way round it.
 
 A crafted file can still choose what that loader reads, memory nobody wrote included. So the file
-is read in a separate process that holds none of the caller's data and only a few environment
-variables (the library and temporary folders and ``PATH``): such a file can yield meaningless
-values, but not the caller's memory. That process does know its import paths and those variables,
-which can name the account, and its own memory addresses. Only the zip format is read; the one
+is read in a separate process, given only a few environment variables (where libraries and
+temporary files are, and two thread settings). A crafted checkpoint cannot put your program's
+memory or credentials in the output, but it can put this computer's Python install paths there,
+which may include your account name. Only the zip format is read; the one
 before torch 1.6 is refused. The size of what is written is bounded by the size of the file read;
 the memory the load itself takes is not, since a crafted file can declare more than it holds.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from typing import Any, cast
+import threading
+from typing import TYPE_CHECKING, Any, cast
 import warnings
 
 from dagnam._core.text import sanitize_terminal_text
 from dagnam.resources._convert_worker import OUTPUT, TORCH_FLOOR
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 __all__ = ["TORCH_FLOOR", "convert_checkpoint", "convert_to_safetensors"]
 
@@ -33,7 +39,8 @@ _CHECKPOINT_SUFFIXES = frozenset({".pt", ".pth", ".bin", ".ckpt"})
 # The first bytes by which ``torch.load`` itself picks its zip reader over the legacy one.
 _ZIP_MAGIC = b"PK\x03\x04"
 _WORKER = Path(__file__).with_name("_convert_worker.py")
-# All the environment the reading process gets: what finds libraries and temporary folders.
+# All the environment the reading process gets: what finds libraries and temporary folders, and
+# two settings some torch installs need.
 _CHILD_ENV = (
     "PATH",
     "LD_LIBRARY_PATH",
@@ -42,6 +49,8 @@ _CHILD_ENV = (
     "TMPDIR",
     "TEMP",
     "TMP",
+    "KMP_DUPLICATE_LIB_OK",
+    "OMP_NUM_THREADS",
 )
 
 
@@ -115,7 +124,11 @@ def convert_checkpoint(
         )
     # The output is written beside the destination and moved over it, so a failure leaves the old
     # file whole.
-    with source.open("rb") as handle, TemporaryDirectory(dir=target.parent) as scratch:
+    with (
+        _unwinding_on_sigterm(),
+        source.open("rb") as handle,
+        TemporaryDirectory(dir=target.parent) as scratch,
+    ):
         # The first bytes, not ``zipfile.is_zipfile``: that accepts a legacy file with a zip appended.
         if handle.read(len(_ZIP_MAGIC)) != _ZIP_MAGIC:
             raise ValueError(
@@ -131,7 +144,8 @@ def convert_checkpoint(
                 "-I",
                 str(_WORKER),
                 # Relative entries would import a ``torch.py`` from the current folder.
-                json.dumps([path for path in sys.path if os.path.isabs(path)]),
+                # ``str``: some programs put ``Path`` objects on ``sys.path``.
+                json.dumps([str(path) for path in sys.path if os.path.isabs(path)]),
             ],
             stdin=handle,
             stdout=subprocess.PIPE,
@@ -149,6 +163,30 @@ def convert_checkpoint(
             )
         os.replace(Path(scratch) / OUTPUT, target)
     return target, reply["tensors"]
+
+
+@contextmanager
+def _unwinding_on_sigterm() -> Generator[None]:
+    """Make SIGTERM raise, so the reading process is killed and the scratch folder removed.
+
+    Only where nothing else handles it: a handler of the caller's is left alone, and only the
+    main thread can set one.
+    """
+    if (
+        threading.current_thread() is not threading.main_thread()
+        or signal.getsignal(signal.SIGTERM) != signal.SIG_DFL
+    ):
+        yield
+        return
+
+    def stop(number: int, _frame: object) -> None:
+        raise SystemExit(128 + number)
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
 def _reply(returncode: int, output: bytes, source: Path) -> dict[str, Any]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tomllib
@@ -76,13 +77,14 @@ def test_the_process_gets_an_allow_listed_environment_and_absolute_paths(
         monkeypatch.delenv(name)
     monkeypatch.setenv("PATH", "/bin")
     monkeypatch.setenv("TMPDIR", "/scratch")
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
     monkeypatch.setenv("DAGNAM_API_KEY", "sk_not_for_the_child")
-    monkeypatch.setattr(sys, "path", ["", ".", "relative", str(tmp_path)])
+    monkeypatch.setattr(sys, "path", ["", ".", "relative", tmp_path])
 
     convert_to_safetensors(_checkpoint(tmp_path))
 
     command, options = worker.calls[0]
-    assert options["env"] == {"PATH": "/bin", "TMPDIR": "/scratch"}
+    assert options["env"] == {"PATH": "/bin", "TMPDIR": "/scratch", "OMP_NUM_THREADS": "1"}
     assert json.loads(command[3]) == [str(tmp_path)]
 
 
@@ -223,3 +225,34 @@ def test_an_unusable_destination_is_refused_before_the_load(
         convert_to_safetensors(_checkpoint(tmp_path), tmp_path / out, overwrite=True)
 
     assert worker.calls == []
+
+
+def test_sigterm_unwinds_and_the_handler_is_put_back(
+    tmp_path: Path, worker: FakeWorker, monkeypatch: PytestMonkeyPatch
+) -> None:
+    def terminated(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        signal.raise_signal(signal.SIGTERM)
+        return worker.run(command, **kwargs)
+
+    monkeypatch.setattr("subprocess.run", terminated)
+    before = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    try:
+        with pytest.raises(SystemExit):
+            convert_to_safetensors(_checkpoint(tmp_path))
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+    assert [p.name for p in tmp_path.iterdir()] == ["model.pt"]
+
+
+def test_a_sigterm_handler_of_the_callers_is_left_alone(tmp_path: Path, worker: FakeWorker) -> None:
+    def mine(*_args: object) -> None:
+        pass
+
+    before = signal.signal(signal.SIGTERM, mine)
+    try:
+        convert_to_safetensors(_checkpoint(tmp_path))
+        assert signal.getsignal(signal.SIGTERM) is mine
+    finally:
+        signal.signal(signal.SIGTERM, before)

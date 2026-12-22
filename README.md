@@ -404,10 +404,9 @@ warning). It needs torch 2.15 or newer; `.pkl` and `.h5` files are refused, beca
 run code. A checkpoint saved before torch 1.6 (not zip-format) is refused too: if you trust where it
 came from, re-save it with a current torch version first.
 
-The file is read in a separate Python process that holds none of your data and only a few
-environment variables (library and temporary folders, `PATH`). A crafted checkpoint can therefore
-yield meaningless values, but not your program's memory; that process does know its import paths,
-which can include your account name.
+The file is read in a separate Python process. A crafted checkpoint cannot put your program's
+memory or credentials in the output, but it can put this computer's Python install paths there,
+which may include your account name.
 
 ## Async Client
 

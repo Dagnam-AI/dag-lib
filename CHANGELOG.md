@@ -14,8 +14,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
   state dict as `.safetensors`, on your machine. The file is read with
   `torch.load(weights_only=True)`; `.pkl` and `.h5` are refused, and so is a checkpoint that is not
   zip-format (saved before torch 1.6): if you trust it, re-save it with a current torch version. The file is
-  read in a separate process that holds none of the caller's data and only a few path variables of
-  its environment, so a crafted file can yield meaningless values but not the caller's memory. Needs `pip install 'dagnam[convert]'`
+  read in a separate process. A crafted checkpoint cannot put your program's memory or credentials
+  in the output, but it can put this computer's Python install paths there, which may include your
+  account name. Needs `pip install 'dagnam[convert]'`
   (torch 2.15 or newer). Of a training checkpoint, the tensors under `model_state_dict`,
   `state_dict` or `model` are written.
 

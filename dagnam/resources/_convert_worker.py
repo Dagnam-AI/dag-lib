@@ -154,7 +154,10 @@ def main() -> None:
         reply = convert(sys.stdin.buffer, Path(OUTPUT))
     except (ValueError, ImportError, MemoryError) as exc:
         # The caller takes a name it does not know (a ValueError subclass) as ValueError.
-        reply = {"error": type(exc).__name__, "message": str(exc)}
+        reply = {"error": type(exc).__name__, "message": str(exc) or "there is not enough memory."}
+    except Exception as exc:
+        # stderr is dropped, so the cause goes in the reply. The name only: the text of an unexpected error can carry anything the file chose.
+        reply = {"error": "ValueError", "message": f"reading it failed with {type(exc).__name__}."}
     sys.stdout.write(json.dumps(reply) + "\n")
 
 
