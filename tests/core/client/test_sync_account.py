@@ -1,9 +1,4 @@
-"""Wire-level coverage for the sync account / usage client mixin.
-
-Covers the shared ``_account_get`` transport helper (a thin delegator to
-``_account_write("GET", path)``: connection + timeout wrapping, empty-body and
-non-JSON fallbacks) and the three public read methods.
-"""
+"""Account wire contract."""
 
 from __future__ import annotations
 
@@ -20,10 +15,10 @@ if TYPE_CHECKING:
 
 API = "https://api.test"
 
-ENTITLEMENTS = f"{API}/api/v1/users/me/entitlements"
-QUOTA = f"{API}/api/v1/datasets/storage/quota"
-USAGE = f"{API}/api/v1/users/me/api-keys/key1/usage"
-CREDITS = f"{API}/api/v1/users/me/credits"
+ENTITLEMENTS = f"{API}/v2/entitlements/me"
+QUOTA = f"{API}/v2/entitlements/me"
+USAGE = f"{API}/v2/users/me/api-keys/key1/usage"
+CREDITS = f"{API}/v2/entitlements/credits"
 
 
 def test_get_entitlements(client: DagnamClient, rmock: RequestsMocker) -> None:
@@ -47,8 +42,17 @@ def test_credit_balance_needs_an_integer(
         client.get_credit_balance()
 
 
-def test_get_storage_quota(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(QUOTA, json={"used_bytes": 10, "limit_bytes": 100})
+def test_storage_quota_is_read_from_entitlements(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.get(
+        QUOTA,
+        json={
+            "plan": "pro",
+            "storage": {"datasets": 10},
+            "limits": [{"key": "storage.bytes", "limit": 100}],
+        },
+    )
     assert client.get_storage_quota()["limit_bytes"] == 100
 
 
@@ -58,7 +62,7 @@ def test_get_api_key_usage(client: DagnamClient, rmock: RequestsMocker) -> None:
 
 
 def test_api_key_usage_quotes_path_segment(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/users/me/api-keys/a%2Fb/usage", json={"calls": 0})
+    rmock.get(f"{API}/v2/users/me/api-keys/a%2Fb/usage", json={"calls": 0})
     client.get_api_key_usage("a/b")
     assert rmock.last_request.path.lower().endswith("/api-keys/a%2fb/usage")
 
@@ -66,18 +70,16 @@ def test_api_key_usage_quotes_path_segment(client: DagnamClient, rmock: Requests
 def test_account_empty_body_raises_response_error(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    # _account_get returns None on an empty body; _expect_object then rejects it.
     rmock.get(ENTITLEMENTS, status_code=204, text="")
-    with pytest.raises(ResponseError, match="Expected JSON object"):
+    with pytest.raises(ResponseError, match="malformed response body"):
         client.get_entitlements()
 
 
 def test_account_non_json_body_raises_response_error(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    # Non-JSON body falls back to resp.text (a str); _expect_object rejects it.
     rmock.get(ENTITLEMENTS, text="not-json", headers={"Content-Type": "text/plain"})
-    with pytest.raises(ResponseError, match="Expected JSON object"):
+    with pytest.raises(ResponseError, match="malformed response body"):
         client.get_entitlements()
 
 
@@ -120,7 +122,10 @@ def test_account_timeout_wrapped(client: DagnamClient, rmock: RequestsMocker) ->
         client.get_storage_quota()
 
 
-@pytest.mark.parametrize("name", ["list_api_keys", "revoke_api_key"])
+@pytest.mark.parametrize(
+    "name",
+    ["create_api_key", "rotate_api_key", "list_api_keys", "revoke_api_key", "login_for_bootstrap"],
+)
 def test_key_management_methods_are_gone(name: str) -> None:
     assert not hasattr(DagnamClient, name)
 
@@ -151,3 +156,10 @@ def test_key_management_methods_are_gone(name: str) -> None:
 )
 def test_session_only_methods_are_gone(name: str) -> None:
     assert not hasattr(DagnamClient, name)
+
+
+@pytest.mark.parametrize("limits", [None, [{"key": "other"}]])
+def test_missing_storage_limit(client: DagnamClient, rmock: RequestsMocker, limits: object) -> None:
+    rmock.get(ENTITLEMENTS, json={"storage": {"datasets": 5}, "limits": limits})
+    with pytest.raises(ValueError, match="Missing storage"):
+        client.get_storage_quota()

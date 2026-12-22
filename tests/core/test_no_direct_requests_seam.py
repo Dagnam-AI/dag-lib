@@ -4,7 +4,7 @@ Every non-streaming, non-multipart client call must go through
 ``BaseDagnamClient._request`` (so it inherits transport mapping + transient
 retry). The only functions still allowed to call ``requests.<verb>`` directly are
 the ones ``_request`` cannot express: SSE/chunked streaming reads, multipart
-uploads, and the unauthenticated bootstrap POSTs (``_request`` always attaches
+uploads, and the unauthenticated registration POST (``_request`` always attaches
 the Authorization header). The allowlist keys on ``(filename, function)`` via
 ``ast`` so it is exact regardless of how the streaming/multipart kwarg is spelled.
 """
@@ -34,10 +34,9 @@ _ALLOWED_SITES = {
     ("hub.py", "upload_model_file"),  # multipart data= streamed body with Content-Length
     ("models.py", "upload_model_artifact_direct"),  # multipart files={"file": ...}
     ("training.py", "upload_run_artifact"),  # multipart files={"file": ...}
-    # Unauthenticated bootstrap POSTs — _request always attaches the bearer
-    # auth header these two must NOT send.
+    # Unauthenticated registration POST — _request always attaches the bearer
+    # auth header this must NOT send.
     ("account.py", "register"),
-    ("account.py", "login_for_bootstrap"),
 }
 
 

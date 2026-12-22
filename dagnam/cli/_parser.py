@@ -27,7 +27,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Data", ("dataset", "cache", "audit")),
     ("Models", ("projects", "codegen", "hub", "models", "checkpoint", "inference", "deployments")),
     ("Training", ("training", "stream")),
-    ("Account", ("usage", "profile", "config", "version", "agent")),
+    ("Account", ("workspace", "plans", "usage", "profile", "config", "version", "agent")),
 )
 
 ALL_GROUPED_COMMANDS: tuple[str, ...] = tuple(
@@ -35,8 +35,10 @@ ALL_GROUPED_COMMANDS: tuple[str, ...] = tuple(
 )
 
 COMMAND_DESCRIPTIONS: dict[str, str] = {
-    "login": "Authenticate and store an API key.",
-    "register": "Create an account and store an API key.",
+    "login": "Sign in through a browser or use an API key.",
+    "register": "Create an account and verify your email.",
+    "plans": "List public plans.",
+    "workspace": "Inspect workspace membership.",
     "logout": "Remove stored credentials.",
     "whoami": "Show the current authenticated identity.",
     "dataset": "Browse and download datasets.",
@@ -59,8 +61,8 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
 }
 
 EXAMPLES: tuple[str, ...] = (
-    "  dagnam login                         Authenticate with an API key",
-    "  dagnam register                      Create an account and store an API key",
+    "  dagnam login                         Sign in through your browser",
+    "  dagnam register                      Create an account and verify your email",
     "  dagnam dataset list --search mnist   Search available datasets",
     "  dagnam audit scan traces.jsonl --source langfuse   Find replaceable LLM workloads",
     "  dagnam projects create --title X     Create a new project",

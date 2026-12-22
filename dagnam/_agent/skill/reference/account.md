@@ -3,11 +3,15 @@
 Identity, plan, usage, quota, and local config.
 
 ## CLI
-- `dagnam login [--api-url URL] [--training-metrics-path PATH]` — interactive: authenticate and save credentials. (Tell the user to run this themselves; never fabricate a key.)
-- `dagnam whoami` — resolved API URL, masked API key, and where the key came from.
+- `dagnam login [--key | --no-browser] [--api-url URL] [--training-metrics-path PATH]` — interactive: authenticate and save credentials. (Tell the user to run this themselves; never fabricate a key.)
+- `dagnam register` creates an account. Verify your email and run `dagnam login`.
+- `dagnam whoami [--json]` shows your plan, workspace, credential kind and email when available.
+- `dagnam workspace list [--json]` lists memberships. A key sees its own workspace.
+- `dagnam plans [--json]` lists public plans without credentials.
+- `dagnam profile show HANDLE` reads a profile. Change handles and manage keys in Settings.
 - `dagnam version [--json]` — dagnam version, Python version, platform.
-- `dagnam usage [--json] [--output]` — plan and real-time usage against limits.
-- `dagnam logout` — remove the stored API key from config.
+- `dagnam usage [--history] [--json] [--output PATH]` — plan and real-time usage against limits.
+- `dagnam logout` — revoke a session and clear the saved login.
 - `dagnam config list` — print all config values (api_key masked).
 - `dagnam config get <key>` — print one config value.
 - `dagnam config set <key> <value>` — set a supported config value (e.g. `training_metrics_path`).
@@ -15,21 +19,27 @@ Identity, plan, usage, quota, and local config.
 
 ## SDK (`import dagnam`)
 - `dagnam.account.entitlements() -> dict` — plan (`plan.display_name` / `plan.code`) and `limits` (a list of `{key, current, limit}`). Use this to surface cost/quota impact in the guardrail.
+- `dagnam.account.credits()` returns available, balance, held, included and purchased credits. Use `credit_history()` for the ledger and `usage(from_, to, meter)` for metered use.
+- `dagnam.account.workspaces()` and `dagnam.account.plans()` return pages.
 - `dagnam.account.storage_quota() -> dict` — storage usage vs. limit.
 - `dagnam.account.api_key_usage(key_id) -> dict` — per-key usage.
 - `dagnam.configure(api_key=..., api_url=...)`, `dagnam.get_api_key()`, `dagnam.get_api_url()`, `dagnam.get_config_value(key)`.
 
-## Auth resolution order
-explicit argument -> `dagnam.configure(...)` -> `DAGNAM_API_KEY` / `DAGNAM_API_URL` env ->
-`~/.dagnam/config.json` -> default `https://api.dagnam.ai`.
+## Sign-in
+
+Run `dagnam login` to open a browser. With `--no-browser`, open the printed URL yourself.
+Over SSH, forward the callback port in the URL with `ssh -L PORT:127.0.0.1:PORT HOST`.
+Use `DAGNAM_WEB_URL` or `dagnam.configure(web_url=...)` to select a trusted consent site.
+For automation use `DAGNAM_API_KEY` or enter a key from Settings with `dagnam login --key`.
+
+Explicit credentials and inline configuration take precedence over the environment.
+The environment key overrides the saved login. With a usable `keyring` backend the
+credential is in the system keychain, otherwise in `~/.dagnam/credentials.json`.
+A legacy config key still works until your next login. Run `dagnam login --key` and press Enter at the migration prompt to move it. Never print
+the result of `get_api_key()`, which can also be a session access token.
 
 ## Security model
 
-- **API keys are the programmatic credential** and are the only way the SDK/CLI
-  authenticates. They are **unaffected by two-factor authentication (2FA)** — 2FA
-  protects the interactive web login, not API-key requests. API keys need a paid plan.
-  Create, rotate and revoke keys in the web app under Settings, Security (the CLI and SDK
-  cannot, because those routes accept only a browser session); a leaked key is revoked there.
 - **Expensive actions require a verified email.** Creating a training job,
   uploading a dataset, and creating a deployment require the API key's owning
   account to have a **verified email address**. If it is not verified, these
@@ -73,10 +83,3 @@ explicit argument -> `dagnam.configure(...)` -> `DAGNAM_API_KEY` / `DAGNAM_API_U
 - **Credits.** A job the credit balance cannot cover raises
   `dagnam.InsufficientCreditsError` (a `QuotaExceededError`) with
   `.required_credits` and `.available_credits` set.
-- **Lockout applies to interactive login only.** After repeated failed
-  interactive-login attempts the account is temporarily locked out, and the
-  login endpoint answers 423. `dagnam register` logs in once to create the
-  first key, so it can raise `dagnam.AccountLockedError` (an `APIError`
-  subclass, `.status_code == 423`); it clears itself once the lockout window
-  elapses, so retry after waiting. `dagnam login` takes an existing API key and
-  API-key requests are not subject to the lockout, so they never raise it.

@@ -33,38 +33,27 @@ class TestVersionSubcommand:
 
 
 class TestWhoami:
-    def test_reads_key_from_config(
-        self, tmp_path: Path, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+    def test_whoami_prints_the_workspace_and_the_platforms_plan_name(
+        self, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
     ) -> None:
-        config_file = tmp_path / "config.json"
-        config_file.write_text('{"api_key": "sk_abcdefghijklmnop"}', encoding="utf-8")
-        monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-        monkeypatch.delenv("DAGNAM_API_KEY", raising=False)
-        monkeypatch.delenv("DAGNAM_API_URL", raising=False)
-        monkeypatch.setattr("dagnam._core.auth._api_key", None)
-        monkeypatch.setattr("dagnam._core.auth._api_url", None)
-        monkeypatch.setattr("sys.argv", ["dagnam", "whoami"])
-
-        main()
-
-        out = capsys.readouterr().out
-        assert "sk_abc...mnop" in out
-        assert "config file" in out
-        assert "Source: config file" in out
-        assert "sk_abcdefghijklmnop" not in out
-
-    def test_env_var_source(
-        self, tmp_path: Path, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
-    ) -> None:
-        monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", tmp_path / "missing.json")
-        monkeypatch.setenv("DAGNAM_API_KEY", "sk_envkey1234567890")
-        monkeypatch.setattr("dagnam._core.auth._api_key", None)
-        monkeypatch.setattr("dagnam._core.auth._api_url", None)
-        monkeypatch.setattr("sys.argv", ["dagnam", "whoami"])
-
-        main()
-
-        assert "environment" in capsys.readouterr().out.lower()
+        monkeypatch.setattr(
+            "dagnam.account.identity",
+            lambda: {
+                "email": "user@example.org",
+                "plan": "Custom display",
+                "workspace": "Research",
+                "credential": "key",
+            },
+        )
+        for flags in ([], ["--json"]):
+            monkeypatch.setattr("sys.argv", ["dagnam", "whoami", *flags])
+            assert main() == 0
+            out = capsys.readouterr().out
+            assert all(
+                value in out for value in ("Research", "Custom display", "user@example.org", "key")
+            )
+            if flags:
+                assert json.loads(out)["workspace"] == "Research"
 
     def test_not_logged_in_exits_1(
         self, tmp_path: Path, monkeypatch: PytestMonkeyPatch, capsys: StrCapture

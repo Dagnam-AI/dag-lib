@@ -39,7 +39,7 @@ class TestFormatRootHelp:
         assert "Official CLI for Dagnam.AI" in out
         assert "Commands:" in out
         assert "  Auth:" in out
-        assert "    login        Authenticate and store an API key." in out
+        assert "    login        Sign in through a browser or use an API key." in out
         assert "    logout       Remove stored credentials." in out
         assert "    whoami       Show the current authenticated identity." in out
         assert "Examples:" in out

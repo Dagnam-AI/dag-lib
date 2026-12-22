@@ -14,6 +14,7 @@ import uuid
 
 import requests
 
+from dagnam._core import signin
 from dagnam._core._resume import (
     UNAVAILABLE_WAIT_CAP,
     idempotency_in_progress,
@@ -64,6 +65,7 @@ class BaseDagnamClient(StreamMixin):
     def __init__(self, api_url: str, api_key: str) -> None:
         self.api_url = api_url.rstrip("/")
         register_api_prefix(self.api_url)
+        signin.check_issuer(api_key, self.api_url)
         self.api_key = api_key
         self.resume_creates = False
         """Let a create this caller repeats find what its first ask made, across processes.
@@ -88,10 +90,18 @@ class BaseDagnamClient(StreamMixin):
         Two clients with the same identity see the same account; a local record of what one saw
         proves nothing about what the other will see.
         """
-        return hashlib.sha256(f"{self.api_url}\n{self.api_key}".encode()).hexdigest()[:16]
+        # The device key stays fixed while its bearer rotates.
+        credential = (
+            self.api_key.thumbprint
+            if isinstance(self.api_key, signin.AccessToken)
+            else self.api_key
+        )
+        return hashlib.sha256(f"{self.api_url}\n{credential}".encode()).hexdigest()[:16]
 
     @override
     def _headers(self) -> dict[str, str]:
+        # Uploads, downloads and streams do not pass through the 401 retry.
+        self.api_key = signin.current(self.api_key)
         return {"Authorization": f"Bearer {self.api_key}", "User-Agent": USER_AGENT}
 
     def _request(
@@ -112,6 +122,7 @@ class BaseDagnamClient(StreamMixin):
         resume_salt: str | None = None,
         confirm: Callable[[requests.Response], bool] | None = None,
         retry: bool = True,
+        authenticated: bool = True,
     ) -> requests.Response:
         """Issue a request with shared transport mapping, status mapping, and retry.
 
@@ -135,16 +146,18 @@ class BaseDagnamClient(StreamMixin):
             if path_or_url.startswith(("http://", "https://"))
             else build_url(self.api_url, path_or_url)
         )
-        req_headers = dict(self._headers())
+        req_headers = dict(self._headers()) if authenticated else {"User-Agent": USER_AGENT}
         if headers:
             req_headers.update(headers)
         method_upper = method.upper()
+        original = self.api_key
+        refreshed = False
         replayed, in_progress = False, False
 
         def send(key: str | None) -> requests.Response:
             sent = req_headers if key is None else {**req_headers, "Idempotency-Key": key}
 
-            def _attempt() -> requests.Response:
+            def _send() -> requests.Response:
                 nonlocal replayed, in_progress
                 replayed, in_progress = False, False
                 try:
@@ -159,7 +172,30 @@ class BaseDagnamClient(StreamMixin):
                         allow_redirects=allow_redirects,
                     )
                 except requests.RequestException as exc:
-                    raise APIError(0, f"Request failed: {scrub_secret_params(str(exc))}") from exc
+                    detail = scrub_secret_params(str(exc))
+                    if original:
+                        detail = detail.replace(original, "***")
+                    raise APIError(
+                        0,
+                        f"Request failed: {detail}",
+                    ) from None
+                return resp
+
+            def _attempt() -> requests.Response:
+                nonlocal refreshed, replayed, in_progress
+                resp = _send()
+                if (
+                    resp.status_code == 401
+                    and not refreshed
+                    and isinstance(original, signin.AccessToken)
+                    and sent.get("Authorization") == f"Bearer {original}"
+                    and url.startswith(self.api_url + "/")
+                ):
+                    refreshed = True
+                    resp.close()
+                    self.api_key = signin.AccessToken.of(signin.refresh(original))
+                    sent["Authorization"] = f"Bearer {self.api_key}"
+                    resp = _send()
                 replayed = resp.headers.get("Idempotency-Replayed") == "true"
                 in_progress = idempotency_in_progress(resp)
                 try:

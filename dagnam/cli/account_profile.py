@@ -90,3 +90,13 @@ def register_profile(subparsers: SubParsersAction) -> None:
     profile_show.add_argument("username", help="Username to look up.")
     _add_output_flags(profile_show)
     profile_show.set_defaults(func=cmd_profile_show)
+
+    username = profile_sub.add_parser("username", help="Find where to change your handle.")
+    username.add_argument("handle", nargs="?")
+    username.set_defaults(func=_username)
+
+
+def _username(args: argparse.Namespace) -> None:
+    print(
+        "Change your handle in Settings in your browser. Only browser sessions can edit profiles."
+    )

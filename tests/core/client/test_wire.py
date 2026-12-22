@@ -397,7 +397,7 @@ def test_training_metrics_summary_wire(client: DagnamClient, rmock: RequestsMock
 
 
 def test_get_entitlements(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/users/me/entitlements"
+    url = f"{API}/v2/entitlements/me"
     rmock.get(url, json={"plan": {"code": "pro"}, "limits": []})
 
     assert client.get_entitlements() == {"plan": {"code": "pro"}, "limits": []}
@@ -405,21 +405,23 @@ def test_get_entitlements(client: DagnamClient, rmock: RequestsMocker) -> None:
 
 
 def test_get_storage_quota(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/datasets/storage/quota"
-    rmock.get(url, json={"used_bytes": 1, "limit_bytes": 100})
+    url = f"{API}/v2/entitlements/me"
+    rmock.get(
+        url, json={"storage": {"datasets": 1}, "limits": [{"key": "storage.bytes", "limit": 100}]}
+    )
 
     assert client.get_storage_quota() == {"used_bytes": 1, "limit_bytes": 100}
 
 
 def test_get_api_key_usage(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/users/me/api-keys/key_1/usage"
+    url = f"{API}/v2/users/me/api-keys/key_1/usage"
     rmock.get(url, json={"usage_count": 7})
 
     assert client.get_api_key_usage("key_1") == {"usage_count": 7}
 
 
 def test_entitlements_401_maps_to_autherror(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/users/me/entitlements"
+    url = f"{API}/v2/entitlements/me"
     rmock.get(url, status_code=401, text="unauthorized")
 
     with pytest.raises(AuthError):
