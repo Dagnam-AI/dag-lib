@@ -220,18 +220,13 @@ async def test_a_redirect_from_storage_is_not_followed(store: respx.MockRouter) 
     assert elsewhere.call_count == 0
 
 
-async def test_a_client_passed_in_is_used_and_left_open(store: respx.MockRouter) -> None:
+async def test_storage_owns_its_client(store: respx.MockRouter) -> None:
     route = store.put(host="store.test").mock(return_value=httpx.Response(200))
-    async with httpx.AsyncClient() as client:
-        await asend(
-            Ticket("u1", _signed(), 0, 0),
-            _Source(b"abc"),
-            api_url=API,
-            request_parts=_no_parts,
-            http=client,
-        )
-        assert not client.is_closed
+    await asend(
+        Ticket("u1", _signed(), 0, 0), _Source(b"abc"), api_url=API, request_parts=_no_parts
+    )
     assert route.call_count == 1
+    assert "Authorization" not in route.calls.last.request.headers
 
 
 async def test_a_multipart_upload_sends_each_part_and_reports_its_etag(

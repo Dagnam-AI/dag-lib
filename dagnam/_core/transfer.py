@@ -214,23 +214,19 @@ def send(
     api_url: str,
     request_parts: Callable[[list[int]], list[tuple[int, Presigned]]],
     progress: Progress | None = None,
-    http: requests.Session | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[JsonObject]:
     """Send ``source`` as ``ticket`` says; ``[]`` for a single ``PUT``, else the ``{part_number, etag}`` rows.
 
     ``request_parts`` asks the platform to sign the given part numbers (ten at a time).
     """
-    session = http or requests.Session()
-    try:
+    with requests.Session() as session:
+        session.trust_env = False
         if ticket.put is not None:
             check_target(ticket.put, api_url)
             _put(session, ticket.put, Counted(source, progress), len(source), sleep)
             return []
         return _send_parts(session, ticket, source, api_url, request_parts, progress, sleep)
-    finally:
-        if http is None:
-            session.close()
 
 
 def _send_parts(
