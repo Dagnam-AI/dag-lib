@@ -50,6 +50,7 @@ def test_reference_files_exist_for_every_domain() -> None:
         "deployments",
         "inference",
         "hub",
+        "models",
         "account",
         "troubleshooting",
     }

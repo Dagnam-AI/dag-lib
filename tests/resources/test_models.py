@@ -8,14 +8,11 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-import requests
 import requests_mock as rm_module
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import (
-    APIError,
     ChecksumError,
-    ModelError,
     ModelNotFoundError,
 )
 from dagnam.data.cache import get_cache_dir, touch_cache
@@ -30,10 +27,10 @@ def _fake_download(body: bytes):
     """Return a ``download_model_artifact_stream`` side_effect writing *body*."""
     sha = _sha256(body)
 
-    def _side_effect(version_id: str, artifact_id: str, dest: Path) -> tuple[Path, str]:
+    def _side_effect(version_id: str, artifact_id: str, dest: Path) -> Path:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(body)
-        return dest, sha
+        return dest
 
     return _side_effect, sha
 
@@ -43,216 +40,6 @@ def model_cache(tmp_path: Path) -> Path:
     d = tmp_path / "models"
     d.mkdir()
     return d
-
-
-class TestInferArtifactType:
-    def test_adapter_file(self) -> None:
-        assert models._infer_artifact_type(Path("adapter_model.safetensors")) == "adapter"
-
-    def test_adapter_config_file(self) -> None:
-        assert models._infer_artifact_type(Path("adapter_config.json")) == "adapter"
-
-    def test_tokenizer_file(self) -> None:
-        assert models._infer_artifact_type(Path("tokenizer.json")) == "tokenizer"
-
-    def test_tokenizer_config_file(self) -> None:
-        assert models._infer_artifact_type(Path("tokenizer_config.json")) == "tokenizer"
-
-    def test_special_tokens_map_file(self) -> None:
-        assert models._infer_artifact_type(Path("special_tokens_map.json")) == "tokenizer"
-
-    def test_config_file(self) -> None:
-        assert models._infer_artifact_type(Path("config.json")) == "architecture_config"
-
-    def test_readme_file(self) -> None:
-        assert models._infer_artifact_type(Path("README.md")) == "readme"
-
-    def test_default_is_weights(self) -> None:
-        assert models._infer_artifact_type(Path("pytorch_model.bin")) == "weights"
-
-
-class TestPush:
-    def test_pushes_files_and_finalizes(self, tmp_path: Path) -> None:
-        weight_file = tmp_path / "adapter_model.safetensors"
-        weight_file.write_bytes(b"weights")
-
-        client = MagicMock(spec=DagnamClient)
-        client.create_model_entry.return_value = {"id": "entry-1", "slug": "tiny-chat"}
-        client.create_model_version.return_value = {"id": "version-1", "status": "draft"}
-        client.initiate_model_artifact.return_value = {
-            "artifact_id": "artifact-1",
-            "upload_method": "POST",
-            "upload_url": "/api/v1/model-versions/version-1/artifacts/artifact-1/upload",
-            "headers": {},
-        }
-        client.complete_model_artifact.return_value = {
-            "id": "artifact-1",
-            "verification_status": "verified",
-        }
-        client.finalize_model_version.return_value = {"id": "version-1", "status": "ready"}
-
-        result = models.push(
-            name="tiny-chat",
-            slug="tiny-chat",
-            description="A tiny chat model",
-            files=[str(weight_file)],
-            client=client,
-        )
-
-        assert result["status"] == "ready"
-        client.create_model_entry.assert_called_once()
-        client.upload_model_artifact_direct.assert_called_once_with(
-            "/api/v1/model-versions/version-1/artifacts/artifact-1/upload", weight_file
-        )
-        client.finalize_model_version.assert_called_once_with("version-1")
-
-    def test_pushes_via_presigned_put(self, tmp_path: Path) -> None:
-        weight_file = tmp_path / "pytorch_model.bin"
-        weight_file.write_bytes(b"weights")
-
-        client = MagicMock(spec=DagnamClient)
-        client.create_model_entry.return_value = {"id": "entry-1"}
-        client.create_model_version.return_value = {"id": "version-1"}
-        client.initiate_model_artifact.return_value = {
-            "artifact_id": "artifact-1",
-            "upload_method": "PUT",
-            "upload_url": "https://s3.example.com/bucket/key?X-Amz-Signature=abc",
-            "headers": {"Content-Type": "application/octet-stream"},
-        }
-        client.complete_model_artifact.return_value = {"id": "artifact-1"}
-        client.finalize_model_version.return_value = {"id": "version-1", "status": "ready"}
-
-        with rm_module.Mocker() as m:
-            m.put("https://s3.example.com/bucket/key", status_code=200)
-            result = models.push(
-                name="m", slug="m", description="d", files=[str(weight_file)], client=client
-            )
-            assert m.last_request is not None
-            assert m.last_request.headers["Content-Type"] == "application/octet-stream"
-
-        assert result["status"] == "ready"
-        client.upload_model_artifact_direct.assert_not_called()
-
-    def test_missing_file_raises_before_any_network_call(self, tmp_path: Path) -> None:
-        client = MagicMock(spec=DagnamClient)
-        missing = tmp_path / "nope.safetensors"
-
-        with pytest.raises(FileNotFoundError):
-            models.push(name="m", slug="m", description="d", files=[str(missing)], client=client)
-
-        client.create_model_entry.assert_not_called()
-
-    def test_missing_second_file_raises_before_any_network_call(self, tmp_path: Path) -> None:
-        # The upfront validation loop must check every file before the FIRST
-        # network call -- a typo on file #2 must not leave an orphaned draft
-        # entry/version on the server from file #1 having already been valid.
-        present = tmp_path / "config.json"
-        present.write_text("{}")
-        missing = tmp_path / "nope.bin"
-        client = MagicMock(spec=DagnamClient)
-
-        with pytest.raises(FileNotFoundError):
-            models.push(
-                name="m",
-                slug="m",
-                description="d",
-                files=[str(present), str(missing)],
-                client=client,
-            )
-
-        client.create_model_entry.assert_not_called()
-        client.create_model_version.assert_not_called()
-
-    def test_pushes_multiple_files_with_inferred_types(self, tmp_path: Path) -> None:
-        weight_file = tmp_path / "pytorch_model.bin"
-        weight_file.write_bytes(b"w")
-        config_file = tmp_path / "config.json"
-        config_file.write_text("{}")
-
-        client = MagicMock(spec=DagnamClient)
-        client.create_model_entry.return_value = {"id": "entry-1"}
-        client.create_model_version.return_value = {"id": "version-1"}
-        client.initiate_model_artifact.return_value = {
-            "artifact_id": "artifact-1",
-            "upload_method": "POST",
-            "upload_url": "/upload",
-            "headers": {},
-        }
-        client.complete_model_artifact.return_value = {}
-        client.finalize_model_version.return_value = {"id": "version-1", "status": "ready"}
-
-        models.push(
-            name="m",
-            slug="m",
-            description="d",
-            files=[str(weight_file), str(config_file)],
-            client=client,
-        )
-
-        assert client.initiate_model_artifact.call_count == 2
-        artifact_types = [
-            call.args[1]["artifact_type"] for call in client.initiate_model_artifact.call_args_list
-        ]
-        assert artifact_types == ["weights", "architecture_config"]
-        assert client.complete_model_artifact.call_count == 2
-
-
-class TestPutToPresignedUrl:
-    def test_success_sends_no_auth_header(self, tmp_path: Path) -> None:
-        f = tmp_path / "weights.bin"
-        f.write_bytes(b"\x00\x01\x02")
-
-        with rm_module.Mocker() as m:
-            m.put("https://s3.example.com/upload", status_code=200)
-            models._put_to_presigned_url(
-                "https://s3.example.com/upload", f, {"Content-Type": "application/octet-stream"}
-            )
-            assert m.last_request is not None
-            assert m.last_request.headers["Content-Type"] == "application/octet-stream"
-            assert "Authorization" not in m.last_request.headers
-
-    def test_non_dict_headers_default_to_empty(self, tmp_path: Path) -> None:
-        f = tmp_path / "weights.bin"
-        f.write_bytes(b"\x00")
-
-        with rm_module.Mocker() as m:
-            m.put("https://s3.example.com/upload", status_code=204)
-            models._put_to_presigned_url("https://s3.example.com/upload", f, None)
-
-    def test_non_success_status_raises_model_error(self, tmp_path: Path) -> None:
-        f = tmp_path / "weights.bin"
-        f.write_bytes(b"\x00")
-
-        with rm_module.Mocker() as m:
-            m.put("https://s3.example.com/upload", status_code=403, text="Forbidden")
-            with pytest.raises(ModelError, match="403"):
-                models._put_to_presigned_url("https://s3.example.com/upload", f, None)
-
-    def test_connection_error_maps_to_api_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        f = tmp_path / "weights.bin"
-        f.write_bytes(b"\x00")
-
-        def _boom(*_a: object, **_kw: object) -> None:
-            raise requests.ConnectionError("nope")
-
-        monkeypatch.setattr(requests, "put", _boom)
-        with pytest.raises(APIError, match="Connection failed"):
-            models._put_to_presigned_url("https://s3.example.com/upload", f, None)
-
-    def test_timeout_maps_to_api_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        f = tmp_path / "weights.bin"
-        f.write_bytes(b"\x00")
-
-        def _boom(*_a: object, **_kw: object) -> None:
-            raise requests.Timeout("slow")
-
-        monkeypatch.setattr(requests, "put", _boom)
-        with pytest.raises(APIError, match="Request timed out"):
-            models._put_to_presigned_url("https://s3.example.com/upload", f, None)
 
 
 class TestResolve:
@@ -280,7 +67,7 @@ class TestGetLineage:
 class TestListArtifacts:
     def test_delegates_to_client(self) -> None:
         client = MagicMock(spec=DagnamClient)
-        artifacts = [{"id": "a1", "logical_key": "weights/model.safetensors"}]
+        artifacts = {"items": [{"id": "a1", "logical_key": "weights/model.safetensors"}]}
         client.list_model_version_artifacts.return_value = artifacts
 
         result = models.list_artifacts("v1", client=client)
@@ -305,7 +92,7 @@ class TestDownload:
         body = b"weights-bytes"
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": sha}]
+        client.list_model_version_artifacts.return_value = {"items": [{"id": "a1", "sha256": sha}]}
         client.download_model_artifact_stream.side_effect = side
 
         path = models.download("v1", "a1", client=client, cache_dir=model_cache)
@@ -321,7 +108,7 @@ class TestDownload:
         cached.parent.mkdir(parents=True)
         cached.write_bytes(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": sha}]
+        client.list_model_version_artifacts.return_value = {"items": [{"id": "a1", "sha256": sha}]}
 
         path = models.download("v1", "a1", client=client, cache_dir=model_cache)
 
@@ -335,7 +122,7 @@ class TestDownload:
         body = b"fresh-correct-bytes"
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": sha}]
+        client.list_model_version_artifacts.return_value = {"items": [{"id": "a1", "sha256": sha}]}
         client.download_model_artifact_stream.side_effect = side
 
         path = models.download("v1", "a1", client=client, cache_dir=model_cache)
@@ -361,7 +148,7 @@ class TestDownload:
 
         monkeypatch.setattr(models, "dataset_lock", lambda *a, **k: _FakeLock())
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": sha}]
+        client.list_model_version_artifacts.return_value = {"items": [{"id": "a1", "sha256": sha}]}
 
         path = models.download("v1", "a1", client=client, cache_dir=model_cache)
 
@@ -370,46 +157,35 @@ class TestDownload:
 
     def test_artifact_not_found_raises(self, model_cache: Path) -> None:
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "other", "sha256": "x"}]
+        client.list_model_version_artifacts.return_value = {
+            "items": [{"id": "other", "sha256": "x"}]
+        }
 
         with pytest.raises(ModelNotFoundError):
             models.download("v1", "missing", client=client, cache_dir=model_cache)
 
-    def test_non_string_sha256_falls_back_to_server_checksum(self, model_cache: Path) -> None:
-        body = b"weights"
-        side, _ = _fake_download(body)
+    @pytest.mark.parametrize("row", [{"id": "a1"}, {"id": "a1", "sha256": 12345}])
+    def test_a_missing_checksum_is_refused_before_the_download(
+        self, model_cache: Path, row: dict[str, object]
+    ) -> None:
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": 12345}]
-        client.download_model_artifact_stream.side_effect = side
-
-        path = models.download("v1", "a1", client=client, cache_dir=model_cache)
-
-        assert path.read_bytes() == body
-
-    def test_missing_checksum_everywhere_raises_and_cleans_up(self, model_cache: Path) -> None:
-        def side_effect(version_id: str, artifact_id: str, dest: Path) -> tuple[Path, None]:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(b"unverifiable")
-            return dest, None
-
-        client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1"}]
-        client.download_model_artifact_stream.side_effect = side_effect
+        client.list_model_version_artifacts.return_value = {"items": [row]}
 
         with pytest.raises(ChecksumError, match="no server-reported checksum"):
             models.download("v1", "a1", client=client, cache_dir=model_cache)
 
-        assert not (model_cache / "v1" / "a1.bin").exists()
-        assert not (model_cache / "v1" / "a1.bin.partial").exists()
+        client.download_model_artifact_stream.assert_not_called()
 
     def test_checksum_mismatch_raises_and_cleans_up(self, model_cache: Path) -> None:
-        def side_effect(version_id: str, artifact_id: str, dest: Path) -> tuple[Path, str]:
+        def side_effect(version_id: str, artifact_id: str, dest: Path) -> Path:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(b"actual-bytes")
-            return dest, "wrong" * 12
+            return dest
 
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": "wrong" * 12}]
+        client.list_model_version_artifacts.return_value = {
+            "items": [{"id": "a1", "sha256": "wrong" * 12}]
+        }
         client.download_model_artifact_stream.side_effect = side_effect
 
         with pytest.raises(ChecksumError, match="checksum mismatch"):
@@ -431,12 +207,12 @@ class TestDownload:
 
         with rm_module.Mocker() as mock:
             mock.get(
-                f"{api}/api/v1/model-versions/v1/artifacts",
-                json=[{"id": "a1", "sha256": trusted_sha}],
+                f"{api}/v2/registry/versions/v1/artifacts",
+                json={"items": [{"id": "a1", "sha256": trusted_sha}]},
             )
             mock.get(
-                f"{api}/api/v1/model-versions/v1/artifacts/a1/download",
-                status_code=307,
+                f"{api}/v2/registry/versions/v1/artifacts/a1/content",
+                status_code=302,
                 headers={"Location": presigned},
             )
             mock.get(
@@ -460,7 +236,7 @@ class TestDownload:
         body = b"weights"
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": sha}]
+        client.list_model_version_artifacts.return_value = {"items": [{"id": "a1", "sha256": sha}]}
         client.download_model_artifact_stream.side_effect = side
 
         # Open the eviction gate (a budget must be explicitly configured)
@@ -512,7 +288,7 @@ class TestDownload:
         body = b"1" * 200  # bigger than the 100-byte budget on its own
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": sha}]
+        client.list_model_version_artifacts.return_value = {"items": [{"id": "a1", "sha256": sha}]}
         client.download_model_artifact_stream.side_effect = side
 
         path = models.download("v1", "a1", client=client, cache_dir=model_cache)
@@ -533,7 +309,7 @@ class TestDownload:
         body = b"1" * 200
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": sha}]
+        client.list_model_version_artifacts.return_value = {"items": [{"id": "a1", "sha256": sha}]}
         client.download_model_artifact_stream.side_effect = side
 
         path = models.download("v1", "a1", client=client, cache_dir=model_cache)
@@ -560,7 +336,7 @@ class TestDownload:
         body = b"1" * 200
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": sha}]
+        client.list_model_version_artifacts.return_value = {"items": [{"id": "a1", "sha256": sha}]}
         client.download_model_artifact_stream.side_effect = side
 
         path = models.download("v1", "a1", client=client, cache_dir=model_cache)
@@ -577,7 +353,7 @@ class TestDownload:
         body = b"weights"
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": sha}]
+        client.list_model_version_artifacts.return_value = {"items": [{"id": "a1", "sha256": sha}]}
         client.download_model_artifact_stream.side_effect = side
 
         path = models.download(version_id, "a1", client=client, cache_dir=model_cache)
@@ -605,7 +381,7 @@ class TestDownload:
         body = b"weights"
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [{"id": "a1", "sha256": sha}]
+        client.list_model_version_artifacts.return_value = {"items": [{"id": "a1", "sha256": sha}]}
         client.download_model_artifact_stream.side_effect = side
 
         path = models.download("v1", "a1", client=client)

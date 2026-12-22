@@ -1,0 +1,210 @@
+"""Model registry uploads: push local files, or a training run's own output."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+import os
+from pathlib import Path
+import time
+
+from dagnam._core.client import DagnamClient
+from dagnam._core.client.models import check_artifact_format
+from dagnam._core.exceptions import APIError, ChecksumError, ModelError, TrainingStateError
+from dagnam._core.resolver import resolve_client
+from dagnam._types import JsonObject, ensure_json_array, ensure_json_object
+from dagnam.data.cache import compute_file_checksum
+
+_ARTIFACT_TYPE_BY_NAME: dict[str, str] = {
+    "adapter_model.safetensors": "adapter",
+    "adapter_config.json": "adapter",
+    "tokenizer.json": "tokenizer",
+    "tokenizer_config.json": "tokenizer",
+    "special_tokens_map.json": "tokenizer",
+    "config.json": "architecture_config",
+    "README.md": "readme",
+}
+
+
+def _infer_artifact_type(path: Path) -> str:
+    """Infer an artifact's registry type from its filename.
+
+    Table-driven lookup via ``_ARTIFACT_TYPE_BY_NAME``, falling back to
+    ``"weights"`` for anything unmatched — new filename patterns extend the
+    table, never an ``if name == X`` branch chain.
+    """
+    return _ARTIFACT_TYPE_BY_NAME.get(path.name, "weights")
+
+
+def _wait_for_verification(
+    resolved: DagnamClient,
+    version_id: str,
+    *,
+    timeout: float,
+    poll: float,
+    sleep: Callable[[float], None],
+    now: Callable[[], float],
+) -> None:
+    """Poll until no artifact is ``pending``; a ``failed`` one is a ``ChecksumError``."""
+    deadline = now() + timeout
+    while True:
+        page = resolved.list_model_version_artifacts(version_id)
+        rows = [ensure_json_object(row) for row in ensure_json_array(page.get("items"))]
+        failed = [
+            str(r.get("logical_key")) for r in rows if r.get("verification_status") == "failed"
+        ]
+        if failed:
+            raise ChecksumError(
+                f"Model version {version_id}: storage did not receive the declared bytes of "
+                f"{', '.join(failed)}; push them again to the draft."
+            )
+        if not any(r.get("verification_status") == "pending" for r in rows):
+            return
+        if now() >= deadline:
+            raise ModelError(
+                f"Model version {version_id}: artifacts are still being verified after "
+                f"{timeout:.0f} s. The draft is kept; finalize it once they are verified."
+            )
+        sleep(poll)
+
+
+def push(
+    *,
+    name: str,
+    slug: str,
+    description: str,
+    files: Sequence[str],
+    origin: str = "imported",
+    license: str = "mit",
+    visibility: str = "private",
+    inspection_timeout: float = 600.0,
+    poll_seconds: float = 3.0,
+    sleep: Callable[[float], None] = time.sleep,
+    now: Callable[[], float] = time.monotonic,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Create a registry entry + draft version, then upload, verify and finalize.
+
+    Uploads every file in ``files`` as an artifact — each one's registry
+    ``artifact_type`` is inferred from its filename — waits for the platform to
+    verify them, and finalizes the version. Returns the finalized version
+    (``status == "ready"``).
+
+    Raises:
+        FileNotFoundError: a path in ``files`` does not exist. Checked, like the
+            formats and names, before any request, so a typo never leaves an
+            orphaned draft.
+        ValueError: a pickle or HDF5 file; convert it first.
+        ModelError: two files under one name, the platform refused a request, or
+            verification did not finish in ``inspection_timeout`` seconds.
+        ChecksumError: an artifact failed verification.
+        UploadError: storage did not take a file.
+    """
+    paths = [Path(file_str) for file_str in files]
+    for path in paths:
+        check_artifact_format(path)
+        if not path.is_file():
+            raise FileNotFoundError(f"artifact file not found: {path}")
+    keys = [(_infer_artifact_type(path), path) for path in paths]
+    if len({f"{kind}/{path.name}" for kind, path in keys}) != len(paths):
+        raise ModelError("two files would be stored under one name; rename one")
+
+    resolved = resolve_client(client, api_key, api_url)
+    entry = resolved.create_model_entry(
+        {"name": name, "slug": slug, "description": description, "visibility": visibility}
+    )
+    version = resolved.create_model_version(
+        str(entry["id"]), {"origin": origin, "license": license}
+    )
+    version_id = str(version["id"])
+    for kind, path in keys:
+        resolved.upload_model_artifact(
+            version_id, path, artifact_type=kind, logical_key=f"{kind}/{path.name}"
+        )
+    _wait_for_verification(
+        resolved, version_id, timeout=inspection_timeout, poll=poll_seconds, sleep=sleep, now=now
+    )
+    return resolved.finalize_model_version(version_id)
+
+
+# The platform publishes only once it has checked every file: ask again, about four minutes in all.
+_FINALIZE_WAITS = (5, 10, 20, 30, 30, 30, 30, 30, 30)
+
+
+def push_run_artifacts(
+    *,
+    files: Sequence[str],
+    job_id: str | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Publish a training run's own output to the registry, from inside the run.
+
+    The narrow counterpart to :func:`push`: the caller declares only the files it
+    produced, and the platform derives the registry entry and version from the
+    training job. Each file is one artifact, its type read from its name
+    (``model.safetensors`` is the weights), so two files of one type are refused.
+
+    ``job_id`` defaults to ``DAGNAM_JOB_ID``. Inside that job the resolved
+    credential is the run token; otherwise a run token is minted for the job.
+    A ``client`` you pass must already hold one.
+
+    Safe to run again: a file the platform has already verified is skipped, and
+    a published version is answered unchanged.
+
+    Returns ``{"version_id", "status": "ready"}``.
+
+    Raises:
+        FileNotFoundError: a path in ``files`` does not exist, before any request.
+        ModelError: no job id, or two files of one artifact type.
+        UploadError: storage did not take a file.
+        AuthError: no usable run token.
+        TrainingJobNotFoundError: no such job, or the run token opens nothing now.
+        TrainingStateError: the job takes no artifacts.
+        APIError: any other refusal, including a model still unverified after the waits.
+    """
+    paths = [Path(file_str) for file_str in files]
+    for path in paths:
+        if not path.is_file():
+            raise FileNotFoundError(f"artifact file not found: {path}")
+
+    run_id = job_id if job_id is not None else os.environ.get("DAGNAM_JOB_ID")
+    if not run_id:
+        raise ModelError(
+            "no training job id: pass job_id=... or set DAGNAM_JOB_ID in the run's environment"
+        )
+
+    typed = {_infer_artifact_type(path): path for path in paths}
+    if len(typed) != len(paths):
+        raise ModelError("two files are the same artifact type; push one file of each type")
+
+    resolved = resolve_client(client, api_key, api_url)
+    if client is None:
+        if run_id == os.environ.get("DAGNAM_JOB_ID"):
+            resolved.bind_run_token(run_id, resolved.api_key)
+        else:
+            resolved.mint_run_token(run_id)
+
+    for name, path in typed.items():
+        try:
+            resolved.upload_run_artifact(
+                run_id, path, name=name, sha256=compute_file_checksum(path)
+            )
+        except TrainingStateError as exc:
+            if exc.reason != "duplicate_artifact":
+                raise
+
+    for wait in _FINALIZE_WAITS:
+        try:
+            return resolved.finalize_run_artifacts(run_id)
+        except APIError as exc:
+            # A dropped connection and a server error are as worth asking again as "not yet".
+            if exc.status_code not in (0, 422) and exc.status_code < 500:
+                raise
+        time.sleep(wait)
+    return resolved.finalize_run_artifacts(run_id)
+
+
+__all__ = ["push", "push_run_artifacts"]

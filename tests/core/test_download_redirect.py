@@ -23,7 +23,7 @@ API = "https://api.test"
 FIRST = "https://store.test/first?X-Sig=ONE"
 SECOND = "https://store.test/second?X-Sig=TWO"
 CHECKPOINT = "/v2/training/jobs/j1/checkpoints/c1/download"
-ARTIFACT = "/api/v1/model-versions/v1/artifacts/a1/download"
+ARTIFACT = "/v2/registry/versions/v1/artifacts/a1/content"
 HUB_LINKS = "/v2/hub/models/m1/files"
 REFUSED = "redirected more than once"
 

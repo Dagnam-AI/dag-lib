@@ -1,0 +1,118 @@
+"""Tests for ``dagnam.resources.model_artifacts.push``."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from dagnam._core.client import DagnamClient
+from dagnam._core.exceptions import ChecksumError, ModelError
+from dagnam.resources import models
+from dagnam.resources.model_artifacts import (
+    _infer_artifact_type,  # pyright: ignore[reportPrivateUsage]  # the naming table under test
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("adapter_model.safetensors", "adapter"),
+        ("adapter_config.json", "adapter"),
+        ("tokenizer.json", "tokenizer"),
+        ("tokenizer_config.json", "tokenizer"),
+        ("special_tokens_map.json", "tokenizer"),
+        ("config.json", "architecture_config"),
+        ("README.md", "readme"),
+        ("model.safetensors", "weights"),
+    ],
+)
+def test_the_artifact_type_comes_from_the_name(name: str, kind: str) -> None:
+    assert _infer_artifact_type(Path(name)) == kind
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _client(*statuses: str) -> MagicMock:
+    client = MagicMock(spec=DagnamClient)
+    client.create_model_entry.return_value = {"id": "entry-1"}
+    client.create_model_version.return_value = {"id": "version-1"}
+    client.list_model_version_artifacts.side_effect = [
+        {"items": [{"logical_key": "weights/w.onnx", "verification_status": s}]} for s in statuses
+    ]
+    client.finalize_model_version.return_value = {"id": "version-1", "status": "ready"}
+    return client
+
+
+def _push(client: MagicMock, files: list[Path], clock: _Clock) -> object:
+    return models.push(
+        name="m",
+        slug="m",
+        description="d",
+        files=[str(f) for f in files],
+        inspection_timeout=10,
+        poll_seconds=5,
+        sleep=clock.sleep,
+        now=clock,
+        client=client,
+    )
+
+
+def _file(folder: Path, name: str) -> Path:
+    path = folder / name
+    path.write_bytes(b"w")
+    return path
+
+
+def test_push_uploads_then_waits_for_verification(tmp_path: Path) -> None:
+    client, clock = _client("pending", "verified"), _Clock()
+    files = [_file(tmp_path, "w.onnx"), _file(tmp_path, "config.json")]
+    assert _push(client, files, clock) == {"id": "version-1", "status": "ready"}
+    assert [c.kwargs for c in client.upload_model_artifact.call_args_list] == [
+        {"artifact_type": "weights", "logical_key": "weights/w.onnx"},
+        {"artifact_type": "architecture_config", "logical_key": "architecture_config/config.json"},
+    ]
+    assert clock.now == 5
+    client.finalize_model_version.assert_called_once_with("version-1")
+
+
+def test_a_failed_verification_is_a_checksum_error(tmp_path: Path) -> None:
+    client = _client("failed")
+    with pytest.raises(ChecksumError, match=r"weights/w\.onnx"):
+        _push(client, [_file(tmp_path, "w.onnx")], _Clock())
+    client.finalize_model_version.assert_not_called()
+
+
+def test_push_gives_up_after_the_inspection_timeout(tmp_path: Path) -> None:
+    client, clock = _client("pending", "pending", "pending"), _Clock()
+    with pytest.raises(ModelError, match="still being verified"):
+        _push(client, [_file(tmp_path, "w.onnx")], clock)
+    assert clock.now == 10
+
+
+@pytest.mark.parametrize(
+    ("names", "error"),
+    [
+        (["w.onnx", "missing"], FileNotFoundError),
+        (["w.onnx", "w.pt"], ValueError),
+        (["w.onnx", "w.onnx"], ModelError),
+    ],
+)
+def test_a_bad_file_list_creates_nothing(
+    tmp_path: Path, names: list[str], error: type[Exception]
+) -> None:
+    _file(tmp_path, "w.onnx")
+    client = _client()
+    with pytest.raises(error):
+        _push(client, [tmp_path / name for name in names], _Clock())
+    client.create_model_entry.assert_not_called()

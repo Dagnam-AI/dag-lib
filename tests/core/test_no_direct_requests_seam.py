@@ -31,7 +31,6 @@ _ALLOWED_SITES = {
     # Multipart uploads — _request has no files= parameter.
     ("projects.py", "upload_project_thumbnail"),  # multipart files={"file": ...}
     ("hub.py", "upload_model_file"),  # multipart data= streamed body with Content-Length
-    ("models.py", "upload_model_artifact_direct"),  # multipart files={"file": ...}
     # Unauthenticated bootstrap POSTs — _request always attaches the bearer
     # auth header these two must NOT send.
     ("account.py", "register"),

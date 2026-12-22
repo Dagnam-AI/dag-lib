@@ -365,12 +365,13 @@ version = dagnam.models.push(
 
 info = dagnam.models.resolve(version["id"])
 lineage = dagnam.models.get_lineage(version["id"])
-path = dagnam.models.download(version["id"], "artifact_abc123")
+artifacts = dagnam.models.list_artifacts(version["id"])["items"]
+path = dagnam.models.download(version["id"], artifacts[0]["id"])
 ```
 
 `push` creates a model entry and draft version, uploads every file (each
-artifact's registry type inferred from its filename), and finalizes the
-version in one call. `resolve` and `get_lineage` fetch version metadata and
+artifact's registry type inferred from its filename), waits for the platform to
+verify them, and finalizes the version in one call. Pickle and HDF5 files are refused. `resolve` and `get_lineage` fetch version metadata and
 lineage; `download` caches artifacts under `~/.dagnam/models/`, named from
 the artifact's real filename when the server provides one, with the same
 checksum verification as checkpoints.
