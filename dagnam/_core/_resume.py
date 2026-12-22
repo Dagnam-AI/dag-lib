@@ -19,6 +19,9 @@ Two things keep that from swallowing an ask that is meant:
 - A replayed success can name a resource that has been deleted since (the owner
   removed the orphan an interrupted run left). It is therefore confirmed by a read
   of the resource, and one that is gone is stepped past like a replayed refusal.
+  Both steps read the ``Idempotency-Replayed`` header. API v2 sends none, so against it
+  neither runs: an ask repeated within the 24 hours can name a resource deleted since. It
+  never makes a second one.
 - A replay can come back without its body, pointing at the resource it made
   (:func:`created_body` reads it back).
 - The platform answers 409 while the first ask of a key is still in progress, and
