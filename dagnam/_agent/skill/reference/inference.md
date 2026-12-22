@@ -37,4 +37,5 @@ out = dagnam.inference(dep_id, {"text": "Classify this sentence."}, api_key=depl
 
 ## Use a deployed model from your own client
 `dagnam.resources.inference.openai_base_url()` is `<api>/v1`; point an OpenAI-compatible client
-there with the deployment key, using the deployment id as the model.
+there with the deployment key, using the deployment id as the model. For Claude Code or Codex use
+`dagnam deployments harness-config` (see `reference/deployments.md`).

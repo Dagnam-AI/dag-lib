@@ -337,6 +337,15 @@ fail fast and retry on a 503 with `Retry-After`. `dagnam.set_warm(deployment_id,
 True)` (`dagnam deployments warm <id> --on`) keeps one container running to avoid
 the cold start; it costs for as long as it is on.
 
+### Use a deployed model from Claude Code or Codex
+
+```bash
+dagnam deployments harness-config <deployment-id> --tool codex --out ./dagnam-codex
+```
+
+The files name the environment variable `DAGNAM_DEPLOYMENT_KEY`; the key itself is
+never written. The model must support tool calling.
+
 ## Projects, Code Generation, and Model Hub
 
 ```python

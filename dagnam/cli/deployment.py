@@ -12,6 +12,7 @@ from dagnam.cli.common import (
     print_json,
     print_next_step,
 )
+from dagnam.cli.harness import register_harness
 from dagnam.cli.presentation import Column, emit_result, render_table
 from dagnam.cli.project_versions import add_page_args, read_pages
 from dagnam.resources.compute import format_option
@@ -345,6 +346,7 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     options.add_argument("--output", help="Write the raw JSON to this path.")
     options.set_defaults(func=cmd_deployments_options)
 
+    register_harness(deployment_sub)
 
     warm = deployment_sub.add_parser(
         "warm",

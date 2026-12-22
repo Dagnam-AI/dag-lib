@@ -17,6 +17,7 @@ irreversible; `update` only renames.
 - `dagnam deployments logs <deployment_id> [--level] [--search] [--limit 100] [--cursor C | --all]`.
 - `dagnam deployments metrics <deployment_id> [--time-range 24h]`.
 - `dagnam deployments revisions <deployment_id> [--limit 20] [--cursor C | --all]`: newest first, each with what it serves (`capabilities`).
+- `dagnam deployments harness-config <deployment_id> --tool claude-code|codex [--out DIR] [--overwrite]`: the settings that point a coding tool at a deployment. The files name `DAGNAM_DEPLOYMENT_KEY`; the key is never written. A model without tool calling is refused. For Codex the installed `codex` supplies the model catalog entry.
 
 ## SDK (`import dagnam`)
 - `dagnam.deployments.compute_options(model_version_id, context_window=None, weight_form=None)`.
