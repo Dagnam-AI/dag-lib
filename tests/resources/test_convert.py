@@ -9,6 +9,7 @@ import sys
 import tomllib
 from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
+import warnings
 
 import pytest
 
@@ -120,6 +121,35 @@ def test_unwraps_a_training_checkpoint_and_names_what_it_drops(
     assert list(frameworks.saved[0]) == ["a", "b"]
 
 
+def test_a_checkpoint_with_nothing_else_warns_about_nothing(
+    tmp_path: Path, frameworks: FakeFrameworks
+) -> None:
+    frameworks.loaded = {"model_state_dict": {"a": FakeTensor()}}
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        convert_to_safetensors(_checkpoint(tmp_path))
+
+    assert list(frameworks.saved[0]) == ["a"]
+
+
+def test_the_warning_bounds_and_escapes_the_names_it_repeats(
+    tmp_path: Path, frameworks: FakeFrameworks
+) -> None:
+    others: dict[object, object] = {"line\nforged" + "x" * 500: 1, ("y" * 500,): 2}
+    others.update({f"k{index}": index for index in range(20)})
+    frameworks.loaded = {"model": {"a": FakeTensor()}, **others}
+
+    with pytest.warns(UserWarning, match="Not written") as caught:
+        convert_to_safetensors(_checkpoint(tmp_path))
+
+    message = str(caught[0].message)
+    assert "\n" not in message
+    assert "yyy" not in message
+    assert "x" * 81 not in message
+    assert message.endswith("'k8', 12 more")
+
+
 @pytest.mark.parametrize(
     "error", [pickle.UnpicklingError("unsupported global"), RuntimeError("bad file"), EOFError()]
 )
@@ -218,7 +248,17 @@ def test_makes_no_request(
     assert convert_to_safetensors(_checkpoint(tmp_path)).is_file()
 
 
-@pytest.mark.parametrize("version", ["2.14.1", "2.9.0+cu121", "unknown"])
+@pytest.mark.parametrize(
+    "version",
+    [
+        "2.14.1",
+        "2.9.0+cu121",
+        "unknown",
+        "2.15.0a0+git1234",
+        "2.15.0rc1",
+        "2.15.0.dev20260101",
+    ],
+)
 def test_an_old_torch_is_refused_before_it_loads_anything(
     tmp_path: Path, frameworks: FakeFrameworks, version: str
 ) -> None:
@@ -228,6 +268,15 @@ def test_an_old_torch_is_refused_before_it_loads_anything(
         convert_to_safetensors(_checkpoint(tmp_path))
 
     assert frameworks.loads == []
+
+
+@pytest.mark.parametrize("version", ["2.15.0", "2.15.1rc1", "2.16.0.dev20261001", "3.0"])
+def test_a_torch_past_the_floor_is_accepted(
+    tmp_path: Path, frameworks: FakeFrameworks, version: str
+) -> None:
+    sys.modules["torch"].__dict__["__version__"] = version
+
+    assert convert_to_safetensors(_checkpoint(tmp_path)).is_file()
 
 
 def test_the_floor_is_the_one_the_extras_pin() -> None:

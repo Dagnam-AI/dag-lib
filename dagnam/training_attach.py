@@ -232,7 +232,7 @@ def run_training_attach(
             )
             return 0
 
-        wait_for_exit: Callable[[], int] = process.wait
+        reporting_stopped = False
         try:
             run_upload_loop(
                 path=path,
@@ -251,8 +251,8 @@ def run_training_attach(
                 f"Dagnam: reporting stopped ({str(exc) or type(exc).__name__}); "
                 "the command keeps running.\n"
             )
-            wait_for_exit = wait_keeping_the_run_alive
-        exit_code = int(wait_for_exit())
+            reporting_stopped = True
+        exit_code = int(wait_keeping_the_run_alive() if reporting_stopped else process.wait())
         process_reaped = True
         # Inside the job the platform's runner ends the run, not this process.
         if os.environ.get("DAGNAM_JOB_ID") != job_id:

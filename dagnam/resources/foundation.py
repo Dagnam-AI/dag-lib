@@ -10,12 +10,20 @@ Fine-tune a curated base model with a shipped training recipe:
     base = dagnam.foundation.list_bases(limit=5)["items"][0]
     # `recipe["hyperparameters"]` is a JSON Schema document -- the same one the
     # API validates against. Read the bounds from it; never restate them.
-    run = dagnam.foundation.submit(
+    request = dict(
         project_id=project_id,
         base_catalog_entry_id=base["id"],
         dataset_version_id=dataset_version_id,
         recipe_key=recipe["key"],
         hyperparameters={"max_seq_length": 2048},
+    )
+    # Starts nothing. Show the price, and submit the row the user agrees to.
+    priced = dagnam.foundation.compute_options(**request)
+    row = next(row for row in priced["options"] if row["selectable"])
+    run = dagnam.foundation.submit(
+        **request,
+        compute={"class": row["class"], "gpu_count": row["gpu_count"]},
+        rate_id=row["rate_id"],
     )
     dagnam.foundation.get_run(run["run_id"])["status"]
 

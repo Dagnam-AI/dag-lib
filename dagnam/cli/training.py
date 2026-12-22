@@ -141,8 +141,25 @@ def cmd_training_pause(args: argparse.Namespace) -> None:
     print_json(training.pause_training_job(args.job_id))
 
 
+# ``training options`` flags that describe a run of the project's design, not a fine-tune.
+# fmt: off
+_DESIGN_RUN_ONLY = (
+    "config", "epochs", "batch_size", "learning_rate", "optimizer", "loss_function", "seed",
+    "dataset_id", "val_dataset_id", "test_dataset_id", "train_split", "val_split", "test_split",
+    "max_duration_seconds",
+)
+# fmt: on
+
+
 def _foundation_options(args: argparse.Namespace) -> JsonObject:
     """Price a fine-tuning run of a base model, before it is submitted."""
+    ignored = [
+        "--" + name.replace("_", "-")
+        for name in _DESIGN_RUN_ONLY
+        if getattr(args, name) is not None
+    ]
+    if ignored:
+        error(f"--base prices a fine-tune, which does not take {', '.join(ignored)}.")
     versions = args.dataset_version or []
     if len(versions) != 1 or not args.recipe:
         error("--base needs --recipe and one --dataset-version.")
@@ -160,6 +177,8 @@ def _foundation_options(args: argparse.Namespace) -> JsonObject:
 
 
 def cmd_training_options(args: argparse.Namespace) -> None:
+    if not args.base and (args.recipe is not None or args.hyperparameters is not None):
+        error("--recipe and --hyperparameters price a fine-tune; add --base.")
     result = (
         _foundation_options(args)
         if args.base

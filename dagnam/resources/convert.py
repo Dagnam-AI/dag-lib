@@ -24,12 +24,15 @@ from dagnam._core.text import sanitize_terminal_text
 _CHECKPOINT_SUFFIXES = frozenset({".pt", ".pth", ".bin", ".ckpt"})
 # Older weights-only loaders could be made to run code or read local files. The ``convert``
 # extra pins the same floor, but only this check covers a torch that was already installed.
-TORCH_FLOOR = (2, 15)
+TORCH_FLOOR: tuple[int, int] = (2, 15)
 # Where checkpoints keep the model's tensors; the platform's own trainers write the first.
 _WRAPPERS = ("model_state_dict", "state_dict", "model")
 # Tied names are written once each, so the output may outgrow the file, but not without limit.
 _SIZE_RATIO = 4
 _SIZE_SLACK = 64 * 1024 * 1024
+# How much of a file's own entry names a warning repeats.
+_NAMES_SHOWN = 10
+_NAME_LENGTH = 80
 
 
 def convert_to_safetensors(
@@ -143,8 +146,11 @@ def convert_checkpoint(
 
 
 def _check_torch_version(installed: str) -> None:
-    found = re.match(r"(\d+)\.(\d+)", installed)
-    if found is None or (int(found[1]), int(found[2])) < TORCH_FLOOR:
+    found = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?\.?(a|b|rc|dev)?", installed)
+    release = (int(found[1]), int(found[2])) if found else (0, 0)
+    # A pre-release of the floor itself can predate the fix.
+    early = found is not None and release == TORCH_FLOOR and found[4] and not int(found[3] or 0)
+    if release < TORCH_FLOOR or early:
         raise ImportError(
             f"torch {installed} is too old to read an untrusted checkpoint safely. "
             "Upgrade with: pip install -U 'dagnam[convert]'"
@@ -159,14 +165,24 @@ def _unwrap(loaded: object) -> object:
     for wrapper in _WRAPPERS:
         inner = checkpoint.get(wrapper)
         if isinstance(inner, dict):
-            dropped = ", ".join(str(key) for key in checkpoint if key != wrapper)
-            if dropped:
+            if len(checkpoint) > 1:
                 warnings.warn(
-                    f"Not written, only {wrapper!r} is converted: {sanitize_terminal_text(dropped)}",
+                    f"Not written, only {wrapper!r} is converted: "
+                    f"{_dropped_names(checkpoint, wrapper)}",
                     stacklevel=3,
                 )
             return cast("object", inner)
     return checkpoint
+
+
+def _dropped_names(checkpoint: dict[object, object], wrapper: str) -> str:
+    """The other entries' names, bounded and escaped: the file chooses them."""
+    others = [key for key in checkpoint if key != wrapper]
+    # String keys only: printing any other key can build a huge message out of a small file.
+    names = [repr(key[:_NAME_LENGTH]) for key in others if isinstance(key, str)][:_NAMES_SHOWN]
+    if len(names) < len(others):
+        names.append(f"{len(others) - len(names)} more")
+    return ", ".join(names)
 
 
 def _named_tensors(torch: Any, loaded: object, source: Path) -> dict[str, Any]:

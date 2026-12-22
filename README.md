@@ -386,7 +386,8 @@ dagnam convert-to-safetensors model.pt --out model.safetensors
 
 It reads `.pt`, `.pth`, `.bin` and `.ckpt` with `torch.load(weights_only=True)` and keeps the
 tensors under `model_state_dict`, `state_dict` or `model` (other entries are dropped, with a
-warning). It needs torch 2.15 or newer; `.pkl` and `.h5` files are refused, because loading them can run code.
+warning). It needs torch 2.15 or newer; `.pkl` and `.h5` files are refused, because loading them can
+run code.
 
 ## Async Client
 

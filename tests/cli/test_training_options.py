@@ -148,3 +148,32 @@ def test_options_refuses_an_incomplete_fine_tune(run_cli: CliRunner, extra: list
     ):
         run_cli([*FOUNDATION, *extra])
     priced.assert_not_called()
+
+
+@pytest.mark.parametrize("extra", [["--recipe", "k"], ["--hyperparameters", "{}"]])
+def test_options_refuses_fine_tune_flags_without_a_base(
+    run_cli: CliRunner, capsys: StrCapture, extra: list[str]
+) -> None:
+    with (
+        mock.patch("dagnam.resources.training.compute_options") as priced,
+        pytest.raises(SystemExit),
+    ):
+        run_cli(["training", "options", "p", *extra])
+    priced.assert_not_called()
+    assert "--base" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--config", "{}"], ["--epochs", "3"], ["--max-duration-seconds", "60"], ["--seed", "0"]],
+)
+def test_options_refuses_design_run_flags_with_a_base(
+    run_cli: CliRunner, capsys: StrCapture, extra: list[str]
+) -> None:
+    with (
+        mock.patch("dagnam.resources.foundation.compute_options") as priced,
+        pytest.raises(SystemExit),
+    ):
+        run_cli([*FOUNDATION, "--dataset-version", "v", *extra])
+    priced.assert_not_called()
+    assert extra[0] in capsys.readouterr().err
