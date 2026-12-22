@@ -87,7 +87,7 @@ def frameworks(monkeypatch: PytestMonkeyPatch) -> FakeFrameworks:
 
 def _checkpoint(tmp_path: Path, name: str = "model.pt") -> Path:
     path = tmp_path / name
-    path.write_bytes(b"checkpoint")
+    path.write_bytes(b"PK\x03\x04checkpoint")
     return path
 
 
@@ -187,6 +187,22 @@ def test_anything_but_named_tensors_is_refused(
     assert frameworks.saved == []
 
 
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"PK", b"\x80\x02legacy pickle", b"\x80\x02legacy pickle" + b"PK\x05\x06" + bytes(18)],
+)
+def test_a_legacy_non_zip_checkpoint_is_refused_before_anything_is_loaded(
+    tmp_path: Path, frameworks: FakeFrameworks, content: bytes
+) -> None:
+    source = tmp_path / "model.pt"
+    source.write_bytes(content)
+
+    with pytest.raises(ValueError, match=r"before torch 1\.6.*re-save"):
+        convert_to_safetensors(source)
+
+    assert frameworks.loads == []
+
+
 @pytest.mark.parametrize("name", ["model.pkl", "model.pickle", "model.h5", "model.hdf5", "model"])
 def test_other_formats_are_refused_before_anything_is_loaded(
     tmp_path: Path, frameworks: FakeFrameworks, name: str
@@ -223,7 +239,7 @@ def test_the_source_is_never_the_destination(tmp_path: Path, frameworks: FakeFra
     with pytest.raises(ValueError, match="source"):
         convert_to_safetensors(source, source, overwrite=True)
 
-    assert source.read_bytes() == b"checkpoint"
+    assert source.read_bytes() == b"PK\x03\x04checkpoint"
 
 
 @pytest.mark.parametrize("missing", ["torch", "safetensors.torch"])

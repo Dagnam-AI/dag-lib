@@ -220,6 +220,9 @@ paused = dagnam.deployments.pause("deployment-id").wait(timeout=300).result()
   dagnam convert-to-safetensors model.pt --out model.safetensors
   ```
 
+  A checkpoint saved before torch 1.6 (not zip-format) is refused: re-save it with a current
+  torch version first.
+
 - `hub.fork` is gone: use `hub.use_in_studio`. The "download all" archive is gone:
   `hub.download` saves each file.
 - On `AsyncDagnamClient` and `DagnamClient`, `initiate_model_artifact`,

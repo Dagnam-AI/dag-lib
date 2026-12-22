@@ -2,7 +2,8 @@
 
 The platform takes ``.safetensors`` and ``.onnx`` weights only. A checkpoint is a pickle, and
 loading a pickle can run code, so it is read with ``torch.load(weights_only=True)`` and nothing
-else: what that loader refuses is refused here, with no way round it. The size of what is written
+else: what that loader refuses is refused here, with no way round it. Only the zip format is read:
+the format from before torch 1.6 can leave uninitialised memory in the tensors it loads. The size of what is written
 is bounded by the size of the file read; the memory the load itself takes is not, since a
 crafted file can declare more than it holds.
 """
@@ -30,6 +31,8 @@ _WRAPPERS = ("model_state_dict", "state_dict", "model")
 # Tied names are written once each, so the output may outgrow the file, but not without limit.
 _SIZE_RATIO = 4
 _SIZE_SLACK = 64 * 1024 * 1024
+# The first bytes by which ``torch.load`` itself picks its zip reader over the legacy one.
+_ZIP_MAGIC = b"PK\x03\x04"
 # How much of a file's own entry names a warning repeats.
 _NAMES_SHOWN = 10
 _NAME_LENGTH = 80
@@ -56,9 +59,10 @@ def convert_to_safetensors(
         The path written.
 
     Raises:
-        ValueError: another format (``.pkl`` and ``.h5`` among them), a file the weights-only
-            loader refuses, contents that are not named dense tensors, or tensors far
-            larger together than the file.
+        ValueError: another format (``.pkl`` and ``.h5`` among them), a checkpoint that is not
+            zip-format (saved before torch 1.6), a file the weights-only loader refuses,
+            contents that are not named dense tensors, or tensors far larger together than the
+            file.
         FileExistsError: ``dest`` exists and ``overwrite`` is false.
         ImportError: the ``convert`` extra is not installed, or torch is older than 2.15.
 
@@ -95,6 +99,14 @@ def convert_checkpoint(
         raise FileNotFoundError(f"No folder {target.parent} to write into.")
     if target.exists() and not overwrite:
         raise FileExistsError(f"{target} exists; pass overwrite=True (--overwrite) to replace it.")
+    # The first bytes, not ``zipfile.is_zipfile``: that accepts a legacy file with a zip appended.
+    with source.open("rb") as handle:
+        if handle.read(len(_ZIP_MAGIC)) != _ZIP_MAGIC:
+            raise ValueError(
+                f"{source.name} is not a zip-format checkpoint: it was saved before torch 1.6, or "
+                "is damaged, and is not loaded. If you trust where it came from, re-save it with a "
+                "current torch version (torch.load, then torch.save) and convert that file."
+            )
     # Imported here: ``import dagnam`` must never need torch.
     try:
         torch = cast("Any", import_module("torch"))
