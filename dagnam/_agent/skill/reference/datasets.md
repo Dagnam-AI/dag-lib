@@ -6,6 +6,7 @@
 - `dagnam dataset download <dataset_id> [--output-dir .] [--no-progress]` — download a dataset locally.
 
 - `dagnam dataset upload FILE --type tabular --format csv` and `dagnam dataset import-url URL --name NAME --type tabular --format csv` wait for analysis by default. Use `--no-wait` to return early.
+- `dagnam dataset runs ID [--cursor TOKEN | --all]` (SDK: `dagnam.datasets.runs(ID)`) lists your workspace's training runs that read a dataset.
 - `dagnam dataset preview ID` shows samples. Use `versions ID` to find a version for `reports ID VERSION`, `scan-pii ID VERSION`, `split-explicit ID VERSION '{"train":[0],"test":[1]}'` or `split-by-ratio ID VERSION '{"train":0.8,"test":0.2}'`.
 
 Lists return `items` and `next_cursor`. Use `dagnam.datasets.list(scope="all", source_type="system")` for built-ins. The SDK also exposes `scan_pii`, `create_explicit_splits`, `split_by_ratio` and `list_version_reports` on `dagnam.datasets`. Wait for scans and explicit splits with `.wait().result()` and read the operation’s `result` field.

@@ -52,3 +52,14 @@ async def test_a_pii_policy_is_sent(client: AsyncDagnamClient, mock: RespxMockRo
         "kind": "pii_scan",
         "params": {"policy": {"email": "redact"}},
     }
+
+
+async def test_the_runs_that_read_a_dataset_are_a_cursor_page(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    page = {"items": [], "next_cursor": None}
+    route = mock.get("https://api.test/v2/datasets/d/runs?cursor=c").mock(
+        return_value=httpx.Response(200, json=page)
+    )
+    assert await client.list_dataset_runs("d", cursor="c") == page
+    assert route.called

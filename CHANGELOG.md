@@ -14,6 +14,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   them, accept with `dagnam hub accept-license`, which shows where the terms are and asks you to
   confirm, or `dagnam.hub.accept_license`. The library never accepts for you, and the agent guard
   asks for confirmation before any of these.
+- `dagnam.datasets.runs` and `dagnam dataset runs` list your workspace's training runs that read a
+  dataset.
 - Hub uploads take `.gguf` weights, and the `NOTICE` and `LICENSE` files some base licenses require.
 - A pause refused because storage is full, and a deployment past the account's GPU limit, now say
   what to free.

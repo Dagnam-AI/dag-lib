@@ -76,3 +76,9 @@ def test_upload_and_scan_pass_their_options_through() -> None:
     assert client.upload_dataset.call_args.kwargs["progress_cb"] is progress
     datasets.scan_pii("d", "v", {"email": "redact"}, client=client)
     client.scan_pii.assert_called_once_with("d", "v", {"email": "redact"})
+
+
+def test_runs_passes_the_cursor_through() -> None:
+    client = MagicMock()
+    assert datasets.runs("d", cursor="c", client=client) == client.list_dataset_runs.return_value
+    client.list_dataset_runs.assert_called_once_with("d", cursor="c")

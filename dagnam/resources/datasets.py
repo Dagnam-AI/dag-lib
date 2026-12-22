@@ -107,6 +107,24 @@ def list_version_reports(
     )
 
 
+def runs(
+    dataset_id: str,
+    *,
+    cursor: str | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """One page of your workspace's training runs that read a dataset, newest first.
+
+    Each item has ``job_id``, ``project_name``, ``status``, ``roles``, ``dataset_version_id``
+    and ``created_at``. An API key needs the training read scope as well as the dataset one.
+
+    >>> dagnam.datasets.runs("ds-1")
+    """
+    return resolve_client(client, api_key, api_url).list_dataset_runs(dataset_id, cursor=cursor)
+
+
 def list_versions(
     dataset_id: str,
     *,
@@ -335,6 +353,7 @@ __all__ = [
     "list_version_reports",
     "list_versions",
     "preview_dataset",
+    "runs",
     "scan_pii",
     "split_by_ratio",
     "update_dataset",

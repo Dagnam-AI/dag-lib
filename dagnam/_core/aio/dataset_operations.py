@@ -89,3 +89,11 @@ class AsyncDatasetOperationsMixin(BaseAsyncDagnamClient):
             dataset_id,
             params=page_params(None, cursor),
         )
+
+    async def list_dataset_runs(self, dataset_id: str, *, cursor: str | None = None) -> JsonObject:
+        return await self._dataset(
+            "GET",
+            v2("/datasets/{d}/runs", d=dataset_id),
+            dataset_id,
+            params=page_params(None, cursor),
+        )

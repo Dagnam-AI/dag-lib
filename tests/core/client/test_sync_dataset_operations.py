@@ -46,3 +46,12 @@ def test_a_refused_split_carries_the_platforms_text(
     with pytest.raises(APIError, match="row 9 is out of range"):
         client.create_explicit_splits("d", "v", {"train": [9]})
     assert rmock.call_count == 1
+
+
+def test_the_runs_that_read_a_dataset_are_a_cursor_page(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    url = ROOT.split("/versions/")[0] + "/runs"
+    rmock.get(url + "?cursor=c", json={"items": [], "next_cursor": None})
+    assert client.list_dataset_runs("d", cursor="c") == {"items": [], "next_cursor": None}
+    assert rmock.call_count == 1

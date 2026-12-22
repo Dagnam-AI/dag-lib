@@ -1,4 +1,4 @@
-"""Dataset version commands."""
+"""Dataset version and run commands."""
 
 from __future__ import annotations
 
@@ -12,6 +12,15 @@ from dagnam.cli.common import error, load_json_arg, print_json
 
 if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
+
+
+def _runs(args: argparse.Namespace) -> None:
+    def fetch(cursor: str | None) -> JsonObject:
+        return dagnam.datasets.runs(args.dataset_id, cursor=cursor)
+
+    print_json(
+        {"items": list(iter_items(fetch)), "next_cursor": None} if args.all else fetch(args.cursor)
+    )
 
 
 def _run(args: argparse.Namespace) -> None:
@@ -66,3 +75,13 @@ def register_operations(commands: SubParsersAction) -> None:
         else:
             command.add_argument("--no-wait", action="store_true")
         command.set_defaults(func=_run)
+    runs = commands.add_parser(
+        "runs",
+        help="List the training runs that read a dataset.",
+        description="List your workspace's training runs that read a dataset, newest first.",
+    )
+    runs.add_argument("dataset_id", help="ID of the dataset.")
+    pages = runs.add_mutually_exclusive_group()
+    pages.add_argument("--cursor")
+    pages.add_argument("--all", action="store_true")
+    runs.set_defaults(func=_runs)
