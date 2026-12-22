@@ -476,3 +476,18 @@ type = "layers"
 # and only `cli` reaches down into it.
 layers = ["cli", "resources", "audit", "data", "_core"]
 containers = ["dagnam"]
+
+# `evaluation` is run-side code a generated evaluation script imports: numpy and
+# `dagnam_contracts` only, so it needs no account and no HTTP client.
+[[tool.importlinter.contracts]]
+name = "evaluation imports nothing else of the SDK"
+type = "forbidden"
+source_modules = ["dagnam.evaluation"]
+forbidden_modules = [
+    "dagnam.cli",
+    "dagnam.resources",
+    "dagnam.audit",
+    "dagnam.data",
+    "dagnam._core",
+    "dagnam.training",
+]

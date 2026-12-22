@@ -1,0 +1,77 @@
+{
+  "source": "the reference accuracy and macro-F1 functions in scripts/gen_evaluation_vectors.py",
+  "cases": [
+    {
+      "name": "three_classes",
+      "references": [
+        0,
+        0,
+        0,
+        1,
+        1,
+        2
+      ],
+      "predictions": [
+        0,
+        0,
+        1,
+        1,
+        2,
+        2
+      ],
+      "accuracy@1": 0.6666666666666666,
+      "macro-f1@1": 0.6555555555555556
+    },
+    {
+      "name": "a_class_only_predicted",
+      "references": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "predictions": [
+        0,
+        2,
+        1,
+        2
+      ],
+      "accuracy@1": 0.5,
+      "macro-f1@1": 0.4444444444444444
+    },
+    {
+      "name": "a_class_never_predicted",
+      "references": [
+        0,
+        1,
+        2,
+        2,
+        2
+      ],
+      "predictions": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "accuracy@1": 0.6,
+      "macro-f1@1": 0.24999999999999997
+    },
+    {
+      "name": "one_class",
+      "references": [
+        1,
+        1,
+        1
+      ],
+      "predictions": [
+        1,
+        1,
+        1
+      ],
+      "accuracy@1": 1.0,
+      "macro-f1@1": 1.0
+    }
+  ]
+}
