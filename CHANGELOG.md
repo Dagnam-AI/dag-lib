@@ -13,7 +13,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `dagnam.resources.convert.convert_to_safetensors`) rewrites a `.pt`, `.pth`, `.bin` or `.ckpt`
   state dict as `.safetensors`, on your machine. The file is read with
   `torch.load(weights_only=True)`; `.pkl` and `.h5` are refused, and so is a checkpoint that is not
-  zip-format (saved before torch 1.6): re-save it with a current torch version. Needs `pip install 'dagnam[convert]'`
+  zip-format (saved before torch 1.6): if you trust it, re-save it with a current torch version. So is
+  a file that has the loader construct a tensor or storage. Needs `pip install 'dagnam[convert]'`
   (torch 2.15 or newer). Of a training checkpoint, the tensors under `model_state_dict`,
   `state_dict` or `model` are written.
 

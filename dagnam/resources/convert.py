@@ -2,10 +2,13 @@
 
 The platform takes ``.safetensors`` and ``.onnx`` weights only. A checkpoint is a pickle, and
 loading a pickle can run code, so it is read with ``torch.load(weights_only=True)`` and nothing
-else: what that loader refuses is refused here, with no way round it. Only the zip format is read:
-the format from before torch 1.6 can leave uninitialised memory in the tensors it loads. The size of what is written
-is bounded by the size of the file read; the memory the load itself takes is not, since a
-crafted file can declare more than it holds.
+else: what that loader refuses is refused here, with no way round it.
+
+The loader would still hand back memory nobody wrote, which would then be in the file written:
+from the format before torch 1.6, and from a zip that has it construct a tensor or storage of a
+given size. So only the zip format is read, and a file naming such a constructor is not loaded.
+The size of what is written is bounded by the size of the file read; the memory the load itself
+takes is not, since a crafted file can declare more than it holds.
 """
 
 from __future__ import annotations
@@ -14,10 +17,11 @@ from importlib import import_module
 import os
 from pathlib import Path
 import pickle
+import pickletools
 import re
 import struct
 from tempfile import TemporaryDirectory
-from typing import Any, cast
+from typing import IO, Any, cast
 import warnings
 
 from dagnam._core.text import sanitize_terminal_text
@@ -33,6 +37,18 @@ _SIZE_RATIO = 4
 _SIZE_SLACK = 64 * 1024 * 1024
 # The first bytes by which ``torch.load`` itself picks its zip reader over the legacy one.
 _ZIP_MAGIC = b"PK\x03\x04"
+# What the weights-only loader allows and can return unfilled memory when a file calls it. So can
+# ``UntypedStorage``, which honest files name too, inside a persistent id: see below.
+_CONSTRUCTORS = ("Tensor", "TypedStorage", "_rebuild_wrapper_subclass")
+# What follows the storage class in a persistent id: key, device, size, then the id is consumed.
+_TEXT = frozenset({"BINUNICODE", "BINGET", "LONG_BINGET"})
+_PERSISTENT_ID_TAIL = (
+    _TEXT,
+    _TEXT,
+    frozenset({"BININT", "BININT1", "BININT2", "LONG1"}),
+    frozenset({"TUPLE"}),
+    frozenset({"BINPERSID"}),
+)
 # How much of a file's own entry names a warning repeats.
 _NAMES_SHOWN = 10
 _NAME_LENGTH = 80
@@ -60,7 +76,8 @@ def convert_to_safetensors(
 
     Raises:
         ValueError: another format (``.pkl`` and ``.h5`` among them), a checkpoint that is not
-            zip-format (saved before torch 1.6), a file the weights-only loader refuses,
+            zip-format (saved before torch 1.6) or that has the loader construct a tensor or
+            storage, a file the weights-only loader refuses,
             contents that are not named dense tensors, or tensors far larger together than the
             file.
         FileExistsError: ``dest`` exists and ``overwrite`` is false.
@@ -99,26 +116,60 @@ def convert_checkpoint(
         raise FileNotFoundError(f"No folder {target.parent} to write into.")
     if target.exists() and not overwrite:
         raise FileExistsError(f"{target} exists; pass overwrite=True (--overwrite) to replace it.")
-    # The first bytes, not ``zipfile.is_zipfile``: that accepts a legacy file with a zip appended.
+    # One handle for the checks and the load, so the path cannot be swapped between them.
     with source.open("rb") as handle:
+        # The first bytes, not ``zipfile.is_zipfile``: that accepts a legacy file with a zip appended.
         if handle.read(len(_ZIP_MAGIC)) != _ZIP_MAGIC:
             raise ValueError(
                 f"{source.name} is not a zip-format checkpoint: it was saved before torch 1.6, or "
                 "is damaged, and is not loaded. If you trust where it came from, re-save it with a "
                 "current torch version (torch.load, then torch.save) and convert that file."
             )
-    # Imported here: ``import dagnam`` must never need torch.
+        # Imported here: ``import dagnam`` must never need torch.
+        try:
+            torch = cast("Any", import_module("torch"))
+            safetensors_torch = cast("Any", import_module("safetensors.torch"))
+        except ImportError as exc:
+            raise ImportError(
+                "Converting a checkpoint needs torch and safetensors. "
+                "Install with: pip install 'dagnam[convert]'"
+            ) from exc
+        _check_torch_version(str(torch.__version__))
+        loaded = _load(torch, handle, source)
+        size = os.fstat(handle.fileno()).st_size
+    state = _named_tensors(torch, _unwrap(loaded), source)
+    total = sum(value.numel() * value.element_size() for value in state.values())
+    if total > _SIZE_RATIO * size + _SIZE_SLACK:
+        raise ValueError(
+            f"{source.name} declares {total} bytes of tensors, far more than the file holds; "
+            "not converted."
+        )
+    # safetensors refuses views and tensors sharing memory, so each gets its own contiguous copy.
+    # ponytail: tied weights are written twice; keep one and record the alias if size matters.
+    tensors = {
+        name: value.clone(memory_format=torch.contiguous_format) for name, value in state.items()
+    }
+    # Written beside the destination and moved over it, so a failure leaves the old file whole.
+    with TemporaryDirectory(dir=target.parent) as scratch:
+        partial = Path(scratch) / target.name
+        safetensors_torch.save_file(tensors, partial)
+        os.replace(partial, target)
+    return target, len(tensors)
+
+
+def _load(torch: Any, handle: IO[bytes], source: Path) -> object:
+    """``torch.load(weights_only=True)``, unless the file constructs tensors or storages."""
     try:
-        torch = cast("Any", import_module("torch"))
-        safetensors_torch = cast("Any", import_module("safetensors.torch"))
-    except ImportError as exc:
-        raise ImportError(
-            "Converting a checkpoint needs torch and safetensors. "
-            "Install with: pip install 'dagnam[convert]'"
-        ) from exc
-    _check_torch_version(str(torch.__version__))
-    try:
-        loaded: object = torch.load(source, map_location="cpu", weights_only=True)
+        handle.seek(0)
+        # torch's own zip reader, so the bytes checked are the bytes it unpickles.
+        pickled = cast("bytes", torch._C.PyTorchFileReader(handle).get_record("data.pkl"))
+        constructs = _constructs_storage(pickled)
+        if not constructs:
+            handle.seek(0)
+            # ``mmap`` off whatever the process default: it wants a path, not a handle.
+            return cast(
+                "object", torch.load(handle, map_location="cpu", weights_only=True, mmap=False)
+            )
     except (
         pickle.UnpicklingError,
         struct.error,
@@ -137,24 +188,38 @@ def convert_checkpoint(
             f"{source.name} was refused by the weights-only loader: it is damaged, or holds more "
             "than tensors and plain values."
         ) from exc
-    state = _named_tensors(torch, _unwrap(loaded), source)
-    total = sum(value.numel() * value.element_size() for value in state.values())
-    if total > _SIZE_RATIO * source.stat().st_size + _SIZE_SLACK:
-        raise ValueError(
-            f"{source.name} declares {total} bytes of tensors, far more than the file holds; "
-            "not converted."
-        )
-    # safetensors refuses views and tensors sharing memory, so each gets its own contiguous copy.
-    # ponytail: tied weights are written twice; keep one and record the alias if size matters.
-    tensors = {
-        name: value.clone(memory_format=torch.contiguous_format) for name, value in state.items()
-    }
-    # Written beside the destination and moved over it, so a failure leaves the old file whole.
-    with TemporaryDirectory(dir=target.parent) as scratch:
-        partial = Path(scratch) / target.name
-        safetensors_torch.save_file(tensors, partial)
-        os.replace(partial, target)
-    return target, len(tensors)
+    raise ValueError(
+        f"{source.name} has the loader construct a tensor or storage, which can carry memory that "
+        "was never written, and is not loaded. Save the model's state_dict() and convert that."
+    )
+
+
+def _constructs_storage(pickled: bytes) -> bool:
+    """Whether the pickle could call a constructor that leaves memory unfilled.
+
+    ``torch.save`` of named tensors names no such constructor; it names ``UntypedStorage`` only
+    as the type inside a persistent id, and any other use of it counts. A tensor saved with
+    attributes of its own names ``torch.Tensor`` and is refused too; ``state_dict()`` has none.
+    """
+    slots: set[object] = set()  # memo slots holding the storage class
+    expected: list[frozenset[str]] = []  # the rest of the persistent id being built
+    just_pushed = False
+    for opcode, arg, _ in pickletools.genops(pickled):
+        if opcode.name in ("BINPUT", "LONG_BINPUT"):
+            if just_pushed:
+                slots.add(arg)
+            continue
+        just_pushed = False
+        if expected and opcode.name not in expected.pop(0):
+            return True
+        name = str(arg).replace(" ", ".").rsplit(".", 1)[-1] if opcode.name == "GLOBAL" else ""
+        if name.endswith(_CONSTRUCTORS):
+            return True
+        if name == "UntypedStorage" or (opcode.name in ("BINGET", "LONG_BINGET") and arg in slots):
+            if expected:
+                return True
+            expected, just_pushed = list(_PERSISTENT_ID_TAIL), True
+    return bool(expected)
 
 
 def _check_torch_version(installed: str) -> None:

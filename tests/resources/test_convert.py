@@ -8,7 +8,7 @@ import pickle
 import sys
 import tomllib
 from types import ModuleType, SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 import warnings
 
 import pytest
@@ -51,14 +51,16 @@ class FakeFrameworks:
     loaded: object
     loads: list[tuple[Path, dict[str, Any]]]
     saved: list[dict[str, Any]]
+    pickled: bytes = b"N."  # the checkpoint's ``data.pkl``
 
 
 @pytest.fixture
 def frameworks(monkeypatch: PytestMonkeyPatch) -> FakeFrameworks:
     fake = FakeFrameworks(loaded={"weight": FakeTensor()}, loads=[], saved=[])
 
-    def load(path: Path, **kwargs: Any) -> object:
-        fake.loads.append((path, kwargs))
+    def load(handle: IO[bytes], **kwargs: Any) -> object:
+        assert handle.tell() == 0
+        fake.loads.append((Path(handle.name), kwargs))
         if isinstance(fake.loaded, Exception):
             raise fake.loaded
         return fake.loaded
@@ -75,6 +77,9 @@ def frameworks(monkeypatch: PytestMonkeyPatch) -> FakeFrameworks:
         strided="strided",
         complex128="complex128",
         contiguous_format="contiguous",
+        _C=SimpleNamespace(
+            PyTorchFileReader=lambda _handle: SimpleNamespace(get_record=lambda _name: fake.pickled)
+        ),
     )
     safetensors = ModuleType("safetensors")
     safetensors_torch = ModuleType("safetensors.torch")
@@ -101,7 +106,8 @@ def test_converts_a_state_dict_loading_weights_only(
 
     assert destination == source.with_suffix(".safetensors")
     assert destination.read_bytes() == b"safe"
-    assert frameworks.loads == [(source, {"map_location": "cpu", "weights_only": True})]
+    options = {"map_location": "cpu", "weights_only": True, "mmap": False}
+    assert frameworks.loads == [(source, options)]
     assert list(frameworks.saved[0]) == ["weight"]
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([name, destination.name])
 
@@ -354,3 +360,51 @@ def test_an_unusable_destination_is_refused_before_the_load(
         convert_to_safetensors(_checkpoint(tmp_path), tmp_path / out, overwrite=True)
 
     assert frameworks.loads == []
+
+
+_STORAGE = b"ctorch.storage\nUntypedStorage\nq\x01"
+# The rest of a persistent id as torch.save writes it: key, device, size, tuple, consume.
+_TAIL = b"X\x01\x00\x00\x000X\x03\x00\x00\x00cpuK\x04tQ"
+_ID = b"(X\x07\x00\x00\x00storage"
+
+
+@pytest.mark.parametrize(
+    "pickled",
+    [
+        b"ctorch\nTensor\nM\x00\x10\x85R.",
+        b"ctorch\nFloatTensor\nM\x00\x10\x85R.",
+        b"ctorch.cuda\nFloatTensor\n.",
+        b"ctorch.storage\nTypedStorage\n.",
+        b"ctorch._utils\n_rebuild_wrapper_subclass\n.",
+        _STORAGE + b"M\x00\x10\x85R.",
+        _ID + _STORAGE + _TAIL + b"h\x01M\x00\x10\x85R.",  # called through the memo
+        _STORAGE + b".",
+    ],
+)
+def test_a_file_that_constructs_tensors_or_storages_is_never_loaded(
+    tmp_path: Path, frameworks: FakeFrameworks, pickled: bytes
+) -> None:
+    frameworks.pickled = pickled
+
+    with pytest.raises(ValueError, match="never written"):
+        convert_to_safetensors(_checkpoint(tmp_path))
+
+    assert frameworks.loads == []
+
+
+@pytest.mark.parametrize(
+    "pickled",
+    [
+        _ID + _STORAGE + _TAIL + b".",
+        _ID + _STORAGE + _TAIL + _ID + b"h\x01" + _TAIL + b".",
+        b"ctorch\nFloatStorage\nctorch._utils\n_rebuild_tensor_v2\n.",
+    ],
+)
+def test_what_torch_save_writes_is_loaded(
+    tmp_path: Path, frameworks: FakeFrameworks, pickled: bytes
+) -> None:
+    frameworks.pickled = pickled
+
+    convert_to_safetensors(_checkpoint(tmp_path))
+
+    assert len(frameworks.loads) == 1

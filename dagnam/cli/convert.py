@@ -28,7 +28,7 @@ def register_convert(subparsers: SubParsersAction) -> None:
         description=(
             "Convert a .pt, .pth, .bin or .ckpt state dict to .safetensors, on this machine. "
             "The file is read with torch.load(weights_only=True); .pkl and .h5 are refused, and "
-            "so is a checkpoint saved before torch 1.6 (re-save it with a current torch). "
+            "so is a checkpoint saved before torch 1.6 (if you trust it, re-save it with a current torch). "
             "Needs: pip install 'dagnam[convert]' (torch 2.15 or newer)."
         ),
     )
