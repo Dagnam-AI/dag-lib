@@ -65,3 +65,27 @@ async def test_a_404_names_what_is_missing(
     mock.get(path).mock(return_value=httpx.Response(404, json={}))
     with pytest.raises(error):
         await call(client)
+
+
+@pytest.mark.parametrize(
+    ("path", "call"),
+    [
+        (RUNS, lambda c: c.create_foundation_run({"project_id": "p"})),
+        (EVALUATIONS, lambda c: c.create_evaluation({"project_id": "p"})),
+    ],
+)
+async def test_a_retried_create_keeps_its_idempotency_key(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    call: Callable[[AsyncDagnamClient], Awaitable[object]],
+) -> None:
+    async def no_wait(_seconds: float) -> None: ...
+
+    monkeypatch.setattr(client, "_async_sleep", no_wait)
+    route = mock.post(path)
+    route.mock(side_effect=[httpx.Response(503, json={}), httpx.Response(201, json={"a": 1})])
+    assert await call(client) == {"a": 1}
+    first, second = (c.request.headers["Idempotency-Key"] for c in route.calls)
+    assert first == second

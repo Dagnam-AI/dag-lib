@@ -91,3 +91,16 @@ def test_a_body_that_is_not_an_object_is_an_error(
     rmock.get(RECIPES, text="<html>gateway</html>")
     with pytest.raises(ResponseError):
         client.list_training_recipes()
+
+
+def test_a_retried_evaluation_keeps_its_idempotency_key(
+    client: DagnamClient, rmock: RequestsMocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client, "_sleep", lambda _seconds: None)
+    rmock.post(
+        EVALUATIONS,
+        [{"status_code": 503, "json": {}}, {"status_code": 201, "json": {"run_id": "e1"}}],
+    )
+    assert client.create_evaluation({"project_id": "p"}) == {"run_id": "e1"}
+    first, second = (r.headers["Idempotency-Key"] for r in rmock.request_history)
+    assert first == second

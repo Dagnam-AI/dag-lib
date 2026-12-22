@@ -67,7 +67,12 @@ def register_training(subparsers: SubParsersAction) -> None:
         parser.add_argument("--optimizer")
         parser.add_argument("--loss-function")
         parser.add_argument("--dataset-id", action="append", metavar="ID[:ROLE]")
-        parser.add_argument("--dataset-version", action="append", metavar="ID=VERSION")
+        parser.add_argument(
+            "--dataset-version",
+            action="append",
+            metavar="ID=VERSION",
+            help="Pin a dataset's version; with --base, one bare version id.",
+        )
         parser.add_argument("--seed", type=int)
         for split in ("train", "val", "test"):
             parser.add_argument(f"--{split}-split", type=float)
@@ -81,6 +86,13 @@ def register_training(subparsers: SubParsersAction) -> None:
             parser.add_argument("--confirm-resource-warning", action="store_true", default=None)
         else:
             add_collection_output_args(parser)
+        if name == "options":
+            parser.add_argument(
+                "--base",
+                help="Price a fine-tune of this base model; needs --recipe and --dataset-version.",
+            )
+            parser.add_argument("--recipe", help="Recipe key for --base.")
+            parser.add_argument("--hyperparameters", help="JSON object for --base.")
         if name != "estimate":
             parser.add_argument("--max-duration-seconds", type=int)
         parser.set_defaults(func=handler)

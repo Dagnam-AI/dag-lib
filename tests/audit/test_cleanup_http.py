@@ -35,7 +35,7 @@ AUDITS = f"{API}/v2/audits"
 PROBLEM = {"Content-Type": "application/problem+json"}
 SERVED = {
     "code": "weights_served",
-    "detail": "A live deployment serves this version; delete it first.",
+    "detail": "A deployment or the model catalogue uses this version",
 }
 """The 409 of ``DELETE /v2/registry/versions/{id}`` for a version a live deployment serves."""
 
@@ -60,7 +60,7 @@ def test_the_real_client_reads_weights_served_as_a_kept_row(requests_mock: Reque
         _client().purge_model_version("mv-1")
 
     assert (exc.value.row["status"], exc.value.row["code"]) == ("kept", "weights_served")
-    assert "serves this version" in str(exc.value)
+    assert "uses this version" in str(exc.value)
 
 
 def test_a_version_a_live_endpoint_serves_is_kept_and_the_unpublished_delete_finishes(
@@ -74,7 +74,7 @@ def test_a_version_a_live_endpoint_serves_is_kept_and_the_unpublished_delete_fin
     rows = {(r["kind"], r["id"]): r for r in receipt_rows(receipt)}
     kept = rows[("model_version", "mv-1")]
     assert (kept["status"], kept["code"]) == ("kept", "weights_served")
-    assert "serves this version" in kept["reason"]
+    assert "uses this version" in kept["reason"]
     assert rows[("project", "proj-1")]["code"] == "project_held"
     assert exit_status(receipt_rows(receipt), receipt.get("audit_status"), verb="delete") == 0
     assert load_state(audit_dir).halted == DELETED_STATE

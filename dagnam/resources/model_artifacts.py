@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 import os
 from pathlib import Path
+import re
 import time
 
 from dagnam._core.client import DagnamClient
@@ -93,9 +94,10 @@ def push(
 
     Raises:
         FileNotFoundError: a path in ``files`` does not exist. Checked, like the
-            formats and names, before any request, so a typo never leaves an
-            orphaned draft.
-        ValueError: a pickle or HDF5 file; convert it first.
+            formats, names and sizes, before any request, so a typo never leaves
+            an orphaned draft.
+        ValueError: a pickle or HDF5 file (convert it first), an empty file, or a
+            name with characters other than letters, digits, ``.``, ``_``, ``-``.
         ModelError: two files under one name, the platform refused a request, or
             verification did not finish in ``inspection_timeout`` seconds.
         ChecksumError: an artifact failed verification.
@@ -106,6 +108,10 @@ def push(
         check_artifact_format(path)
         if not path.is_file():
             raise FileNotFoundError(f"artifact file not found: {path}")
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", path.name):
+            raise ValueError(f"{path.name!r}: use only letters, digits, '.', '_' and '-'")
+        if path.stat().st_size == 0:
+            raise ValueError(f"{path.name} is empty")
     keys = [(_infer_artifact_type(path), path) for path in paths]
     if len({f"{kind}/{path.name}" for kind, path in keys}) != len(paths):
         raise ModelError("two files would be stored under one name; rename one")
@@ -125,7 +131,16 @@ def push(
     _wait_for_verification(
         resolved, version_id, timeout=inspection_timeout, poll=poll_seconds, sleep=sleep, now=now
     )
-    return resolved.finalize_model_version(version_id)
+    try:
+        return resolved.finalize_model_version(version_id)
+    except APIError as exc:
+        # A lost answer: asking again is refused once the version left draft, so read it instead.
+        if exc.status_code != 0 and exc.status_code < 500:
+            raise
+        found = resolved.get_model_version(version_id)
+        if found.get("status") != "ready":
+            raise
+        return found
 
 
 # The platform publishes only once it has checked every file: ask again, about four minutes in all.
@@ -158,6 +173,7 @@ def push_run_artifacts(
 
     Raises:
         FileNotFoundError: a path in ``files`` does not exist, before any request.
+        ValueError: a pickle or HDF5 file, before any request.
         ModelError: no job id, or two files of one artifact type.
         UploadError: storage did not take a file.
         AuthError: no usable run token.
@@ -167,6 +183,7 @@ def push_run_artifacts(
     """
     paths = [Path(file_str) for file_str in files]
     for path in paths:
+        check_artifact_format(path)
         if not path.is_file():
             raise FileNotFoundError(f"artifact file not found: {path}")
 

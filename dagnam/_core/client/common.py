@@ -376,10 +376,10 @@ def raise_for_model(resp: ResponseLike, model_id: str | None = None) -> None:
 
 
 def raise_for_purge(resp: JsonResponseLike, model_id: str | None = None) -> None:
-    """``raise_for_model``, except that a 409 ``weights_served`` is a decision to keep.
+    """``raise_for_model``, except the 409 ``weights_served`` is a decision to keep the version.
 
-    The platform's refusal of a version a live endpoint serves is not a failure: it rides on
-    :class:`VersionKeptError` as a ``kept`` row, with the platform's words.
+    The platform refuses to purge a version that a deployment or the model catalogue uses; that is
+    raised as :class:`VersionKeptError` carrying its ``kept`` row, not as a failure.
     """
     if _status_code(resp) == 409:
         try:
@@ -388,7 +388,13 @@ def raise_for_purge(resp: JsonResponseLike, model_id: str | None = None) -> None
             body = None
         if isinstance(body, dict) and body.get("code") == "weights_served":
             raise VersionKeptError(
-                {"status": "kept", "code": "weights_served", "message": body.get("detail")}
+                {
+                    "kind": "model_version",
+                    "id": model_id,
+                    "status": "kept",
+                    "code": "weights_served",
+                    "message": body.get("detail") or body.get("title"),
+                }
             )
     raise_for_model(resp, model_id)
 

@@ -10,7 +10,13 @@ import httpx
 import pytest
 
 from dagnam._core.aio import AsyncDagnamClient
-from dagnam._core.exceptions import APIError, ModelNotFoundError, ResponseError
+from dagnam._core.exceptions import (
+    APIError,
+    ModelNotFoundError,
+    ResponseError,
+    VersionKeptError,
+)
+from dagnam._core.pagination import aiter_items
 
 if TYPE_CHECKING:
     from tests.typing_helpers import RespxMockRouter
@@ -132,3 +138,31 @@ async def test_a_storage_refusal_or_failure_raises(
         await client.download_model_artifact("v1", "a1", tmp_path / "w")
     with pytest.raises(APIError, match="interrupted"):
         await client.download_model_artifact("v1", "a1", tmp_path / "w")
+
+
+async def test_every_page_is_listed_without_an_empty_cursor(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    route = mock.get(ENTRIES)
+    route.mock(
+        side_effect=[
+            httpx.Response(200, json={"items": [{"id": "a"}], "next_cursor": "n"}),
+            httpx.Response(200, json={"items": [{"id": "b"}], "next_cursor": None}),
+        ]
+    )
+    found = [
+        item["id"]
+        async for item in aiter_items(lambda c: client.list_model_entries(cursor=c, limit=1))
+    ]
+    assert found == ["a", "b"]
+    assert [dict(call.request.url.params) for call in route.calls] == [
+        {"limit": "1"},
+        {"cursor": "n", "limit": "1"},
+    ]
+
+
+async def test_a_served_version_is_kept(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    problem = {"code": "weights_served", "status": 409, "detail": "in use"}
+    mock.delete(VERSION).mock(return_value=httpx.Response(409, json=problem))
+    with pytest.raises(VersionKeptError, match="in use"):
+        await client.purge_model_version("v1")

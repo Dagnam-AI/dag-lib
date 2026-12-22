@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from pathlib import Path
 
@@ -58,7 +59,9 @@ class AsyncModelsMixin(AsyncDatasetUploadMixin):
 
     async def list_model_entries(self, **filter_params: QueryValue) -> JsonObject:
         """One page. Filters: ``search``, ``visibility``, ``sort_by``, ``order``, ``cursor``, ``limit``."""
-        return await self._registry("GET", v2("/registry/models"), params=filter_params)
+        # httpx sends ``None`` as an empty value, which the server refuses as a cursor.
+        params = {key: value for key, value in filter_params.items() if value is not None}
+        return await self._registry("GET", v2("/registry/models"), params=params)
 
     async def update_model_entry(self, model_id: str, payload: JsonObject) -> JsonObject:
         return await self._registry("PATCH", entry_path(model_id), model_id=model_id, body=payload)
@@ -128,10 +131,12 @@ class AsyncModelsMixin(AsyncDatasetUploadMixin):
         """Reserve, send to storage and complete one artifact; it is ``pending`` until verified."""
         check_artifact_format(file_path)
         source = FileSource(Path(file_path))
+        # Off the event loop: the declaration hashes the whole file.
+        declared = await asyncio.to_thread(artifact_reservation, source, artifact_type, logical_key)
         return await self._upload_file(
             version_path(version_id) + "/artifacts/uploads",
             source,
-            artifact_reservation(source, artifact_type, logical_key),
+            declared,
             raise_for=lambda r: raise_for_model(r, version_id),
         )
 

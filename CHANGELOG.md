@@ -12,10 +12,14 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `dagnam convert-to-safetensors SRC [--out DEST] [--overwrite] [--json]` (SDK:
   `dagnam.resources.convert.convert_to_safetensors`) rewrites a `.pt`, `.pth`, `.bin` or `.ckpt`
   state dict as `.safetensors`, on your machine. The file is read with
-  `torch.load(weights_only=True)`; `.pkl` and `.h5` are refused. Needs `pip install 'dagnam[convert]'`.
+  `torch.load(weights_only=True)`; `.pkl` and `.h5` are refused. Needs `pip install 'dagnam[convert]'`
+  (torch 2.15 or newer). Of a training checkpoint, the tensors under `model_state_dict`,
+  `state_dict` or `model` are written.
 
 ### Changed
 
+- The `pytorch`, `audio`, `convert` and `all` extras need torch 2.15.0 or newer. An environment pinned
+  to an older torch no longer resolves with them.
 - dagnam 0.26 speaks API v2 only; see MIGRATING.md. A platform that does not serve API v2 raises
   `dagnam.PlatformTooOldError`, and one that no longer accepts this version raises
   `dagnam.ClientTooOldError`. Every request now sends `User-Agent: dagnam/<version>`.
@@ -23,8 +27,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `APIError` gains `code` and `request_id`, `QuotaExceededError` gains `limit` and `required_plan`,
   and two new errors, `dagnam.ComputeNotSelectableError` (with the platform's suggestion) and
   `dagnam.PriceChangedError`, name a compute choice that cannot be made and a price that moved.
-- `dagnam.iter_items(fetch)` (and `dagnam.aio.aiter_items`) walk a list the platform serves a page at a
-  time, as `{items, next_cursor}`; a cursor that does not advance is an error, never a loop.
+- `dagnam.iter_items(fetch)` (and `dagnam.aio.aiter_items`) walk a list the platform serves a page at
+  a time, as `{items, next_cursor}`; a cursor that does not advance is an error, never a loop.
 - Downloads follow one redirect (302, 303, 307 or 308) to storage without the API credential; a second
   redirect is an error. Uploads go straight to storage through the presigned URLs the platform
   reserves, in one `PUT` or in parts, and a signed URL never appears in an error or a log. Event streams are opened with the credential in

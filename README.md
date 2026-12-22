@@ -379,6 +379,13 @@ artifacts = dagnam.models.list_artifacts(version["id"])["items"]
 path = dagnam.models.download(version["id"], artifacts[0]["id"])
 ```
 
+`push` creates a model entry and draft version, uploads every file (each
+artifact's registry type inferred from its filename), waits for the platform to
+verify them, and finalizes the version in one call. Pickle and HDF5 files are refused. `resolve` and `get_lineage` fetch version metadata and
+lineage; `download` caches artifacts under `~/.dagnam/models/`, named from
+the artifact's real filename when the server provides one, with the same
+checksum verification as checkpoints.
+
 The registry and the hub take `.safetensors` and `.onnx` weights. Convert a PyTorch
 checkpoint on your machine first (`pip install 'dagnam[convert]'`):
 
@@ -387,14 +394,9 @@ dagnam convert-to-safetensors model.pt --out model.safetensors
 ```
 
 It reads `.pt`, `.pth`, `.bin` and `.ckpt` with `torch.load(weights_only=True)` and keeps the
-tensors of a `state_dict`; `.pkl` and `.h5` files are refused, because loading them can run code.
-
-`push` creates a model entry and draft version, uploads every file (each
-artifact's registry type inferred from its filename), waits for the platform to
-verify them, and finalizes the version in one call. Pickle and HDF5 files are refused. `resolve` and `get_lineage` fetch version metadata and
-lineage; `download` caches artifacts under `~/.dagnam/models/`, named from
-the artifact's real filename when the server provides one, with the same
-checksum verification as checkpoints.
+tensors under `model_state_dict`, `state_dict` or `model` (other entries are dropped, with a
+warning). It needs torch 2.15 or newer; `.pkl` and `.h5` files are refused, because loading them can
+run code.
 
 ## Async Client
 

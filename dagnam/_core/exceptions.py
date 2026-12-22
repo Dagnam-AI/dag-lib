@@ -320,8 +320,8 @@ class ModelError(DagnamError):
 class VersionKeptError(ModelError):
     """A version purge the platform refused and answered as a ``kept`` decision (409).
 
-    ``row`` is the receipt row the platform sent in its ``detail`` (``error``, ``message``,
-    ``kind``, ``id``, ``status``, ``code``): the weights are a live endpoint's, not ours to remove.
+    ``row`` is the receipt row of the decision (``kind``, ``id``, ``status``, ``code``,
+    ``message``): a deployment or the model catalogue uses the weights, so they stay.
     """
 
     def __init__(self, row: Mapping[str, object]):

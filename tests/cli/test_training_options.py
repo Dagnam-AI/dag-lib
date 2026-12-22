@@ -114,3 +114,66 @@ def test_an_unknown_dataset_role_is_refused_before_the_request(run_cli: CliRunne
     with mock.patch("dagnam.create_training_job") as create, pytest.raises(SystemExit):
         run_cli(["training", "create", "p", "--dataset-id", "d:holdout"])
     create.assert_not_called()
+
+
+FOUNDATION = ["training", "options", "p", "--base", "b", "--recipe", "k"]
+
+
+def test_options_prices_a_fine_tune_of_a_base(run_cli: CliRunner, capsys: StrCapture) -> None:
+    with mock.patch("dagnam.resources.foundation.compute_options", return_value=OPTIONS) as priced:
+        run_cli([*FOUNDATION, "--dataset-version", "v", "--hyperparameters", '{"a": 1}'])
+    priced.assert_called_once_with(
+        project_id="p",
+        base_catalog_entry_id="b",
+        dataset_version_id="v",
+        recipe_key="k",
+        hyperparameters={"a": 1},
+    )
+    assert "19 credits/hour" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [],
+        ["--dataset-version", "v", "--dataset-version", "w"],
+        ["--dataset-version", "v", "--hyperparameters", "[]"],
+        ["--dataset-version", "v", "--hyperparameters", "{"],
+    ],
+)
+def test_options_refuses_an_incomplete_fine_tune(run_cli: CliRunner, extra: list[str]) -> None:
+    with (
+        mock.patch("dagnam.resources.foundation.compute_options") as priced,
+        pytest.raises(SystemExit),
+    ):
+        run_cli([*FOUNDATION, *extra])
+    priced.assert_not_called()
+
+
+@pytest.mark.parametrize("extra", [["--recipe", "k"], ["--hyperparameters", "{}"]])
+def test_options_refuses_fine_tune_flags_without_a_base(
+    run_cli: CliRunner, capsys: StrCapture, extra: list[str]
+) -> None:
+    with (
+        mock.patch("dagnam.resources.training.compute_options") as priced,
+        pytest.raises(SystemExit),
+    ):
+        run_cli(["training", "options", "p", *extra])
+    priced.assert_not_called()
+    assert "--base" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--config", "{}"], ["--epochs", "3"], ["--max-duration-seconds", "60"], ["--seed", "0"]],
+)
+def test_options_refuses_design_run_flags_with_a_base(
+    run_cli: CliRunner, capsys: StrCapture, extra: list[str]
+) -> None:
+    with (
+        mock.patch("dagnam.resources.foundation.compute_options") as priced,
+        pytest.raises(SystemExit),
+    ):
+        run_cli([*FOUNDATION, "--dataset-version", "v", *extra])
+    priced.assert_not_called()
+    assert extra[0] in capsys.readouterr().err

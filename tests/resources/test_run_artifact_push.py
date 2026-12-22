@@ -15,7 +15,7 @@ import pytest
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import APIError, ModelError, TrainingStateError
-from dagnam.resources import models
+from dagnam.resources import model_artifacts, models
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -113,7 +113,7 @@ def test_a_verified_file_is_skipped_and_publishing_waits_for_the_checks(
     client.upload_run_artifact.side_effect = TrainingStateError("dup", reason="duplicate_artifact")
     client.finalize_run_artifacts.side_effect = [APIError(422, "unverified"), {"version_id": "v1"}]
     waits: list[float] = []
-    monkeypatch.setattr(models.time, "sleep", waits.append)
+    monkeypatch.setattr(model_artifacts.time, "sleep", waits.append)
     assert models.push_run_artifacts(job_id="j", files=[str(path)], client=client) == {
         "version_id": "v1"
     }
@@ -128,7 +128,7 @@ def test_the_run_token_is_the_jobs_own_key_or_a_minted_one(
     path.write_bytes(b"x")
     client = _client()
     client.api_key = "key"
-    monkeypatch.setattr(models, "resolve_client", lambda *_args: client)
+    monkeypatch.setattr(model_artifacts, "resolve_client", lambda *_args: client)
     if job_env:
         monkeypatch.setenv("DAGNAM_JOB_ID", job_env)
     else:
@@ -136,3 +136,12 @@ def test_the_run_token_is_the_jobs_own_key_or_a_minted_one(
     models.push_run_artifacts(job_id="j", files=[str(path)])
     assert client.mint_run_token.called is minted
     assert client.bind_run_token.called is not minted
+
+
+def test_a_pickle_is_refused_before_any_network_call(tmp_path: Path) -> None:
+    path = tmp_path / "model.pt"
+    path.write_bytes(b"x")
+    client = _client()
+    with pytest.raises(ValueError, match="convert-to-safetensors"):
+        models.push_run_artifacts(job_id="j", files=[str(path)], client=client)
+    client.upload_run_artifact.assert_not_called()

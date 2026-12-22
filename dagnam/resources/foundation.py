@@ -10,12 +10,20 @@ Fine-tune a curated base model with a shipped training recipe:
     base = dagnam.foundation.list_bases(limit=5)["items"][0]
     # `recipe["hyperparameters"]` is a JSON Schema document -- the same one the
     # API validates against. Read the bounds from it; never restate them.
-    run = dagnam.foundation.submit(
+    request = dict(
         project_id=project_id,
         base_catalog_entry_id=base["id"],
         dataset_version_id=dataset_version_id,
         recipe_key=recipe["key"],
         hyperparameters={"max_seq_length": 2048},
+    )
+    # Starts nothing. Show the price, and submit the row the user agrees to.
+    priced = dagnam.foundation.compute_options(**request)
+    row = next(row for row in priced["options"] if row["selectable"])
+    run = dagnam.foundation.submit(
+        **request,
+        compute={"class": row["class"], "gpu_count": row["gpu_count"]},
+        rate_id=row["rate_id"],
     )
     dagnam.foundation.get_run(run["run_id"])["status"]
 
@@ -80,6 +88,62 @@ def list_recipes(
     return resolved.list_training_recipes()
 
 
+def _run_body(
+    project_id: str,
+    base_catalog_entry_id: str,
+    dataset_version_id: str,
+    recipe_key: str,
+    hyperparameters: JsonObject | None,
+    dataset_field_bindings: JsonObject | None,
+    confirm_resource_warning: bool | None,
+) -> JsonObject:
+    """The body that a run's price and its create share, so both size the same run."""
+    body: JsonObject = {
+        "project_id": project_id,
+        "base_catalog_entry_id": base_catalog_entry_id,
+        "dataset_version_id": dataset_version_id,
+        "recipe_key": recipe_key,
+        "hyperparameters": hyperparameters or {},
+        "dataset_field_bindings": dataset_field_bindings or {},
+    }
+    if confirm_resource_warning is not None:
+        body["confirm_resource_warning"] = confirm_resource_warning
+    return body
+
+
+def compute_options(
+    *,
+    project_id: str,
+    base_catalog_entry_id: str,
+    dataset_version_id: str,
+    recipe_key: str,
+    hyperparameters: JsonObject | None = None,
+    dataset_field_bindings: JsonObject | None = None,
+    confirm_resource_warning: bool | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Price a fine-tuning run before submitting it. Starts and reserves nothing.
+
+    Takes :func:`submit`'s arguments without ``compute`` and ``rate_id``. Each row
+    of ``options`` is one GPU class and count with ``selectable``,
+    ``credits_per_hour``, ``credits_min``/``credits_max`` and ``rate_id``;
+    ``default`` names the row a submit without ``compute`` takes, and
+    ``nothing_fits`` says why when no row can be chosen.
+    """
+    body = _run_body(
+        project_id,
+        base_catalog_entry_id,
+        dataset_version_id,
+        recipe_key,
+        hyperparameters,
+        dataset_field_bindings,
+        confirm_resource_warning,
+    )
+    return resolve_client(client, api_key, api_url).training_compute_options(body)
+
+
 def submit(
     *,
     project_id: str,
@@ -101,7 +165,8 @@ def submit(
     the recipe's own schema -- omit it to train on the recipe's defaults.
     ``dataset_field_bindings`` maps the recipe's expected fields onto the
     dataset's actual column names. ``compute`` is ``{"class": ..., "gpu_count": ...}``
-    and ``rate_id`` the price it was shown at, as for :func:`dagnam.training`.
+    and ``rate_id`` the price it was shown at; read both from a row of
+    :func:`compute_options` and show its price before submitting.
 
     Returns the created run: ``run_id``, ``training_job_id`` (follow the job
     with the training APIs), the ``resolved_hyperparameters`` the run was
@@ -110,29 +175,26 @@ def submit(
     Raises:
         APIError: an id in the request did not resolve to something this
             caller may use (404, uniform for every id so it cannot be used to
-            probe for other people's projects or datasets), or the recipe
-            rejected the base, the dataset or a hyperparameter (400).
-        APIError: the request was rejected before the recipe was consulted
-            (422) -- an id that is not a well-formed UUID, or a field the API
-            declares but does not honour yet.
+            probe for other people's projects or datasets).
+        APIError: the request was refused (422) -- the recipe rejected the base,
+            the dataset or a hyperparameter, an id is not a well-formed UUID, or
+            a field the API declares is not honoured yet.
+        PriceChangedError: ``rate_id`` is no longer the price in force.
         QuotaExceededError: the account is at its concurrent-training limit.
         ComputeNotSelectableError: the model does not fit the chosen compute; carries
             the platform's ``suggestion``.
     """
     resolved = resolve_client(client, api_key, api_url)
-    payload: JsonObject = {
-        "project_id": project_id,
-        "base_catalog_entry_id": base_catalog_entry_id,
-        "dataset_version_id": dataset_version_id,
-        "recipe_key": recipe_key,
-        "hyperparameters": hyperparameters or {},
-        "dataset_field_bindings": dataset_field_bindings or {},
-    }
-    choice: JsonObject = {
-        "compute": compute,
-        "rate_id": rate_id,
-        "confirm_resource_warning": confirm_resource_warning,
-    }
+    payload = _run_body(
+        project_id,
+        base_catalog_entry_id,
+        dataset_version_id,
+        recipe_key,
+        hyperparameters,
+        dataset_field_bindings,
+        confirm_resource_warning,
+    )
+    choice: JsonObject = {"compute": compute, "rate_id": rate_id}
     payload.update({key: value for key, value in choice.items() if value is not None})
     return resolved.create_foundation_run(payload)
 
@@ -205,6 +267,7 @@ def evaluate(
     baseline_version_id: str | None = None,
     scorer_params: JsonObject | None = None,
     confirm_resource_warning: bool = False,
+    max_duration_seconds: int | None = None,
     client: DagnamClient | None = None,
     api_key: str | None = None,
     api_url: str | None = None,
@@ -216,6 +279,7 @@ def evaluate(
     verifies this at submit time rather than silently skipping an
     incompatible scorer. Pass ``baseline_version_id`` to compare the subject
     against a second, contract-compatible version in the same run.
+    ``max_duration_seconds`` caps the run (60 to 86,400; an hour when omitted).
 
     Returns the created run: ``run_id``, ``training_job_id`` (follow the job
     with the training APIs), and the ``resolved_params`` each scorer was
@@ -242,6 +306,8 @@ def evaluate(
         "scorer_params": scorer_params or {},
         "confirm_resource_warning": confirm_resource_warning,
     }
+    if max_duration_seconds is not None:
+        payload["max_duration_seconds"] = max_duration_seconds
     return resolved.create_evaluation(payload)
 
 
@@ -270,18 +336,17 @@ def list_evaluations(
     api_key: str | None = None,
     api_url: str | None = None,
 ) -> JsonObject:
-    """List every scorer result recorded against a registry model version.
+    """List the evaluation runs that score a registry model version.
 
-    One entry per ``(evaluation_run_id, scorer_key)`` pair that has ever been
-    recorded for this version, across every run that scored it -- not just
-    the most recent. Returns the page; a version with no recorded evaluations
-    has no ``items``, and is not an error.
+    Newest first, one page of at most 50. A version no run has scored answers
+    an empty ``items``, and is not an error.
     """
     resolved = resolve_client(client, api_key, api_url)
     return resolved.list_version_evaluations(version_id)
 
 
 __all__ = [
+    "compute_options",
     "evaluate",
     "get_evaluation",
     "get_run",

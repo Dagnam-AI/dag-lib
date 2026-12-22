@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.exceptions import ChecksumError, ModelError
+from dagnam._core.exceptions import APIError, ChecksumError, ModelError
 from dagnam.resources import models
 from dagnam.resources.model_artifacts import (
     _infer_artifact_type,  # pyright: ignore[reportPrivateUsage]  # the naming table under test
@@ -116,3 +116,32 @@ def test_a_bad_file_list_creates_nothing(
     with pytest.raises(error):
         _push(client, [tmp_path / name for name in names], _Clock())
     client.create_model_entry.assert_not_called()
+
+
+@pytest.mark.parametrize(("name", "data"), [("my weights.onnx", b"w"), ("w.onnx", b"")])
+def test_a_name_or_file_the_platform_refuses_creates_nothing(
+    tmp_path: Path, name: str, data: bytes
+) -> None:
+    (tmp_path / name).write_bytes(data)
+    client = _client()
+    with pytest.raises(ValueError, match=r"empty|use only"):
+        _push(client, [tmp_path / name], _Clock())
+    client.create_model_entry.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [0, 502])
+def test_a_lost_finalize_answer_reads_the_version(tmp_path: Path, status: int) -> None:
+    client = _client("verified")
+    client.finalize_model_version.side_effect = APIError(status, "lost")
+    client.get_model_version.return_value = {"id": "version-1", "status": "ready"}
+    files = [_file(tmp_path, "w.onnx")]
+    assert _push(client, files, _Clock()) == {"id": "version-1", "status": "ready"}
+
+
+@pytest.mark.parametrize(("status", "found"), [(0, "draft"), (422, "ready")])
+def test_a_failed_finalize_is_raised(tmp_path: Path, status: int, found: str) -> None:
+    client = _client("verified")
+    client.finalize_model_version.side_effect = APIError(status, "no")
+    client.get_model_version.return_value = {"id": "version-1", "status": found}
+    with pytest.raises(APIError):
+        _push(client, [_file(tmp_path, "w.onnx")], _Clock())
