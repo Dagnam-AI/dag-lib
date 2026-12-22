@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import requests as requests_lib
@@ -12,6 +12,8 @@ from dagnam._core.client.base import DEFAULT_PREDICT_TIMEOUT, DEFAULT_TIMEOUT
 from dagnam._core.exceptions import APIError, DeploymentNotFoundError, DeploymentValidationError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
@@ -91,3 +93,22 @@ def test_batch_health_schema_and_rate(client: DagnamClient, rmock: RequestsMocke
     assert client.schema("dep1") == {"input_schema": {}}
     assert rmock.last_request.timeout == DEFAULT_TIMEOUT
     assert client.inference_rate("gpu-a")["credits_per_hour"] == 5
+
+
+@pytest.mark.parametrize(
+    ("call", "path"),
+    [
+        (lambda c: c.predict("dep1", {"text": "hi"}), "/predict"),
+        (lambda c: c.predict_batch("dep1", [{"text": "hi"}]), "/predict/batch"),
+        (lambda c: c.open_inference_stream("dep1", {"text": "hi"}), "/predict/stream"),
+    ],
+    ids=["predict", "batch", "stream"],
+)
+def test_a_prediction_follows_no_redirect(
+    client: DagnamClient, rmock: RequestsMocker, call: Callable[[DagnamClient], Any], path: str
+) -> None:
+    rmock.post(f"{BASE}{path}", status_code=307, headers={"Location": f"{API}/elsewhere"}, json={})
+    rmock.post(f"{API}/elsewhere", json={})
+    with pytest.raises(APIError):
+        call(client)
+    assert rmock.call_count == 1

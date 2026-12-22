@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import requests as requests_lib
 
 from dagnam._core.client import DagnamClient
+from dagnam._core.client.deployments import key_was_redacted
 from dagnam._core.exceptions import (
     APIError,
     DeploymentNotFoundError,
@@ -16,8 +17,11 @@ from dagnam._core.exceptions import (
     QuotaExceededError,
 )
 from dagnam._core.exceptions_platform import DeploymentKeyError
+from dagnam._types import JsonObject
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
@@ -226,3 +230,39 @@ def test_a_delete_with_no_answer_is_not_sent_again(
     with pytest.raises(APIError):
         client.delete_deployment("d1")
     assert rmock.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda c: c.deploy_model_version("mv", name="n", project_id="p"),
+        lambda c: c.pause_deployment("d1"),
+    ],
+    ids=["create", "pause"],
+)
+def test_a_deployment_post_follows_no_redirect(
+    client: DagnamClient, rmock: RequestsMocker, call: Callable[[DagnamClient], Any]
+) -> None:
+    moved = {"status_code": 307, "headers": {"Location": f"{API}/elsewhere"}, "json": {}}
+    rmock.post(f"{BASE}/from-model-version", **moved)
+    rmock.post(f"{BASE}/d1/pause", **moved)
+    rmock.post(f"{API}/elsewhere", json=CREATED)
+    with pytest.raises(APIError):
+        call(client)
+    assert rmock.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("created", "replayed", "redacted"),
+    [
+        ({"api_key": None, "secret_redacted": True}, None, True),
+        ({"api_key": None}, "true", True),
+        ({"api_key": None, "secret_redacted": False}, None, False),
+        ({"api_key": "dk", "secret_redacted": True}, "true", False),
+    ],
+    ids=["body-alone", "header-alone", "neither", "key-present"],
+)
+def test_a_key_is_redacted_when_either_mark_says_so_and_no_key_came(
+    created: JsonObject, replayed: str | None, redacted: bool
+) -> None:
+    assert key_was_redacted(created, replayed) is redacted

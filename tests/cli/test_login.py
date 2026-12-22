@@ -174,3 +174,16 @@ def test_a_login_says_when_the_previous_one_could_not_be_read(
     ):
         assert run_cli(["login", "--key", "--api-url", API]) == 0
     assert "previous login could not be read" in capsys.readouterr().err
+
+
+def test_an_interrupted_revoke_leaves_the_new_login_set_up(
+    run_cli: CliRunner, requests_mock: RequestsMocker
+) -> None:
+    config.save_config({"api_url": "https://old.test"})
+    store.save("session", live_session("old").dump())
+    requests_mock.post(API + "/v2/oauth/revoke", exc=KeyboardInterrupt)
+    requests_mock.get(STANDING, json={})
+    with patch("getpass.getpass", return_value="sk_example"):
+        assert run_cli(["login", "--key", "--api-url", API]) == 130
+    assert store.load() == ("key", "sk_example")
+    assert config.load_config()["api_url"] == API

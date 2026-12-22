@@ -92,3 +92,12 @@ def test_a_path_outside_the_basic_plane_is_still_toml() -> None:
         "dep-1", "codex", capabilities=CAPS, catalog_path=path, catalog_entry=TEMPLATE, api_url=API
     )
     assert tomllib.loads(files["config.toml"])["model_catalog_json"] == path
+
+
+def test_no_window_is_written_for_a_deployment_that_names_none() -> None:
+    files = harness.config(
+        "dep-1", "codex", capabilities={"tools": True}, api_url=API, catalog_entry=TEMPLATE
+    )
+    assert "model_context_window" not in tomllib.loads(files["config.toml"])
+    [entry] = json.loads(files[harness.CATALOG_FILE])["models"]
+    assert entry == {**TEMPLATE, "slug": "dep-1"}

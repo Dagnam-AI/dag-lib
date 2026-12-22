@@ -410,3 +410,23 @@ def test_options_show_what_is_selectable_and_why_not(
     out = capsys.readouterr().out
     assert "starting takes about 120-300 seconds and is billed" in out
     assert "gpu-b:1 unavailable: too small" in out
+
+
+def test_deployments_list_all_follows_the_cursor(run_cli: CliRunner, capsys: StrCapture) -> None:
+    pages = [
+        {"items": [{"id": "dep-first"}], "total": 2, "next_cursor": "c2"},
+        {"items": [{"id": "dep-second"}], "total": 2, "next_cursor": None},
+    ]
+    with mock.patch("dagnam.deployments.list", side_effect=pages) as listed:
+        assert run_cli(["deployments", "list", "--all"]) == 0
+    assert [call.kwargs["cursor"] for call in listed.call_args_list] == [None, "c2"]
+    out = capsys.readouterr().out
+    assert "dep-first" in out
+    assert "dep-second" in out
+
+
+def test_options_say_when_nothing_fits(run_cli: CliRunner, capsys: StrCapture) -> None:
+    answer = {"options": [], "nothing_fits": "the model is too large"}
+    with mock.patch("dagnam.deployments.compute_options", return_value=answer):
+        assert run_cli(["deployments", "options", "mv-1"]) == 0
+    assert "Nothing fits: the model is too large" in capsys.readouterr().out
