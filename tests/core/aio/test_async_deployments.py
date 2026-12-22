@@ -71,7 +71,6 @@ async def test_async_create_rotates_a_replayed_key(
         return_value=httpx.Response(
             202,
             json={"id": "d1", "api_key": None, "secret_redacted": True},
-            headers={"Idempotency-Replayed": "true"},
         )
     )
     mock.post(f"{BASE}/d1/rotate-key").mock(

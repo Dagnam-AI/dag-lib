@@ -7,6 +7,8 @@ the capacity change carry none, so they are never retried.
 
 from __future__ import annotations
 
+import uuid
+
 from dagnam._core._resume import created_body
 from dagnam._core.client.base import DEFAULT_TIMEOUT, BaseDagnamClient
 from dagnam._core.client.base_download import ALLOW_REDIRECTS
@@ -17,6 +19,8 @@ from dagnam._core.client.common import (
     requests_query_params,
     response_json_object,
 )
+from dagnam._core.exceptions import APIError, DagnamError
+from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject, JsonValue, QueryParams
 
 
@@ -60,6 +64,19 @@ def key_was_redacted(created: JsonObject, replayed: str | None) -> bool:
     """Whether a create answered an earlier ask's deployment, without its one-time key."""
     return created.get("api_key") is None and (
         replayed == "true" or created.get("secret_redacted") is True
+    )
+
+
+def unanswered_create(exc: APIError, key: str) -> APIError:
+    """``exc`` from a create with no usable answer, naming the key that replays it."""
+    if 0 < exc.status_code < 500:
+        return exc  # the platform refused it: nothing was made
+    return APIError(
+        exc.status_code,
+        f"{exc.message} The deployment may have been created: run the same command again with"
+        f" idempotency key {key} to get it instead of making a second one.",
+        code=exc.code,
+        request_id=exc.request_id,
     )
 
 
@@ -154,28 +171,35 @@ class DeploymentsClientMixin(BaseDagnamClient):
         revokes the earlier one: a caller who replays with its own
         ``idempotency_key`` must store the new key.
         """
-        resp = self._request(
-            "POST",
-            f"{self.api_url}/v2/deployments/from-model-version",
-            raise_for=lambda r: raise_for_deployment(r, "deployment"),
-            json=version_body(
-                model_version_id,
-                name=name,
-                project_id=project_id,
-                warm=warm,
-                compute=compute,
-                rate_id=rate_id,
-                context_window=context_window,
-            ),
-            timeout=DEFAULT_TIMEOUT,
-            allow_redirects=ALLOW_REDIRECTS,
-            idempotent=True,
-            idempotency_key=idempotency_key,
-        )
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            resp = self._request(
+                "POST",
+                f"{self.api_url}/v2/deployments/from-model-version",
+                raise_for=lambda r: raise_for_deployment(r, "deployment"),
+                json=version_body(
+                    model_version_id,
+                    name=name,
+                    project_id=project_id,
+                    warm=warm,
+                    compute=compute,
+                    rate_id=rate_id,
+                    context_window=context_window,
+                ),
+                timeout=DEFAULT_TIMEOUT,
+                allow_redirects=ALLOW_REDIRECTS,
+                idempotent=True,
+                idempotency_key=key,
+            )
+        except APIError as exc:
+            raise unanswered_create(exc, key) from exc
         # A replay that dropped its body points at the deployment it made: read it.
         created = created_body(resp, response_json_object(resp), self.get_deployment)
         if key_was_redacted(created, resp.headers.get("Idempotency-Replayed")):
-            created.update(self.rotate_deployment_key(str(created["id"])))
+            try:
+                created.update(self.rotate_deployment_key(str(created["id"])))
+            except DagnamError as exc:
+                raise DeploymentKeyError(str(created["id"]), exc) from exc
         return created
 
     def rotate_deployment_key(self, deployment_id: str) -> JsonObject:

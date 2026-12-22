@@ -1,6 +1,6 @@
 """Errors the platform raises about the version it speaks and the price or compute it refuses."""
 
-from dagnam._core.exceptions import APIError
+from dagnam._core.exceptions import APIError, DagnamError
 from dagnam._types import JsonObject
 
 
@@ -12,6 +12,22 @@ class PlatformTooOldError(APIError):
             404,
             "This platform does not serve API v2 yet. Install 'dagnam<0.26', "
             "or set DAGNAM_API_URL to a platform that does.",
+        )
+
+
+class DeploymentKeyError(APIError):
+    """A deployment was created, but its one-time key could not be re-issued.
+
+    ``deployment_id`` names the deployment: rotate its key; deploying again makes a second one.
+    """
+
+    def __init__(self, deployment_id: str, cause: DagnamError) -> None:
+        self.deployment_id = deployment_id
+        super().__init__(
+            cause.status_code if isinstance(cause, APIError) else 0,
+            f"Deployment {deployment_id} was created, but its key could not be re-issued ({cause})."
+            f" Do not deploy again; run `dagnam deployments rotate-key {deployment_id}`.",
+            code=cause.code if isinstance(cause, APIError) else None,
         )
 
 

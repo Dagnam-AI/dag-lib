@@ -12,6 +12,7 @@ from tests.audit._chat import Clock
 from tests.audit._platform import FakePlatform
 
 from dagnam._core.exceptions import APIError
+from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam.audit.candidates import SFT_SMALL, CandidateKind
 from dagnam.audit.claims import ClaimError
 from dagnam.audit.secrets import SECRETS_FILE
@@ -117,6 +118,20 @@ def test_a_claim_that_fails_stays_pending_with_the_deployment_recorded(
     with pytest.raises(ClaimError):
         create_deployment(state, ctx)
     assert (ctx.step(state).deployment_id, state.claim_pending) == ("dep-1", True)
+
+
+def test_an_endpoint_whose_key_could_not_be_reissued_is_still_claimed(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def lost_key(*_args: object, **_kwargs: object) -> None:
+        raise DeploymentKeyError("dep-9", APIError(503, "busy"))
+
+    monkeypatch.setattr(platform, "deploy_model_version", lost_key)
+    state = _trained()
+    state.audit_id = "audit-1"
+    with pytest.raises(DeploymentKeyError):
+        create_deployment(state, make_ctx())
+    assert platform.claims == [("audit-1", [{"kind": "deployment", "id": "dep-9"}])]
 
 
 def test_create_deployment_without_a_key_leaves_no_key_ref(

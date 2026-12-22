@@ -13,6 +13,7 @@ classifier was not trained on.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 import json
 from pathlib import Path
 from typing import Any
@@ -22,11 +23,13 @@ from dagnam_contracts.prompts import parse_chat_prompt
 
 from dagnam._core.exceptions import (
     APIError,
+    DagnamError,
     DeploymentStateError,
     InsufficientCreditsError,
     LROFailedError,
     LROTimeoutError,
 )
+from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject
 from dagnam.audit.claims import claim_created
 from dagnam.audit.frontier import Endpoint, latency_of, replay_holdout
@@ -89,12 +92,22 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
         return state
     version_id = required(step.model_version_id, "model_version_id")
     project_id = required(state.project_id, "project_id")
-    created = ctx.client.deploy_model_version(
-        version_id,
-        name=f"audit-{ctx.workload_id}-{ctx.spec.kind.value}",
-        project_id=project_id,
-        idempotency_key=f"audit-{project_id}-{ctx.label}-{version_id}",
-    )
+    try:
+        created = ctx.client.deploy_model_version(
+            version_id,
+            name=f"audit-{ctx.workload_id}-{ctx.spec.kind.value}",
+            project_id=project_id,
+            idempotency_key=f"audit-{project_id}-{ctx.label}-{version_id}",
+        )
+    except DeploymentKeyError as exc:
+        # The endpoint exists though this run has no key for it: hand it to the audit now, so its
+        # cancel and delete find it even if no rerun ever does.
+        if state.audit_id is not None:
+            with suppress(DagnamError):
+                ctx.client.claim_audit_resources(
+                    state.audit_id, [{"kind": "deployment", "id": exc.deployment_id}]
+                )
+        raise
     step.deployment_id = answer_field(created, "id", "the deployment create")
     key = string_field(created, "api_key")
     if key is not None:

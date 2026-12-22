@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest import mock
 
 import pytest
+
+from dagnam._core.exceptions import LROTimeoutError
 
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, StrCapture
@@ -155,9 +158,37 @@ def test_deployments_deploy_version_forwards_flags_and_saves_json(
     assert json.loads(out_path.read_text(encoding="utf-8"))["api_key"] == "dep-secret"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+@pytest.mark.parametrize("existing", [False, True], ids=["new file", "loose existing file"])
+def test_the_saved_key_file_is_readable_by_its_owner_only(
+    run_cli: CliRunner, tmp_path: Path, existing: bool
+) -> None:
+    out_path = tmp_path / "deployment.json"
+    if existing:
+        out_path.write_text("old content that is longer than the new" * 10, encoding="utf-8")
+        out_path.chmod(0o644)
+    fake = SimpleNamespace(deploy_model_version=mock.Mock(return_value={"api_key": "dk"}))
+    with mock.patch("dagnam.deployments", fake):
+        args = ["deployments", "deploy-version", "mv-1", "--name", "n", "--project-id", "p1"]
+        assert run_cli([*args, "--output", str(out_path)]) == 0
+    assert out_path.stat().st_mode & 0o777 == 0o600
+    assert json.loads(out_path.read_text(encoding="utf-8")) == {"api_key": "dk"}
+
+
+def test_a_wait_that_runs_out_says_the_change_may_still_finish(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    operation = mock.Mock()
+    operation.wait.side_effect = LROTimeoutError("timed out")
+    fake = SimpleNamespace(pause=mock.Mock(return_value=operation))
+    with mock.patch("dagnam.deployments", fake):
+        assert run_cli(["deployments", "pause", "dep-1"]) == 1
+    assert "may still finish" in capsys.readouterr().err
+
+
 def test_deployments_pause(run_cli: CliRunner, capsys: StrCapture) -> None:
     chain = mock.Mock()
-    chain.wait.return_value = None
+    chain.wait.return_value = chain
     fake = SimpleNamespace(pause=mock.Mock(return_value=chain))
     with mock.patch("dagnam.deployments", fake):
         run_cli(["deployments", "pause", "dep-1"])
@@ -166,7 +197,7 @@ def test_deployments_pause(run_cli: CliRunner, capsys: StrCapture) -> None:
 
 def test_deployments_resume(run_cli: CliRunner, capsys: StrCapture) -> None:
     chain = mock.Mock()
-    chain.wait.return_value = None
+    chain.wait.return_value = chain
     fake = SimpleNamespace(resume=mock.Mock(return_value=chain))
     with mock.patch("dagnam.deployments", fake):
         run_cli(["deployments", "resume", "dep-1"])
@@ -199,7 +230,7 @@ def test_deployments_metrics(run_cli: CliRunner, capsys: StrCapture) -> None:
     [
         ["deployments", "list"],
         ["deployments", "get", "x"],
-        ["deployments", "deploy-version", "mv-1"],
+        ["deployments", "deploy-version", "mv-1", "--name", "n", "--project-id", "p1"],
         ["deployments", "pause", "x"],
         ["deployments", "resume", "x"],
         ["deployments", "delete", "x"],
@@ -323,7 +354,10 @@ def test_removed_deployment_commands_are_unknown(
 def test_deployments_warm_sets_the_pin(
     run_cli: CliRunner, capsys: StrCapture, flag: str, expected: bool
 ) -> None:
-    fake = SimpleNamespace(set_warm=mock.Mock(return_value={"warm": expected}))
+    operation = mock.Mock()
+    operation.wait.return_value = operation
+    fake = SimpleNamespace(set_warm=mock.Mock(return_value=operation))
+    operation.result.return_value = {"warm": expected}
     with mock.patch("dagnam.deployments", fake):
         assert run_cli(["deployments", "warm", "dep-1", flag]) == 0
     fake.set_warm.assert_called_once_with("dep-1", expected)

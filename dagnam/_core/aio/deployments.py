@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from dagnam._core.aio.base import BaseAsyncDagnamClient
 from dagnam._core.client.common import (
     quote_path_segment,
@@ -13,8 +15,11 @@ from dagnam._core.client.deployments import (
     deployment_path,
     given,
     key_was_redacted,
+    unanswered_create,
     version_body,
 )
+from dagnam._core.exceptions import APIError, DagnamError
+from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject, JsonValue, QueryParams
 
 
@@ -91,25 +96,32 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         idempotency_key: str | None = None,
     ) -> JsonObject:
         """Deploy a registry model version once (see the sync twin)."""
-        resp = await self._request(
-            "POST",
-            "/v2/deployments/from-model-version",
-            json=version_body(
-                model_version_id,
-                name=name,
-                project_id=project_id,
-                warm=warm,
-                compute=compute,
-                rate_id=rate_id,
-                context_window=context_window,
-            ),
-            raise_for=lambda r: raise_for_deployment(r, "deployment"),
-            idempotent=True,
-            idempotency_key=idempotency_key,
-        )
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            resp = await self._request(
+                "POST",
+                "/v2/deployments/from-model-version",
+                json=version_body(
+                    model_version_id,
+                    name=name,
+                    project_id=project_id,
+                    warm=warm,
+                    compute=compute,
+                    rate_id=rate_id,
+                    context_window=context_window,
+                ),
+                raise_for=lambda r: raise_for_deployment(r, "deployment"),
+                idempotent=True,
+                idempotency_key=key,
+            )
+        except APIError as exc:
+            raise unanswered_create(exc, key) from exc
         created = response_json_object(resp)
         if key_was_redacted(created, resp.headers.get("Idempotency-Replayed")):
-            created.update(await self.rotate_deployment_key(str(created["id"])))
+            try:
+                created.update(await self.rotate_deployment_key(str(created["id"])))
+            except DagnamError as exc:
+                raise DeploymentKeyError(str(created["id"]), exc) from exc
         return created
 
     async def rotate_deployment_key(self, deployment_id: str) -> JsonObject:

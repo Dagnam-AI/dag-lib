@@ -76,17 +76,17 @@ def _codex(
     catalog_path: str,
 ) -> dict[str, str]:
     window = capabilities.get("context_window")
-    top = [f"model = {json.dumps(deployment_id)}", 'model_provider = "dagnam"']
+    top = [f"model = {json.dumps(deployment_id, ensure_ascii=False)}", 'model_provider = "dagnam"']
     entry: JsonObject = {**template, "slug": deployment_id}
     if isinstance(window, int):
         top.append(f"model_context_window = {window}")
         entry["context_window"] = entry["max_context_window"] = window
-    top.append(f"model_catalog_json = {json.dumps(catalog_path)}")
+    top.append(f"model_catalog_json = {json.dumps(catalog_path, ensure_ascii=False)}")
     provider = [
         "",
         "[model_providers.dagnam]",
         'name = "Dagnam"',
-        f"base_url = {json.dumps(base_url)}",
+        f"base_url = {json.dumps(base_url, ensure_ascii=False)}",
         f'env_key = "{KEY_VARIABLE}"',
         'wire_api = "responses"',
     ]

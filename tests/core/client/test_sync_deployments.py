@@ -15,6 +15,7 @@ from dagnam._core.exceptions import (
     DeploymentValidationError,
     QuotaExceededError,
 )
+from dagnam._core.exceptions_platform import DeploymentKeyError
 
 if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
@@ -129,7 +130,7 @@ def test_a_retried_create_keeps_its_key_and_rotates_the_redacted_one(
         f"{BASE}/from-model-version",
         [
             {"exc": requests_lib.ConnectionError("lost")},
-            {"json": replay, "headers": {"Idempotency-Replayed": "true"}},
+            {"json": replay},  # the platform marks a replay in the body alone
         ],
     )
     rmock.post(f"{BASE}/dep-1/rotate-key", json={"key_prefix": "dk", "api_key": "dk2"})
@@ -194,3 +195,25 @@ def test_a_validation_refusal_is_typed(client: DagnamClient, rmock: RequestsMock
     _problem(rmock, "PATCH", f"{BASE}/d1", 422, "validation_failed")
     with pytest.raises(DeploymentValidationError):
         client.update_deployment("d1", {"name": ""})
+
+
+def test_a_rotation_that_fails_names_the_deployment_that_exists(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    replay = {**CREATED, "api_key": None, "secret_redacted": True}
+    rmock.post(f"{BASE}/from-model-version", json=replay)
+    rmock.post(f"{BASE}/dep-1/rotate-key", status_code=503, json={})
+    with pytest.raises(DeploymentKeyError) as exc:
+        client.deploy_model_version("mv", name="n", project_id="p")
+    assert exc.value.deployment_id == "dep-1"
+    assert "dep-1" in str(exc.value)
+
+
+def test_a_create_with_no_answer_names_the_key_that_replays_it(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    client._sleep = lambda _s: None
+    rmock.post(f"{BASE}/from-model-version", exc=requests_lib.ConnectionError("lost"))
+    with pytest.raises(APIError) as exc:
+        client.deploy_model_version("mv", name="n", project_id="p", idempotency_key="k-1")
+    assert "idempotency key k-1" in str(exc.value)

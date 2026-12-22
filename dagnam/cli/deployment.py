@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
+from pathlib import Path
+import sys
 from typing import TYPE_CHECKING
 
+from dagnam._core.exceptions import LROTimeoutError
 from dagnam._types import ensure_json_array, ensure_json_object
 from dagnam.cli.common import (
     add_collection_output_args,
+    error,
     format_local,
     print_json,
     print_next_step,
@@ -18,6 +24,7 @@ from dagnam.cli.project_versions import add_page_args, read_pages
 from dagnam.resources.compute import format_option
 
 if TYPE_CHECKING:
+    from dagnam._core.lro import LongRunningOperation
     from dagnam._types import JsonObject
     from dagnam.cli.common import SubParsersAction
 
@@ -163,6 +170,15 @@ def _render_deployed(deployment: JsonObject) -> str:
     )
 
 
+def _write_private(path: Path, text: str) -> None:
+    """Write ``text`` (it holds a one-time key) to a file only its owner can read."""
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w", encoding="utf-8") as stream:
+        if sys.platform != "win32":
+            os.fchmod(stream.fileno(), 0o600)  # an existing file is tightened before the key lands
+        stream.truncate()
+        stream.write(text)
+
+
 def cmd_deployments_deploy_version(args: argparse.Namespace) -> None:
     import dagnam
 
@@ -175,26 +191,36 @@ def cmd_deployments_deploy_version(args: argparse.Namespace) -> None:
         warm=args.warm,
         idempotency_key=args.idempotency_key,
     )
+    if args.output is not None:
+        _write_private(Path(args.output), json.dumps(deployment, indent=2, default=str) + "\n")
     emit_result(
         deployment,
-        output=args.output,
+        output=None,
         json_stdout=args.json,
         render_human=lambda _result: _render_deployed(deployment),
     )
     print_next_step(f"dagnam deployments revisions {deployment.get('id')}")
 
 
+def _finished(operation: LongRunningOperation, deployment_id: str) -> object:
+    """The operation's result; a wait that runs out does not mean the change failed."""
+    try:
+        return operation.wait().result()
+    except LROTimeoutError as exc:
+        error(f"{exc} It may still finish: check `dagnam deployments get {deployment_id}`.")
+
+
 def cmd_deployments_pause(args: argparse.Namespace) -> None:
     import dagnam
 
-    dagnam.deployments.pause(args.deployment_id).wait().result()
+    _finished(dagnam.deployments.pause(args.deployment_id), args.deployment_id)
     print(f"Deployment {args.deployment_id} paused.")
 
 
 def cmd_deployments_resume(args: argparse.Namespace) -> None:
     import dagnam
 
-    dagnam.deployments.resume(args.deployment_id).wait().result()
+    _finished(dagnam.deployments.resume(args.deployment_id), args.deployment_id)
     print(f"Deployment {args.deployment_id} resumed.")
 
 
@@ -245,7 +271,8 @@ def cmd_deployments_update(args: argparse.Namespace) -> None:
 def cmd_deployments_warm(args: argparse.Namespace) -> None:
     import dagnam
 
-    print_json(dagnam.deployments.set_warm(args.deployment_id, args.on).wait().result())
+    operation = dagnam.deployments.set_warm(args.deployment_id, args.on)
+    print_json(_finished(operation, args.deployment_id))
 
 
 def register_deployments(subparsers: SubParsersAction) -> None:
