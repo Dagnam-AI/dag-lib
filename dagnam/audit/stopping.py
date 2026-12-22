@@ -1,18 +1,18 @@
 """The one way out of an audit run: every return, raise and interrupt passes :func:`guarded`.
 
 A run the account cancelled, or whose audit is gone, stops what the platform's own cancel did not
-cover: it asks that cancel again (it honours the endpoints the owner keeps, deletes one that never
-served, and cancels a training run admitted while it finished), waits for its receipt, and acts
-only on ids the receipt has no row for. Without a receipt it acts only on ids the audit never
-claimed. Whatever is left running is named, with the command that stops it. A run that ends any
-other way stops nothing (it can be resumed) and names what is still live.
+cover: it asks that cancel again (for a gone audit, reads the stored receipt) and acts only on ids
+the receipt has no row for, or says ``not_created_here`` of an id the audit never claimed. With no
+receipt it touches and marks nothing. Whatever may be left running is named, with the command that
+stops it. A run that ends any other way stops nothing (it can be resumed) and names what is live.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from dagnam_contracts.audit import CANCELLED_SCHEMA
 
@@ -125,13 +125,19 @@ def stop_cancelled(
 ) -> None:
     """Stop what the platform's cancel does not cover, and record the halt."""
     said: list[str] = []
-    theirs: set[str] | None = None
+    receipt: Mapping[str, Any] | None = None
     if reason == DELETED:
         reason = NOT_FOUND_HALT
         said.append(
             "the platform has no audit with this id for this key: deleted in your account, or the"
             " key belongs to another account"
         )
+        # The owner of a deleted audit still reads its receipt; any other key gets a 404.
+        if state.audit_id is not None:
+            try:
+                receipt = client.get_audit_receipt(state.audit_id)
+            except DagnamError as exc:
+                said.append(f"its receipt could not be read ({exc})")
     elif state.audit_id is not None:
         answer = ask_platform(
             client.cancel_audit,
@@ -140,25 +146,31 @@ def stop_cancelled(
             schema=CANCELLED_SCHEMA,
             sleep=sleep,
         )
-        if answer.receipt is None:
+        receipt = answer.receipt
+        if receipt is None:
             said.append(f"the platform gave no cancel receipt ({answer.failure})")
-        else:
-            rows = receipt_rows(answer.receipt)
-            theirs = {str(r.get("id")) for r in rows if r.get("code") != NOT_CREATED_HERE}
-            said += [
-                f"the platform could not stop {r.get('kind')} {r.get('id')}: it may be billing"
-                for r in rows
-                if decide(r).verdict is Verdict.LEFT and str(r.get("id")) in theirs
-            ]
-            settle_cancel(state, answer.receipt)
-    ours = unclaimed(state)
+    theirs: set[str] = set()
+    if receipt is not None:
+        rows = receipt_rows(receipt)
+        settle_cancel(state, receipt)
+        ours = unclaimed(state)
+        theirs = {
+            str(r.get("id"))
+            for r in rows
+            if not (r.get("code") == NOT_CREATED_HERE and str(r.get("id")) in ours)
+        }
+        said += [
+            f"the platform could not stop {r.get('kind')} {r.get('id')}: it may be billing"
+            for r in rows
+            if decide(r).verdict is Verdict.LEFT and str(r.get("id")) in theirs
+        ]
     stopped: set[str] = set()
     gone: set[str] = set()
     for step in state.all_steps():
         for kind, made in live(step):
-            if made in state.kept_ids or (theirs is not None and made in theirs):
+            if made in state.kept_ids or made in theirs:
                 continue
-            if theirs is None and made not in ours:
+            if receipt is None:
                 said.append(f"not checked, and it may be billing: {_command(kind, made)}")
                 continue
             if kind == "training_job":

@@ -48,6 +48,13 @@ def _refusing(error: BaseException) -> object:
     return call
 
 
+def _stored(rows: list[JsonObject]) -> object:
+    def read(_audit_id: str) -> JsonObject:
+        return {"schema": "dagnam.audit.deleted/1", "entries": [*rows]}
+
+    return read
+
+
 def _stop(
     audit_dir: Path, state: AuditState, platform: FakePlatform, reason: str = CANCELLED
 ) -> str:
@@ -96,11 +103,12 @@ def test_without_a_receipt_a_claimed_id_is_named_and_not_touched(
 
 
 def test_a_deleted_audit_stops_what_it_never_claimed(
-    audit_dir: Path, platform: FakePlatform
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     platform.made.add("dep-1")
     state = _state(deployment_id="dep-1")
     state.claim_pending = True
+    monkeypatch.setattr(platform, "get_audit_receipt", _stored([]))
 
     said = _stop(audit_dir, state, platform, DELETED)
 
@@ -190,3 +198,72 @@ def test_only_the_owners_cancel_counts_as_ended(
 
     assert account_ended(platform, "audit-1") is None
     assert account_ended(platform, None) is None
+
+
+def _kept_and_pending() -> AuditState:
+    """A kept, claimed endpoint, and a later one whose claim never got through."""
+    state = _state(deployment_id="dep-1", deploy_status="running")
+    state.workloads["w1"][CandidateKind.SFT_SMALL] = StepState(deployment_id="dep-2")
+    state.claim_pending = True
+    return state
+
+
+def test_a_kept_endpoint_of_a_deleted_audit_is_left_while_an_unclaimed_one_is_stopped(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept: JsonObject = {
+        "kind": "deployment",
+        "id": "dep-1",
+        "status": "kept",
+        "code": "deployment_adopted",
+    }
+    platform.made.add("dep-2")
+    monkeypatch.setattr(platform, "get_audit_receipt", _stored([kept]))
+
+    _stop(audit_dir, _kept_and_pending(), platform, DELETED)
+
+    assert (platform.paused, platform.deleted) == ([], ["dep-2"])
+
+
+def test_a_cancel_with_no_answer_touches_nothing_while_a_claim_is_pending(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(platform, "cancel_audit", _refusing(APIError(503, "down")))
+
+    said = _stop(audit_dir, _kept_and_pending(), platform)
+
+    assert (platform.paused, platform.deleted) == ([], [])
+    assert "deployments delete dep-1" in said
+    assert "deployments delete dep-2" in said
+
+
+def test_a_not_created_here_row_of_a_claimed_id_is_left(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row: JsonObject = {
+        "kind": "deployment",
+        "id": "dep-1",
+        "status": "blocked",
+        "code": "not_created_here",
+    }
+    monkeypatch.setattr(platform, "cancel_audit", _stored([row]))
+
+    _stop(audit_dir, _state(deployment_id="dep-1"), platform)
+
+    assert (platform.paused, platform.deleted) == ([], [])
+
+
+def test_a_key_that_sees_nothing_marks_nothing_gone(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for route in ("get_audit_receipt", "cancel_training_job", "get_deployment"):
+        monkeypatch.setattr(platform, route, _refusing(APIError(404, "Not Found")))
+    state = _state(training_job_id="job-1", deployment_id="dep-1")
+    state.claim_pending = True
+
+    said = _stop(audit_dir, state, platform, DELETED)
+
+    step = _step(load_state(audit_dir))
+    assert (step.run_status, step.deploy_status, step.error) == (None, None, None)
+    assert "training cancel job-1" in said
+    assert "deployments delete dep-1" in said
