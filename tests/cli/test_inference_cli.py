@@ -300,7 +300,7 @@ def test_inference_stream_bad_json_input_exits(run_cli: CliRunner) -> None:
         run_cli(["inference", "stream", "dep-1", "--input", "not-json"])
 
 
-def test_inference_run_waits_ten_minutes_by_default(run_cli: CliRunner) -> None:
+def test_inference_run_waits_past_the_hold_by_default(run_cli: CliRunner) -> None:
     with mock.patch("dagnam.inference", return_value={}) as infer:
         run_cli(["inference", "run", "dep-1", "--input", '{"x":1}'])
     infer.assert_called_once_with("dep-1", {"x": 1}, timeout=1110)
@@ -312,7 +312,7 @@ def test_inference_run_passes_timeout_through(run_cli: CliRunner) -> None:
     infer.assert_called_once_with("dep-1", {"x": 1}, timeout=45)
 
 
-def test_inference_batch_waits_ten_minutes_by_default(run_cli: CliRunner) -> None:
+def test_inference_batch_waits_past_the_hold_by_default(run_cli: CliRunner) -> None:
     with mock.patch("dagnam.inference_batch", return_value=[]) as infer:
         run_cli(["inference", "batch", "dep-1", "--inputs", "[1]"])
     infer.assert_called_once_with("dep-1", [1], timeout=1110)

@@ -212,8 +212,8 @@ paused = dagnam.deployments.pause("deployment-id").wait(timeout=300).result()
 
 ## Hub and model registry
 
-- Weights are `.safetensors` or `.onnx` (the Hub also takes its JSON sidecars). Other formats are
-  refused before any request. Convert a PyTorch checkpoint on your machine:
+- Registry weights are `.safetensors` or `.onnx`; the Hub also takes `.gguf`, its JSON sidecars,
+  `NOTICE` and `LICENSE`. Other formats are refused before any request. Convert a PyTorch checkpoint on your machine:
 
   ```bash
   pip install 'dagnam[convert]'

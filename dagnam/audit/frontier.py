@@ -18,13 +18,14 @@ import math
 import threading
 import time
 from typing import Any
+import warnings
 
 from dagnam_contracts.audit.verdict import CandidateResult, Winner, frontier
 import requests
 from requests.adapters import HTTPAdapter
 
 from dagnam._core._retry import parse_retry_after
-from dagnam._core.client.base import DEFAULT_PREDICT_TIMEOUT
+from dagnam._core.client.base import DEFAULT_PREDICT_TIMEOUT, DEFAULT_TIMEOUT
 from dagnam._core.client.base_stream import NOTHING_STARTED
 from dagnam._core.exceptions import DagnamError, InsufficientCreditsError
 from dagnam._types import JsonValue
@@ -140,7 +141,7 @@ def _completion(
                 f"{endpoint.base_url}/v1/chat/completions",
                 json={"model": endpoint.model, "messages": messages},
                 headers={"Authorization": f"Bearer {endpoint.api_key}"},
-                timeout=timeout,
+                timeout=(DEFAULT_TIMEOUT, timeout),  # connecting never waits out a hold
             )
             if response.status_code == OUT_OF_CREDITS_STATUS:
                 stop.set()
@@ -236,7 +237,14 @@ def replay_holdout(
                 results[index] = answer
                 if on_result is not None:
                     on_result(index, *answer)
-        except BaseException:
+        except BaseException as exc:
+            stop.set()  # no call waiting out a refusal asks again
+            if isinstance(exc, KeyboardInterrupt):
+                warnings.warn(
+                    "Interrupted: waiting for the replay calls already sent, "
+                    "which can take several minutes.",
+                    stacklevel=2,
+                )
             pool.shutdown(wait=False, cancel_futures=True)
             raise
     if refusal is not None:

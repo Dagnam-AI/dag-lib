@@ -396,9 +396,9 @@ def test_the_file_help_lists_every_accepted_kind(
         run_cli(argv)
     assert raised.value.code == 0
     out = " ".join(capsys.readouterr().out.split())
-    assert ".safetensors, .onnx" in out
+    assert ".safetensors, .onnx, .gguf" in out
     assert "config.json, tokenizer.json, tokenizer_config.json" in out
-    assert "generation_config.json, special_tokens_map.json" in out
+    assert "generation_config.json, special_tokens_map.json, NOTICE, LICENSE" in out
 
 
 # ---------------------------------------------------------------- pages and new commands

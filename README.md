@@ -391,7 +391,7 @@ lineage; `download` caches artifacts under `~/.dagnam/models/`, named from
 the artifact's real filename when the server provides one, with the same
 checksum verification as checkpoints.
 
-The registry and the hub take `.safetensors` and `.onnx` weights. Convert a PyTorch
+The registry takes `.safetensors` and `.onnx` weights; the hub also takes `.gguf`. Convert a PyTorch
 checkpoint on your machine first (`pip install 'dagnam[convert]'`):
 
 ```bash

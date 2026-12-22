@@ -551,3 +551,11 @@ def test_an_endpoint_that_never_starts_ends_the_replay_after_two_long_holds(
     with pytest.raises(EndpointNotStartedError):
         replay_holdout(ENDPOINT, _rows(20), concurrency=2)
     assert requests_mock.call_count <= 4  # two calls in flight, two attempts each
+
+
+def test_a_replay_call_gives_up_connecting_long_before_the_hold(
+    requests_mock: RequestsMocker,
+) -> None:
+    requests_mock.post(CHAT_URL, **{"json": {"choices": [{"message": {"content": "a"}}]}})
+    replay_holdout(ENDPOINT, _rows(1))
+    assert requests_mock.request_history[-1].timeout == (30, CHAT_TIMEOUT_SECONDS)
