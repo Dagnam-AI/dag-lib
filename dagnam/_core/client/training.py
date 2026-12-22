@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 
 from dagnam._core._resume import created_body
 from dagnam._core.client.base import (
     DEFAULT_TIMEOUT,
-    content_disposition_safe_name,
     requests,
 )
 from dagnam._core.client.base_download import (
@@ -184,37 +182,13 @@ class TrainingClientMixin(ComputeClientMixin):
         """
         return self._expect_object(self._training_request("GET", "/v2/training/allowed-strategies"))
 
-    def download_training_code(self, job_id: str, dest_dir: str | Path) -> Path:
-        """Stream the generated training-code ZIP to a file inside ``dest_dir``.
-
-        ``GET /api/v1/training/jobs/{id}/download-code``. The saved filename is
-        taken from the response's ``Content-Disposition`` header and reduced to
-        a bare basename (see ``content_disposition_safe_name``), so a hostile or
-        malformed header can never write outside ``dest_dir``. The body is
-        streamed straight to disk, never buffered in memory.
-        """
-        url = f"{self.api_url}/api/v1/training/jobs/{quote_path_segment(job_id)}/download-code"
-        resp = self._get_stream(url)
-        raise_for_generic(resp, TrainingJobNotFoundError, job_id)
-        name = content_disposition_safe_name(
-            resp.headers.get("Content-Disposition"), default=f"{job_id}-code.zip"
+    def get_training_code(self, job_id: str) -> JsonObject:
+        """The code a run was made with, ``{files, ir}``. ``GET /v2/training/jobs/{id}/code``."""
+        return self._expect_object(
+            self._training_request(
+                "GET", f"/v2/training/jobs/{quote_path_segment(job_id)}/code", job_id=job_id
+            )
         )
-        return self._stream_response_to_file(resp, Path(dest_dir) / name)
-
-    def download_dag(self, job_id: str, dest_dir: str | Path) -> Path:
-        """Stream a job's DAG JSON to a file inside ``dest_dir``.
-
-        ``GET /api/v1/training/jobs/{id}/dag``. Mirrors
-        :meth:`download_training_code`: the filename comes from the
-        ``Content-Disposition`` header, reduced to a bare basename.
-        """
-        url = f"{self.api_url}/api/v1/training/jobs/{quote_path_segment(job_id)}/dag"
-        resp = self._get_stream(url)
-        raise_for_generic(resp, TrainingJobNotFoundError, job_id)
-        name = content_disposition_safe_name(
-            resp.headers.get("Content-Disposition"), default=f"{job_id}-dag.json"
-        )
-        return self._stream_response_to_file(resp, Path(dest_dir) / name)
 
     def bulk_delete_training_jobs(self, job_ids: list[str]) -> JsonObject:
         """Delete multiple jobs. ``POST /v2/training/jobs/delete``."""

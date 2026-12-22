@@ -12,13 +12,7 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parents[2] / "dagnam"
 V1_PREFIX = "/api/v1"
 
-V1_FILES: frozenset[str] = frozenset(
-    {
-        "_core/aio/training.py",
-        "_core/client/common.py",
-        "_core/client/training.py",
-    }
-)
+V1_FILES: frozenset[str] = frozenset()
 
 
 def _names_a_v1_path(source: str) -> bool:

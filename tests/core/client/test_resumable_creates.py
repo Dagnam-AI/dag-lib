@@ -116,7 +116,7 @@ def test_a_create_refused_every_time_is_still_asked_afresh(runs: Replays) -> Non
 
 
 def test_an_audit_is_resumed_the_same_way(requests_mock: RequestsMocker) -> None:
-    audits = mount(requests_mock, f"{API}/api/v1/audits", Replays("id"))
+    audits = mount(requests_mock, f"{API}/v2/audits", Replays("id"))
     audits.outcomes = [LOST]
     with pytest.raises(KeyboardInterrupt):
         new_client().create_audit({"project_id": "p1"})

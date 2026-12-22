@@ -283,10 +283,10 @@ def test_an_unavailable_answer_is_a_503_with_the_marker(
 @pytest.mark.parametrize(
     ("headers", "body", "pointer"),
     [
-        ({"Location": "/api/v1/audits/a-1"}, {}, "a-1"),
-        ({"Location": "https://api.test/api/v1/audits/a-1/"}, {"detail": "replayed"}, "a-1"),
+        ({"Location": "/v2/audits/a-1"}, {}, "a-1"),
+        ({"Location": "https://api.test/v2/audits/a-1/"}, {"detail": "replayed"}, "a-1"),
         ({}, {"resource_id": "a-2"}, "a-2"),
-        ({"Location": "/api/v1/audits/a-1"}, {"resource_id": "a-2"}, "a-1"),
+        ({"Location": "/v2/audits/a-1"}, {"resource_id": "a-2"}, "a-1"),
         ({}, {"resource_id": 7}, None),
         ({}, {}, None),
     ],
@@ -305,11 +305,11 @@ def test_a_pointer_only_replay_is_read_back_and_a_full_answer_is_not() -> None:
         return {"id": item_id, "status": "running"}
 
     replayed = {"Idempotency-Replayed": "true"}
-    pointer_only = _Response(200, {}, {**replayed, "Location": "/api/v1/audits/a-1"})
+    pointer_only = _Response(200, {}, {**replayed, "Location": "/v2/audits/a-1"})
     assert created_body(pointer_only, {}, fetch) == {"id": "a-1", "status": "running"}
     full = _Response(200, {"id": "a-1"}, replayed)
     assert created_body(full, {"id": "a-1"}, fetch) == {"id": "a-1"}
-    first_hand = _Response(200, {}, {"Location": "/api/v1/audits/a-9"})
+    first_hand = _Response(200, {}, {"Location": "/v2/audits/a-9"})
     assert created_body(first_hand, {}, fetch) == {}
     assert created_body(_Response(200, {}, replayed), {}, fetch) == {}  # nothing to follow
     assert created_body(

@@ -9,8 +9,12 @@ wrapper's delegation to the resolved client - plus the shared
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest.mock import MagicMock
+import zipfile
+
+import pytest
 
 from dagnam._core.client import DagnamClient
 from dagnam.resources.training import (
@@ -117,33 +121,29 @@ def test_estimate_shares_build_config_with_create() -> None:
     )
 
 
-def test_download_code_defaults_to_cwd(tmp_path: Path) -> None:
-    c = MagicMock(
-        spec=DagnamClient,
-        download_training_code=MagicMock(return_value=tmp_path / "j1-code.zip"),
-    )
-    out = download_code("j1", client=c)
+PACKAGE = {"files": [{"name": "train.py", "content": "x = 1\n"}], "ir": {"nodes": []}}
+
+
+def _code_client() -> MagicMock:
+    return MagicMock(spec=DagnamClient, get_training_code=MagicMock(return_value=PACKAGE))
+
+
+def test_download_code_writes_a_zip_of_the_files_and_the_ir(tmp_path: Path) -> None:
+    client = _code_client()
+    out = download_code("j1", out=tmp_path, client=client)
     assert out == tmp_path / "j1-code.zip"
-    c.download_training_code.assert_called_once_with("j1", ".")
+    with zipfile.ZipFile(out) as archive:
+        assert archive.namelist() == ["train.py", "dag.json"]
+    client.get_training_code.assert_called_once_with("j1")
 
 
-def test_download_code_passes_out_dir(tmp_path: Path) -> None:
-    c = MagicMock(
-        spec=DagnamClient,
-        download_training_code=MagicMock(return_value=tmp_path / "code.zip"),
-    )
-    download_code("j1", out=tmp_path, client=c)
-    c.download_training_code.assert_called_once_with("j1", tmp_path)
-
-
-def test_download_dag_defaults_to_cwd(tmp_path: Path) -> None:
-    c = MagicMock(spec=DagnamClient, download_dag=MagicMock(return_value=tmp_path / "j1-dag.json"))
-    out = download_dag("j1", client=c)
+def test_download_dag_writes_the_ir(tmp_path: Path) -> None:
+    out = download_dag("j1", out=tmp_path, client=_code_client())
     assert out == tmp_path / "j1-dag.json"
-    c.download_dag.assert_called_once_with("j1", ".")
+    assert json.loads(out.read_text()) == {"nodes": []}
 
 
-def test_download_dag_passes_out_dir(tmp_path: Path) -> None:
-    c = MagicMock(spec=DagnamClient, download_dag=MagicMock(return_value=tmp_path / "dag.json"))
-    download_dag("j1", out=tmp_path, client=c)
-    c.download_dag.assert_called_once_with("j1", tmp_path)
+def test_download_code_defaults_to_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert download_code("j1", client=_code_client()) == Path("j1-code.zip")
+    assert download_dag("j1", client=_code_client()) == Path("j1-dag.json")

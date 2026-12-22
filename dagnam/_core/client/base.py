@@ -24,11 +24,11 @@ from dagnam._core._resume import (
 from dagnam._core._retry import RetryBudget, run_with_retry
 from dagnam._core.client.base_download import scrub_secret_params
 from dagnam._core.client.base_stream import StreamMixin
-from dagnam._core.client.common import build_url, safe_response_text
+from dagnam._core.client.common import build_url
 from dagnam._core.client.rejections import annotate_api_error, register_api_prefix
 from dagnam._core.exceptions import APIError, ResponseError
 from dagnam._core.wire import USER_AGENT
-from dagnam._types import JsonArray, JsonObject, JsonValue, ResponseLike, StatusResponseLike
+from dagnam._types import JsonObject, JsonValue, StatusResponseLike
 
 _HTTP_LOGGER = logging.getLogger("dagnam.http")
 
@@ -52,11 +52,6 @@ def is_success_response(response: StatusResponseLike) -> bool:
     if isinstance(code, int):
         return 200 <= code < 300
     return bool(getattr(response, "ok", False))
-
-
-def safe_error_body_from_response(response: ResponseLike) -> str:
-    """Extract a short, log-safe error body from a failed HTTP response."""
-    return safe_response_text(response)
 
 
 class BaseDagnamClient(StreamMixin):
@@ -252,17 +247,6 @@ class BaseDagnamClient(StreamMixin):
         if isinstance(value, dict):
             return value
         raise ResponseError(0, f"Expected JSON object, got {type(value).__name__}")
-
-    @staticmethod
-    def _expect_array(value: JsonValue | str | None) -> JsonArray:
-        """Narrow a decoded response body to a JSON array or raise.
-
-        Mirrors ``_expect_object`` for endpoints that return a bare JSON array
-        (e.g. the sessions list) rather than an object.
-        """
-        if isinstance(value, list):
-            return value
-        raise TypeError(f"Expected JSON array, got {type(value).__name__}")
 
 
 def _extract_content_disposition_raw(header: str | None) -> str | None:

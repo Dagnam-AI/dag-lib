@@ -12,6 +12,7 @@ from typing import Optional
 from uuid import UUID
 
 from dagnam._core.client import DagnamClient
+from dagnam._core.client.common import quote_path_segment
 from dagnam._core.resolver import resolve_client
 from dagnam._core.sse import (
     DEFAULT_MAX_RECONNECTS,
@@ -20,6 +21,7 @@ from dagnam._core.sse import (
     iter_with_reconnect,
 )
 from dagnam._types import JsonObject, JsonValue, QueryValue
+from dagnam.resources.codegen import write_job_dag, write_job_zip
 
 TrainingEvent = SSEEvent
 
@@ -445,9 +447,10 @@ def download_code(
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> Path:
-    """Download a job's generated training-code ZIP into ``out`` (default: cwd)."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.download_training_code(_stringify_id(job_id), out or ".")
+    """Save the code a job was made with as a ZIP in ``out`` (default: cwd)."""
+    job = _stringify_id(job_id)
+    package = resolve_client(client, api_key, api_url).get_training_code(job)
+    return write_job_zip(package, out or ".", quote_path_segment(job))
 
 
 def download_dag(
@@ -458,9 +461,10 @@ def download_dag(
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> Path:
-    """Download a job's DAG JSON into ``out`` (default: cwd)."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.download_dag(_stringify_id(job_id), out or ".")
+    """Save a job's DAG JSON in ``out`` (default: cwd)."""
+    job = _stringify_id(job_id)
+    package = resolve_client(client, api_key, api_url).get_training_code(job)
+    return write_job_dag(package, out or ".", quote_path_segment(job))
 
 
 __all__ = [

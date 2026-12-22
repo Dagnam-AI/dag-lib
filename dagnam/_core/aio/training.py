@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from pathlib import Path
 
 import httpx
 from httpx_sse import EventSource
 
-from dagnam._core.aio.base import content_disposition_safe_name
 from dagnam._core.aio.compute import AsyncComputeMixin
 from dagnam._core.client.common import (
     quote_path_segment,
@@ -19,7 +17,7 @@ from dagnam._core.client.common import (
     response_json_object,
     response_json_value,
 )
-from dagnam._core.exceptions import APIError, ResponseError, TrainingJobNotFoundError
+from dagnam._core.exceptions import ResponseError, TrainingJobNotFoundError
 from dagnam._core.sse import (
     TERMINAL_TRAINING_EVENTS,
     SSEEvent,
@@ -178,55 +176,12 @@ class AsyncTrainingMixin(AsyncComputeMixin):
             await self._training_req("GET", "/v2/training/allowed-strategies")
         )
 
-    async def _stream_training_download(
-        self, url: str, dest_dir: str | Path, *, job_id: str, default: str
-    ) -> Path:
-        """Stream a job download to a basename-only file inside ``dest_dir``.
-
-        Shared by :meth:`download_training_code` and :meth:`download_dag`: maps a
-        404 to :class:`TrainingJobNotFoundError`, reduces the
-        ``Content-Disposition`` filename to a bare basename so a hostile header
-        can never escape ``dest_dir``, and streams the body chunk by chunk.
-        """
-        try:
-            async with self._client.stream("GET", url, headers=self._headers()) as resp:
-                if not resp.is_success:
-                    await resp.aread()  # populate the body for the error message
-                    raise_for_generic(resp, TrainingJobNotFoundError, job_id)
-                name = content_disposition_safe_name(
-                    resp.headers.get("content-disposition"), default=default
-                )
-                dest = Path(dest_dir) / name
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with open(dest, "wb") as fh:
-                    async for chunk in resp.aiter_bytes():
-                        fh.write(chunk)
-                return dest
-        except httpx.ConnectError as exc:
-            raise APIError(0, f"Connection failed: {exc}") from exc
-        except httpx.TimeoutException as exc:
-            raise APIError(0, f"Request timed out: {exc}") from exc
-
-    async def download_training_code(self, job_id: str, dest_dir: str | Path) -> Path:
-        """Stream the generated training-code ZIP to a file inside ``dest_dir``.
-
-        ``GET /api/v1/training/jobs/{id}/download-code``. Async mirror of the
-        sync ``download_training_code``.
-        """
-        url = f"{self.api_url}/api/v1/training/jobs/{quote_path_segment(job_id)}/download-code"
-        return await self._stream_training_download(
-            url, dest_dir, job_id=job_id, default=f"{job_id}-code.zip"
-        )
-
-    async def download_dag(self, job_id: str, dest_dir: str | Path) -> Path:
-        """Stream a job's DAG JSON to a file inside ``dest_dir``.
-
-        ``GET /api/v1/training/jobs/{id}/dag``. Async mirror of the sync
-        ``download_dag``.
-        """
-        url = f"{self.api_url}/api/v1/training/jobs/{quote_path_segment(job_id)}/dag"
-        return await self._stream_training_download(
-            url, dest_dir, job_id=job_id, default=f"{job_id}-dag.json"
+    async def get_training_code(self, job_id: str) -> JsonObject:
+        """The code a run was made with, ``{files, ir}``. ``GET /v2/training/jobs/{id}/code``."""
+        return ensure_json_object(
+            await self._training_req(
+                "GET", f"/v2/training/jobs/{quote_path_segment(job_id)}/code", job_id=job_id
+            )
         )
 
     async def bulk_delete_training_jobs(self, job_ids: list[str]) -> JsonObject:

@@ -33,9 +33,7 @@ def _response(status: int, body: str) -> requests.Response:
     return resp
 
 
-@pytest.mark.parametrize(
-    "decode", [common.response_json_value, common.response_json_object, common.response_json_array]
-)
+@pytest.mark.parametrize("decode", [common.response_json_value, common.response_json_object])
 def test_a_deeply_nested_success_body_is_a_malformed_response(
     decode: Callable[[requests.Response], object],
 ) -> None:

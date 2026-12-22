@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,7 +17,6 @@ from dagnam._core.client.base import (
     is_success_response,
     parse_content_disposition_filename,
     safe_download_basename,
-    safe_error_body_from_response,
 )
 from dagnam._core.client.base_download import _progress_disabled, is_redirect_response
 from dagnam._core.client.common import raise_for_dataset
@@ -280,17 +278,6 @@ def test_is_redirect_response_non_3xx() -> None:
 
 def test_is_redirect_response_non_int_status() -> None:
     assert not is_redirect_response(_RedirectStub(None, {"Location": "https://s3/x"}))
-
-
-def test_safe_error_body_from_response_delegates_to_common(client: DagnamClient) -> None:
-    class _R:
-        headers: ClassVar[dict[str, str]] = {"Content-Type": "text/plain"}
-        content = b"err"
-        text = "err"
-
-    # Intentionally partial response fake (no status_code); the helper only
-    # touches headers/text/content.
-    assert safe_error_body_from_response(_R()) == "err"  # pyright: ignore[reportArgumentType]
 
 
 def test_raise_for_status_maps_401_to_autherror() -> None:

@@ -45,26 +45,22 @@ from dagnam._core.exceptions import (
     PayloadTooLargeError,
     ProjectNotFoundError,
     ResponseError,
-    TaskNotFoundError,
     TrainingJobNotFoundError,
     TrainingStateError,
     UploadError,
     VersionKeptError,
 )
 from dagnam._types import (
-    JsonArray,
     JsonObject,
     JsonResponseLike,
     JsonValue,
     QueryParams,
     QueryScalar,
     ResponseLike,
-    ensure_json_array,
     ensure_json_object,
     ensure_json_value,
 )
 
-API_BASE = "/api/v1"
 INVALID_URL_CODES = frozenset({"invalid_url", "url_rejected"})
 _TEXT_CONTENT_MARKERS = ("text/", "json", "xml", "javascript", "yaml", "html")
 
@@ -100,29 +96,12 @@ def response_json_object(resp: JsonResponseLike) -> JsonObject:
         raise ResponseError(_response_status(resp), f"malformed response body: {exc}") from exc
 
 
-def response_json_array(resp: JsonResponseLike) -> JsonArray:
-    """Decode a response body and validate that it is a JSON array."""
-    try:
-        return ensure_json_array(resp.json())
-    except UNPARSEABLE_BODY as exc:
-        raise ResponseError(_response_status(resp), f"malformed response body: {exc}") from exc
-
-
 def bearer_headers(api_key: str, *, extra: Mapping[str, str] | None = None) -> dict[str, str]:
     """Return {Authorization: Bearer <key>} plus object extras."""
     h = {"Authorization": f"Bearer {api_key}"}
     if extra:
         h.update(extra)
     return h
-
-
-def stream_query_params(token: str) -> dict[str, str]:
-    """Query params carrying a short-lived stream-access token for SSE reads.
-
-    Long-lived API keys stay in headers; only short-lived, resource-scoped stream
-    tokens appear in URL query strings.
-    """
-    return {"token": token}
 
 
 def requests_query_params(params: QueryParams | None) -> list[tuple[str, str]] | None:
@@ -441,7 +420,3 @@ def raise_for_upload(resp: ResponseLike) -> None:
             raise InvalidURLError(_text(resp) or "The dataset source URL was rejected")
         raise UploadError(_text(resp))
     raise APIError(code, _text(resp))
-
-
-def raise_for_task(resp: ResponseLike, task_id: str) -> None:
-    raise_for_generic(resp, TaskNotFoundError, task_id)

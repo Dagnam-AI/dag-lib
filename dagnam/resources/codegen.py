@@ -81,6 +81,20 @@ def write_package(package: JsonObject, dest: Union[str, Path], *, as_zip: bool) 
     return target
 
 
+def write_job_zip(package: JsonObject, out: Union[str, Path], stem: str) -> Path:
+    """Write a training run's ``{files, ir}`` as ``<out>/<stem>-code.zip``."""
+    return write_package(package, Path(out) / f"{stem}-code.zip", as_zip=True)
+
+
+def write_job_dag(package: JsonObject, out: Union[str, Path], stem: str) -> Path:
+    """Write the IR of a training run's ``{files, ir}`` as ``<out>/<stem>-dag.json``."""
+    data = dict(_members(package))[IR_FILENAME]
+    target = Path(out) / f"{stem}-dag.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return target
+
+
 def generate(
     project_id: str,
     *,
