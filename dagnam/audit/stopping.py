@@ -4,7 +4,8 @@ A run the account cancelled, or whose audit is gone, stops what the platform's o
 cover: it asks that cancel again (for a gone audit, reads the stored receipt) and acts only on ids
 the receipt has no row for, or says ``not_created_here`` of an id the audit never claimed. With no
 receipt it touches and marks nothing. Whatever may be left running is named, with the command that
-stops it. A run that ends any other way stops nothing (it can be resumed) and names what is live.
+stops it. A run that fails, is interrupted or halts stops nothing (it can be resumed) and names
+what is live; a clean finish leaves its endpoints serving and says nothing.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from dagnam.audit.publish import CANCELLED, DELETED, Publisher
 from dagnam.audit.receipt_rows import NOT_CREATED_HERE, Verdict, decide
 from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import PlatformClient
+from dagnam.audit.steps_serve import DEPLOY_REQUESTED
 
 NOT_FOUND_HALT = "audit_not_found"
 """``halted`` when the platform answers 404 for the audit: this key cannot see it. NOT the deleted
@@ -68,6 +70,23 @@ def _command(kind: str, made: str) -> str:
     return f"endpoint {made} (`dagnam deployments delete {made}`)"
 
 
+def _named(kind: str, made: str) -> str:
+    """A receipt row's resource, with the command that stops it when there is one."""
+    return _command(kind, made) if kind in ("training_job", "deployment") else f"{kind} {made}"
+
+
+def _unconfirmed(state: AuditState) -> list[str]:
+    """Endpoints asked for whose id never reached this machine, by the name they were asked under."""
+    return [
+        f"endpoint audit-{step.workload_id}-{step.kind.value}, if its create reached the platform"
+        " (find it with `dagnam deployments list`)"
+        for step in state.all_steps()
+        if step.deploy_status == DEPLOY_REQUESTED
+        and step.deployment_id is None
+        and step.kind is not None
+    ]
+
+
 def still_live(state: AuditState) -> list[str]:
     """What may still be billing, each with the command that stops it."""
     found = [
@@ -82,7 +101,7 @@ def still_live(state: AuditState) -> list[str]:
         for step in state.all_steps()
         if step.run_id and step.training_job_id is None and step.run_status not in TERMINAL_RUN
     ]
-    return found
+    return found + _unconfirmed(state)
 
 
 def _stop_job(client: PlatformClient, job_id: str) -> Outcome:
@@ -122,9 +141,10 @@ def stop_cancelled(
     reason: str,
     client: PlatformClient,
     sleep: Callable[[float], None],
+    error: Exception | None = None,
 ) -> None:
-    """Stop what the platform's cancel does not cover, and record the halt."""
-    said: list[str] = []
+    """Stop what the platform's cancel does not cover, and record the halt with ``error``'s text."""
+    said: list[str] = [] if error is None else [f"the run also failed: {error}"]
     receipt: Mapping[str, Any] | None = None
     if reason == DELETED:
         reason = NOT_FOUND_HALT
@@ -160,9 +180,10 @@ def stop_cancelled(
             if not (r.get("code") == NOT_CREATED_HERE and str(r.get("id")) in ours)
         }
         said += [
-            f"the platform could not stop {r.get('kind')} {r.get('id')}: it may be billing"
+            f"the platform could not stop {_named(str(r.get('kind')), str(r.get('id')))}:"
+            " it may be billing"
             for r in rows
-            if decide(r).verdict is Verdict.LEFT and str(r.get("id")) in theirs
+            if decide(r).verdict in (Verdict.LEFT, Verdict.UNKNOWN) and str(r.get("id")) in theirs
         ]
     stopped: set[str] = set()
     gone: set[str] = set()
@@ -181,6 +202,7 @@ def stop_cancelled(
                 (stopped if outcome == "stopped" else gone).add(made)
             if sentence is not None:
                 said.append(sentence)
+    said += [f"not checked, and it may be billing: {one}" for one in _unconfirmed(state)]
     if stopped or gone:
         mark_cancelled(state, stopped, gone)
     state.halted = {"reason": reason, **({"detail": "; ".join(said)} if said else {})}
@@ -220,23 +242,32 @@ def guarded(
             return None
         return publisher.stopped or account_ended(client, state.audit_id)
 
+    def halted_instead(reason: str, error: Exception | None = None) -> bool:
+        """Publish the run's halt; ``True`` if the platform answered that the account had ended it."""
+        if publisher is None:
+            return False
+        publisher.halt(reason)
+        if publisher.stopped is None:
+            return False
+        stop_cancelled(audit_dir, state, publisher.stopped, client, sleep, error)
+        return True
+
     try:
         try:
             yield
-        except Exception:
+        except Exception as exc:
             reason = ended()
-            if reason is None:
-                if publisher is not None:
-                    publisher.halt("error")
+            if reason is not None:
+                stop_cancelled(audit_dir, state, reason, client, sleep, exc)
+            elif not halted_instead("error", exc):
                 raise
-            stop_cancelled(audit_dir, state, reason, client, sleep)
         else:
             reason = ended()
             if reason is not None:
                 stop_cancelled(audit_dir, state, reason, client, sleep)
-            elif state.halted:
-                if publisher is not None:
-                    publisher.halt("budget" if state.halted["reason"] == "budget" else "error")
+            elif state.halted and not halted_instead(
+                "budget" if state.halted["reason"] == "budget" else "error"
+            ):
                 name()
     except BaseException:
         save_state(audit_dir, state)

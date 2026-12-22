@@ -104,7 +104,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
   never served is deleted, here and on a local audit's cancel or deploy timeout;
   what the platform keeps is left alone) and names them in the halt, a failed scan upload carries the reserved
   `audit_id` (`complete_audit_scan` repeats the last step), and a cancel or delete whose outcome
-  is not known is not reported as "nothing was touched".
+  is not known is not reported as "nothing was touched". A run stopped before the answer to its
+  endpoint create arrives names that endpoint, and a cancel first met while the run is publishing
+  its halt is handled as a cancel.
 
 ## [0.25.0] - 2026-12-05
 

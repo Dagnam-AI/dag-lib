@@ -326,3 +326,32 @@ def test_a_timeout_that_cannot_shut_the_endpoint_says_it_may_bill_whatever_the_r
 
     assert str(step.error).startswith("deploy_timeout:")
     assert "may be billing: run `dagnam audit cancel" in str(step.error)
+
+
+@pytest.mark.parametrize(
+    ("error", "left"),
+    [
+        (KeyboardInterrupt(), "requested"),
+        (APIError(0, "no answer"), "requested"),
+        (APIError(502, "bad gateway"), "requested"),
+        (APIError(422, "refused"), None),
+    ],
+)
+def test_a_create_with_no_answer_stays_marked_as_asked_for(
+    make_ctx: Callable[..., StepContext],
+    platform: FakePlatform,
+    monkeypatch: pytest.MonkeyPatch,
+    error: BaseException,
+    left: str | None,
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(platform, "deploy_model_version", fail)
+    ctx = make_ctx()
+    state = _trained()
+
+    with pytest.raises(type(error)):
+        create_deployment(state, ctx)
+
+    assert ctx.step(state).deploy_status == left

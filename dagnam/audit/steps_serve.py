@@ -58,6 +58,10 @@ from dagnam.audit.workspace import open_append, read_regular, write_atomic
 DEPLOY_RUNNING = "running"
 """``StepState.deploy_status`` once ``wait_active`` saw the revision go live."""
 
+DEPLOY_REQUESTED = "requested"
+"""``StepState.deploy_status`` from just before the create is sent until its answer is read: left
+there, the endpoint may exist although no id of it reached this machine."""
+
 type HoldoutRow = tuple[list[dict[str, str]], str]
 
 _HOLDOUT: dict[str, Callable[[dict[str, Any]], HoldoutRow]] = {
@@ -103,6 +107,8 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
         return state
     version_id = required(step.model_version_id, "model_version_id")
     project_id = required(state.project_id, "project_id")
+    step.deploy_status = DEPLOY_REQUESTED
+    save_state(ctx.audit_dir, state)
     try:
         created = ctx.client.deploy_model_version(
             version_id,
@@ -114,10 +120,17 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
         # The endpoint exists though this run has no key for it: record it and hand it to the
         # audit now, so cancel and delete find it even if no rerun ever does.
         step.deployment_id = exc.deployment_id
+        step.deploy_status = None
         with suppress(ClaimError):
             claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep)
         raise
+    except DagnamError as exc:
+        # No answer, or a server error, says nothing about what was made; a refusal does.
+        if not (isinstance(exc, APIError) and (exc.status_code == 0 or exc.status_code >= 500)):
+            step.deploy_status = None
+        raise
     step.deployment_id = answer_field(created, "id", "the deployment create")
+    step.deploy_status = None
     # On disk, and owed a claim, before the keychain, which may stop to ask.
     state.claim_pending = state.claim_pending or state.audit_id is not None
     save_state(ctx.audit_dir, state)
@@ -359,6 +372,7 @@ def replay_and_score(state: AuditState, ctx: StepContext) -> AuditState:
 
 
 __all__ = [
+    "DEPLOY_REQUESTED",
     "DEPLOY_RUNNING",
     "UNRELIABLE_ERROR_SHARE",
     "HoldoutRow",

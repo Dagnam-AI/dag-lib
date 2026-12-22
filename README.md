@@ -600,6 +600,9 @@ For a `--local-only` audit this machine does the stopping itself. An endpoint st
 deployment cannot be paused, so `dagnam audit cancel` deletes it, and so does a run whose wait for
 it times out: it has never served, and would otherwise come up and be billed.
 
+A run that learns of a cancel asks the platform to cancel again, so an endpoint you resumed by hand
+in the meantime is paused again.
+
 **An endpoint that is serving.** On a platform that supports it, `dagnam audit delete` deletes
 nothing while an endpoint of the audit is serving, because deleting it would break any app that
 calls it. It prints the platform's sentence, a table of the blocking endpoints and the two ways

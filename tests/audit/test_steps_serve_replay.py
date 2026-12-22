@@ -16,7 +16,7 @@ from tests.typing_helpers import RequestsMocker
 
 from dagnam._core.exceptions import APIError
 from dagnam.audit.candidates import SFT_SMALL, CandidateKind
-from dagnam.audit.frontier import replay_holdout
+from dagnam.audit.frontier import EndpointNotStartedError, replay_holdout
 from dagnam.audit.readers.messages import effective_response
 from dagnam.audit.secrets import SECRETS_FILE
 from dagnam.audit.state import AuditState, StepState
@@ -431,3 +431,20 @@ def test_replay_needs_the_key(
     state = _served(_trained(), ctx)
     (audit_dir / SECRETS_FILE).write_text("{}")
     assert ctx.step(replay_and_score(state, ctx)).error is not None
+
+
+def test_an_endpoint_that_never_starts_halts_the_audit_and_leaves_the_candidate_open(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never_starts(*_args: object, **_kwargs: object) -> None:
+        raise EndpointNotStartedError
+
+    monkeypatch.setattr("dagnam.audit.steps_serve.replay_holdout", never_starts)
+    ctx = make_ctx()
+
+    state = replay_and_score(_served(_trained(), ctx), ctx)
+
+    assert state.halted is not None
+    assert state.halted["reason"] == "error"
+    assert "did not start" in str(state.halted["detail"])
+    assert (ctx.step(state).scored, ctx.step(state).error) == (None, None)

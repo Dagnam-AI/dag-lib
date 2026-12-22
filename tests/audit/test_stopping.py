@@ -17,7 +17,13 @@ from dagnam._types import JsonObject
 from dagnam.audit.candidates import CandidateKind
 from dagnam.audit.publish import CANCELLED, DELETED, Publisher
 from dagnam.audit.state import AuditState, StepState, load_state
-from dagnam.audit.stopping import NOT_FOUND_HALT, account_ended, guarded, stop_cancelled
+from dagnam.audit.stopping import (
+    NOT_FOUND_HALT,
+    account_ended,
+    guarded,
+    still_live,
+    stop_cancelled,
+)
 
 
 def _state(
@@ -267,3 +273,72 @@ def test_a_key_that_sees_nothing_marks_nothing_gone(
     assert (step.run_status, step.deploy_status, step.error) == (None, None, None)
     assert "training cancel job-1" in said
     assert "deployments delete dep-1" in said
+
+
+def test_the_halt_keeps_the_error_the_cancelled_run_raised(
+    audit_dir: Path, platform: FakePlatform
+) -> None:
+    platform.audit_halted = True
+    state = _state()
+
+    with guarded(audit_dir, state, platform, Publisher(platform, state), print, lambda _s: None):
+        raise RuntimeError("the create's answer was lost")
+
+    assert "the run also failed: the create's answer was lost" in str(state.halted)
+
+
+@pytest.mark.parametrize(
+    ("row", "named"),
+    [
+        ({"kind": "deployment", "id": "d", "status": "blocked"}, "dagnam deployments delete d"),
+        ({"kind": "training_job", "id": "j", "status": "new"}, "dagnam training cancel j"),
+    ],
+)
+def test_a_row_the_platform_did_not_stop_is_named_with_its_command(
+    audit_dir: Path,
+    platform: FakePlatform,
+    monkeypatch: pytest.MonkeyPatch,
+    row: JsonObject,
+    named: str,
+) -> None:
+    monkeypatch.setattr(platform, "get_audit_receipt", _stored([row]))
+
+    assert named in _stop(audit_dir, _state(), platform, DELETED)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_cancel_first_met_while_publishing_the_halt_ends_as_cancelled(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    state = _state(training_job_id="job-1")
+    publisher = Publisher(platform, state)
+
+    def refused(_reason: str) -> None:
+        publisher.stopped = CANCELLED
+
+    monkeypatch.setattr(publisher, "halt", refused)
+
+    with guarded(audit_dir, state, platform, publisher, print, lambda _s: None):
+        if fails:
+            raise RuntimeError("boom")
+        state.halted = {"reason": "error"}
+
+    assert state.halted is not None
+    assert state.halted["reason"] == CANCELLED
+
+
+def test_an_endpoint_asked_for_but_never_answered_is_named(
+    audit_dir: Path, platform: FakePlatform
+) -> None:
+    state = AuditState(audit_id="audit-1")
+    state.workloads["w1"] = {
+        CandidateKind.HEAD_TUNE: StepState(
+            deploy_status="requested", workload_id="w1", kind=CandidateKind.HEAD_TUNE
+        )
+    }
+
+    said = _stop(audit_dir, state, platform)
+
+    assert "audit-w1-head_tune" in said
+    assert "dagnam deployments list" in said
+    assert "audit-w1-head_tune" in still_live(state)[0]
