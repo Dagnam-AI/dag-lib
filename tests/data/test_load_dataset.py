@@ -11,13 +11,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from dagnam import load_dataset
+from dagnam import load_dataset, load_sources
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import ChecksumError, DagnamError, DatasetNotFoundError
 from dagnam._types import JsonObject, JsonValue
 from dagnam.data import cache
 from dagnam.data.dataset import DagnamDataset
 from dagnam.data.load import _is_uuid
+from dagnam.data.sources import load_sources as pool_load
 
 if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch, RequestsMocker
@@ -97,7 +98,7 @@ USER_META = {
 # ------------------------------------------------------------------
 
 SYSTEM_ID = "7d0b3c1e-2f4a-4b6c-9d8e-0f1a2b3c4d5e"
-BROWSE_URL = "http://localhost/api/v1/datasets/browse"
+BROWSE_URL = "http://localhost/v2/datasets"
 
 
 class TestSystemDatasetRouting:
@@ -108,13 +109,16 @@ class TestSystemDatasetRouting:
     ) -> None:
         requests_mock.get(
             BROWSE_URL,
-            json=[
-                {"id": "11111111-2222-4333-8444-555555555555", "name": "Fashion MNIST"},
-                {"id": SYSTEM_ID, "name": "MNIST Handwritten Digits"},
-            ],
+            json={
+                "items": [
+                    {"id": "11111111-2222-4333-8444-555555555555", "name": "Fashion MNIST"},
+                    {"id": SYSTEM_ID, "name": "MNIST Handwritten Digits"},
+                ],
+                "next_cursor": None,
+            },
         )
         meta = {**SYSTEM_META, "id": SYSTEM_ID, "source_type": "system"}
-        requests_mock.get(f"http://localhost/api/v1/datasets/{SYSTEM_ID}/meta", json=meta)
+        requests_mock.get(f"http://localhost/v2/datasets/{SYSTEM_ID}/meta", json=meta)
         mock_native_ds = MagicMock(spec=DagnamDataset)
 
         with (
@@ -128,12 +132,18 @@ class TestSystemDatasetRouting:
 
         assert ds is mock_native_ds
         mock_resolve.assert_called_once_with(meta, binding=None)
-        assert requests_mock.request_history[0].qs == {"source_type": ["system"]}
+        assert requests_mock.request_history[0].qs == {"scope": ["all"], "source_type": ["system"]}
 
     def test_unknown_name_raises_not_found(
         self, tmp_path: Path, requests_mock: RequestsMocker
     ) -> None:
-        requests_mock.get(BROWSE_URL, json=[{"id": SYSTEM_ID, "name": "MNIST Handwritten Digits"}])
+        requests_mock.get(
+            BROWSE_URL,
+            json={
+                "items": [{"id": SYSTEM_ID, "name": "MNIST Handwritten Digits"}],
+                "next_cursor": None,
+            },
+        )
 
         with (
             patch("dagnam.data.load.get_api_key", return_value="key"),
@@ -143,7 +153,7 @@ class TestSystemDatasetRouting:
             load_dataset("mnist-digits", cache_dir=str(tmp_path))
         assert requests_mock.call_count == 1
         assert exc_info.value.dataset_id == "mnist-digits"
-        assert "dagnam.datasets.list_system()" in str(exc_info.value)
+        assert 'dagnam.datasets.list(scope="all")' in str(exc_info.value)
 
 
 # ------------------------------------------------------------------
@@ -173,7 +183,7 @@ class TestUserDatasetRouting:
             patch("dagnam.data.load.get_api_key", return_value="key"),
             patch("dagnam.data.load.get_api_url", return_value="http://localhost"),
             patch.object(DagnamClient, "get_dataset_meta", return_value=meta) as mock_user_meta,
-            patch.object(DagnamClient, "list_system_datasets") as mock_sys_list,
+            patch.object(DagnamClient, "list_datasets") as mock_sys_list,
             patch.object(
                 DagnamClient, "download_dataset", side_effect=_fake_download
             ) as mock_user_dl,
@@ -200,16 +210,18 @@ class TestUserDatasetRouting:
 class TestClientSystemMethods:
     """The system catalog is the browse route filtered to built-in datasets."""
 
-    def test_list_system_datasets(self, requests_mock: RequestsMocker) -> None:
+    def test_list_datasets(self, requests_mock: RequestsMocker) -> None:
         client = DagnamClient("http://localhost:8000", "test-key")
-        url = "http://localhost:8000/api/v1/datasets/browse"
-        requests_mock.get(url, json=[{"id": SYSTEM_ID, "name": "MNIST"}])
+        url = "http://localhost:8000/v2/datasets"
+        requests_mock.get(
+            url, json={"items": [{"id": SYSTEM_ID, "name": "MNIST"}], "next_cursor": None}
+        )
 
-        result = client.list_system_datasets()
+        result = client.list_datasets(source_type="system")
 
         assert requests_mock.call_count == 1
-        assert requests_mock.last_request.qs == {"source_type": ["system"]}
-        assert result == [{"id": SYSTEM_ID, "name": "MNIST"}]
+        assert requests_mock.last_request.qs == {"scope": ["all"], "source_type": ["system"]}
+        assert result["items"] == [{"id": SYSTEM_ID, "name": "MNIST"}]
 
 
 # ------------------------------------------------------------------
@@ -303,10 +315,7 @@ def test_load_recheck_after_lock_skips_redundant_download(
     t.start()
     peer_holds_lock.wait(timeout=5)  # peer holds the lock; hasn't written yet
 
-    # verify_cached's cheap (default) path only compares recorded size/mtime,
-    # never the passed server_checksum -- so a checksum unknown to us at
-    # meta-fetch time doesn't matter; the in-lock recheck passes off size+mtime.
-    meta = _full_user_meta(checksum="irrelevant-cheap-path-ignores-this")
+    meta = _full_user_meta(checksum=hashlib.sha256(b"HELLO").hexdigest())
     with (
         patch("dagnam.data.load.get_api_key", return_value="key"),
         patch("dagnam.data.load.get_api_url", return_value="http://localhost"),
@@ -320,7 +329,7 @@ def test_load_recheck_after_lock_skips_redundant_download(
     assert not staging_leftover.exists()  # the leftover staging dir was reaped
 
 
-def test_load_checksum_mismatch_leaves_no_promoted_dir(tmp_path: Path) -> None:
+def test_a_present_checksum_is_still_enforced(tmp_path: Path) -> None:
     """A checksum mismatch raises and leaves only the (corrupt) staging dir --
     never a promoted final_dir."""
     meta = _full_user_meta(checksum="sha256:" + hashlib.sha256(b"EXPECTED").hexdigest())
@@ -421,3 +430,24 @@ def test_load_logs_evicted_dirs(tmp_path: Path, monkeypatch: PytestMonkeyPatch) 
     ):
         ds = load_dataset(USER_DATASET_ID, cache_dir=str(tmp_path))
     assert ds is not None
+
+
+def test_a_null_checksum_skips_verification_and_warns_once(
+    tmp_path: Path, requests_mock: RequestsMocker, caplog: pytest.LogCaptureFixture
+) -> None:
+    url = f"https://api.test/v2/datasets/{USER_DATASET_ID}"
+    requests_mock.get(url + "/meta", json={**USER_META, "checksum": None, "filename": "x.csv"})
+    requests_mock.get(
+        url + "/download", status_code=302, headers={"Location": "https://store.test/x"}
+    )
+    requests_mock.get("https://store.test/x", content=b"x\n1")
+    with patch("dagnam.data.load.compute_file_checksum") as digest:
+        load_dataset(
+            USER_DATASET_ID, api_key="key", api_url="https://api.test", cache_dir=str(tmp_path)
+        )
+        digest.assert_not_called()
+    assert caplog.text.count("without a checksum") == 1
+
+
+def test_load_sources_is_unchanged() -> None:
+    assert load_sources is pool_load

@@ -20,16 +20,16 @@ if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
-PREVIEW = f"{API}/api/v1/datasets/ds-1/preview"
-DATASET = f"{API}/api/v1/datasets/ds-1"
-ROLES = f"{API}/api/v1/datasets/ds-1/roles"
+PREVIEW = f"{API}/v2/datasets/ds-1/preview"
+DATASET = f"{API}/v2/datasets/ds-1"
+ROLES = f"{API}/v2/datasets/ds-1/roles"
 
 # (register-matcher, call) pairs exercising the four new methods uniformly. The
 # register callable binds the right HTTP verb so the shared error-branch tests
 # below stay verb-agnostic.
 OPS: list[tuple[Callable[..., object], Callable[[DagnamClient], object]]] = [
     (lambda m, **kw: m.get(PREVIEW, **kw), lambda c: c.preview_dataset("ds-1")),
-    (lambda m, **kw: m.put(DATASET, **kw), lambda c: c.update_dataset("ds-1", name="x")),
+    (lambda m, **kw: m.patch(DATASET, **kw), lambda c: c.update_dataset("ds-1", name="x")),
     (lambda m, **kw: m.delete(DATASET, **kw), lambda c: c.delete_dataset("ds-1")),
     (lambda m, **kw: m.patch(ROLES, **kw), lambda c: c.update_dataset_roles("ds-1", {"a": "t"})),
 ]
@@ -60,7 +60,7 @@ def test_preview_dataset_default_rows(client: DagnamClient, rmock: RequestsMocke
 def test_update_dataset_sends_only_provided_fields(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.put(DATASET, json={"id": "ds-1", "name": "new"})
+    rmock.patch(DATASET, json={"id": "ds-1", "name": "new"})
     result = client.update_dataset("ds-1", name="new", visibility="public")
     assert result == {"id": "ds-1", "name": "new"}
     body = dict(parse_qsl(rmock.last_request.text or ""))
@@ -73,7 +73,7 @@ def test_update_dataset_requires_a_field(client: DagnamClient) -> None:
 
 
 def test_update_dataset_description_only(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.put(DATASET, json={"id": "ds-1"})
+    rmock.patch(DATASET, json={"id": "ds-1"})
     client.update_dataset("ds-1", description="desc")
     assert dict(parse_qsl(rmock.last_request.text or "")) == {"description": "desc"}
 
@@ -135,7 +135,12 @@ def test_404_raises_dataset_not_found(
     register: Callable[..., object],
     call: Callable[[DagnamClient], object],
 ) -> None:
-    register(rmock, status_code=404, json={"detail": "nope"})
+    register(
+        rmock,
+        status_code=404,
+        headers={"Content-Type": "application/problem+json"},
+        json={"detail": "nope"},
+    )
     with pytest.raises(DatasetNotFoundError):
         call(client)
 

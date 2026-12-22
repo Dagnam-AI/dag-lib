@@ -17,9 +17,9 @@ from dagnam._core.exceptions import DatasetNotFoundError
 if TYPE_CHECKING:
     from tests.typing_helpers import RespxMockRouter
 
-PREVIEW = "/api/v1/datasets/ds-1/preview"
-DATASET = "/api/v1/datasets/ds-1"
-ROLES = "/api/v1/datasets/ds-1/roles"
+PREVIEW = "/v2/datasets/ds-1/preview"
+DATASET = "/v2/datasets/ds-1"
+ROLES = "/v2/datasets/ds-1/roles"
 
 pytestmark = pytest.mark.anyio
 
@@ -38,7 +38,11 @@ async def test_preview_dataset_returns_object_and_sends_rows(
 
 
 async def test_preview_dataset_404_raises(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get(PREVIEW).mock(return_value=httpx.Response(404, json={"detail": "nope"}))
+    mock.get(PREVIEW).mock(
+        return_value=httpx.Response(
+            404, headers={"Content-Type": "application/problem+json"}, json={"detail": "nope"}
+        )
+    )
     with pytest.raises(DatasetNotFoundError):
         await client.preview_dataset("ds-1")
 
@@ -49,7 +53,7 @@ async def test_preview_dataset_404_raises(client: AsyncDagnamClient, mock: Respx
 async def test_update_dataset_sends_only_provided_fields(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.put(DATASET).mock(return_value=httpx.Response(200, json={"id": "ds-1"}))
+    route = mock.patch(DATASET).mock(return_value=httpx.Response(200, json={"id": "ds-1"}))
     await client.update_dataset("ds-1", name="new", visibility="public")
     body = dict(parse_qsl(route.calls[0].request.content.decode()))
     assert body == {"name": "new", "visibility": "public"}
@@ -63,7 +67,7 @@ async def test_update_dataset_requires_a_field(client: AsyncDagnamClient) -> Non
 async def test_update_dataset_description_only(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.put(DATASET).mock(return_value=httpx.Response(200, json={"id": "ds-1"}))
+    route = mock.patch(DATASET).mock(return_value=httpx.Response(200, json={"id": "ds-1"}))
     await client.update_dataset("ds-1", description="desc")
     assert dict(parse_qsl(route.calls[0].request.content.decode())) == {"description": "desc"}
 

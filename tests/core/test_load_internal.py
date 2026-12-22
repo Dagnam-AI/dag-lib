@@ -242,8 +242,8 @@ class TestSystemDownloadPath:
             patch("dagnam.data.load.get_api_url", return_value="http://localhost"),
             patch.object(
                 DagnamClient,
-                "list_system_datasets",
-                return_value=[{"id": system_id, "name": "MNIST"}],
+                "list_datasets",
+                return_value={"items": [{"id": system_id, "name": "MNIST"}], "next_cursor": None},
             ),
             patch.object(DagnamClient, "get_dataset_meta", return_value=meta) as mock_meta,
             patch.object(DagnamClient, "download_dataset", side_effect=_fake_download) as mock_dl,

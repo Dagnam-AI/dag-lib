@@ -23,7 +23,7 @@ class TestClientVersionQuery:
         """version param is sent as query parameter."""
         client = DagnamClient("https://api.test", "key")
         requests_mock.get(
-            "https://api.test/api/v1/datasets/ds/meta",
+            "https://api.test/v2/datasets/ds/meta",
             json={"id": "ds", "checksum": "sha256:abc"},
         )
         client.get_dataset_meta("ds", version="v2")
@@ -32,7 +32,7 @@ class TestClientVersionQuery:
     def test_get_dataset_meta_no_version_no_params(self, requests_mock: RequestsMocker) -> None:
         """No params sent when version is None."""
         client = DagnamClient("https://api.test", "key")
-        requests_mock.get("https://api.test/api/v1/datasets/ds/meta", json={"id": "ds"})
+        requests_mock.get("https://api.test/v2/datasets/ds/meta", json={"id": "ds"})
         client.get_dataset_meta("ds")
         assert requests_mock.last_request.qs == {}
 
