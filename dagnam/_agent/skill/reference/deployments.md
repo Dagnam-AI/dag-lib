@@ -6,29 +6,28 @@ the Studio cannot be deployed yet. Deploying a version spends money and `delete`
 irreversible; `update` only renames.
 
 ## CLI (`dagnam deployments ...`)
-- `dagnam deployments list [--status] [--platform] [--project-id] [--search] [--page 1] [--limit 20]` (+ `--json/--verbose/--output`) — list deployments.
-- `dagnam deployments get <deployment_id>` — deployment detail.
-- `dagnam deployments deploy-version <version_id> [--name NAME] [--project-id ID] [--json] [--output PATH]`: deploy a model version in one call. It prints the deployment key once; never echo or log it. **[guardrail: costly]**
-- `dagnam deployments pause <deployment_id>` / `dagnam deployments resume <deployment_id>` — lifecycle.
+- `dagnam deployments list [--status] [--platform] [--project-id] [--search] [--limit 20] [--cursor C | --all]` (+ `--json/--verbose/--output`): one page of deployments.
+- `dagnam deployments get <deployment_id>`: deployment detail.
+- `dagnam deployments options <version_id> [--context-window N] [--weight-form F] [--json]`: what a model version can be served on, with price, window and how long a cold start takes (it is billed). Free; run it before deploying.
+- `dagnam deployments deploy-version <version_id> --name NAME --project-id ID [--gpu CLASS[:COUNT]] [--context-window N] [--warm] [--idempotency-key K] [--json] [--output PATH]`: deploy a model version in one call. It prints the deployment key once; never echo or log it. Each run without the same `--idempotency-key` is another deployment, so do not re-run after an unclear failure without checking `list` first. **[guardrail: costly]**
+- `dagnam deployments pause <deployment_id>` / `dagnam deployments resume <deployment_id>`: wait until the platform has done it. Resume is **[guardrail: costly]**.
 - `dagnam deployments update <deployment_id> --name NAME`: rename a deployment.
-- `dagnam deployments delete <deployment_id>` — **[guardrail: irreversible]**.
-- `dagnam deployments warm <deployment_id> (--on | --off)`: `--on` keeps one container running so the first call after idle is fast; it costs for as long as it is on, so confirm with the user first. `--off` lets the deployment scale to zero when idle. Only on plans that include remote GPU; 409 if the deployment is not serving yet, 404 if it is not the user's.
-- `dagnam deployments logs <deployment_id> [--level] [--search] [--limit 100]`.
+- `dagnam deployments delete <deployment_id>`: **[guardrail: irreversible]**.
+- `dagnam deployments warm <deployment_id> (--on | --off)`: `--on` keeps one container running; it costs for as long as it is on, so confirm with the user first. 409 if the deployment is not serving yet, 404 if it is not the user's.
+- `dagnam deployments logs <deployment_id> [--level] [--search] [--limit 100] [--cursor C | --all]`.
 - `dagnam deployments metrics <deployment_id> [--time-range 24h]`.
-- `dagnam deployments revisions <deployment_id> [--page 1] [--limit 50]` — revision history, newest first.
+- `dagnam deployments revisions <deployment_id> [--limit 20] [--cursor C | --all]`: newest first, each with what it serves (`capabilities`).
 
 ## SDK (`import dagnam`)
-- `dagnam.deployments.deploy_model_version(model_version_id, name=None, project_id=None) -> dict`: **[guardrail]** returns the deployment with its one-time `api_key`. It serves once the newest revision reports `is_active`.
-- `dagnam.deployments.list(...)`, `dagnam.deployments.get(id)`, `dagnam.deployments.health(id)`, `dagnam.deployments.metrics(id, ...)`, `dagnam.deployments.logs(id, ...)`.
-- `dagnam.deployments.revisions(id, page=1, limit=50)` — revision history, newest first (revision number, model version, serving engine, capacity mode, status, failure reason, created_at, `is_active`). Read-only.
-- `dagnam.set_warm(id, warm: bool) -> dict` (also `dagnam.deployments.set_warm`): pin one container (`True`) or release it (`False`). Same cost, plan and 409/404 notes as `deployments warm`.
-- `dagnam.deployments.create_revision(id, model_version_id=..., capacity_mode="serverless", capacity_policy=None, ...)`: sends `capacity_policy` only when given, so the platform keeps the deployment's current policy (including a warm pin) or applies its own default.
-- `dagnam.deployments.pause(id) -> LRO`, `dagnam.deployments.resume(id) -> LRO`.
-- `dagnam.deployments.update(id, name=...)` renames; `dagnam.deployments.delete(id)` is **[guardrail: irreversible]**.
+- `dagnam.deployments.compute_options(model_version_id, context_window=None, weight_form=None)`.
+- `dagnam.deployments.deploy_model_version(model_version_id, name=..., project_id=..., gpu=None, context_window=None, warm=False, idempotency_key=None) -> dict`: **[guardrail]** returns the deployment with its one-time `api_key` and its provision `operation`. It serves once the newest revision reports `is_active`.
+- `dagnam.deployments.list(...)`, `get(id)`, `health(id)`, `metrics(id, ...)`, `logs(id, ...)`, `revisions(id, limit=None, cursor=None)`, `platforms()`. Lists are one page, `{items, next_cursor}`; walk them with `dagnam.iter_items`.
+- `dagnam.deployments.create_revision(id, model_version_id=..., capacity_mode="serverless", capacity_policy=None, gpu=None, ...)`: without a `capacity_policy` the platform keeps the current one (including a warm pin).
+- `pause(id)`, `resume(id)`, `delete(id)` and `dagnam.set_warm(id, warm)` return an operation: `op.wait(timeout=300).result()` is the deployment afterwards (for a delete, the finished operation). `result()` raises when the operation failed. None of them is retried for you.
+- `dagnam.deployments.update(id, name=...)` renames.
 
 > The platform manages serving capacity, so there is no scale, rollback or retry: to serve a
 > different model, deploy that version.
-> `dagnam.deployments.health(id)` is `dagnam inference health <deployment_id>` on the CLI.
 
 ## Recipe
 ```python
@@ -37,10 +36,10 @@ import time
 import dagnam
 
 # preview/confirm first, THEN:
-dep = dagnam.deployments.deploy_model_version(version_id, name="support-bot")
+dep = dagnam.deployments.deploy_model_version(version_id, name="support-bot", project_id=project_id)
 key = dep["api_key"]  # shown once: hand it to the user's secret store, never print it
 while True:
-    newest = dagnam.deployments.revisions(dep["id"], limit=1)[0]
+    newest = dagnam.deployments.revisions(dep["id"], limit=1)["items"][0]
     if newest["is_active"] or newest["status"] == "failed":
         break  # a failed revision carries its failure_reason
     time.sleep(10)

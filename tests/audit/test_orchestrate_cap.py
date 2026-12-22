@@ -17,7 +17,7 @@ from dagnam.audit.orchestrate import run_audit
 from dagnam.audit.publish import MAX_WORKLOADS, Publisher
 from dagnam.audit.state import AuditState, load_state
 
-CREATES = ("upload_dataset", "create_foundation_run", "create_deployment", "create_audit")
+CREATES = ("upload_dataset", "create_foundation_run", "deploy_model_version", "create_audit")
 
 
 @pytest.fixture

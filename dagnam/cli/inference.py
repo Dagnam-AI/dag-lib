@@ -122,8 +122,8 @@ def register_inference(subparsers: SubParsersAction) -> None:
         "inference",
         help="Run inference against a deployment.",
         description=(
-            "Run single or batch inference and check deployment health. "
-            "run, batch and schema need the deployment's own key, not your account key: "
+            "Run single, batch or streamed inference and check deployment health. "
+            "run, batch, schema and stream need the deployment's own key, not your account key: "
             "set DAGNAM_API_KEY to it for those commands."
         ),
     )

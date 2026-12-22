@@ -72,7 +72,7 @@ def test_holdout_rows_for_both_formats(make_ctx: Callable[..., StepContext]) -> 
     assert json.loads(chats[1][1]) == {"order_id": "17", "product": "x"}
 
 
-def test_create_deployment_uses_the_g0_shape_and_stores_the_key(
+def test_create_deployment_deploys_the_pushed_version_once_and_stores_the_key(
     make_ctx: Callable[..., StepContext], platform: FakePlatform, audit_dir: Path
 ) -> None:
     ctx = make_ctx()
@@ -80,38 +80,17 @@ def test_create_deployment_uses_the_g0_shape_and_stores_the_key(
     step = ctx.step(state)
     assert platform.deployments == [
         {
+            "model_version_id": "mv-1",
             "name": "audit-w1-head_tune",
             "project_id": "proj-1",
-            "checkpoint_path": "training-job://job-1",
-            "platform": "vllm",
-            "deployment_type": "text",
-            "instance_type": "modal-serverless",
-            "num_instances": 1,
-            "auto_scaling_enabled": False,
-            "training_job_id": "job-1",
+            "key": "audit-proj-1-w1/head_tune-mv-1",
         }
     ]
     assert (step.deployment_id, step.key_ref) == ("dep-1", "w1/head_tune")
     assert json.loads((audit_dir / SECRETS_FILE).read_text()) == {"w1/head_tune": "dk-secret"}
     assert "dk-secret" not in json.dumps(state.to_json())
     create_deployment(state, ctx)
-    assert platform.call_log == ["create_deployment"]
-
-
-def test_a_published_audits_endpoint_is_created_naming_the_audit(
-    make_ctx: Callable[..., StepContext], platform: FakePlatform
-) -> None:
-    state = _trained()
-    state.audit_id = "audit-1"
-    create_deployment(state, make_ctx())
-    assert platform.deployments[0]["audit_id"] == "audit-1"
-
-
-def test_an_unpublished_audits_endpoint_carries_no_audit_id(
-    make_ctx: Callable[..., StepContext], platform: FakePlatform
-) -> None:
-    create_deployment(_trained(), make_ctx())
-    assert "audit_id" not in platform.deployments[0]
+    assert platform.call_log == ["deploy_model_version"]
 
 
 def test_create_deployment_without_a_key_leaves_no_key_ref(
@@ -122,22 +101,14 @@ def test_create_deployment_without_a_key_leaves_no_key_ref(
     assert ctx.step(create_deployment(_trained(), ctx)).key_ref is None
 
 
-def test_create_revision_is_serverless_idempotent_and_leaves_capacity_to_the_platform(
+def test_create_revision_only_marks_the_deployments_own_revision_as_rolling_out(
     make_ctx: Callable[..., StepContext], platform: FakePlatform
 ) -> None:
     ctx = make_ctx()
     state = create_revision(create_deployment(_trained(), ctx), ctx)
-    assert platform.revisions == [
-        {
-            "model_version_id": "mv-1",
-            "capacity_mode": "serverless",
-            "deployment_id": "dep-1",
-            "key": "audit-w1/head_tune-mv-1",
-        }
-    ]
     assert ctx.step(state).deploy_status == "deploying"
     create_revision(state, ctx)
-    assert platform.call_log.count("create_deployment_revision") == 1
+    assert platform.call_log == ["deploy_model_version"]
 
 
 def test_revision_status_reads_the_newest_revision(
@@ -146,11 +117,11 @@ def test_revision_status_reads_the_newest_revision(
     ctx = make_ctx()
     listings = iter(
         [
-            [],
-            ["junk"],
-            [{"id": "r"}],
-            [{"id": "r", "status": "failed", "failure_reason": "no gpu"}],
-            [{"id": "r", "is_active": True}],
+            {"items": []},
+            {"items": ["junk"]},
+            {"items": [{"id": "r"}]},
+            {"items": [{"id": "r", "status": "failed", "failure_reason": "no gpu"}]},
+            {"items": [{"id": "r", "is_active": True}]},
         ]
     )
     monkeypatch.setattr(platform, "get_deployment_revisions", lambda deployment_id: next(listings))

@@ -81,7 +81,7 @@ def test_deployments_list_prints_pagination_footer(run_cli: CliRunner, capsys: S
     )
     with mock.patch("dagnam.deployments", fake):
         run_cli(["deployments", "list"])
-    assert "Page 1 of 3 - showing 1 of 3" in capsys.readouterr().out
+    assert "Showing 1 of 3" in capsys.readouterr().out
 
 
 def test_deployments_get(run_cli: CliRunner, capsys: StrCapture) -> None:
@@ -103,8 +103,17 @@ def test_deployments_deploy_version_prints_the_key_once(
         )
     )
     with mock.patch("dagnam.deployments", fake):
-        assert run_cli(["deployments", "deploy-version", "mv-1"]) == 0
-    fake.deploy_model_version.assert_called_once_with("mv-1", name=None, project_id=None)
+        args = ["deployments", "deploy-version", "mv-1", "--name", "bot", "--project-id", "p1"]
+        assert run_cli(args) == 0
+    fake.deploy_model_version.assert_called_once_with(
+        "mv-1",
+        name="bot",
+        project_id="p1",
+        gpu=None,
+        context_window=None,
+        warm=False,
+        idempotency_key=None,
+    )
     captured = capsys.readouterr()
     assert captured.out.count("dep-secret") == 1
     assert "will not be shown again" in captured.out
@@ -133,7 +142,15 @@ def test_deployments_deploy_version_forwards_flags_and_saves_json(
                 str(out_path),
             ]
         )
-    fake.deploy_model_version.assert_called_once_with("mv-1", name="bot", project_id="p1")
+    fake.deploy_model_version.assert_called_once_with(
+        "mv-1",
+        name="bot",
+        project_id="p1",
+        gpu=None,
+        context_window=None,
+        warm=False,
+        idempotency_key=None,
+    )
     assert json.loads(capsys.readouterr().out)["api_key"] == "dep-secret"
     assert json.loads(out_path.read_text(encoding="utf-8"))["api_key"] == "dep-secret"
 
@@ -273,11 +290,11 @@ def test_deployments_update_takes_only_a_name(
 
 
 def test_deployments_revisions(run_cli: CliRunner, capsys: StrCapture) -> None:
-    fake = SimpleNamespace(revisions=mock.Mock(return_value=[{"id": "rev1"}]))
+    fake = SimpleNamespace(revisions=mock.Mock(return_value={"items": [{"id": "rev1"}]}))
     with mock.patch("dagnam.deployments", fake):
-        run_cli(["deployments", "revisions", "dep-1", "--page", "2", "--limit", "5"])
-    assert "rev1" in capsys.readouterr().out
-    fake.revisions.assert_called_once_with("dep-1", page=2, limit=5)
+        run_cli(["deployments", "revisions", "dep-1", "--cursor", "c1", "--limit", "5"])
+    fake.revisions.assert_called_once_with("dep-1", limit=5, cursor="c1")
+    assert '"rev1"' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -332,3 +349,30 @@ def test_deployments_warm_reports_a_deployment_that_is_not_serving(
     with mock.patch("dagnam.deployments", fake):
         assert run_cli(["deployments", "warm", "dep-1", "--on"]) == 1
     assert "not serving" in capsys.readouterr().err
+
+
+def test_options_show_what_is_selectable_and_why_not(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    rows = [
+        {
+            "class": "gpu-a",
+            "gpu_count": 1,
+            "selectable": True,
+            "credits_per_hour": 5,
+            "context_window": 4096,
+            "cold_start_seconds": {"low": 120, "high": 300, "billed": True},
+        },
+        {
+            "class": "gpu-b",
+            "gpu_count": 1,
+            "selectable": False,
+            "reason": "too small",
+            "suggestion": None,
+        },
+    ]
+    with mock.patch("dagnam.deployments.compute_options", return_value={"options": rows}):
+        assert run_cli(["deployments", "options", "mv-1"]) == 0
+    out = capsys.readouterr().out
+    assert "starting takes about 120-300 seconds and is billed" in out
+    assert "gpu-b:1 unavailable: too small" in out

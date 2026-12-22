@@ -131,20 +131,21 @@ class PlatformClient(Protocol):
         """``GET /api/v1/training/foundation-runs/{id}``."""
         ...
 
-    def create_deployment(self, payload: JsonObject) -> JsonObject:
-        """``POST /api/v1/deployments`` -> the record plus its one-time ``api_key``."""
-        ...
-
-    def create_deployment_revision(
-        self, deployment_id: str, payload: JsonObject, *, idempotency_key: str | None = None
+    def deploy_model_version(
+        self,
+        model_version_id: str,
+        *,
+        name: str,
+        project_id: str,
+        idempotency_key: str | None = None,
     ) -> JsonObject:
-        """``POST /api/v1/deployments/{id}/revisions``."""
+        """``POST /v2/deployments/from-model-version`` -> the record plus its one-time ``api_key``."""
         ...
 
     def get_deployment_revisions(
-        self, deployment_id: str, *, page: int = 1, limit: int = 50
-    ) -> JsonArray:
-        """``GET /api/v1/deployments/{id}/revisions`` (newest first)."""
+        self, deployment_id: str, *, limit: int | None = None, cursor: str | None = None
+    ) -> JsonObject:
+        """``GET /v2/deployments/{id}/revisions`` (one page, newest first)."""
         ...
 
     def pause_deployment(self, deployment_id: str) -> JsonObject:

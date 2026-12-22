@@ -5,13 +5,16 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING
 
+from dagnam._types import ensure_json_array, ensure_json_object
 from dagnam.cli.common import (
     add_collection_output_args,
     format_local,
     print_json,
     print_next_step,
 )
-from dagnam.cli.presentation import Column, emit_result, pagination_footer, render_table
+from dagnam.cli.presentation import Column, emit_result, render_table
+from dagnam.cli.project_versions import add_page_args, read_pages
+from dagnam.resources.compute import format_option
 
 if TYPE_CHECKING:
     from dagnam._types import JsonObject
@@ -44,6 +47,52 @@ def _redact_deployment_collection(result: object) -> object:
     return sanitized
 
 
+def _cursor_footer(result: object) -> str:
+    data = result if isinstance(result, dict) else {}
+    shown = len(_collection_items(data))
+    total = data.get("total")
+    line = f"Showing {shown} of {total if isinstance(total, int) else shown}"
+    cursor = data.get("next_cursor")
+    return f"{line}. Next page: --cursor {cursor}" if cursor else line
+
+
+def _cold_start_line(row: JsonObject) -> str | None:
+    """What the platform says starting this choice takes, and whether that is billed."""
+    cold = row.get("cold_start_seconds")
+    if not isinstance(cold, dict):
+        return None
+    billed = " and is billed" if cold.get("billed") else ""
+    return f"starting takes about {cold.get('low')}-{cold.get('high')} seconds{billed}"
+
+
+def _render_options(options: JsonObject) -> str:
+    lines: list[str] = []
+    for item in ensure_json_array(options["options"]):
+        row = ensure_json_object(item)
+        line = format_option(row)
+        cold = _cold_start_line(row) if row.get("selectable") else None
+        if row.get("context_window") is not None:
+            line += f", {row['context_window']} token window"
+        lines.append(f"{line}; {cold}" if cold else line)
+    if options.get("nothing_fits"):
+        lines.append(f"Nothing fits: {options['nothing_fits']}")
+    return "\n".join(lines)
+
+
+def cmd_deployments_options(args: argparse.Namespace) -> None:
+    import dagnam
+
+    options = dagnam.deployments.compute_options(
+        args.version_id, context_window=args.context_window, weight_form=args.weight_form
+    )
+    emit_result(
+        options,
+        output=args.output,
+        json_stdout=args.json,
+        render_human=lambda _result: _render_options(options),
+    )
+
+
 def _render_deployments(result: object) -> str:
     items = _collection_items(result)
     if not items:
@@ -70,21 +119,23 @@ def _render_deployments(result: object) -> str:
         ),
         rows,
     )
-    return f"{table}\n{pagination_footer(result)}"
+    return f"{table}\n{_cursor_footer(result)}"
 
 
 def cmd_deployments_list(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.deployments.list(
-        status=args.status,
-        platform=args.platform,
-        project_id=args.project_id,
-        search=args.search,
-        page=args.page,
-        limit=args.limit,
-    )
-    result = _redact_deployment_collection(result)
+    def fetch(cursor: str | None) -> JsonObject:
+        return dagnam.deployments.list(
+            status=args.status,
+            platform=args.platform,
+            project_id=args.project_id,
+            search=args.search,
+            limit=args.limit,
+            cursor=cursor,
+        )
+
+    result = _redact_deployment_collection(read_pages(fetch, args))
     emit_result(
         result,
         output=args.output,
@@ -115,7 +166,13 @@ def cmd_deployments_deploy_version(args: argparse.Namespace) -> None:
     import dagnam
 
     deployment = dagnam.deployments.deploy_model_version(
-        args.version_id, name=args.name, project_id=args.project_id
+        args.version_id,
+        name=args.name,
+        project_id=args.project_id,
+        gpu=args.gpu,
+        context_window=args.context_window,
+        warm=args.warm,
+        idempotency_key=args.idempotency_key,
     )
     emit_result(
         deployment,
@@ -129,14 +186,14 @@ def cmd_deployments_deploy_version(args: argparse.Namespace) -> None:
 def cmd_deployments_pause(args: argparse.Namespace) -> None:
     import dagnam
 
-    dagnam.deployments.pause(args.deployment_id).wait()
+    dagnam.deployments.pause(args.deployment_id).wait().result()
     print(f"Deployment {args.deployment_id} paused.")
 
 
 def cmd_deployments_resume(args: argparse.Namespace) -> None:
     import dagnam
 
-    dagnam.deployments.resume(args.deployment_id).wait()
+    dagnam.deployments.resume(args.deployment_id).wait().result()
     print(f"Deployment {args.deployment_id} resumed.")
 
 
@@ -144,26 +201,31 @@ def cmd_deployments_delete(args: argparse.Namespace) -> None:
     import dagnam
 
     dagnam.deployments.delete(args.deployment_id)
-    print(f"Deployment {args.deployment_id} deleted.")
+    print(f"Deployment {args.deployment_id} deleted. Its resources are being torn down.")
 
 
 def cmd_deployments_logs(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.deployments.logs(
-        args.deployment_id,
-        level=args.level,
-        search=args.search,
-        limit=args.limit,
-    )
-    print_json(result)
+    def fetch(cursor: str | None) -> JsonObject:
+        return dagnam.deployments.logs(
+            args.deployment_id,
+            level=args.level,
+            search=args.search,
+            limit=args.limit,
+            cursor=cursor,
+        )
+
+    print_json(read_pages(fetch, args))
 
 
 def cmd_deployments_revisions(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.deployments.revisions(args.deployment_id, page=args.page, limit=args.limit)
-    print_json(result)
+    def fetch(cursor: str | None) -> JsonObject:
+        return dagnam.deployments.revisions(args.deployment_id, limit=args.limit, cursor=cursor)
+
+    print_json(read_pages(fetch, args))
 
 
 def cmd_deployments_metrics(args: argparse.Namespace) -> None:
@@ -182,7 +244,7 @@ def cmd_deployments_update(args: argparse.Namespace) -> None:
 def cmd_deployments_warm(args: argparse.Namespace) -> None:
     import dagnam
 
-    print_json(dagnam.deployments.set_warm(args.deployment_id, args.on))
+    print_json(dagnam.deployments.set_warm(args.deployment_id, args.on).wait().result())
 
 
 def register_deployments(subparsers: SubParsersAction) -> None:
@@ -200,10 +262,7 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     deployment_list.add_argument("--platform", help="Filter by platform.")
     deployment_list.add_argument("--project-id", help="Filter by project ID.")
     deployment_list.add_argument("--search", help="Filter by name substring.")
-    deployment_list.add_argument("--page", type=int, default=1, help="Page number (default: 1).")
-    deployment_list.add_argument(
-        "--limit", type=int, default=20, help="Results per page (default: 20)."
-    )
+    add_page_args(deployment_list)
     add_collection_output_args(deployment_list)
     deployment_list.set_defaults(func=cmd_deployments_list)
     deployment_get = deployment_sub.add_parser(
@@ -222,11 +281,20 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     deploy_version.add_argument(
         "version_id", metavar="VERSION_ID", help="ID of the model version to deploy."
     )
+    deploy_version.add_argument("--name", required=True, help="Deployment name.")
+    deploy_version.add_argument("--project-id", required=True, help="Project for the deployment.")
     deploy_version.add_argument(
-        "--name", help="Deployment name (default: the model name and version)."
+        "--gpu",
+        metavar="CLASS[:COUNT]",
+        help="A choice from 'deployments options' (default: the cheapest that holds the model).",
+    )
+    deploy_version.add_argument("--context-window", type=int, help="Window to serve, in tokens.")
+    deploy_version.add_argument(
+        "--warm", action="store_true", help="Keep one container running; it is billed while on."
     )
     deploy_version.add_argument(
-        "--project-id", help="Project for the deployment (default: the model's project)."
+        "--idempotency-key",
+        help="Re-running with the same key answers the first deployment (and replaces its key).",
     )
     deploy_version.add_argument("--json", action="store_true", help="Print raw JSON.")
     deploy_version.add_argument("--output", help="Write the raw JSON to this path.")
@@ -255,17 +323,28 @@ def register_deployments(subparsers: SubParsersAction) -> None:
                 "--level", help="Filter by log level: debug, info, warning, or error."
             )
             command.add_argument("--search", help="Filter by message substring.")
-            command.add_argument("--limit", type=int, default=100, help="Max lines (default: 100).")
+            add_page_args(command)
+            command.set_defaults(limit=100)
         if command_name == "metrics":
             command.add_argument(
                 "--time-range", default="24h", help="Window, e.g. 24h (default: 24h)."
             )
         if command_name == "revisions":
-            command.add_argument("--page", type=int, default=1, help="Page number (default: 1).")
-            command.add_argument(
-                "--limit", type=int, default=50, help="Results per page (default: 50)."
-            )
+            add_page_args(command)
         command.set_defaults(func=handler)
+
+    options = deployment_sub.add_parser(
+        "options",
+        help="Show what a model version can be served on.",
+        description="Priced compute choices for a model version, with the cold start of each.",
+    )
+    options.add_argument("version_id", metavar="VERSION_ID", help="ID of the model version.")
+    options.add_argument("--context-window", type=int, help="Window to serve, in tokens.")
+    options.add_argument("--weight-form", help="Weight form to price.")
+    options.add_argument("--json", action="store_true", help="Print raw JSON.")
+    options.add_argument("--output", help="Write the raw JSON to this path.")
+    options.set_defaults(func=cmd_deployments_options)
+
 
     warm = deployment_sub.add_parser(
         "warm",

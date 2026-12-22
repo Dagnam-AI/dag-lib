@@ -117,7 +117,6 @@ class FakePlatform:
         self.analysis: JsonObject = {"analysis_status": "completed", "analysis_error": None}
         """The dataset row's processing state, as ``get_dataset`` reports it."""
         self.deployments: list[JsonObject] = []
-        self.revisions: list[JsonObject] = []
         self.paused: list[str] = []
         self.audits: list[dict[str, Any]] = []
         """``create_audit`` payloads, in order."""
@@ -333,33 +332,40 @@ class FakePlatform:
 
     # -- deployments ------------------------------------------------------------
 
-    def create_deployment(self, payload: JsonObject) -> JsonObject:
-        self._log("create_deployment")
-        self.deployments.append(payload)
+    def deploy_model_version(
+        self,
+        model_version_id: str,
+        *,
+        name: str,
+        project_id: str,
+        idempotency_key: str | None = None,
+    ) -> JsonObject:
+        self._log("deploy_model_version")
+        self.deployments.append(
+            {
+                "model_version_id": model_version_id,
+                "name": name,
+                "project_id": project_id,
+                "key": idempotency_key,
+            }
+        )
         record: JsonObject = {"id": self._next("dep"), "status": "deploying"}
         if self.deployment_key is not None:
             record["api_key"] = self.deployment_key
         return record
 
-    def create_deployment_revision(
-        self, deployment_id: str, payload: JsonObject, *, idempotency_key: str | None = None
-    ) -> JsonObject:
-        self._log("create_deployment_revision")
-        self.revisions.append({**payload, "deployment_id": deployment_id, "key": idempotency_key})
-        return {"id": "rev-1", "revision_number": 1, "status": "pending", "is_active": False}
-
     def get_deployment_revisions(
-        self, deployment_id: str, *, page: int = 1, limit: int = 50
-    ) -> JsonArray:
+        self, deployment_id: str, *, limit: int | None = None, cursor: str | None = None
+    ) -> JsonObject:
         self._log("get_deployment_revisions")
         self._polls[f"rev:{deployment_id}"] += 1
         if self._polls[f"rev:{deployment_id}"] < self.revision_polls:
-            return [{"id": "rev-1", "status": "deploying", "is_active": False}]
+            return {"items": [{"id": "rev-1", "status": "deploying", "is_active": False}]}
         if self.revision_final == "active":
-            return [{"id": "rev-1", "status": "active", "is_active": True}]
+            return {"items": [{"id": "rev-1", "status": "active", "is_active": True}]}
         if self.revision_final == "failed":
-            return [{"id": "rev-1", "status": "failed", "failure_reason": "no gpu"}]
-        return [{"id": "rev-1", "status": "deploying", "is_active": False}]
+            return {"items": [{"id": "rev-1", "status": "failed", "failure_reason": "no gpu"}]}
+        return {"items": [{"id": "rev-1", "status": "deploying", "is_active": False}]}
 
     def pause_deployment(self, deployment_id: str) -> JsonObject:
         self._log("pause_deployment")

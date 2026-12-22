@@ -228,7 +228,7 @@ def test_a_publish_outage_halts_the_run_before_anything_is_uploaded(
 
     assert exc.value.code == 1
     assert platform.candidates == []
-    for created in ("upload_dataset", "create_foundation_run", "create_deployment"):
+    for created in ("upload_dataset", "create_foundation_run", "deploy_model_version"):
         assert created not in platform.call_log
     state = load_state(prepared_dir)
     assert state.audit_id is None

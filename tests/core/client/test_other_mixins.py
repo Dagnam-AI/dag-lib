@@ -36,7 +36,7 @@ def rmock():
 
 def test_predict_404(client: DagnamClient, rmock: RequestsMocker) -> None:
     # A POST 404 is a domain error, mapped and never retried.
-    rmock.post(f"{API}/api/v1/inference/dep1/predict", status_code=404)
+    rmock.post(f"{API}/v2/inference/dep1/predict", status_code=404)
     client._sleep = lambda _s: None
     with pytest.raises(DeploymentNotFoundError):
         client.predict("dep1", {"x": 1})
@@ -45,7 +45,7 @@ def test_predict_404(client: DagnamClient, rmock: RequestsMocker) -> None:
 
 def test_deployment_health_retries_transient(client: DagnamClient, rmock: RequestsMocker) -> None:
     rmock.get(
-        f"{API}/api/v1/inference/dep1/health",
+        f"{API}/v2/inference/dep1/health",
         [{"status_code": 503}, {"status_code": 200, "json": {"status": "ok"}}],
     )
     client._sleep = lambda _s: None
@@ -56,53 +56,53 @@ def test_deployment_health_retries_transient(client: DagnamClient, rmock: Reques
 
 def test_predict_connectionerror(client: DagnamClient, rmock: RequestsMocker) -> None:
     # POST is not retried, so no sleep stub is needed.
-    rmock.post(f"{API}/api/v1/inference/dep1/predict", exc=requests.ConnectionError("nope"))
+    rmock.post(f"{API}/v2/inference/dep1/predict", exc=requests.ConnectionError("nope"))
     with pytest.raises(APIError, match="Request failed"):
         client.predict("dep1", {"x": 1})
 
 
 def test_predict_timeout(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/inference/dep1/predict", exc=requests.Timeout("slow"))
+    rmock.post(f"{API}/v2/inference/dep1/predict", exc=requests.Timeout("slow"))
     with pytest.raises(APIError, match="Request failed"):
         client.predict("dep1", {"x": 1})
 
 
 def test_predict_batch_connectionerror(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/inference/dep1/predict/batch", exc=requests.ConnectionError("nope"))
+    rmock.post(f"{API}/v2/inference/dep1/predict/batch", exc=requests.ConnectionError("nope"))
     with pytest.raises(APIError, match="Request failed"):
         client.predict_batch("dep1", [{"x": 1}])
 
 
 def test_predict_batch_timeout(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/inference/dep1/predict/batch", exc=requests.Timeout("slow"))
+    rmock.post(f"{API}/v2/inference/dep1/predict/batch", exc=requests.Timeout("slow"))
     with pytest.raises(APIError, match="Request failed"):
         client.predict_batch("dep1", [{"x": 1}])
 
 
 def test_deployment_health_connectionerror(client: DagnamClient, rmock: RequestsMocker) -> None:
     client._sleep = lambda _s: None
-    rmock.get(f"{API}/api/v1/inference/dep1/health", exc=requests.ConnectionError("nope"))
+    rmock.get(f"{API}/v2/inference/dep1/health", exc=requests.ConnectionError("nope"))
     with pytest.raises(APIError, match="Request failed"):
         client.deployment_health("dep1")
 
 
 def test_deployment_health_timeout(client: DagnamClient, rmock: RequestsMocker) -> None:
     client._sleep = lambda _s: None
-    rmock.get(f"{API}/api/v1/inference/dep1/health", exc=requests.Timeout("slow"))
+    rmock.get(f"{API}/v2/inference/dep1/health", exc=requests.Timeout("slow"))
     with pytest.raises(APIError, match="Request failed"):
         client.deployment_health("dep1")
 
 
 def test_schema_connectionerror(client: DagnamClient, rmock: RequestsMocker) -> None:
     client._sleep = lambda _s: None
-    rmock.get(f"{API}/api/v1/inference/dep1/schema", exc=requests.ConnectionError("nope"))
+    rmock.get(f"{API}/v2/inference/dep1/schema", exc=requests.ConnectionError("nope"))
     with pytest.raises(APIError, match="Request failed"):
         client.schema("dep1")
 
 
 def test_schema_timeout(client: DagnamClient, rmock: RequestsMocker) -> None:
     client._sleep = lambda _s: None
-    rmock.get(f"{API}/api/v1/inference/dep1/schema", exc=requests.Timeout("slow"))
+    rmock.get(f"{API}/v2/inference/dep1/schema", exc=requests.Timeout("slow"))
     with pytest.raises(APIError, match="Request failed"):
         client.schema("dep1")
 

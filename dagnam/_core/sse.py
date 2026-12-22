@@ -1,6 +1,6 @@
 """Shared SSE iteration + reconnect logic.
 
-Used by ``dagnam.training.stream_training`` and ``dagnam.deployments.stream_logs``.
+Used by ``dagnam.training.stream_training``.
 
 Note on event size: a single SSE ``data:`` field is not length-bounded at this
 layer — the sync ``sseclient`` and async ``httpx_sse`` decoders yield whatever
@@ -37,7 +37,6 @@ DEFAULT_BACKOFF_BASE = 1.0
 # A job the platform paused streams ``paused`` and then ``stream_end``; ``stream_end`` is what stops
 # the iteration, so the caller sees the pause first.
 TERMINAL_TRAINING_EVENTS = frozenset({"end", "complete", "failed", "cancelled", "stream_end"})
-TERMINAL_DEPLOYMENT_EVENTS = frozenset({"deployment_ready", "deployment_failed", "stream_end"})
 TERMINAL_INFERENCE_EVENTS = frozenset({"complete", "error"})
 
 

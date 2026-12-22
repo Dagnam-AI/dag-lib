@@ -19,8 +19,6 @@ from dagnam._core._resume import IN_PROGRESS_POLL, IN_PROGRESS_SECONDS
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import (
     APIError,
-    DeploymentStateError,
-    DeploymentValidationError,
 )
 from dagnam._types import JsonObject
 
@@ -42,11 +40,6 @@ CREATES: dict[str, tuple[str, str, Create]] = {
         "id",
         lambda c: c.create_audit({"project_id": "p1"}, resume_nonce="nonce-a"),
     ),
-    "deployment": (
-        f"{API}/api/v1/deployments",
-        "id",
-        lambda c: c.create_deployment({"training_job_id": "job-1"}),
-    ),
 }
 
 
@@ -58,12 +51,6 @@ def runs(requests_mock: RequestsMocker) -> Replays:
 @pytest.fixture(params=list(CREATES))
 def create(request: pytest.FixtureRequest, requests_mock: RequestsMocker) -> tuple[Replays, Create]:
     route, made, call = CREATES[request.param]
-    requests_mock.post(
-        f"{API}/api/v1/deployments/made-1/rotate-key", json={"key_prefix": "dk", "api_key": "dk-2"}
-    )
-    requests_mock.post(
-        f"{API}/api/v1/deployments/made-2/rotate-key", json={"key_prefix": "dk", "api_key": "dk-3"}
-    )
     return mount(requests_mock, route, Replays(made)), call
 
 
@@ -256,16 +243,14 @@ class TestInProgress:
 
         assert IN_PROGRESS_POLL not in sleeps
 
-    def test_a_deployment_create_waits_too_and_its_409_is_not_a_state_error(
-        self, requests_mock: RequestsMocker
-    ) -> None:
-        deployments = mount(requests_mock, f"{API}/api/v1/deployments", Replays("id"))
-        deployments.in_progress = 5
+    def test_an_audit_create_waits_too(self, requests_mock: RequestsMocker) -> None:
+        audits = mount(requests_mock, f"{API}/api/v1/audits", Replays("id"))
+        audits.in_progress = 5
         client = new_client()
         sleeps: list[float] = []
         client._sleep = sleeps.append
 
-        made = client.create_deployment({"training_job_id": "job-1"})
+        made = client.create_audit({"project_id": "p1"}, resume_nonce="n")
 
         assert made["id"] == "made-1"
         assert IN_PROGRESS_POLL in sleeps
@@ -273,30 +258,29 @@ class TestInProgress:
     def test_a_marker_that_never_clears_is_an_error_after_the_platforms_own_limit(
         self, requests_mock: RequestsMocker
     ) -> None:
-        deployments = mount(requests_mock, f"{API}/api/v1/deployments", Replays("id"))
-        deployments.in_progress = 10_000
+        audits = mount(requests_mock, f"{API}/api/v1/audits", Replays("id"))
+        audits.in_progress = 10_000
         client = new_client()
         sleeps: list[float] = []
         client._sleep = sleeps.append
 
         with pytest.raises(APIError) as excinfo:
-            client.create_deployment({"training_job_id": "job-1"})
+            client.create_audit({"project_id": "p1"}, resume_nonce="n")
 
         assert excinfo.value.status_code == 409
-        assert not isinstance(excinfo.value, DeploymentStateError)
         assert sum(sleeps) >= IN_PROGRESS_SECONDS
-        assert len(deployments.created) == 0
+        assert len(audits.created) == 0
 
     def test_a_refusal_that_is_not_a_conflict_is_never_waited_on(
         self, requests_mock: RequestsMocker
     ) -> None:
-        deployments = mount(requests_mock, f"{API}/api/v1/deployments", Replays("id"))
-        deployments.outcomes = [422, 422]
+        audits = mount(requests_mock, f"{API}/api/v1/audits", Replays("id"))
+        audits.outcomes = [422, 422]
         client = new_client()
         sleeps: list[float] = []
         client._sleep = sleeps.append
 
-        with pytest.raises(DeploymentValidationError):
-            client.create_deployment({"training_job_id": "job-1"})
+        with pytest.raises(APIError):
+            client.create_audit({"project_id": "p1"}, resume_nonce="n")
 
         assert sleeps == []

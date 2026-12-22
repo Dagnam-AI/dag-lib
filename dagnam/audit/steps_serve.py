@@ -1,8 +1,7 @@
 """Serving steps: deploy the pushed version, wait for it, replay the holdout, score.
 
-The deployment shape is the one proven end to end through the SDK (``vllm`` / ``text``
-/ ``modal-serverless`` with a serverless revision of the model version); the
-platform renders the app from the version's task contract, so a head-tuned
+The pushed version is deployed from the registry in one call; the platform
+chooses the serving shape from the version's task contract, so a head-tuned
 classifier and a chat adapter take the same path. The replay sends the
 holdout's turns and lets the served bridge render them, so what the endpoint
 scores is what a customer's client would get -- and the reading back is
@@ -45,10 +44,6 @@ from dagnam.audit.steps_train import over_budget, projected_replay
 from dagnam.audit.structure import StructureClass
 from dagnam.audit.workspace import open_append, read_regular, write_atomic
 
-PLATFORM = "vllm"
-DEPLOYMENT_TYPE = "text"
-INSTANCE_TYPE = "modal-serverless"
-CAPACITY_MODE = "serverless"
 DEPLOY_RUNNING = "running"
 """``StepState.deploy_status`` once ``wait_active`` saw the revision go live."""
 
@@ -81,26 +76,23 @@ def holdout(ctx: StepContext) -> list[HoldoutRow]:
 
 
 def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
-    """Create the deployment and put its one-time key in the secret store; done once ``deployment_id`` is set."""
+    """Deploy the pushed version and put the one-time key in the secret store.
+
+    Done once ``deployment_id`` is set. The idempotency key names the project,
+    candidate and version, so a run that lost the answer replays it instead of
+    deploying twice.
+    """
     step = ctx.step(state)
     if step.deployment_id is not None:
         return state
-    job_id = required(step.training_job_id, "training_job_id")
-    payload: JsonObject = {
-        "name": f"audit-{ctx.workload_id}-{ctx.spec.kind.value}",
-        "project_id": required(state.project_id, "project_id"),
-        "checkpoint_path": f"training-job://{job_id}",
-        "platform": PLATFORM,
-        "deployment_type": DEPLOYMENT_TYPE,
-        "instance_type": INSTANCE_TYPE,
-        "num_instances": 1,
-        "auto_scaling_enabled": False,
-        "training_job_id": job_id,
-    }
-    if state.audit_id is not None:
-        # Written on the deployment by the platform at creation, so the audit's delete finds it.
-        payload["audit_id"] = state.audit_id
-    created = ctx.client.create_deployment(payload)
+    version_id = required(step.model_version_id, "model_version_id")
+    project_id = required(state.project_id, "project_id")
+    created = ctx.client.deploy_model_version(
+        version_id,
+        name=f"audit-{ctx.workload_id}-{ctx.spec.kind.value}",
+        project_id=project_id,
+        idempotency_key=f"audit-{project_id}-{ctx.label}-{version_id}",
+    )
     step.deployment_id = answer_field(created, "id", "the deployment create")
     key = string_field(created, "api_key")
     if key is not None:
@@ -110,28 +102,18 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
 
 
 def create_revision(state: AuditState, ctx: StepContext) -> AuditState:
-    """Roll the deployment to the pushed version as a serverless revision; done once ``deploy_status`` is set."""
+    """Mark the revision the deployment was created with as rolling out."""
     step = ctx.step(state)
-    if step.deploy_status is not None:
-        return state
-    version_id = required(step.model_version_id, "model_version_id")
-    ctx.client.create_deployment_revision(
-        required(step.deployment_id, "deployment_id"),
-        {
-            "model_version_id": version_id,
-            "capacity_mode": CAPACITY_MODE,
-        },
-        idempotency_key=f"audit-{ctx.label}-{version_id}",
-    )
-    step.deploy_status = "deploying"
+    if step.deploy_status is None:
+        step.deploy_status = "deploying"
     return state
 
 
 def _revision_status(ctx: StepContext, deployment_id: str) -> JsonObject:
     """The newest revision (the one this audit created) as a pollable payload."""
-    revisions = ctx.client.get_deployment_revisions(deployment_id)
-    newest = revisions[0] if revisions and isinstance(revisions[0], dict) else None
-    if newest is None:
+    revisions = ctx.client.get_deployment_revisions(deployment_id).get("items")
+    newest = revisions[0] if isinstance(revisions, list) and revisions else None
+    if not isinstance(newest, dict):
         return {"status": "deploying"}
     if newest.get("is_active"):
         return {"status": DEPLOY_RUNNING}
@@ -305,11 +287,7 @@ def replay_and_score(state: AuditState, ctx: StepContext) -> AuditState:
 
 
 __all__ = [
-    "CAPACITY_MODE",
-    "DEPLOYMENT_TYPE",
     "DEPLOY_RUNNING",
-    "INSTANCE_TYPE",
-    "PLATFORM",
     "UNRELIABLE_ERROR_SHARE",
     "HoldoutRow",
     "create_deployment",

@@ -1,138 +1,108 @@
-"""Synchronous inference client methods."""
+"""Synchronous inference client methods.
+
+Every route here takes the deployment's own key: build the client with it.
+"""
 
 from __future__ import annotations
+
+import json
 
 from dagnam._core.client.base import (
     DEFAULT_PREDICT_TIMEOUT,
     DEFAULT_TIMEOUT,
-    APIError,
     BaseDagnamClient,
     requests,
 )
-from dagnam._core.client.base_download import (
-    ALLOW_REDIRECTS,
-    SSE_READ_TIMEOUT,
-    STREAM_CONNECT_TIMEOUT,
-)
+from dagnam._core.client.base_download import ALLOW_REDIRECTS
 from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_deployment,
-    stream_query_params,
+    raise_for_generic,
+    response_json_object,
 )
-from dagnam._types import JsonArray, JsonObject
+from dagnam._core.exceptions import DeploymentValidationError
+from dagnam._types import JsonArray, JsonObject, JsonValue
+
+STREAM_INPUT_MAX_BYTES = 65_536
+"""The most a streamed input may take once serialized; the platform refuses more."""
+
+
+def inference_path(deployment_id: str, suffix: str) -> str:
+    return f"/v2/inference/{quote_path_segment(deployment_id)}{suffix}"
+
+
+def stream_body(inputs: JsonObject) -> JsonObject:
+    """The body of a streamed prediction, refused here when the platform would refuse it."""
+    size = len(json.dumps(inputs, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    if size > STREAM_INPUT_MAX_BYTES:
+        raise DeploymentValidationError(
+            f"A streamed input may be at most {STREAM_INPUT_MAX_BYTES} bytes; this one is {size}."
+        )
+    return {"input": inputs}
 
 
 class InferenceClientMixin(BaseDagnamClient):
     """Inference resource methods for DagnamClient."""
 
+    def _inference_request(
+        self,
+        method: str,
+        deployment_id: str,
+        suffix: str,
+        *,
+        json_body: JsonValue = None,
+        timeout: int = DEFAULT_TIMEOUT,
+    ) -> JsonObject:
+        # A POST carries no Idempotency-Key, so a prediction is never sent (and billed) twice.
+        resp = self._request(
+            method,
+            f"{self.api_url}{inference_path(deployment_id, suffix)}",
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
+            json=json_body,
+            timeout=(min(DEFAULT_TIMEOUT, timeout), timeout),
+            allow_redirects=ALLOW_REDIRECTS,
+        )
+        return response_json_object(resp)
+
     def predict(
         self, deployment_id: str, inputs: JsonObject, timeout: int = DEFAULT_PREDICT_TIMEOUT
     ) -> JsonObject:
-        """POST /api/v1/inference/{deployment_id}/predict with body ``{"input": inputs}``.
-
-        The route authenticates with the deployment's own key, not an account key.
-        """
-        deployment_path = quote_path_segment(deployment_id)
-        url = f"{self.api_url}/api/v1/inference/{deployment_path}/predict"
-        resp = self._request(
-            "POST",
-            url,
-            raise_for=lambda r: raise_for_deployment(r, deployment_id),
-            json={"input": inputs},
-            timeout=(min(DEFAULT_TIMEOUT, timeout), timeout),
-            allow_redirects=ALLOW_REDIRECTS,
+        """``POST /v2/inference/{id}/predict``: ``{prediction, latency_ms}``."""
+        return self._inference_request(
+            "POST", deployment_id, "/predict", json_body={"input": inputs}, timeout=timeout
         )
-        return resp.json()
 
     def predict_batch(
         self, deployment_id: str, inputs: JsonArray, timeout: int = DEFAULT_PREDICT_TIMEOUT
-    ) -> JsonArray:
-        """POST /api/v1/inference/{deployment_id}/predict/batch"""
-        deployment_path = quote_path_segment(deployment_id)
-        url = f"{self.api_url}/api/v1/inference/{deployment_path}/predict/batch"
-        resp = self._request(
-            "POST",
-            url,
-            raise_for=lambda r: raise_for_deployment(r, deployment_id),
-            json={"inputs": inputs},
-            timeout=(min(DEFAULT_TIMEOUT, timeout), timeout),
-            allow_redirects=ALLOW_REDIRECTS,
+    ) -> JsonObject:
+        """``POST /v2/inference/{id}/predict/batch``: ``{predictions, latency_ms}``."""
+        return self._inference_request(
+            "POST", deployment_id, "/predict/batch", json_body={"inputs": inputs}, timeout=timeout
         )
-        return resp.json()
-
-    def mint_inference_stream_token(self, deployment_id: str) -> str:
-        """Mint a short-lived stream-access token for one deployment's inference SSE.
-
-        POST /api/v1/inference/{deployment_id}/stream-access-token
-        """
-        deployment_path = quote_path_segment(deployment_id)
-        url = f"{self.api_url}/api/v1/inference/{deployment_path}/stream-access-token"
-        resp = self._request(
-            "POST",
-            url,
-            raise_for=lambda r: raise_for_deployment(r, deployment_id),
-            allow_redirects=ALLOW_REDIRECTS,
-        )
-        return str(resp.json()["token"])
 
     def open_inference_stream(self, deployment_id: str, inputs: JsonObject) -> requests.Response:
-        """Open a single-shot streaming-predict SSE connection.
-
-        ``POST /api/v1/inference/{id}/predict/stream/session`` stores the input
-        server-side (header auth) and returns a ``session_id`` with a short-lived
-        stream token; ``GET /api/v1/inference/{id}/predict/stream/{session_id}?token=...``
-        then streams. Neither the API key nor the input ever appears in a URL.
-        """
-        stream_path = f"/api/v1/inference/{quote_path_segment(deployment_id)}/predict/stream"
-        session = self._request(
+        """``POST /v2/inference/{id}/predict/stream``: the key in a header, the input in the body."""
+        return self._open_sse(
             "POST",
-            f"{self.api_url}{stream_path}/session",
+            inference_path(deployment_id, "/predict/stream"),
+            json=stream_body(inputs),
             raise_for=lambda r: raise_for_deployment(r, deployment_id),
-            json={"input": inputs},
-            allow_redirects=ALLOW_REDIRECTS,
-        ).json()
-        url = f"{self.api_url}{stream_path}/{quote_path_segment(str(session['session_id']))}"
-        try:
-            resp = requests.get(
-                url,
-                params=stream_query_params(str(session["token"])),
-                headers={"Accept": "text/event-stream"},
-                stream=True,
-                timeout=(STREAM_CONNECT_TIMEOUT, SSE_READ_TIMEOUT),
-                allow_redirects=ALLOW_REDIRECTS,
-            )
-        except requests.ConnectionError as exc:
-            raise APIError(0, f"Connection failed: {exc}") from exc
-        except requests.Timeout as exc:
-            raise APIError(0, f"Request timed out: {exc}") from exc
-        raise_for_deployment(resp, deployment_id)
-        return resp
+        )
 
     def deployment_health(self, deployment_id: str) -> JsonObject:
-        """GET /api/v1/inference/{deployment_id}/health"""
-        deployment_path = quote_path_segment(deployment_id)
-        url = f"{self.api_url}/api/v1/inference/{deployment_path}/health"
-        resp = self._request(
-            "GET",
-            url,
-            raise_for=lambda r: raise_for_deployment(r, deployment_id),
-            allow_redirects=ALLOW_REDIRECTS,
-        )
-        return resp.json()
+        """``GET /v2/inference/{id}/health``."""
+        return self._inference_request("GET", deployment_id, "/health")
 
     def schema(self, deployment_id: str, timeout: int = DEFAULT_TIMEOUT) -> JsonObject:
-        """Return a deployment's inference input/output schema.
+        """``GET /v2/inference/{id}/schema``: ``{input_schema, output_schema, examples}``."""
+        return self._inference_request("GET", deployment_id, "/schema", timeout=timeout)
 
-        ``GET /api/v1/inference/{deployment_id}/schema`` →
-        ``{input_schema, output_schema, examples?}``.
-        """
-        deployment_path = quote_path_segment(deployment_id)
-        url = f"{self.api_url}/api/v1/inference/{deployment_path}/schema"
+    def inference_rate(self, gpu_class: str) -> JsonObject:
+        """What an hour of one GPU class costs. ``GET /v2/inference/rates/{class}``."""
         resp = self._request(
             "GET",
-            url,
-            raise_for=lambda r: raise_for_deployment(r, deployment_id),
-            timeout=timeout,
+            f"{self.api_url}/v2/inference/rates/{quote_path_segment(gpu_class)}",
+            raise_for=raise_for_generic,
             allow_redirects=ALLOW_REDIRECTS,
         )
-        return resp.json()
+        return response_json_object(resp)

@@ -1,12 +1,11 @@
-"""Deployment management — sync SDK surface.
+"""Deployment management: the sync SDK surface over ``/v2/deployments``.
 
-Wraps the ``/api/v1/deployments/*`` routes on top of
-:class:`dagnam.client.DagnamClient` and returns
-:class:`~dagnam.lro.LongRunningOperation` for lifecycle actions whose
-effects land asynchronously on the cluster.
+Deploying and keeping a container warm cost credits. A change the platform
+finishes later (pause, resume, warm, delete) is returned as a
+:class:`~dagnam.resources.deployment_operations.DeploymentOperation`.
 
-The module exposes plain functions (``dagnam.deployments.create(...)``) to
-match the Phase 3 style (``dagnam.inference``, ``dagnam.stream_training``).
+The module exposes plain functions (``dagnam.deployments.pause(...)``) to match
+``dagnam.inference`` and ``dagnam.stream_training``.
 """
 
 from __future__ import annotations
@@ -16,77 +15,71 @@ from typing import Optional
 from uuid import UUID
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.lro import LongRunningOperation
 from dagnam._core.resolver import resolve_client
-from dagnam._core.sse import TERMINAL_DEPLOYMENT_EVENTS, SSEEvent, iter_with_reconnect
-from dagnam._types import JsonArray, JsonMapping, JsonObject
+from dagnam._core.sse import SSEEvent
+from dagnam._types import JsonMapping, JsonObject
+from dagnam.resources import compute as compute_choice
+from dagnam.resources.deployment_operations import DeploymentOperation, accepted
 from dagnam.resources.inference import inference_stream
 
-# Terminal status values returned by the deployment status enum.
-_ACTIVE_STATES = frozenset({"running"})
-_PAUSED_STATES = frozenset({"paused"})
-_FAILED_STATES = frozenset({"failed"})
 
-
-def _stringify_id(value: object) -> str:
-    if isinstance(value, UUID):
-        return str(value)
+def _stringify_id(value: str | UUID) -> str:
     return str(value)
 
 
-def _json_object_from_mapping(value: JsonMapping) -> JsonObject:
-    return {str(key): item for key, item in value.items()}
-
-
-def _lifecycle_lro(
+def _compute(
     client: DagnamClient,
-    deployment_id: str,
-    initial: JsonMapping,
-    *,
-    success_states: frozenset[str],
-    name: str,
-) -> LongRunningOperation:
-    """Build an LRO that polls ``GET /deployments/{id}`` until terminal."""
-    return LongRunningOperation(
-        poll=lambda: client.get_deployment(deployment_id),
-        success_states=success_states,
-        failure_states=_FAILED_STATES,
-        state_key="status",
-        error_key="error_message",
-        name=f"{name}({deployment_id})",
-        initial=initial,
+    model_version_id: str,
+    gpu: str | None,
+    context_window: int | None,
+) -> tuple[JsonObject | None, str | None]:
+    """The compute member and rate of a named GPU choice; neither when the platform may pick."""
+    if gpu is None:
+        return None, None
+    payload: JsonObject = {"model_version_id": model_version_id}
+    if context_window is not None:
+        payload["context_window"] = context_window
+    row = compute_choice.pick(client.serving_compute_options(payload), gpu)
+    rate = row.get("rate_id")
+    return (
+        {"class": row["class"], "gpu_count": row["gpu_count"]},
+        rate if isinstance(rate, str) else None,
     )
 
 
 # ---------------------------------------------------------------------------
-# Read operations — no LRO needed
+# Reads
 # ---------------------------------------------------------------------------
 
 
 def list(
     *,
-    page: int = 1,
-    limit: int = 20,
     status: Optional[str] = None,
     platform: Optional[str] = None,
     project_id: Optional[str] = None,
     search: Optional[str] = None,
+    sort_by: Optional[str] = None,
+    order: Optional[str] = None,
+    limit: Optional[int] = None,
+    cursor: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonObject | str | None:
-    """List deployments visible to the current credential.
+) -> JsonObject:
+    """One page of your deployments: ``{items, next_cursor, total}``.
 
     >>> dagnam.deployments.list(status="running")["items"]
     """
     resolved = resolve_client(client, api_key, api_url)
     return resolved.list_deployments(
-        page=page,
-        limit=limit,
         status_filter=status,
         platform=platform,
         project_id=project_id,
         search=search,
+        sort_by=sort_by,
+        order=order,
+        limit=limit,
+        cursor=cursor,
     )
 
 
@@ -132,39 +125,116 @@ def logs(
     *,
     level: Optional[str] = None,
     search: Optional[str] = None,
-    start_time: Optional[str] = None,
-    end_time: Optional[str] = None,
-    page: int = 1,
-    limit: int = 100,
+    limit: Optional[int] = None,
+    cursor: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Fetch paginated deployment logs."""
+    """One page of deployment logs: ``{items, next_cursor}``."""
     resolved = resolve_client(client, api_key, api_url)
     return resolved.get_deployment_logs(
         _stringify_id(deployment_id),
         level=level,
         search=search,
-        start_time=start_time,
-        end_time=end_time,
-        page=page,
         limit=limit,
+        cursor=cursor,
     )
 
 
 def revisions(
     deployment_id: str,
     *,
-    page: int = 1,
-    limit: int = 50,
+    limit: Optional[int] = None,
+    cursor: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonArray:
-    """Fetch a deployment's revision history, newest first."""
+) -> JsonObject:
+    """One page of revisions, newest first; each names what it serves in ``capabilities``."""
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.get_deployment_revisions(_stringify_id(deployment_id), page=page, limit=limit)
+    return resolved.get_deployment_revisions(
+        _stringify_id(deployment_id), limit=limit, cursor=cursor
+    )
+
+
+def compute_options(
+    model_version_id: str,
+    *,
+    context_window: Optional[int] = None,
+    weight_form: Optional[str] = None,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """What a model version can be served on, each row priced or refused with a reason.
+
+    >>> dagnam.deployments.compute_options("mv_123")["options"]
+    """
+    payload: JsonObject = {"model_version_id": model_version_id}
+    if context_window is not None:
+        payload["context_window"] = context_window
+    if weight_form is not None:
+        payload["weight_form"] = weight_form
+    return resolve_client(client, api_key, api_url).serving_compute_options(payload)
+
+
+def platforms(
+    *,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """The serving platforms and their capabilities, as one page."""
+    return resolve_client(client, api_key, api_url).list_deployment_platforms()
+
+
+# ---------------------------------------------------------------------------
+# Writes
+# ---------------------------------------------------------------------------
+
+
+def deploy_model_version(
+    model_version_id: str,
+    *,
+    name: str,
+    project_id: str | UUID,
+    gpu: Optional[str] = None,
+    context_window: Optional[int] = None,
+    warm: bool = False,
+    idempotency_key: Optional[str] = None,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """Deploy a model version from the registry. **This costs credits.**
+
+    The result carries the deployment's ``api_key`` exactly once, so store it
+    now, and the provision ``operation``. Serving starts asynchronously: poll
+    :func:`revisions` until the newest revision reports ``is_active``.
+
+    ``gpu`` is ``CLASS[:COUNT]`` from :func:`compute_options`; a choice that does
+    not fit is refused, never replaced. Left out, the platform takes the cheapest
+    that holds the model. Each call is a new deployment; pass the same
+    ``idempotency_key`` to make a re-run answer the first one (it also replaces
+    that deployment's key).
+
+    >>> dep = dagnam.deployments.deploy_model_version(
+    ...     "mv_123", name="support-bot", project_id="p_1"
+    ... )
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    choice, rate_id = _compute(resolved, model_version_id, gpu, context_window)
+    return resolved.deploy_model_version(
+        model_version_id,
+        name=name,
+        project_id=_stringify_id(project_id),
+        warm=warm,
+        compute=choice,
+        rate_id=rate_id,
+        context_window=context_window,
+        idempotency_key=idempotency_key,
+    )
 
 
 def create_revision(
@@ -175,6 +245,8 @@ def create_revision(
     capacity_policy: Optional[JsonMapping] = None,
     region: Optional[str] = None,
     engine_override: Optional[str] = None,
+    gpu: Optional[str] = None,
+    context_window: Optional[int] = None,
     idempotency_key: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -182,152 +254,29 @@ def create_revision(
 ) -> JsonObject:
     """Roll a deployment to a new model version by creating a revision.
 
-    Returns the revision object as created (``id``, ``revision_number``,
-    ``status``, ``is_active``, ...) — a plain object, not an LRO. The platform
-    activates the revision asynchronously, so poll :func:`revisions` until the
-    new one reports ``is_active``. ``capacity_policy``, ``region`` and
-    ``engine_override`` are only sent when given: without a ``capacity_policy``
-    the platform keeps the deployment's current one (including a
-    :func:`set_warm` pin), or applies its own default when nothing is live yet. An ``idempotency_key`` makes
-    a retried call replay the same revision; one is minted when omitted.
+    Returns the revision as created; the platform activates it asynchronously,
+    so poll :func:`revisions` until it reports ``is_active``. Optional members
+    are only sent when given: without a ``capacity_policy`` the platform keeps
+    the current one (including a :func:`set_warm` pin). An ``idempotency_key``
+    makes a re-run replay the same revision; one is minted when omitted.
     """
+    resolved = resolve_client(client, api_key, api_url)
     payload: JsonObject = {"model_version_id": model_version_id, "capacity_mode": capacity_mode}
     if capacity_policy is not None:
-        payload["capacity_policy"] = _json_object_from_mapping(capacity_policy)
+        payload["capacity_policy"] = {str(key): item for key, item in capacity_policy.items()}
     if region is not None:
         payload["region"] = region
     if engine_override is not None:
         payload["engine_override"] = engine_override
-    resolved = resolve_client(client, api_key, api_url)
+    if context_window is not None:
+        payload["context_window"] = context_window
+    choice, rate_id = _compute(resolved, model_version_id, gpu, context_window)
+    if choice is not None:
+        payload["compute"] = choice
+    if rate_id is not None:
+        payload["rate_id"] = rate_id
     return resolved.create_deployment_revision(
         _stringify_id(deployment_id), payload, idempotency_key=idempotency_key
-    )
-
-
-def set_warm(
-    deployment_id: str,
-    warm: bool,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Keep a deployment warm (``True``) or let it scale to zero when idle (``False``).
-
-    Warm pins one GPU container continuously, so it costs for as long as it is
-    on. It is only available on plans that include remote GPU. A deployment
-    that is not serving yet answers 409 (:class:`DeploymentStateError`), and one
-    that is not yours answers 404 (:class:`DeploymentNotFoundError`). Returns
-    the updated capacity.
-
-    >>> dagnam.set_warm("dep_abc123", True)
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.set_deployment_warm(_stringify_id(deployment_id), warm)
-
-
-# ---------------------------------------------------------------------------
-# Write operations — LRO on lifecycle transitions
-# ---------------------------------------------------------------------------
-
-
-def deploy_model_version(
-    model_version_id: str,
-    *,
-    name: Optional[str] = None,
-    project_id: Optional[str] = None,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Deploy a model version from the registry and return the new deployment.
-
-    One call creates the deployment and its first serving revision. The result
-    carries the deployment's ``api_key`` exactly once, so store it now. Serving
-    starts asynchronously: poll :func:`revisions` until the newest revision
-    reports ``is_active``. ``name`` defaults to the model name and version, and
-    ``project_id`` to the model entry's project.
-
-    >>> dep = dagnam.deployments.deploy_model_version("mv_123", name="support-bot")
-    >>> key = dep["api_key"]
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.deploy_model_version(model_version_id, name=name, project_id=project_id)
-
-
-def create(
-    *,
-    name: str,
-    project_id: str,
-    checkpoint_path: str,
-    platform: str,
-    deployment_type: str,
-    instance_type: str,
-    num_instances: int = 1,
-    training_job_id: Optional[str] = None,
-    checkpoint_id: Optional[str] = None,
-    auto_scaling_enabled: bool = False,
-    min_instances: Optional[int] = None,
-    max_instances: Optional[int] = None,
-    region: Optional[str] = None,
-    config: Optional[JsonMapping] = None,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> LongRunningOperation:
-    """Queue a new deployment and return an LRO.
-
-    The backend responds 202 Accepted immediately with ``status=deploying``;
-    the returned LRO polls until the deployment reaches ``running`` or
-    ``failed``.  Fire-and-forget callers can inspect ``op.initial()``
-    without ever calling ``wait()``.
-
-    The deployment serves no requests until it has a revision: create one with
-    :func:`create_revision`, or use :func:`deploy_model_version`, which creates
-    the deployment and its first revision in one call.
-
-    >>> op = dagnam.deployments.create(
-    ...     name="my-dep",
-    ...     project_id="...",
-    ...     checkpoint_path="/ckpt.pt",
-    ...     platform="fastapi",
-    ...     deployment_type="text",
-    ...     instance_type="t3.medium",
-    ... )
-    >>> dep = op.wait(timeout=300).result()
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    payload: JsonObject = {
-        "name": name,
-        "project_id": _stringify_id(project_id),
-        "checkpoint_path": checkpoint_path,
-        "platform": platform,
-        "deployment_type": deployment_type,
-        "instance_type": instance_type,
-        "num_instances": num_instances,
-        "auto_scaling_enabled": auto_scaling_enabled,
-    }
-    if training_job_id is not None:
-        payload["training_job_id"] = _stringify_id(training_job_id)
-    if checkpoint_id is not None:
-        payload["checkpoint_id"] = _stringify_id(checkpoint_id)
-    if min_instances is not None:
-        payload["min_instances"] = min_instances
-    if max_instances is not None:
-        payload["max_instances"] = max_instances
-    if region is not None:
-        payload["region"] = region
-    if config is not None:
-        payload["config"] = _json_object_from_mapping(config)
-
-    initial = resolved.create_deployment(payload)
-    deployment_id = _stringify_id(initial["id"])
-    return _lifecycle_lro(
-        resolved,
-        deployment_id,
-        initial,
-        success_states=_ACTIVE_STATES,
-        name="deployments.create",
     )
 
 
@@ -344,16 +293,38 @@ def update(
     return resolved.update_deployment(_stringify_id(deployment_id), {"name": name})
 
 
+def set_warm(
+    deployment_id: str,
+    warm: bool,
+    *,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> DeploymentOperation:
+    """Keep a deployment warm (``True``) or let it scale to zero when idle (``False``).
+
+    Warm pins one GPU container, so it costs for as long as it is on. A
+    deployment that serves no revision yet answers 409, and one that is not
+    yours 404. The change is finished when the returned operation is.
+
+    >>> dagnam.set_warm("dep_abc123", True).wait().result()
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    dep_id = _stringify_id(deployment_id)
+    return accepted(resolved, dep_id, resolved.set_deployment_warm(dep_id, warm))
+
+
 def delete(
     deployment_id: str,
     *,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> Optional[JsonObject]:
-    """Soft-delete a deployment."""
+) -> DeploymentOperation:
+    """Delete a deployment. It is gone at once; the operation says when its resources are too."""
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.delete_deployment(_stringify_id(deployment_id))
+    dep_id = _stringify_id(deployment_id)
+    return accepted(resolved, dep_id, resolved.delete_deployment(dep_id))
 
 
 def pause(
@@ -362,18 +333,11 @@ def pause(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> LongRunningOperation:
-    """Pause a running deployment (returns an LRO resolving to ``paused``)."""
+) -> DeploymentOperation:
+    """Pause a running deployment; ``result()`` is the paused deployment."""
     resolved = resolve_client(client, api_key, api_url)
     dep_id = _stringify_id(deployment_id)
-    initial = resolved.pause_deployment(dep_id)
-    return _lifecycle_lro(
-        resolved,
-        dep_id,
-        initial,
-        success_states=_PAUSED_STATES,
-        name="deployments.pause",
-    )
+    return accepted(resolved, dep_id, resolved.pause_deployment(dep_id))
 
 
 def resume(
@@ -382,116 +346,16 @@ def resume(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> LongRunningOperation:
-    """Resume a paused deployment (returns an LRO resolving to ``running``)."""
+) -> DeploymentOperation:
+    """Resume a paused deployment; ``result()`` is the resumed deployment."""
     resolved = resolve_client(client, api_key, api_url)
     dep_id = _stringify_id(deployment_id)
-    initial = resolved.resume_deployment(dep_id)
-    return _lifecycle_lro(
-        resolved,
-        dep_id,
-        initial,
-        success_states=_ACTIVE_STATES,
-        name="deployments.resume",
-    )
+    return accepted(resolved, dep_id, resolved.resume_deployment(dep_id))
 
 
 # ---------------------------------------------------------------------------
-# Planning — validate config, list platforms
+# Streaming predict
 # ---------------------------------------------------------------------------
-
-
-def validate(
-    *,
-    name: str,
-    project_id: str,
-    checkpoint_path: str,
-    platform: str,
-    deployment_type: str,
-    instance_type: str,
-    num_instances: int = 1,
-    auto_scaling_enabled: bool = False,
-    min_instances: Optional[int] = None,
-    max_instances: Optional[int] = None,
-    region: Optional[str] = None,
-    config: Optional[JsonMapping] = None,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Validate a deployment configuration without creating it."""
-    resolved = resolve_client(client, api_key, api_url)
-    payload: JsonObject = {
-        "name": name,
-        "project_id": _stringify_id(project_id),
-        "checkpoint_path": checkpoint_path,
-        "platform": platform,
-        "deployment_type": deployment_type,
-        "instance_type": instance_type,
-        "num_instances": num_instances,
-        "auto_scaling_enabled": auto_scaling_enabled,
-    }
-    if min_instances is not None:
-        payload["min_instances"] = min_instances
-    if max_instances is not None:
-        payload["max_instances"] = max_instances
-    if region is not None:
-        payload["region"] = region
-    if config is not None:
-        payload["config"] = _json_object_from_mapping(config)
-    return resolved.validate_deployment(payload)
-
-
-def platforms(
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonArray:
-    """List available serving platforms and their capabilities."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.list_deployment_platforms()
-
-
-# ---------------------------------------------------------------------------
-# SSE stream
-# ---------------------------------------------------------------------------
-
-
-def stream_events(
-    deployment_id: str,
-    *,
-    last_event_id: Optional[str] = None,
-    include_heartbeats: bool = False,
-    max_reconnects: int = 5,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> Iterator[SSEEvent]:
-    """Yield deployment lifecycle events until a terminal state.
-
-    Auto-reconnects on transport errors using ``Last-Event-ID`` (up to
-    ``max_reconnects`` with exponential backoff), matching the Phase 3
-    training-stream behaviour.
-
-    >>> for ev in dagnam.deployments.stream_events("dep_abc"):
-    ...     print(ev.event, ev.data)
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    dep_id = _stringify_id(deployment_id)
-
-    # open_deployment_stream mints a fresh stream token per call, so iter_with_reconnect re-mints on every reconnect.
-    def _open(cursor: Optional[str]):
-        return resolved.open_deployment_stream(dep_id, last_event_id=cursor)
-
-    return iter_with_reconnect(
-        _open,
-        terminal_events=TERMINAL_DEPLOYMENT_EVENTS,
-        include_heartbeats=include_heartbeats,
-        max_reconnects=max_reconnects,
-        resource_label=f"Deployment stream for {dep_id}",
-        last_event_id=last_event_id,
-    )
 
 
 def predict_stream(
@@ -515,7 +379,7 @@ def predict_stream(
 
 
 __all__ = [
-    "create",
+    "compute_options",
     "create_revision",
     "delete",
     "deploy_model_version",
@@ -530,7 +394,5 @@ __all__ = [
     "resume",
     "revisions",
     "set_warm",
-    "stream_events",
     "update",
-    "validate",
 ]

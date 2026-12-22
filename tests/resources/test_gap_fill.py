@@ -7,7 +7,7 @@ import importlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -86,67 +86,6 @@ def test_deployments_metrics() -> None:
     client = MagicMock(spec=DagnamClient)
     client.get_deployment_metrics.return_value = {"qps": 1}
     assert deployments.metrics("dep1", client=client, time_range="1h") == {"qps": 1}
-
-
-def test_deployments_create_with_optional_fields() -> None:
-    client = MagicMock(spec=DagnamClient)
-    client.create_deployment.return_value = {"id": "dep1", "status": "deploying"}
-    deployments.create(
-        client=client,
-        name="x",
-        project_id="p1",
-        checkpoint_path="ck",
-        platform="aws",
-        deployment_type="production",
-        instance_type="small",
-        training_job_id="job1",
-        checkpoint_id="ck1",
-        min_instances=1,
-        max_instances=3,
-        region="us-east-1",
-        config={"x": 1},
-    )
-    payload = client.create_deployment.call_args[0][0]
-    assert payload["training_job_id"] == "job1"
-    assert payload["checkpoint_id"] == "ck1"
-    assert payload["min_instances"] == 1
-    assert payload["max_instances"] == 3
-    assert payload["region"] == "us-east-1"
-    assert payload["config"] == {"x": 1}
-
-
-def test_deployments_delete() -> None:
-    client = MagicMock(spec=DagnamClient)
-    client.delete_deployment.return_value = None
-    assert deployments.delete("dep1", client=client) is None
-
-
-def test_deployments_resume_returns_lro() -> None:
-    client = MagicMock(spec=DagnamClient)
-    client.resume_deployment.return_value = {"id": "dep1", "status": "running"}
-    op = deployments.resume("dep1", client=client)
-    assert isinstance(op, LongRunningOperation)
-
-
-def test_deployments_stream_events_delegates_to_iter_with_reconnect() -> None:
-    """stream_events builds an _open callback and calls iter_with_reconnect."""
-    client = MagicMock(spec=DagnamClient)
-    fake_response = MagicMock()
-    fake_response.close = MagicMock()
-    client.open_deployment_stream.return_value = fake_response
-
-    with patch("dagnam.resources.deployments.iter_with_reconnect") as patched:
-        patched.return_value = iter([])
-        result = deployments.stream_events("dep1", client=client, include_heartbeats=True)
-        # Force the generator to materialize so the function body runs.
-        list(result)
-    assert patched.called
-    kwargs = patched.call_args.kwargs
-    assert kwargs["include_heartbeats"] is True
-    # Verify _open closure forwards the cursor.
-    _open = patched.call_args.args[0]
-    _open("cursor-x")
-    client.open_deployment_stream.assert_called_with("dep1", last_event_id="cursor-x")
 
 
 # ---------------------------------------------------------------- projects

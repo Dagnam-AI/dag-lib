@@ -43,7 +43,7 @@ def rmock():
 def test_predict_sends_bearer_only_and_wraps_the_input(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    url = f"{API}/api/v1/inference/dep_1/predict"
+    url = f"{API}/v2/inference/dep_1/predict"
     rmock.post(url, json={"label": "ok"})
 
     result = client.predict("dep_1", {"x": 1})
@@ -57,7 +57,7 @@ def test_predict_sends_bearer_only_and_wraps_the_input(
 
 
 def test_predict_batch_wraps_inputs(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/inference/dep_1/predict/batch"
+    url = f"{API}/v2/inference/dep_1/predict/batch"
     rmock.post(url, json=[{"y": 1}, {"y": 2}])
 
     result = client.predict_batch("dep_1", [{"x": 1}, {"x": 2}])
@@ -67,7 +67,7 @@ def test_predict_batch_wraps_inputs(client: DagnamClient, rmock: RequestsMocker)
 
 
 def test_deployment_health_get(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/inference/dep_1/health"
+    url = f"{API}/v2/inference/dep_1/health"
     rmock.get(url, json={"status": "healthy"})
 
     assert client.deployment_health("dep_1") == {"status": "healthy"}
@@ -128,7 +128,7 @@ def test_no_token_is_minted(client: DagnamClient, rmock: RequestsMocker) -> None
 
 
 def test_inference_404_maps_to_deploymenterror(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/inference/dep_404/predict"
+    url = f"{API}/v2/inference/dep_404/predict"
     rmock.post(url, status_code=404, text="not found")
 
     with pytest.raises(DeploymentNotFoundError):

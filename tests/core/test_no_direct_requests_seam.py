@@ -24,8 +24,6 @@ _ALLOWED_SITES = {
     ("base_download.py", "_get_stream"),  # streaming GET, (connect, read) timeout tuple
     ("base_download.py", "_get_stream_no_auth"),  # streaming GET, no auth header
     ("datasets.py", "download_dataset"),  # streaming download with Range/resume
-    ("deployments.py", "open_deployment_stream"),  # stream=True SSE read
-    ("inference.py", "open_inference_stream"),  # stream=True SSE read
     ("training.py", "open_training_stream"),  # stream=True SSE read
     # Multipart uploads — _request has no files= parameter.
     ("datasets.py", "upload_dataset"),  # multipart, timeout=None
