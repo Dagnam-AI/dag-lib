@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `dagnam convert-to-safetensors SRC [--out DEST] [--overwrite] [--json]` (SDK:
+  `dagnam.resources.convert.convert_to_safetensors`) rewrites a `.pt`, `.pth`, `.bin` or `.ckpt`
+  state dict as `.safetensors`, on your machine. The file is read with
+  `torch.load(weights_only=True)`; `.pkl` and `.h5` are refused. Needs `pip install 'dagnam[convert]'`.
+
 ### Changed
 
 - dagnam 0.26 speaks API v2 only; see MIGRATING.md. A platform that does not serve API v2 raises

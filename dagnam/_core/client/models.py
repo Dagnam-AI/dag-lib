@@ -1,265 +1,189 @@
-"""Synchronous model registry client methods."""
+"""Synchronous model registry client methods (API v2)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+import hashlib
 from pathlib import Path
 
-from dagnam._core.client.base import (
-    DEFAULT_TIMEOUT,
-    APIError,
-    BaseDagnamClient,
-    is_success_response,
-    requests,
-)
-from dagnam._core.client.base_download import ALLOW_REDIRECTS, is_redirect_response
+import requests
+
+from dagnam._core.client.base_download import is_redirect_response
 from dagnam._core.client.common import (
-    quote_path_segment,
-    raise_for_generic,
     raise_for_model,
     raise_for_purge,
+    read_error_prefix,
     requests_query_params,
-    response_json_value,
+    response_json_object,
 )
-from dagnam._core.exceptions import ModelNotFoundError, ResponseError
-from dagnam._types import JsonArray, JsonObject, JsonValue, QueryParams, QueryValue
+from dagnam._core.client.dataset_upload import DatasetUploadMixin, FileSource
+from dagnam._core.exceptions import APIError, ResponseError
+from dagnam._core.pagination import page_params
+from dagnam._core.wire import v2
+from dagnam._types import JsonObject, QueryParams, QueryValue
+
+UNSAFE_SUFFIXES = frozenset({".pt", ".pth", ".bin", ".ckpt", ".pkl", ".pickle", ".h5", ".hdf5"})
+"""Pickle and HDF5 weight files: the platform never takes them."""
 
 
-class ModelsClientMixin(BaseDagnamClient):
+def check_artifact_format(file_path: str | Path) -> None:
+    """Refuse a pickle or HDF5 file before any request."""
+    if Path(file_path).suffix.lower() in UNSAFE_SUFFIXES:
+        raise ValueError(
+            f"{Path(file_path).name} is a pickle or HDF5 file, which the registry does not take. "
+            "Upload .safetensors or .onnx weights; convert with dagnam convert-to-safetensors."
+        )
+
+
+def artifact_reservation(source: FileSource, artifact_type: str, logical_key: str) -> JsonObject:
+    """The body that declares one artifact: its digest is checked against what storage received."""
+    with source.path.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    return {
+        "artifact_type": artifact_type,
+        "logical_key": logical_key,
+        "sha256": digest,
+        "size_bytes": len(source),
+    }
+
+
+def entry_path(model_id: str) -> str:
+    return v2("/registry/models/{m}", m=model_id)
+
+
+def version_path(version_id: str) -> str:
+    return v2("/registry/versions/{v}", v=version_id)
+
+
+class ModelsClientMixin(DatasetUploadMixin):
     """Model registry resource methods for DagnamClient."""
 
-    def _registry_request(
+    def _registry(
         self,
         method: str,
         path: str,
         *,
         model_id: str | None = None,
         params: QueryParams | None = None,
-        json_body: JsonValue = None,
-        timeout: int = DEFAULT_TIMEOUT,
-        idempotent: bool = False,
+        body: JsonObject | None = None,
+        keyed: bool = False,
         raise_for: Callable[[requests.Response], None] | None = None,
-    ) -> JsonValue | str | None:
-        """Issue an authenticated request against a registry route.
-
-        ``idempotent=True`` mints an ``Idempotency-Key`` so a transient
-        failure on a create POST (entry/version/artifact-initiate) retries
-        into a server-side replay instead of orphaning a duplicate draft.
-        """
-        url = f"{self.api_url}{path}"
-        resp = self._request(
+    ) -> JsonObject:
+        response = self._request(
             method,
-            url,
-            raise_for=raise_for or (lambda r: raise_for_model(r, model_id)),
+            path,
             params=requests_query_params(params),
-            json=json_body,
-            timeout=timeout,
-            allow_redirects=ALLOW_REDIRECTS,
-            idempotent=idempotent,
+            json=body,
+            raise_for=raise_for or (lambda r: raise_for_model(r, model_id)),
+            idempotent=keyed,  # only where the route honours Idempotency-Key
+            allow_redirects=False,
         )
-        if not resp.content:
-            return None
-        try:
-            return response_json_value(resp)
-        except ResponseError:
-            return resp.text
+        return {} if response.status_code == 204 else response_json_object(response)
 
     # ---------------------------------------------------------------- entries
 
     def create_model_entry(self, payload: JsonObject) -> JsonObject:
-        return self._expect_object(
-            self._registry_request("POST", "/api/v1/models", json_body=payload, idempotent=True)
-        )
+        return self._registry("POST", v2("/registry/models"), body=payload, keyed=True)
 
     def get_model_entry(self, model_id: str) -> JsonObject:
-        return self._expect_object(
-            self._registry_request(
-                "GET", f"/api/v1/models/{quote_path_segment(model_id)}", model_id=model_id
-            )
-        )
+        return self._registry("GET", entry_path(model_id), model_id=model_id)
 
-    def list_model_entries(self, **filter_params: QueryValue) -> JsonArray:
-        return self._expect_array(
-            self._registry_request("GET", "/api/v1/models", params=filter_params)
-        )
+    def list_model_entries(self, **filter_params: QueryValue) -> JsonObject:
+        """One page. Filters: ``search``, ``visibility``, ``sort_by``, ``order``, ``cursor``, ``limit``."""
+        return self._registry("GET", v2("/registry/models"), params=filter_params)
 
     def update_model_entry(self, model_id: str, payload: JsonObject) -> JsonObject:
-        return self._expect_object(
-            self._registry_request(
-                "PATCH",
-                f"/api/v1/models/{quote_path_segment(model_id)}",
-                model_id=model_id,
-                json_body=payload,
-            )
-        )
+        return self._registry("PATCH", entry_path(model_id), model_id=model_id, body=payload)
 
     def delete_model_entry(self, model_id: str) -> None:
-        self._registry_request(
-            "DELETE", f"/api/v1/models/{quote_path_segment(model_id)}", model_id=model_id
-        )
+        self._registry("DELETE", entry_path(model_id), model_id=model_id)
 
     # --------------------------------------------------------------- versions
 
     def create_model_version(self, model_id: str, payload: JsonObject) -> JsonObject:
-        return self._expect_object(
-            self._registry_request(
-                "POST",
-                f"/api/v1/models/{quote_path_segment(model_id)}/versions",
-                model_id=model_id,
-                json_body=payload,
-                idempotent=True,
-            )
+        return self._registry(
+            "POST",
+            entry_path(model_id) + "/versions",
+            model_id=model_id,
+            body=payload,
+            keyed=True,
         )
 
-    def list_model_versions(self, model_id: str) -> JsonArray:
-        return self._expect_array(
-            self._registry_request(
-                "GET", f"/api/v1/models/{quote_path_segment(model_id)}/versions", model_id=model_id
-            )
+    def list_model_versions(
+        self, model_id: str, *, cursor: str | None = None, limit: int | None = None
+    ) -> JsonObject:
+        return self._registry(
+            "GET",
+            entry_path(model_id) + "/versions",
+            model_id=model_id,
+            params=page_params(limit, cursor),
         )
 
     def get_model_version(self, version_id: str) -> JsonObject:
-        return self._expect_object(
-            self._registry_request(
-                "GET",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}",
-                model_id=version_id,
-            )
-        )
+        return self._registry("GET", version_path(version_id), model_id=version_id)
 
     def purge_model_version(self, version_id: str) -> JsonObject | None:
-        """``DELETE /api/v1/model-versions/{id}``: this one version's weights, never its entry.
+        """``DELETE /v2/registry/versions/{id}``: this one version's weights, never its entry.
 
         Idempotent. The platform answers one receipt row (``kind``, ``id``, ``status``,
-        ``code``) and refuses (409) a version a live deployment serves. A platform without the
-        route answers 404 or 405, which :func:`dagnam.audit.cleanup_kinds` tells apart from a
-        version that is gone by reading it back. ``None`` for an answer with no row.
+        ``code``) and refuses (409) a version a live deployment serves. ``None`` for an answer
+        with no row.
         """
-        answer = self._registry_request(
+        answer = self._registry(
             "DELETE",
-            f"/api/v1/model-versions/{quote_path_segment(version_id)}",
+            version_path(version_id),
             model_id=version_id,
             raise_for=lambda r: raise_for_purge(r, version_id),
         )
-        return answer if isinstance(answer, dict) else None
+        return answer or None
 
     def get_model_version_lineage(self, version_id: str) -> JsonObject:
-        return self._expect_object(
-            self._registry_request(
-                "GET",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}/lineage",
-                model_id=version_id,
-            )
+        return self._registry("GET", version_path(version_id) + "/lineage", model_id=version_id)
+
+    def finalize_model_version(self, version_id: str) -> JsonObject:
+        return self._registry("POST", version_path(version_id) + "/finalize", model_id=version_id)
+
+    def get_task_contract(self, key: str, version: str) -> JsonObject:
+        return self._registry(
+            "GET", v2("/registry/task-contracts/{k}/versions/{v}", k=key, v=version)
         )
 
     # -------------------------------------------------------------- artifacts
 
-    def initiate_model_artifact(self, version_id: str, payload: JsonObject) -> JsonObject:
-        return self._expect_object(
-            self._registry_request(
-                "POST",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}/artifacts:initiate",
-                model_id=version_id,
-                json_body=payload,
-                idempotent=True,
-            )
-        )
+    def list_model_version_artifacts(self, version_id: str) -> JsonObject:
+        return self._registry("GET", version_path(version_id) + "/artifacts", model_id=version_id)
 
-    def complete_model_artifact(
-        self, version_id: str, artifact_id: str, payload: JsonObject
+    def upload_model_artifact(
+        self, version_id: str, file_path: str | Path, *, artifact_type: str, logical_key: str
     ) -> JsonObject:
-        return self._expect_object(
-            self._registry_request(
-                "POST",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}"
-                f"/artifacts/{quote_path_segment(artifact_id)}/complete",
-                model_id=version_id,
-                json_body=payload,
-            )
+        """Reserve, send to storage and complete one artifact; it is ``pending`` until verified."""
+        check_artifact_format(file_path)
+        source = FileSource(Path(file_path))
+        return self._upload_file(
+            version_path(version_id) + "/artifacts/uploads",
+            source,
+            artifact_reservation(source, artifact_type, logical_key),
+            raise_for=lambda r: raise_for_model(r, version_id),
         )
-
-    def finalize_model_version(self, version_id: str) -> JsonObject:
-        return self._expect_object(
-            self._registry_request(
-                "POST",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}/finalize",
-                model_id=version_id,
-            )
-        )
-
-    def get_task_contract(self, key: str, version: str) -> JsonObject:
-        return self._expect_object(
-            self._registry_request(
-                "GET",
-                f"/api/v1/task-contracts/{quote_path_segment(key)}"
-                f"/versions/{quote_path_segment(version)}",
-            )
-        )
-
-    def list_model_version_artifacts(self, version_id: str) -> JsonArray:
-        return self._expect_array(
-            self._registry_request(
-                "GET",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}/artifacts",
-                model_id=version_id,
-            )
-        )
-
-    def upload_model_artifact_direct(self, upload_url: str, file_path: Path) -> None:
-        """POST a file directly to a local-backend upload endpoint.
-
-        The URL comes from ``initiate_model_artifact``. Uses raw
-        ``requests.post`` (not ``self._request``), matching
-        ``HubClientMixin.upload_model_file`` exactly: ``requests`` must set its
-        own multipart Content-Type boundary header, which a JSON-oriented
-        ``self._request`` would override. On ``STORAGE_BACKEND=s3`` the caller
-        never reaches this method — it PUTs straight to the presigned URL
-        ``initiate_model_artifact`` returned.
-        """
-        path = Path(file_path)
-        url = f"{self.api_url}{upload_url}"
-        try:
-            with path.open("rb") as fh:
-                resp = requests.post(
-                    url,
-                    headers=self._headers(),
-                    files={"file": (path.name, fh)},
-                    timeout=DEFAULT_TIMEOUT,
-                    allow_redirects=ALLOW_REDIRECTS,
-                )
-        except requests.ConnectionError as exc:
-            raise APIError(0, f"Connection failed: {exc}") from exc
-        except requests.Timeout as exc:
-            raise APIError(0, f"Request timed out: {exc}") from exc
-        raise_for_model(resp)
 
     def download_model_artifact_stream(
         self, version_id: str, artifact_id: str, dest_path: Path
-    ) -> tuple[Path, str | None]:
-        """Stream-download one artifact to ``dest_path``.
+    ) -> Path:
+        """Save one artifact to ``dest_path`` through its redirect to storage.
 
-        Mirrors ``CheckpointsClientMixin.download_checkpoint_stream``: follows a
-        307/308 redirect to a presigned object-storage URL (fetched with no
-        ``Authorization`` header — the URL itself is the credential) on
-        ``STORAGE_BACKEND=s3``, or streams the response body directly on
-        ``local``. Returns ``(dest_path, expected_sha256)`` — the caller must
-        verify the checksum.
+        The storage request carries no credential. The caller verifies the digest.
         """
-        url = (
-            f"{self.api_url}/api/v1/model-versions/{quote_path_segment(version_id)}"
-            f"/artifacts/{quote_path_segment(artifact_id)}/download"
+        url = self.api_url + v2(
+            "/registry/versions/{v}/artifacts/{a}/content", v=version_id, a=artifact_id
         )
-        resp = self._get_stream(url)
-        expected_checksum = resp.headers.get("X-Checksum-SHA256")
-
-        if is_redirect_response(resp):
-            resp = self._follow_one_redirect(resp)
-            expected_checksum = expected_checksum or resp.headers.get("X-Checksum-SHA256")
-
-        if not is_success_response(resp):
-            # Read the (small) error body first so the mapper sees its markers.
-            _ = resp.content
-            raise_for_generic(resp, ModelNotFoundError, artifact_id)
-
-        written = self._stream_response_to_file(resp, Path(dest_path))
-        return written, expected_checksum
+        try:
+            with self._get_stream(url) as response:
+                if not is_redirect_response(response):
+                    raise_for_model(read_error_prefix(response), artifact_id)
+                    raise ResponseError(response.status_code, "Missing storage redirect")
+                with self._follow_one_redirect(response) as data:
+                    if data.status_code != 200:
+                        raise APIError(data.status_code, "Storage download refused")
+                    return self._stream_response_to_file(data, Path(dest_path))
+        except requests.RequestException:
+            raise APIError(0, "Artifact download interrupted") from None

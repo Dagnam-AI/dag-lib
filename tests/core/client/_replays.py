@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
-RUNS = f"{API}/api/v1/training/foundation-runs"
+RUNS = f"{API}/v2/training/foundation-runs"
 RUN: JsonObject = {"project_id": "p1", "dataset_version_id": "ds-1-v2", "recipe_key": "r@1.2"}
 LOST = "lost"
 """A scripted outcome: the platform commits the create and the client never hears the answer."""

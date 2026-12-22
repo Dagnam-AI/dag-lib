@@ -18,7 +18,7 @@
 ## SDK (`import dagnam`)
 - Use `dagnam.resources.training.compute_options(project_id, framework, config)` and pass `compute={"class": row["class"], "gpu_count": row["gpu_count"]}` and `rate_id=row["rate_id"]` to `dagnam.create_training_job`. Confirm resource warnings only with user approval.
 - `dagnam.stream_training(job_id)` receives job updates, metric and log batches and an end event. A reconnect sends the last event ID. Checkpoint downloads follow one redirect without credentials and check SHA-256 when supplied. Set `require_checkpoint_checksum=true` to refuse missing checksums.
-- `dagnam.resume(job_id) -> dict` — continue a paused job (raises `InsufficientCreditsError`, or `TrainingStateError` with `.reason` `not_paused` / `checkpoint_unavailable`). **[guardrail: costly]**
+- `dagnam.resume(job_id) -> dict` — continue a paused job (raises `InsufficientCreditsError`, or `TrainingStateError` with `.reason` a `resume_*` code or `checkpoint_gone`). **[guardrail: costly]**
 - `dagnam.get_training_job(job_id)`, `dagnam.list_training_jobs(cursor=None, limit=20, status=None, project_id=None)`, `dagnam.cancel_training_job(job_id)`, `dagnam.delete_training_jobs(job_ids)`, `dagnam.training_logs(job_id, ...)`, `dagnam.training_metrics(job_id, ...)`, `dagnam.training_metrics_summary(job_id)`.
 - `dagnam.download_checkpoint(job_id, checkpoint_id=None, *, cache_dir=None, prefer_best=False) -> Path`: the latest checkpoint by default; `prefer_best=True` picks the best one (falling back to the latest).
 

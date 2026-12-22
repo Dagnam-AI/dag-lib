@@ -1,4 +1,4 @@
-"""Model registry — sync SDK surface: push, resolve, download, lineage.
+"""Model registry — sync SDK surface: resolve, download, lineage (push: ``model_artifacts``).
 
 Uses the same checksum-addressed local cache primitives as
 ``resources/checkpoints.py`` (``dagnam/data/cache.py``), under a sibling
@@ -13,31 +13,16 @@ observe a partially-written or corrupted cache entry.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import logging
 import os
 from pathlib import Path
-import time
-
-import requests
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.client.base import (
-    is_success_response,
-    safe_download_basename,
-    safe_error_body_from_response,
-)
-from dagnam._core.client.base_download import ALLOW_REDIRECTS, scrub_secret_params
+from dagnam._core.client.base import safe_download_basename
 from dagnam._core.config import load_config
-from dagnam._core.exceptions import (
-    APIError,
-    ChecksumError,
-    ModelError,
-    ModelNotFoundError,
-    TrainingStateError,
-)
+from dagnam._core.exceptions import ChecksumError, ModelNotFoundError
 from dagnam._core.resolver import resolve_client
-from dagnam._types import JsonArray, JsonObject, JsonValue
+from dagnam._types import JsonObject, ensure_json_array
 from dagnam.data.cache import (
     cache_dir_name,
     compute_file_checksum,
@@ -46,30 +31,11 @@ from dagnam.data.cache import (
     get_cache_size,
     touch_cache,
 )
+from dagnam.resources.model_artifacts import push, push_run_artifacts
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL_CACHE_DIR: Path = Path.home() / ".dagnam" / "models"
-
-_ARTIFACT_TYPE_BY_NAME: dict[str, str] = {
-    "adapter_model.safetensors": "adapter",
-    "adapter_config.json": "adapter",
-    "tokenizer.json": "tokenizer",
-    "tokenizer_config.json": "tokenizer",
-    "special_tokens_map.json": "tokenizer",
-    "config.json": "architecture_config",
-    "README.md": "readme",
-}
-
-
-def _infer_artifact_type(path: Path) -> str:
-    """Infer an artifact's registry type from its filename.
-
-    Table-driven lookup via ``_ARTIFACT_TYPE_BY_NAME``, falling back to
-    ``"weights"`` for anything unmatched — new filename patterns extend the
-    table, never an ``if name == X`` branch chain.
-    """
-    return _ARTIFACT_TYPE_BY_NAME.get(path.name, "weights")
 
 
 def _artifact_filename(artifact: JsonObject, artifact_id: str) -> str:
@@ -107,189 +73,6 @@ def _resolve_model_cache_budget() -> int | None:
     if isinstance(configured, bool) or not isinstance(configured, int) or configured <= 0:
         return None
     return configured
-
-
-def _put_to_presigned_url(url: str, file_path: Path, headers: JsonValue | None) -> None:
-    """PUT a file straight to a presigned object-storage URL.
-
-    Only reached when ``initiate_model_artifact`` reports ``upload_method
-    == "PUT"`` (an ``STORAGE_BACKEND=s3`` backend) — the client-layer
-    ``upload_model_artifact_direct`` is POST-only, the local-backend
-    fallback route. A raw, unauthenticated, non-redirect-following
-    ``requests.put`` mirrors ``BaseDagnamClient._get_stream_no_auth``'s
-    treatment of presigned URLs: the signature already rides in the query
-    string, and following a redirect could smuggle the upload to an
-    attacker-controlled host.
-    """
-    header_map: dict[str, str] = (
-        {str(k): str(v) for k, v in headers.items()} if isinstance(headers, dict) else {}
-    )
-    try:
-        with file_path.open("rb") as handle:
-            resp = requests.put(
-                url,
-                data=handle,
-                headers=header_map,
-                timeout=(10, 3600),
-                allow_redirects=ALLOW_REDIRECTS,
-            )
-    except requests.ConnectionError as exc:
-        raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
-    except requests.Timeout as exc:
-        raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
-    if not is_success_response(resp):
-        raise ModelError(
-            f"presigned upload of {file_path.name} failed: "
-            f"{resp.status_code} {safe_error_body_from_response(resp)}"
-        )
-
-
-def push(
-    *,
-    name: str,
-    slug: str,
-    description: str,
-    files: Sequence[str],
-    origin: str = "imported",
-    license: str = "mit",
-    visibility: str = "private",
-    client: DagnamClient | None = None,
-    api_key: str | None = None,
-    api_url: str | None = None,
-) -> JsonObject:
-    """Create a registry entry + draft version, then upload and finalize.
-
-    Uploads every file in ``files`` as an artifact — each one's registry
-    ``artifact_type`` is inferred from its filename via
-    :func:`_infer_artifact_type` — and finalizes the version. Returns the
-    finalized version's JSON body (``status == "ready"``).
-
-    Raises:
-        FileNotFoundError: a path in ``files`` does not exist. Checked up
-            front, before any network call, so a typo never leaves an
-            orphaned draft entry/version on the server.
-        ModelError: the server rejected the entry/version/artifact/finalize
-            request (e.g. a duplicate slug), or a presigned upload failed.
-    """
-    for file_str in files:
-        if not Path(file_str).is_file():
-            raise FileNotFoundError(f"artifact file not found: {file_str}")
-
-    resolved = resolve_client(client, api_key, api_url)
-
-    entry = resolved.create_model_entry(
-        {"name": name, "slug": slug, "description": description, "visibility": visibility}
-    )
-    version = resolved.create_model_version(
-        str(entry["id"]), {"origin": origin, "license": license}
-    )
-    version_id = str(version["id"])
-
-    for file_str in files:
-        file_path = Path(file_str)
-        size_bytes = file_path.stat().st_size
-        artifact_type = _infer_artifact_type(file_path)
-        initiate = resolved.initiate_model_artifact(
-            version_id,
-            {
-                "artifact_type": artifact_type,
-                "logical_key": f"{artifact_type}/{file_path.name}",
-                "size_bytes": size_bytes,
-            },
-        )
-        upload_url = str(initiate["upload_url"])
-
-        if initiate["upload_method"] == "PUT":
-            _put_to_presigned_url(upload_url, file_path, initiate.get("headers"))
-        else:
-            resolved.upload_model_artifact_direct(upload_url, file_path)
-
-        digest = compute_file_checksum(file_path)
-        resolved.complete_model_artifact(
-            version_id,
-            str(initiate["artifact_id"]),
-            {"sha256": digest, "size_bytes": size_bytes},
-        )
-
-    return resolved.finalize_model_version(version_id)
-
-
-# The platform publishes only once it has checked every file: ask again, about four minutes in all.
-_FINALIZE_WAITS = (5, 10, 20, 30, 30, 30, 30, 30, 30)
-
-
-def push_run_artifacts(
-    *,
-    files: Sequence[str],
-    job_id: str | None = None,
-    client: DagnamClient | None = None,
-    api_key: str | None = None,
-    api_url: str | None = None,
-) -> JsonObject:
-    """Publish a training run's own output to the registry, from inside the run.
-
-    The narrow counterpart to :func:`push`: the caller declares only the files it
-    produced, and the platform derives the registry entry and version from the
-    training job. Each file is one artifact, its type read from its name
-    (``model.safetensors`` is the weights), so two files of one type are refused.
-
-    ``job_id`` defaults to ``DAGNAM_JOB_ID``. Inside that job the resolved
-    credential is the run token; otherwise a run token is minted for the job.
-    A ``client`` you pass must already hold one.
-
-    Safe to run again: a file the platform has already verified is skipped, and
-    a published version is answered unchanged.
-
-    Returns ``{"version_id", "status": "ready"}``.
-
-    Raises:
-        FileNotFoundError: a path in ``files`` does not exist, before any request.
-        ModelError: no job id, or two files of one artifact type.
-        UploadError: storage did not take a file.
-        AuthError: no usable run token.
-        TrainingJobNotFoundError: no such job, or the run token opens nothing now.
-        TrainingStateError: the job takes no artifacts.
-        APIError: any other refusal, including a model still unverified after the waits.
-    """
-    paths = [Path(file_str) for file_str in files]
-    for path in paths:
-        if not path.is_file():
-            raise FileNotFoundError(f"artifact file not found: {path}")
-
-    run_id = job_id if job_id is not None else os.environ.get("DAGNAM_JOB_ID")
-    if not run_id:
-        raise ModelError(
-            "no training job id: pass job_id=... or set DAGNAM_JOB_ID in the run's environment"
-        )
-
-    typed = {_infer_artifact_type(path): path for path in paths}
-    if len(typed) != len(paths):
-        raise ModelError("two files are the same artifact type; push one file of each type")
-
-    resolved = resolve_client(client, api_key, api_url)
-    if client is None:
-        if run_id == os.environ.get("DAGNAM_JOB_ID"):
-            resolved.bind_run_token(run_id, resolved.api_key)
-        else:
-            resolved.mint_run_token(run_id)
-
-    for name, path in typed.items():
-        try:
-            resolved.upload_run_artifact(
-                run_id, path, name=name, sha256=compute_file_checksum(path)
-            )
-        except TrainingStateError as exc:
-            if exc.reason != "duplicate_artifact":
-                raise
-
-    for wait in _FINALIZE_WAITS:
-        try:
-            return resolved.finalize_run_artifacts(run_id)
-        except APIError as exc:
-            if exc.status_code != 422:
-                raise
-        time.sleep(wait)
-    return resolved.finalize_run_artifacts(run_id)
 
 
 def resolve(
@@ -330,8 +113,8 @@ def list_artifacts(
     client: DagnamClient | None = None,
     api_key: str | None = None,
     api_url: str | None = None,
-) -> JsonArray:
-    """List a model version's artifacts (``id``, ``artifact_type``, ``logical_key``, ...).
+) -> JsonObject:
+    """The page of a version's artifacts (``id``, ``artifact_type``, ``logical_key``, ...).
 
     The ``id`` of an entry is what :func:`download` takes as ``artifact_id``.
 
@@ -402,7 +185,7 @@ def download(
     base_dir = Path(cache_dir) if cache_dir is not None else DEFAULT_MODEL_CACHE_DIR
     version_dir = base_dir / cache_dir_name(version_id)
 
-    artifacts = resolved.list_model_version_artifacts(version_id)
+    artifacts = ensure_json_array(resolved.list_model_version_artifacts(version_id).get("items"))
     artifact = next(
         (a for a in artifacts if isinstance(a, dict) and a.get("id") == artifact_id), None
     )
@@ -429,31 +212,22 @@ def download(
         version_dir.mkdir(parents=True, exist_ok=True)
         staging_path = dest_path.with_name(dest_path.name + ".partial")
 
-        written, server_sha = resolved.download_model_artifact_stream(
-            version_id, artifact_id, staging_path
-        )
-        if expected_sha is not None and server_sha is not None and expected_sha != server_sha:
-            written.unlink(missing_ok=True)
-            raise ChecksumError(
-                f"Artifact '{artifact_id}' checksum disagreement: authenticated metadata "
-                f"reported {expected_sha}, download response reported {server_sha}"
-            )
-        actual_sha = compute_file_checksum(written)
-        verify_sha = expected_sha or server_sha
-        if verify_sha is None:
-            written.unlink(missing_ok=True)
+        if expected_sha is None:
             raise ChecksumError(
                 f"Artifact '{artifact_id}' has no server-reported checksum to verify "
                 "against; refusing to cache an unverified model artifact."
             )
-        if actual_sha != verify_sha:
-            written.unlink(missing_ok=True)
-            raise ChecksumError(
-                f"Artifact '{artifact_id}' checksum mismatch: expected {verify_sha}, "
-                f"got {actual_sha}"
-            )
-
-        os.replace(written, dest_path)  # atomic promotion; never expose a partial file
+        try:
+            written = resolved.download_model_artifact_stream(version_id, artifact_id, staging_path)
+            actual_sha = compute_file_checksum(written)
+            if actual_sha != expected_sha:
+                raise ChecksumError(
+                    f"Artifact '{artifact_id}' checksum mismatch: expected {expected_sha}, "
+                    f"got {actual_sha}"
+                )
+            os.replace(written, dest_path)  # atomic promotion; never expose a partial file
+        finally:
+            staging_path.unlink(missing_ok=True)
         touch_cache(version_id, base_dir=base_dir)
 
     # Evict OUTSIDE the per-artifact lock, under evict_lru_locked's own global lock --

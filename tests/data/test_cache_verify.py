@@ -91,3 +91,13 @@ def test_save_metadata_without_data_file_has_no_cache_block(tmp_path: Path) -> N
     cache.save_metadata("ds1", {"id": "ds1"}, tmp_path)
     meta = cache.load_metadata("ds1", tmp_path)
     assert "_cache" not in meta
+
+
+def test_unverified_cache_never_satisfies_a_verified_load(tmp_path: Path) -> None:
+    _seed(tmp_path)
+    assert not cache.verify_cached("ds1", None, base_dir=tmp_path, full=True)
+
+
+def test_changed_checksum_invalidates_cheap_hit(tmp_path: Path) -> None:
+    _seed(tmp_path)
+    assert not cache.verify_cached("ds1", "changed", base_dir=tmp_path)

@@ -220,20 +220,34 @@ def run_training_attach(
             )
             return 0
 
-        run_upload_loop(
-            path=path,
-            job_id=job_id,
-            sink=sink,
-            should_continue=lambda: process.poll() is None,
-            poll_interval=poll_interval,
-            batch_size=batch_size,
-            retry_initial_interval=retry_initial_interval,
-            retry_max_interval=retry_max_interval,
-            max_pending=max_pending,
-            final_upload_attempts=final_upload_attempts,
-        )
+        try:
+            run_upload_loop(
+                path=path,
+                job_id=job_id,
+                sink=sink,
+                should_continue=lambda: process.poll() is None,
+                poll_interval=poll_interval,
+                batch_size=batch_size,
+                retry_initial_interval=retry_initial_interval,
+                retry_max_interval=retry_max_interval,
+                max_pending=max_pending,
+                final_upload_attempts=final_upload_attempts,
+            )
+        except Exception as exc:  # reporting must never stop the command being reported on
+            sys.stderr.write(
+                f"Dagnam: reporting stopped ({str(exc) or type(exc).__name__}); "
+                "the command keeps running.\n"
+            )
         exit_code = int(process.wait())
         process_reaped = True
+        # Inside the job the platform's runner ends the run, not this process.
+        if os.environ.get("DAGNAM_JOB_ID") != job_id:
+            try:
+                sink.end("completed" if exit_code == 0 else "failed")
+            except (
+                Exception
+            ) as exc:  # already ended by the command's own last event, or unreachable
+                sys.stderr.write(f"Dagnam: the run's ending was not recorded ({exc}).\n")
         return exit_code
     except UploadRetriesExhaustedError:
         return 1

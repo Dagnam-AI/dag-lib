@@ -19,23 +19,22 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from dagnam._core._resume import confirmed_by, created_body, gone
-from dagnam._core.client.base import DEFAULT_TIMEOUT, BaseDagnamClient, requests
-from dagnam._core.client.base_download import ALLOW_REDIRECTS
+from dagnam._core.client.base import BaseDagnamClient, requests
 from dagnam._core.client.common import (
-    quote_path_segment,
     raise_for_generic,
     raise_for_model,
     requests_query_params,
-    response_json_value,
+    response_json_object,
 )
 from dagnam._core.exceptions import EvaluationRunNotFoundError, FoundationRunNotFoundError
-from dagnam._types import JsonArray, JsonObject, JsonValue, QueryParams, ResponseLike
+from dagnam._core.pagination import page_params
+from dagnam._core.wire import v2
+from dagnam._types import JsonObject, QueryParams, ResponseLike
 
-_CATALOG_PATH = "/api/v1/foundation-catalog"
-_RECIPES_PATH = "/api/v1/training/recipes"
-_RUNS_PATH = "/api/v1/training/foundation-runs"
-_EVALUATIONS_PATH = "/api/v1/training/evaluations"
-_MODEL_VERSIONS_PATH = "/api/v1/model-versions"
+_CATALOG_PATH = v2("/registry/foundation-catalog")
+_RECIPES_PATH = v2("/training/recipes")
+_RUNS_PATH = v2("/training/foundation-runs")
+_EVALUATIONS_PATH = v2("/training/evaluations")
 
 
 def raise_for_foundation_run(resp: ResponseLike, run_id: str | None = None) -> None:
@@ -73,57 +72,47 @@ class FoundationClientMixin(BaseDagnamClient):
         *,
         run_id: str | None = None,
         params: QueryParams | None = None,
-        json_body: JsonValue = None,
+        json_body: JsonObject | None = None,
         idempotent: bool = False,
         resumable: bool = False,
         confirm: Callable[[requests.Response], bool] | None = None,
         read_back: Callable[[str], JsonObject] | None = None,
-    ) -> JsonValue:
-        """Issue an authenticated foundation request and decode its JSON body.
+    ) -> JsonObject:
+        """Issue an authenticated foundation request and decode its JSON object.
 
-        Every route here answers JSON on success, so a body that will not
-        decode raises :class:`ResponseError` rather than being smuggled
-        through as text -- a gateway's HTML error page is not an empty recipe
-        list.
+        Every route here answers a JSON object on success, so a body that will not
+        decode raises :class:`ResponseError` -- a gateway's HTML error page is not
+        an empty recipe list.
         """
         resp = self._request(
             method,
-            f"{self.api_url}{path}",
+            path,
             raise_for=lambda r: raise_for_foundation_run(r, run_id),
             params=requests_query_params(params),
             json=json_body,
-            timeout=DEFAULT_TIMEOUT,
-            allow_redirects=ALLOW_REDIRECTS,
+            allow_redirects=False,
             idempotent=idempotent,
             resumable=resumable,
             confirm=confirm,
         )
-        value = response_json_value(resp)
-        if read_back is not None and isinstance(value, dict):
+        value = response_json_object(resp)
+        if read_back is not None:
             # A replay that dropped its body points at the run it made: read it.
-            return created_body(resp, value, read_back, "run_id")
+            return self._expect_object(created_body(resp, value, read_back, "run_id"))
         return value
 
-    def list_foundation_catalog(self, *, page: int = 1, limit: int = 20) -> JsonArray:
-        """One bounded page of the curated base models. ``GET /foundation-catalog``.
+    def list_foundation_catalog(
+        self, *, cursor: str | None = None, limit: int | None = None
+    ) -> JsonObject:
+        """One page of the curated base models, each row as served."""
+        return self._foundation_request("GET", _CATALOG_PATH, params=page_params(limit, cursor))
 
-        ``limit`` is capped server-side; asking for more is rejected rather
-        than silently trimmed.
-        """
-        return self._expect_array(
-            self._foundation_request("GET", _CATALOG_PATH, params={"page": page, "limit": limit})
-        )
-
-    def list_training_recipes(self) -> JsonArray:
-        """Every shipped training recipe, serialized. ``GET /training/recipes``.
-
-        Each entry carries its hyperparameter JSON Schema under
-        ``"hyperparameters"``. Returned untouched -- see the module docstring.
-        """
-        return self._expect_array(self._foundation_request("GET", _RECIPES_PATH))
+    def list_training_recipes(self) -> JsonObject:
+        """The page of shipped training recipes, each with its hyperparameters as served."""
+        return self._foundation_request("GET", _RECIPES_PATH)
 
     def create_foundation_run(self, payload: JsonObject) -> JsonObject:
-        """Submit a fine-tuning run. ``POST /training/foundation-runs``.
+        """Submit a fine-tuning run. ``POST /v2/training/foundation-runs``.
 
         Sends an ``Idempotency-Key``: this call reserves GPU credits, so a
         transient failure must retry into a server-side replay rather than
@@ -132,26 +121,22 @@ class FoundationClientMixin(BaseDagnamClient):
         second: the body names the project and the dataset version. A replay is
         read back, and a run deleted since is submitted afresh.
         """
-        return self._expect_object(
-            self._foundation_request(
-                "POST",
-                _RUNS_PATH,
-                json_body=payload,
-                idempotent=True,
-                resumable=True,
-                read_back=self.get_foundation_run,
-                confirm=confirmed_by(
-                    self.get_foundation_run, gone(FoundationRunNotFoundError), "run_id"
-                ),
-            )
+        return self._foundation_request(
+            "POST",
+            _RUNS_PATH,
+            json_body=payload,
+            idempotent=True,
+            resumable=True,
+            read_back=self.get_foundation_run,
+            confirm=confirmed_by(
+                self.get_foundation_run, gone(FoundationRunNotFoundError), "run_id"
+            ),
         )
 
     def get_foundation_run(self, run_id: str) -> JsonObject:
         """Read one run's frozen specification and its job's live status."""
-        return self._expect_object(
-            self._foundation_request(
-                "GET", f"{_RUNS_PATH}/{quote_path_segment(run_id)}", run_id=run_id
-            )
+        return self._foundation_request(
+            "GET", v2("/training/foundation-runs/{r}", r=run_id), run_id=run_id
         )
 
     def _evaluation_request(
@@ -160,60 +145,43 @@ class FoundationClientMixin(BaseDagnamClient):
         path: str,
         *,
         run_id: str | None = None,
-        json_body: JsonValue = None,
+        json_body: JsonObject | None = None,
         idempotent: bool = False,
-    ) -> JsonValue:
-        """Issue an authenticated evaluation request and decode its JSON body.
-
-        A sibling of ``_foundation_request`` rather than a shared call: an
-        evaluation run's 404 maps to its own typed error
-        (``EvaluationRunNotFoundError``), never ``FoundationRunNotFoundError``.
-        """
+    ) -> JsonObject:
+        """Like ``_foundation_request``, but a 404 names an evaluation run."""
         resp = self._request(
             method,
-            f"{self.api_url}{path}",
+            path,
             raise_for=lambda r: raise_for_evaluation_run(r, run_id),
             json=json_body,
-            timeout=DEFAULT_TIMEOUT,
-            allow_redirects=ALLOW_REDIRECTS,
+            allow_redirects=False,
             idempotent=idempotent,
         )
-        return response_json_value(resp)
+        return response_json_object(resp)
 
     def create_evaluation(self, payload: JsonObject) -> JsonObject:
-        """Submit an evaluation run. ``POST /training/evaluations``.
+        """Submit an evaluation run. ``POST /v2/training/evaluations``.
 
         Sends an ``Idempotency-Key``: like a fine-tuning run, this reserves a
-        job slot and starts dispatch, so a transient failure must retry into a
-        server-side replay rather than start a second run. The payload is
-        forwarded exactly as given and the response exactly as served -- an
-        evaluation specification is scored server-side; this layer does not
-        interpret it.
+        job slot and starts dispatch. The payload is forwarded exactly as given
+        and the response exactly as served.
         """
-        return self._expect_object(
-            self._evaluation_request("POST", _EVALUATIONS_PATH, json_body=payload, idempotent=True)
+        return self._evaluation_request(
+            "POST", _EVALUATIONS_PATH, json_body=payload, idempotent=True
         )
 
     def get_evaluation(self, run_id: str) -> JsonObject:
         """Read one evaluation run's frozen specification."""
-        return self._expect_object(
-            self._evaluation_request(
-                "GET", f"{_EVALUATIONS_PATH}/{quote_path_segment(run_id)}", run_id=run_id
-            )
+        return self._evaluation_request(
+            "GET", v2("/training/evaluations/{r}", r=run_id), run_id=run_id
         )
 
-    def list_version_evaluations(self, version_id: str) -> JsonArray:
-        """Every scorer result recorded against this model version, from any run.
-
-        ``GET /model-versions/{id}/evaluations``. Results are forwarded
-        exactly as served -- fabricating or dropping a scorer's row here would
-        misrepresent what was actually measured.
-        """
+    def list_version_evaluations(self, version_id: str) -> JsonObject:
+        """The page of scorer results recorded against this model version, from any run."""
         resp = self._request(
             "GET",
-            f"{self.api_url}{_MODEL_VERSIONS_PATH}/{quote_path_segment(version_id)}/evaluations",
+            v2("/registry/versions/{v}/evaluations", v=version_id),
             raise_for=lambda r: raise_for_model(r, version_id),
-            timeout=DEFAULT_TIMEOUT,
-            allow_redirects=ALLOW_REDIRECTS,
+            allow_redirects=False,
         )
-        return self._expect_array(response_json_value(resp))
+        return response_json_object(resp)

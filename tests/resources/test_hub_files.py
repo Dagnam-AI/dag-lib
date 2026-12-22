@@ -45,7 +45,7 @@ def _listing(*states: str | None) -> JsonObject:
         {"id": f"f{n}", **({} if state is None else {"scan_status": state})}
         for n, state in enumerate(states)
     ]
-    return {"model_id": "m1", "version_id": "v1", "files": list(files)}
+    return {"model_id": "m1", "version_id": "v1", "items": list(files)}
 
 
 class TestWaitForInspection:
@@ -87,15 +87,15 @@ class TestWaitForInspection:
         assert len(hub.wait_for_inspection("m1", client=client)) == 2
         assert clock.sleeps == []
 
-    def test_a_listing_without_a_files_list_reads_as_empty(self, clock: _Clock) -> None:
+    def test_a_listing_without_an_items_list_reads_as_empty(self, clock: _Clock) -> None:
         client = MagicMock(spec=DagnamClient)
-        client.list_hub_model_files.side_effect = [{"files": "nope"}, {}]
+        client.list_hub_model_files.side_effect = [{"items": "nope"}, {}]
         assert hub.wait_for_inspection("m1", client=client) == []
         assert hub.wait_for_inspection("m1", client=client) == []
 
     def test_a_non_object_entry_is_ignored(self, clock: _Clock) -> None:
         client = MagicMock(spec=DagnamClient)
-        client.list_hub_model_files.return_value = {"files": ["x", {"id": "f1"}]}
+        client.list_hub_model_files.return_value = {"items": ["x", {"id": "f1"}]}
         assert hub.wait_for_inspection("m1", client=client) == [{"id": "f1"}]
 
     def test_it_raises_after_the_timeout_and_names_the_next_step(self, clock: _Clock) -> None:

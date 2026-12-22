@@ -29,7 +29,7 @@ def listed_files(
     client: DagnamClient, model_id: str, version_id: Optional[str] = None
 ) -> list[JsonObject]:
     """The file objects of a version (the page's default list without ``version_id``)."""
-    listing = client.list_hub_model_files(model_id, version_id=version_id).get("files")
+    listing = client.list_hub_model_files(model_id, version_id=version_id).get("items")
     return (
         [entry for entry in listing if isinstance(entry, dict)] if isinstance(listing, list) else []
     )
@@ -67,28 +67,20 @@ def wait_for_inspection(
         time.sleep(poll)
 
 
-_CONVERTED_SUFFIXES = frozenset({"pt", "pth", "h5"})
-
-
 def stored_name(file_path: str) -> str:
-    """The name the hub stores a local file under.
+    """The name the hub stores a local file under: its base name.
 
-    A PyTorch ``.pt``/``.pth`` or HDF5 ``.h5`` file is converted by the platform and stored as
-    ``<stem>.safetensors`` (``model.weights.h5`` becomes ``model.weights.safetensors``);
-    every other file keeps its base name. Two local files with the same stored name are one
-    file to the hub, which is why ``publish`` refuses them up front.
+    Two local files with the same stored name are one file to the hub, which is why
+    ``publish`` refuses them up front.
     """
-    name = Path(file_path).name
-    stem, dot, suffix = name.rpartition(".")
-    if dot and suffix.lower() in _CONVERTED_SUFFIXES:
-        return f"{stem}.safetensors"
-    return name
+    return Path(file_path).name
 
 
 def replace_refused_copy(
     resolved: DagnamClient, model_id: str, version_id: Optional[str], file_path: str
 ) -> bool:
-    """Remove the server's refused file of this name, so a resumed upload can try again."""
+    """Remove the server's refused files of this name, so a resumed upload can try again."""
+    removed = False
     name = stored_name(file_path).casefold()
     for entry in listed_files(resolved, model_id, version_id):
         file_name = entry.get("file_name")
@@ -98,8 +90,8 @@ def replace_refused_copy(
             and file_name.casefold() == name
         ):
             resolved.delete_hub_model_file(model_id, str(entry["id"]))
-            return True
-    return False
+            removed = True
+    return removed
 
 
 def _refusal(entry: JsonObject) -> str:
@@ -173,6 +165,35 @@ def delete_file(
     resolve_client(client, api_key, api_url).delete_hub_model_file(str(model_id), str(file_id))
 
 
+def add_file_from_training(
+    model_id: str | UUID,
+    job_id: str | UUID,
+    *,
+    artifact: Optional[str] = None,
+    checkpoint_id: Optional[str] = None,
+    version_id: Optional[str] = None,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """Attach a checkpoint of your own training run to a draft, with no download or upload.
+
+    ``artifact`` is ``final`` (the default), ``best_checkpoint`` or ``checkpoint`` (the default
+    with ``checkpoint_id``, which it needs). The file is ``pending`` until inspected.
+
+    >>> dagnam.hub.add_file_from_training("model_abc", "job_1")["scan_status"]
+    'pending'
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.add_file_from_training(
+        str(model_id),
+        str(job_id),
+        artifact=artifact,
+        checkpoint_id=checkpoint_id,
+        version_id=version_id,
+    )
+
+
 def link_design(
     model_id: str | UUID,
     version_id: str | UUID,
@@ -205,6 +226,7 @@ def link_design(
 
 __all__ = [
     "InspectionTimeoutError",
+    "add_file_from_training",
     "await_clean_files",
     "delete_file",
     "link_design",

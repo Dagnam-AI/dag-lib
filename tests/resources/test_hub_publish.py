@@ -277,37 +277,33 @@ class TestResume:
         client.create_hub_model.assert_not_called()
         client.upload_model_file.assert_not_called()
 
-    @pytest.mark.parametrize(
-        ("first", "second"),
-        [("a.pt", "a.safetensors"), ("a.pt", "a.pth"), ("A.PT", "a.safetensors")],
-    )
-    def test_names_that_collide_after_conversion_are_refused(
-        self, tmp_path: Path, first: str, second: str
-    ) -> None:
-        """A PyTorch file is stored as <stem>.safetensors, so these pairs are one name on the hub."""
+    def test_names_that_differ_only_by_case_are_refused(self, tmp_path: Path) -> None:
         client, _files = _client(tmp_path)
-        pair = [tmp_path / first, tmp_path / second]
+        (tmp_path / "c").mkdir()
+        pair = [tmp_path / "a.safetensors", tmp_path / "c" / "A.safetensors"]
         for path in pair:
             path.write_bytes(b"z")
-        with pytest.raises(ValueError, match=r"a\.safetensors"):
+        with pytest.raises(ValueError, match="one name"):
             _publish(client, [str(path) for path in pair])
         client.create_hub_model.assert_not_called()
 
+    @pytest.mark.parametrize("name", ["a.pt", "a.pth", "a.bin", "a.h5", "other.json"])
+    def test_a_refused_format_is_refused_before_the_page_exists(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        client, _files = _client(tmp_path)
+        path = tmp_path / name
+        path.write_bytes(b"z")
+        with pytest.raises(ValueError, match="convert-to-safetensors"):
+            _publish(client, [str(path)])
+        with pytest.raises(ValueError, match="convert-to-safetensors"):
+            hub.publish_version("m1", "1.1.0", files=[str(path)], client=client)
+        client.create_hub_model.assert_not_called()
+        client.create_hub_model_version.assert_not_called()
 
-@pytest.mark.parametrize(
-    ("local", "stored"),
-    [
-        ("weights.pt", "weights.safetensors"),
-        ("weights.pth", "weights.safetensors"),
-        ("model.weights.h5", "model.weights.safetensors"),
-        ("v2.final.PT", "v2.final.safetensors"),
-        ("weights.safetensors", "weights.safetensors"),
-        ("head.onnx", "head.onnx"),
-        ("noext", "noext"),
-    ],
-)
-def test_stored_name_maps_pytorch_files_to_safetensors(local: str, stored: str) -> None:
-    assert stored_name(f"/tmp/some/dir/{local}") == stored
+
+def test_stored_name_is_the_base_name() -> None:
+    assert stored_name("/tmp/some/dir/head.onnx") == "head.onnx"
 
 
 def test_docstring_examples_use_task_types_the_platform_accepts() -> None:
@@ -315,8 +311,6 @@ def test_docstring_examples_use_task_types_the_platform_accepts() -> None:
     assert 'task_type="classification"' in (hub.create.__doc__ or "")
     for fn in (hub.search, hub.create):
         assert "text-generation" not in (fn.__doc__ or "")
-    assert "500 MB" in (hub.upload_file.__doc__ or "")
-    assert "500 MB" in (hub.publish.__doc__ or "")
 
 
 DESIGN: JsonObject = {"diagram_state": {"nodes": []}, "architecture_config": {"layers": []}}
@@ -619,7 +613,7 @@ def _entry(file_id: str, name: str, state: str | None, **extra: JsonValue) -> Js
 
 
 def _files(*entries: JsonObject) -> JsonObject:
-    return {"model_id": "m1", "version_id": "d1", "files": list(entries)}
+    return {"model_id": "m1", "version_id": "d1", "items": list(entries)}
 
 
 def _inspecting(tmp_path: Path) -> tuple[MagicMock, list[str]]:
@@ -674,12 +668,13 @@ class TestWaitBeforeFinalize:
         client, files = _client(tmp_path)
         client.upload_model_file.side_effect = [APIError(409, "dup"), {"id": "f2"}]
         client.list_hub_model_files.side_effect = [
-            _files(_entry("f1", "weights.safetensors", "clean")),  # the rejected-copy lookup
+            _files(),  # the refused-copy lookup before each file
+            _files(),
             _files(_entry("f1", "weights.safetensors", "pending")),
             _files(_entry("f1", "weights.safetensors", "clean")),
         ]
         _publish(client, files, model_id="draft-1")
-        assert client.list_hub_model_files.call_count == 3
+        assert client.list_hub_model_files.call_count == 4
         client.finalize_hub_model.assert_called_once_with("draft-1")
 
 
@@ -717,12 +712,12 @@ class TestRefusedFiles:
         client, files = _inspecting(tmp_path)
         client.list_hub_model_files.return_value = _files(
             _entry("f1", "weights.safetensors", "rejected"),
-            _entry("f2", "earlier-run.pt", "rejected"),
+            _entry("f2", "earlier-run.onnx", "rejected"),
         )
         with pytest.raises(UploadError) as raised:
             _publish(client, files)
         assert "weights.safetensors was refused" in str(raised.value)
-        assert "earlier-run.pt was refused" in str(raised.value)
+        assert "earlier-run.onnx was refused" in str(raised.value)
         assert [call.args for call in client.delete_hub_model_file.call_args_list] == [
             ("m1", "f1"),
             ("m1", "f2"),
@@ -745,13 +740,14 @@ class TestRefusedFiles:
 
 
 class TestResumeAfterRefusal:
-    def test_a_409_on_a_name_the_server_refused_deletes_it_and_uploads_again(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_refused_copy_is_removed_before_the_file_is_sent_again(self, tmp_path: Path) -> None:
+        """The platform answers no 409 for a refused name: the old row must go first."""
         client, files = _client(tmp_path)
-        client.upload_model_file.side_effect = [APIError(409, "dup"), {"id": "f2"}]
         client.list_hub_model_files.side_effect = [
-            _files(_entry("old", "WEIGHTS.safetensors", "rejected")),
+            _files(
+                _entry("old", "WEIGHTS.safetensors", "rejected"),
+                _entry("older", "weights.safetensors", "rejected"),
+            ),
             _files(_entry("f2", "weights.safetensors", "clean")),
         ]
         states: list[str] = []
@@ -761,27 +757,12 @@ class TestResumeAfterRefusal:
             model_id="draft-1",
             on_file_progress=lambda _p, _i, _t, s: states.append(s),
         )
-        client.delete_hub_model_file.assert_called_once_with("draft-1", "old")
-        assert client.upload_model_file.call_count == 2
+        assert [c.args for c in client.delete_hub_model_file.call_args_list] == [
+            ("draft-1", "old"),
+            ("draft-1", "older"),
+        ]
+        client.upload_model_file.assert_called_once()
         assert states == ["uploading", "uploaded"]
-
-    def test_it_replaces_a_refused_copy_only_once(self, tmp_path: Path) -> None:
-        client, files = _client(tmp_path)
-        client.upload_model_file.side_effect = APIError(409, "dup")
-        client.list_hub_model_files.return_value = _files(
-            _entry("old", "weights.safetensors", "rejected")
-        )
-        states: list[str] = []
-        # The listing is static, so the wait that follows still sees the refused copy.
-        with pytest.raises(UploadError):
-            _publish(
-                client,
-                files[:1],
-                model_id="draft-1",
-                on_file_progress=lambda _p, _i, _t, s: states.append(s),
-            )
-        assert client.upload_model_file.call_count == 2
-        assert states[:3] == ["uploading", "skipped", "refused"]
 
     def test_a_409_on_a_name_that_is_not_refused_is_skipped(self, tmp_path: Path) -> None:
         client, files = _client(tmp_path)
@@ -801,6 +782,19 @@ class TestResumeAfterRefusal:
         assert states == ["uploading", "skipped"]
         client.upload_model_file.assert_called_once()
         client.delete_hub_model_file.assert_not_called()
+
+    def test_the_duplicate_file_code_is_skipped_on_a_resume(self, tmp_path: Path) -> None:
+        client, files = _client(tmp_path)
+        client.upload_model_file.side_effect = HubRuleError(409, "taken", code="duplicate_file")
+        client.list_hub_model_files.return_value = _files()
+        states: list[str] = []
+        _publish(
+            client,
+            files[:1],
+            model_id="draft-1",
+            on_file_progress=lambda _p, _i, _t, s: states.append(s),
+        )
+        assert states == ["uploading", "skipped"]
 
     def test_a_409_that_names_a_rule_is_not_a_duplicate(self, tmp_path: Path) -> None:
         client, files = _client(tmp_path)
@@ -917,7 +911,7 @@ class TestFailuresKeepTheDraftsId:
             _publish(client, files[:1])
         client.finalize_hub_model.assert_not_called()
 
-    def test_a_delete_error_in_the_resume_409_handler_names_the_draft(self, tmp_path: Path) -> None:
+    def test_a_delete_error_before_a_resumed_upload_names_the_draft(self, tmp_path: Path) -> None:
         client, files = _client(tmp_path)
         client.upload_model_file.side_effect = APIError(409, "dup")
         client.list_hub_model_files.return_value = _files(
@@ -932,9 +926,28 @@ class TestFailuresKeepTheDraftsId:
         assert "model_id='draft-1'" in message
         assert isinstance(raised.value.__cause__, APIError)
 
-    def test_a_list_error_in_the_resume_409_handler_names_the_draft(self, tmp_path: Path) -> None:
+    def test_a_list_error_before_a_resumed_upload_names_the_draft(self, tmp_path: Path) -> None:
         client, files = _client(tmp_path)
         client.upload_model_file.side_effect = APIError(409, "dup")
         client.list_hub_model_files.side_effect = HubModelNotFoundError("draft-1")
         with pytest.raises(UploadError, match=r"hub model draft-1.*model_id='draft-1'"):
             _publish(client, files[:1], model_id="draft-1")
+
+
+@pytest.mark.parametrize("status", ["published", "draft"])
+def test_a_lost_finalize_answer_reads_the_page(tmp_path: Path, status: str) -> None:
+    client, files = _client(tmp_path)
+    client.finalize_hub_model.side_effect = APIError(0, "lost")
+    client.get_hub_model.return_value = {"id": "m1", "status": status}
+    if status == "published":
+        assert _publish(client, files)["model"] == {"id": "m1", "status": "published"}
+    else:
+        with pytest.raises(HubError, match="may be published"):
+            _publish(client, files)
+
+
+def test_a_storage_limit_during_an_upload_still_names_the_draft(tmp_path: Path) -> None:
+    client, files = _client(tmp_path)
+    client.upload_model_file.side_effect = HubModelNotFoundError("m1")
+    with pytest.raises(UploadError, match=r"model_id='m1'"):
+        _publish(client, files)

@@ -1,14 +1,17 @@
 # Datasets reference
 
 ## CLI (`dagnam dataset ...`)
-- `dagnam dataset list [--type TYPE] [--search TEXT]` (+ `--json/--verbose/--output`) — list available datasets.
+- `dagnam dataset list [--scope mine|all] [--type TYPE] [--cursor TOKEN | --all] [--search TEXT]` (+ `--json/--verbose/--output`) — list available datasets.
 - `dagnam dataset info <dataset_id> [--show-download-url] [--json] [--output]` — metadata for one dataset.
 - `dagnam dataset download <dataset_id> [--output-dir .] [--no-progress]` — download a dataset locally.
 
-> There is no `dagnam dataset upload` CLI command — uploading is SDK-only (below).
+- `dagnam dataset upload FILE --type tabular --format csv` and `dagnam dataset import-url URL --name NAME --type tabular --format csv` wait for analysis by default. Use `--no-wait` to return early.
+- `dagnam dataset preview ID` shows samples. Use `versions ID` to find a version for `reports ID VERSION`, `scan-pii ID VERSION`, `split-explicit ID VERSION '{"train":[0],"test":[1]}'` or `split-by-ratio ID VERSION '{"train":0.8,"test":0.2}'`.
+
+Lists return `items` and `next_cursor`. Use `dagnam.datasets.list(scope="all", source_type="system")` for built-ins. The SDK also exposes `scan_pii`, `create_explicit_splits`, `split_by_ratio` and `list_version_reports` on `dagnam.datasets`. Wait for scans and explicit splits with `.wait().result()` and read the operation’s `result` field.
 
 ## SDK (`import dagnam`)
-- `dagnam.datasets.upload(path, name, dataset_type, format, description=None, visibility="private", license=None, progress_cb=None) -> dict` — upload a local file as a dataset.
+- `dagnam.datasets.upload(path, name, dataset_type, format, description=None, visibility="private", license=None, progress_cb=None) -> LongRunningOperation` — upload a local file as a dataset.
 - `dagnam.datasets.upload_from_url(url, name, dataset_type, format, ...) -> LongRunningOperation` — server-side ingest; poll with `op.wait().result()`.
 - `dagnam.load_dataset(dataset_id) -> DagnamDataset` — download (cached) + open. Convert into a framework loader:
   - `.to_pytorch_loader(batch_size=..., shuffle=...)`
@@ -19,7 +22,7 @@
 ## Recipe — upload then use
 ```python
 import dagnam
-ds = dagnam.datasets.upload("iris.csv", name="iris", dataset_type="tabular", format="csv")
+ds = dagnam.datasets.upload("iris.csv", name="iris", dataset_type="tabular", format="csv").wait().result()
 loader = dagnam.load_dataset(ds["id"]).to_pytorch_loader(batch_size=32, shuffle=True)
 ```
 

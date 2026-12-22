@@ -24,7 +24,7 @@ from dagnam._core._resume import (
 )
 from dagnam._core.exceptions import APIError, DagnamError, ProjectNotFoundError
 
-URL = "https://api.test/api/v1/training/foundation-runs"
+URL = "https://api.test/v2/training/foundation-runs"
 BODY = {"project_id": "p1", "dataset_version_id": "ds-1-v2"}
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 import requests_mock
@@ -917,3 +918,15 @@ def test_server_mode_makes_no_request_and_reads_the_same_sidecars(training_mod, 
         training_mod._finalize_stream()
         assert mock.call_count == 0
     assert training_mod._uploader_thread is None
+
+
+def test_the_failed_event_carries_the_reported_reason(training_mod, monkeypatch):
+    monkeypatch.delenv("DAGNAM_INTERNAL", raising=False)
+    training_mod._uploader_thread = SimpleNamespace(join=lambda **_kwargs: None)
+
+    training_mod.report_error(category="user_code", technical_summary="boom")
+    training_mod._finalize_stream()
+
+    with open(training_mod._metrics_path, encoding="utf-8") as fh:
+        last = [json.loads(line) for line in fh if line.strip()][-1]
+    assert (last["type"], last["technical_summary"]) == ("failed", "boom")

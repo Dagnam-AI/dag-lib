@@ -112,6 +112,9 @@ flax = [
     "flax>=0.7",
 ]
 aio = ["httpx>=0.27", "httpx-sse>=0.4"]
+# `dagnam convert-to-safetensors`. The torch floor is the one shared above: it is well past
+# the releases whose weights-only loader could be made to run code.
+convert = ["safetensors>=0.4", "torch>=2.13.0"]
 all = [
     "torch>=2.13.0",
     "torchvision>=0.19",
@@ -125,6 +128,7 @@ all = [
     "httpx>=0.27",
     "httpx-sse>=0.4",
     "sseclient-py>=1.7",
+    "safetensors>=0.4",
 ]
 
 [project.scripts]

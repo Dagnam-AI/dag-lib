@@ -24,11 +24,7 @@ _ALLOWED_SITES = {
     ("base_download.py", "_get_stream"),  # streaming GET, (connect, read) timeout tuple
     ("base_download.py", "_get_stream_no_auth"),  # streaming GET, no auth header
     ("datasets.py", "download_dataset"),  # streaming download with Range/resume
-    ("training.py", "open_training_stream"),  # stream=True SSE read
     # Multipart uploads — _request has no files= parameter.
-    ("datasets.py", "upload_dataset"),  # multipart, timeout=None
-    ("hub.py", "upload_model_file"),  # multipart data= streamed body with Content-Length
-    ("models.py", "upload_model_artifact_direct"),  # multipart files={"file": ...}
     # Unauthenticated registration POST — _request always attaches the bearer
     # auth header this must NOT send.
     ("account.py", "register"),

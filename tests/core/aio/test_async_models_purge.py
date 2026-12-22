@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 async def test_async_purge_model_version(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    route = mock.delete("/api/v1/model-versions/v1").mock(return_value=httpx.Response(204))
+    route = mock.delete("/v2/registry/versions/v1").mock(return_value=httpx.Response(204))
     assert await client.purge_model_version("v1") is None
     assert route.called
 
@@ -25,5 +25,5 @@ async def test_async_purge_model_version_returns_the_platforms_own_row(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     row = {"kind": "model_version", "id": "v1", "status": "deleted", "code": "deleted"}
-    mock.delete("/api/v1/model-versions/v1").mock(return_value=httpx.Response(200, json=row))
+    mock.delete("/v2/registry/versions/v1").mock(return_value=httpx.Response(200, json=row))
     assert await client.purge_model_version("v1") == row

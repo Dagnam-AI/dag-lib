@@ -75,14 +75,14 @@ def test_deployment_health_get(client: DagnamClient, rmock: RequestsMocker) -> N
 
 def test_path_identifiers_are_percent_encoded(client: DagnamClient, rmock: RequestsMocker) -> None:
     """Untrusted identifiers must not inject extra URL path/query syntax."""
-    url = f"{API}/api/v1/datasets/tenant%2Fdata%3Fversion%3Dlatest/meta"
+    url = f"{API}/v2/datasets/tenant%2Fdata%3Fversion%3Dlatest/meta"
     rmock.get(url, json={"id": "tenant/data?version=latest"})
 
     assert client.get_dataset_meta("tenant/data?version=latest") == {
         "id": "tenant/data?version=latest"
     }
     assert rmock.last_request.path.lower() == (
-        "/api/v1/datasets/tenant%2Fdata%3Fversion%3Dlatest/meta".lower()
+        "/v2/datasets/tenant%2Fdata%3Fversion%3Dlatest/meta".lower()
     )
 
 

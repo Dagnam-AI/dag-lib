@@ -22,7 +22,10 @@ def test_dataset_list_empty(
     run_cli: CliRunner, capsys: StrCapture, monkeypatch: PytestMonkeyPatch
 ) -> None:
     monkeypatch.setenv("DAGNAM_API_KEY", "k")
-    with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
+    with mock.patch(
+        "dagnam._core.client.DagnamClient.list_datasets",
+        return_value={"items": [], "next_cursor": None},
+    ):
         run_cli(["dataset", "list"])
     assert "No datasets found" in capsys.readouterr().out
 
@@ -33,15 +36,18 @@ def test_dataset_list_with_rows(
     monkeypatch.setenv("DAGNAM_API_KEY", "k")
     with mock.patch(
         "dagnam._core.client.DagnamClient.list_datasets",
-        return_value=[
-            {
-                "id": "ds-1",
-                "name": "Iris",
-                "format": "csv",
-                "num_samples": 150,
-                "dataset_type": "tabular",
-            }
-        ],
+        return_value={
+            "items": [
+                {
+                    "id": "ds-1",
+                    "name": "Iris",
+                    "format": "csv",
+                    "num_samples": 150,
+                    "dataset_type": "tabular",
+                }
+            ],
+            "next_cursor": None,
+        },
     ):
         run_cli(["dataset", "list"])
     out = capsys.readouterr().out
@@ -55,7 +61,7 @@ def test_dataset_list_json_forwards_filters_and_overrides(
     # The API key is resolved from the environment/config, never a CLI flag
     # (an --api-key argv value would leak via ps/shell history).
     monkeypatch.setenv("DAGNAM_API_KEY", "key")
-    list_datasets = mock.Mock(return_value=[{"id": "ds-1"}])
+    list_datasets = mock.Mock(return_value={"items": [{"id": "ds-1"}], "next_cursor": None})
     with mock.patch("dagnam._core.client.DagnamClient") as client:
         client.return_value.list_datasets = list_datasets
         run_cli(
@@ -72,8 +78,19 @@ def test_dataset_list_json_forwards_filters_and_overrides(
             ]
         )
     client.assert_called_once_with("https://example.test", "key")
-    list_datasets.assert_called_once_with(type="tabular", search="iris")
-    assert json.loads(capsys.readouterr().out) == [{"id": "ds-1"}]
+    list_datasets.assert_called_once_with(
+        dataset_type="tabular",
+        search="iris",
+        scope="all",
+        cursor=None,
+        limit=None,
+        source_type=None,
+        format=None,
+        analysis_status=None,
+        sort_by=None,
+        order=None,
+    )
+    assert json.loads(capsys.readouterr().out) == {"items": [{"id": "ds-1"}], "next_cursor": None}
 
 
 def test_dataset_list_autherror_exits(
@@ -110,7 +127,10 @@ def test_dataset_versions_empty(
     run_cli: CliRunner, capsys: StrCapture, monkeypatch: PytestMonkeyPatch
 ) -> None:
     monkeypatch.setenv("DAGNAM_API_KEY", "k")
-    with mock.patch("dagnam._core.client.DagnamClient.list_dataset_versions", return_value=[]):
+    with mock.patch(
+        "dagnam._core.client.DagnamClient.list_dataset_versions",
+        return_value={"items": [], "next_cursor": None},
+    ):
         run_cli(["dataset", "versions", "ds-1"])
     assert "No dataset versions found" in capsys.readouterr().out
 
@@ -131,7 +151,7 @@ def test_dataset_versions_with_rows(
     )
     with mock.patch(
         "dagnam._core.client.DagnamClient.list_dataset_versions",
-        return_value=[v1, v2],
+        return_value={"items": [v1, v2], "next_cursor": None},
     ):
         run_cli(["dataset", "versions", "ds-1"])
     out = capsys.readouterr().out
@@ -151,12 +171,12 @@ def test_dataset_versions_json(
 ) -> None:
     monkeypatch.setenv("DAGNAM_API_KEY", "k")
     version = dataset_version_factory()
-    versions = mock.Mock(return_value=[version])
+    versions = mock.Mock(return_value={"items": [version], "next_cursor": None})
     with mock.patch("dagnam._core.client.DagnamClient") as client:
         client.return_value.list_dataset_versions = versions
         run_cli(["dataset", "versions", "ds-1", "--json"])
     versions.assert_called_once_with("ds-1")
-    assert json.loads(capsys.readouterr().out) == [version]
+    assert json.loads(capsys.readouterr().out) == {"items": [version], "next_cursor": None}
 
 
 def test_dataset_versions_apierror_exits(
@@ -304,7 +324,8 @@ def test_dataset_info_json_mode(
 def test_dataset_upload(run_cli: CliRunner, capsys: StrCapture, tmp_path: Path) -> None:
     data_file = tmp_path / "data.csv"
     data_file.write_text("a,b\n1,2\n")
-    with mock.patch("dagnam.datasets.upload", return_value={"id": "ds1", "name": "my-ds"}) as m:
+    with mock.patch("dagnam.datasets.upload") as m:
+        m.return_value.wait.return_value.result.return_value = {"id": "ds1", "name": "my-ds"}
         assert (
             run_cli(
                 [
@@ -336,7 +357,8 @@ def test_dataset_upload(run_cli: CliRunner, capsys: StrCapture, tmp_path: Path) 
 def test_dataset_upload_name_defaults_to_stem(run_cli: CliRunner, tmp_path: Path) -> None:
     data_file = tmp_path / "iris.csv"
     data_file.write_text("x\n")
-    with mock.patch("dagnam.datasets.upload", return_value={}) as m:
+    with mock.patch("dagnam.datasets.upload") as m:
+        m.return_value.wait.return_value.result.return_value = {}
         run_cli(["dataset", "upload", str(data_file), "--type", "tabular", "--format", "csv"])
     assert m.call_args.args[1] == "iris"
 
@@ -416,3 +438,26 @@ def test_dataset_import_url_no_wait_prints_task(run_cli: CliRunner, capsys: StrC
         )
     op.wait.assert_not_called()
     assert json.loads(capsys.readouterr().out)["task_id"] == "t1"
+
+
+def test_dataset_upload_no_wait_prints_the_initial_answer(
+    run_cli: CliRunner, capsys: StrCapture, tmp_path: Path
+) -> None:
+    data_file = tmp_path / "d.csv"
+    data_file.write_text("x\n")
+    with mock.patch("dagnam.datasets.upload") as upload:
+        upload.return_value.initial.return_value = {"id": "d"}
+        run_cli(
+            [
+                "dataset",
+                "upload",
+                str(data_file),
+                "--type",
+                "tabular",
+                "--format",
+                "csv",
+                "--no-wait",
+            ]
+        )
+    upload.return_value.wait.assert_not_called()
+    assert json.loads(capsys.readouterr().out) == {"id": "d"}

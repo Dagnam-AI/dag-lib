@@ -73,18 +73,35 @@ def _job_overrides(args: argparse.Namespace) -> JsonObject | None:
     return overrides
 
 
+# The server's words for what a source is used for; the short forms are accepted too.
+_ROLES = {
+    "train": "training",
+    "val": "validation",
+    "test": "testing",
+    "training": "training",
+    "validation": "validation",
+    "testing": "testing",
+}
+
+
 def _data(args: argparse.Namespace) -> JsonObject | None:
     sources: dict[str, JsonObject] = {}
     ids: list[str] = list(args.dataset_id or [])
     if args.val_dataset_id or args.test_dataset_id:
-        ids = [item if ":" in item else item + ":train" for item in ids]
-        for role, dataset in (("val", args.val_dataset_id), ("test", args.test_dataset_id)):
+        ids = [item if ":" in item else item + ":training" for item in ids]
+        for role, dataset in (
+            ("validation", args.val_dataset_id),
+            ("testing", args.test_dataset_id),
+        ):
             if dataset:
                 ids.append(f"{dataset}:{role}")
     for item in ids:
         key, _, role = item.partition(":")
         source = sources.setdefault(key, {"dataset_id": key})
         if role:
+            if role not in _ROLES:
+                error(f"Unknown dataset role '{role}': use training, validation or testing.")
+            role = _ROLES[role]
             roles = source.setdefault("roles", [])
             if isinstance(roles, list):
                 roles.append(role)
@@ -356,7 +373,7 @@ def _render_estimate(result: object) -> str:
         f"Estimated memory:   {data.get('estimated_memory_mb', '-')} MB",
         f"Estimated time:     {data.get('estimated_training_time_seconds', '-')} s",
         f"Estimated disk:     {data.get('estimated_disk_space_mb', '-')} MB",
-        f"Estimated cost:     {data.get('estimated_cost_usd', '-')}",
+        f"Estimated credits:  {data.get('credits_min', '-')} to {data.get('credits_max', '-')}",
     ]
     warnings = data.get("warnings")
     if isinstance(warnings, list) and warnings:

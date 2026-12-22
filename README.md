@@ -32,6 +32,7 @@ pip install "dagnam[tensorflow]"   # tensorflow
 pip install "dagnam[flax]"         # jax + flax
 pip install "dagnam[streaming]"    # SSE training/deployment streams
 pip install "dagnam[aio]"          # async client
+pip install "dagnam[convert]"      # torch + safetensors, for convert-to-safetensors
 pip install "dagnam[audit]"        # workload audit: OS-keyring storage for deployment keys
 pip install "dagnam[all]"          # all optional integrations
 ```
@@ -157,7 +158,7 @@ framework adapter construction.
 # User dataset by UUID
 ds = dagnam.load_dataset("550e8400-e29b-41d4-a716-446655440000")
 
-# Built-in dataset by name (dagnam.datasets.list_system() lists them)
+# Built-in dataset by name (dagnam.datasets.list(scope="all", source_type="system") lists them)
 mnist = dagnam.load_dataset("MNIST Handwritten Digits")
 
 # Specific dataset version
@@ -166,7 +167,7 @@ v2 = dagnam.load_dataset("550e8400-e29b-41d4-a716-446655440000", version="v2")
 # Presigned download URL, useful in generated code
 signed = dagnam.load_dataset(
     "550e8400-e29b-41d4-a716-446655440000",
-    presigned_url="https://api.dagnam.ai/api/v1/datasets/.../download?token=...",
+    presigned_url="https://storage.example.com/data.csv?X-Amz-Signature=...",
 )
 ```
 
@@ -261,7 +262,7 @@ uploaded = dagnam.datasets.upload(
     name="customer-churn",
     dataset_type="tabular",
     format="csv",
-)
+).wait(timeout=600).result()  # the call returns once sent; this waits for the analysis
 
 op = dagnam.datasets.upload_from_url(
     "https://example.com/data.csv",
@@ -374,12 +375,23 @@ version = dagnam.models.push(
 
 info = dagnam.models.resolve(version["id"])
 lineage = dagnam.models.get_lineage(version["id"])
-path = dagnam.models.download(version["id"], "artifact_abc123")
+artifacts = dagnam.models.list_artifacts(version["id"])["items"]
+path = dagnam.models.download(version["id"], artifacts[0]["id"])
 ```
 
+The registry and the hub take `.safetensors` and `.onnx` weights. Convert a PyTorch
+checkpoint on your machine first (`pip install 'dagnam[convert]'`):
+
+```bash
+dagnam convert-to-safetensors model.pt --out model.safetensors
+```
+
+It reads `.pt`, `.pth`, `.bin` and `.ckpt` with `torch.load(weights_only=True)` and keeps the
+tensors of a `state_dict`; `.pkl` and `.h5` files are refused, because loading them can run code.
+
 `push` creates a model entry and draft version, uploads every file (each
-artifact's registry type inferred from its filename), and finalizes the
-version in one call. `resolve` and `get_lineage` fetch version metadata and
+artifact's registry type inferred from its filename), waits for the platform to
+verify them, and finalizes the version in one call. Pickle and HDF5 files are refused. `resolve` and `get_lineage` fetch version metadata and
 lineage; `download` caches artifacts under `~/.dagnam/models/`, named from
 the artifact's real filename when the server provides one, with the same
 checksum verification as checkpoints.

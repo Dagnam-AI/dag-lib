@@ -28,6 +28,7 @@ from dagnam._core.auth import get_api_key, get_api_url
 from dagnam._core.client import DagnamClient
 from dagnam._core.config import get_config_value
 from dagnam._core.exceptions import ChecksumError, DagnamError, DatasetNotFoundError
+from dagnam._core.pagination import iter_items
 from dagnam._types import JsonObject, ensure_json_object
 from dagnam.data.cache import (
     DEFAULT_CACHE_DIR,
@@ -67,11 +68,14 @@ def _system_dataset_id(client: DagnamClient, name: str) -> str:
     ``DatasetNotFoundError``.
     """
     wanted = name.casefold()
-    for row in client.list_system_datasets():
+    for row in iter_items(
+        lambda cursor: client.list_datasets(scope="all", source_type="system", cursor=cursor)
+    ):
         if str(row.get("name", "")).casefold() == wanted:
             return str(row["id"])
     raise DatasetNotFoundError(
-        name, hint="No built-in dataset has that name; dagnam.datasets.list_system() lists them."
+        name,
+        hint='No built-in dataset has that name; dagnam.datasets.list(scope="all", source_type="system") lists them.',
     )
 
 
@@ -175,10 +179,16 @@ def load_dataset(
 
     cache_dir_path: Path | None = Path(cache_dir) if cache_dir is not None else None
     cache_key = f"{dataset_id}@{version}" if version else dataset_id
-    checksum = _required_meta_str(meta, "checksum")
-    effective_download_url = (
-        presigned_url or download_url or _optional_meta_str(meta, "download_url")
+    checksum = (
+        None
+        if "checksum" in meta and meta["checksum"] is None
+        else _required_meta_str(meta, "checksum")
     )
+    if checksum is None:
+        logger.warning(
+            "Downloading dataset %s without a checksum; verification unavailable", dataset_id
+        )
+    effective_download_url = presigned_url or download_url
 
     # Fast path: a valid cache hit (cheap size+mtime, or a full re-hash when
     # verify=True) skips the lock and download entirely.
@@ -218,15 +228,17 @@ def load_dataset(
                 download_url=effective_download_url,
                 filename=_optional_meta_str(meta, "filename"),
                 version=version,
-                resume=resume,
+                # Without a checksum nothing would catch a wrong old partial.
+                resume=resume and checksum is not None,
                 show_progress=show_progress,
             )
 
-            local_checksum = compute_file_checksum(downloaded_file)
-            expected_checksum = checksum.removeprefix("sha256:")
+            local_checksum = (
+                compute_file_checksum(downloaded_file) if checksum is not None else None
+            )
+            expected_checksum = checksum.removeprefix("sha256:") if checksum is not None else None
             if local_checksum != expected_checksum:
-                # Leave the corrupt bytes in staging_dir for inspection rather
-                # than silently resuming from them next time.
+                # Never resume from corrupt bytes.
                 shutil.rmtree(staging_dir, ignore_errors=True)
                 raise ChecksumError(
                     f"Checksum mismatch for dataset '{dataset_id}': "
@@ -241,8 +253,10 @@ def load_dataset(
             # Stat the FINAL path, post-rename -- recording the staging path's
             # mtime would make the next verify_cached() cheap-check fail
             # spuriously (see cache.save_metadata's contract note).
-            save_metadata(cache_key, meta, base_dir=cache_dir_path, data_file=final_data_file)
-            save_checksum(cache_key, checksum, base_dir=cache_dir_path)
+            # A signed URL is a short-lived credential: never written to disk.
+            kept = {k: v for k, v in meta.items() if not k.startswith("download_url")}
+            save_metadata(cache_key, kept, base_dir=cache_dir_path, data_file=final_data_file)
+            save_checksum(cache_key, checksum or "", base_dir=cache_dir_path)
             touch_cache(cache_key, base_dir=cache_dir_path)
     except filelock.Timeout as exc:
         raise DagnamError(f"Timed out acquiring cache lock for {cache_key}") from exc

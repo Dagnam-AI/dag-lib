@@ -315,7 +315,11 @@ def save_metadata(
 
 
 def verify_cached(
-    dataset_id: str, server_checksum: str, *, base_dir: Path | None = None, full: bool = False
+    dataset_id: str,
+    server_checksum: str | None,
+    *,
+    base_dir: Path | None = None,
+    full: bool = False,
 ) -> bool:
     """Verify a cache hit: cheap size+mtime by default, full sha256 on demand.
 
@@ -325,7 +329,16 @@ def verify_cached(
     ``False`` when the recorded ``_cache`` block is missing, the data file is
     gone, size/mtime differ, or (when ``full``) the sha256 mismatches.
     """
+    if server_checksum is None:
+        return False
     cache_dir = get_cache_dir(dataset_id, base_dir)
+    marker = cache_dir / ".checksum"
+    if not full and (
+        not marker.is_file()
+        or marker.read_text(encoding="utf-8").strip().removeprefix("sha256:")
+        != server_checksum.removeprefix("sha256:")
+    ):
+        return False
     meta = load_metadata(dataset_id, base_dir)
     info = meta.get("_cache")
     if not isinstance(info, dict):

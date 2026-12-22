@@ -615,3 +615,10 @@ async def test_aiter_with_reconnect_logs_warning_when_exhausted(
     warning_records = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert warning_records
     assert "giving up" in warning_records[0].message.lower()
+
+
+def test_an_array_frame_is_decoded() -> None:
+    frame = SimpleNamespace(
+        event="metrics", data='[{"metric_type": "loss", "value": 0.5}]', id="7", retry=None
+    )
+    assert parse_raw_event(frame).data == [{"metric_type": "loss", "value": 0.5}]

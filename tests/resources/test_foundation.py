@@ -10,6 +10,8 @@ import pytest
 from dagnam import foundation
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import DagnamError, RunFailedError
+from dagnam._core.exceptions_platform import ComputeNotSelectableError
+from dagnam._types import JsonObject
 
 # The served recipe document, schema and all. Reused by the pass-through test
 # below, which asserts deep equality so a dropped bound or a filtered key is a
@@ -18,14 +20,9 @@ RECIPE: dict[str, Any] = {
     "key": "qlora-sft-chat@1.0",
     "display_name": "QLoRA SFT (chat)",
     "compatible_families": ["llama", "qwen"],
-    "hyperparameters": {
-        "type": "object",
-        "properties": {
-            "max_seq_length": {"type": "integer", "minimum": 128, "maximum": 4096, "default": 1024},
-            "learning_rate": {"type": "number", "exclusiveMinimum": 0.0, "default": 0.0002},
-        },
-        "required": [],
-    },
+    "hyperparameters": [
+        {"name": "max_seq_length", "kind": "int", "default": 1024, "bounds": [128, 4096]},
+    ],
     "future_field": {"nested": ["a recipe grew a key the SDK does not know"]},
 }
 
@@ -38,16 +35,16 @@ SUBMIT_IDS: dict[str, Any] = {
 
 
 def test_list_bases_delegates_with_defaults() -> None:
-    entries = [{"id": "b1", "family": "llama"}]
+    entries = {"items": [{"id": "b1", "family": "llama"}], "next_cursor": None}
     c = MagicMock(spec=DagnamClient, list_foundation_catalog=MagicMock(return_value=entries))
     assert foundation.list_bases(client=c) == entries
-    c.list_foundation_catalog.assert_called_once_with(page=1, limit=20)
+    c.list_foundation_catalog.assert_called_once_with(cursor=None, limit=None)
 
 
 def test_list_bases_forwards_pagination() -> None:
     c = MagicMock(spec=DagnamClient, list_foundation_catalog=MagicMock(return_value=[]))
-    foundation.list_bases(page=2, limit=50, client=c)
-    c.list_foundation_catalog.assert_called_once_with(page=2, limit=50)
+    foundation.list_bases(cursor="n", limit=50, client=c)
+    c.list_foundation_catalog.assert_called_once_with(cursor="n", limit=50)
 
 
 def test_list_recipes_returns_the_served_document_unchanged() -> None:
@@ -57,10 +54,9 @@ def test_list_recipes_returns_the_served_document_unchanged() -> None:
     reshapes a recipe, the form's bounds and the API's validator are two
     sources that can disagree.
     """
-    c = MagicMock(spec=DagnamClient, list_training_recipes=MagicMock(return_value=[RECIPE]))
-    result = foundation.list_recipes(client=c)
-    assert result == [RECIPE]
-    assert result[0] is RECIPE
+    page: JsonObject = {"items": [RECIPE], "next_cursor": None}
+    c = MagicMock(spec=DagnamClient, list_training_recipes=MagicMock(return_value=page))
+    assert foundation.list_recipes(client=c) is page
 
 
 def test_submit_builds_the_request_body() -> None:
@@ -282,3 +278,33 @@ def test_wait_run_times_out_without_oversleeping() -> None:
     # 15 + 15 + the 10s remainder, then one last poll at the deadline.
     assert clock.sleeps == [15, 15, 10]
     assert c.get_foundation_run.call_count == 4
+
+
+def test_submit_sends_the_compute_choice() -> None:
+    c = MagicMock(spec=DagnamClient)
+    compute: JsonObject = {"class": "a10g", "gpu_count": 1}
+    foundation.submit(
+        **SUBMIT_IDS,
+        recipe_key="k",
+        compute=compute,
+        rate_id="rate-1",
+        confirm_resource_warning=True,
+        client=c,
+    )
+    sent = c.create_foundation_run.call_args.args[0]
+    assert (sent["compute"], sent["rate_id"], sent["confirm_resource_warning"]) == (
+        compute,
+        "rate-1",
+        True,
+    )
+
+
+def test_a_base_that_does_not_fit_raises_with_the_suggestion() -> None:
+    refusal = ComputeNotSelectableError(
+        "no fit", code="compute_not_selectable", suggestion={"gpu_count": 2}
+    )
+    c = MagicMock(spec=DagnamClient)
+    c.create_foundation_run.side_effect = refusal
+    with pytest.raises(ComputeNotSelectableError) as caught:
+        foundation.submit(**SUBMIT_IDS, recipe_key="k", client=c)
+    assert caught.value.suggestion == {"gpu_count": 2}

@@ -1,4 +1,4 @@
-"""Async hub client methods."""
+"""Model hub API v2."""
 
 from __future__ import annotations
 
@@ -6,154 +6,112 @@ from pathlib import Path
 
 import httpx
 
-from dagnam._core.aio.base import BaseAsyncDagnamClient, redirect_location, refuse_second_redirect
+from dagnam._core.aio.base import redirect_location, refuse_second_redirect
 from dagnam._core.aio.base_stream import aread_error_prefix
-from dagnam._core.client.base import safe_download_basename
-from dagnam._core.client.base_download import scrub_secret_params
-from dagnam._core.client.common import (
-    build_url,
-    quote_path_segment,
-    raise_for_hub,
-    response_json_value,
-    same_origin,
+from dagnam._core.aio.dataset_upload import AsyncDatasetUploadMixin
+from dagnam._core.client.common import raise_for_hub, response_json_object
+from dagnam._core.client.dataset_upload import FileSource, fields
+from dagnam._core.client.hub import (
+    check_format,
+    check_version,
+    checked_update,
+    download_targets,
+    filters,
+    model,
+    staged,
+    training_body,
+    version_path,
 )
-from dagnam._core.client.hub import safe_dest
 from dagnam._core.exceptions import APIError, ResponseError
-from dagnam._types import (
-    JsonArray,
-    JsonObject,
-    JsonValue,
-    QueryParams,
-    QueryValue,
-    ensure_json_array,
-    ensure_json_object,
-)
-
-UPLOAD_TIMEOUT = httpx.Timeout(900.0, connect=10.0)
-"""The platform answers an upload only after it has stored the bytes; see the sync client."""
+from dagnam._core.pagination import page_params
+from dagnam._core.wire import v2
+from dagnam._types import JsonObject, QueryParams, QueryValue
 
 
-class AsyncHubMixin(BaseAsyncDagnamClient):
-    """Async Hub resource methods."""
-
-    async def _hub_req(
+class AsyncHubMixin(AsyncDatasetUploadMixin):
+    async def _hub(
         self,
         method: str,
         path: str,
+        mid: str | None = None,
         *,
-        model_id: str | None = None,
         params: QueryParams | None = None,
-        json_body: JsonValue = None,
-    ) -> JsonValue | str | None:
-        resp = await self._request(
+        body: JsonObject | None = None,
+        keyed: bool = False,
+    ) -> JsonObject:
+        response = await self._request(
             method,
             path,
             params=params,
-            json=json_body,
-            raise_for=lambda r: raise_for_hub(r, model_id),
+            json=body,
+            raise_for=lambda r: raise_for_hub(r, mid),
+            idempotent=keyed,  # only where the route honours Idempotency-Key
         )
-        if not resp.content:
-            return None
-        try:
-            return response_json_value(resp)
-        except ResponseError:
-            return resp.text
+        return {} if response.status_code == 204 else response_json_object(response)
 
     async def list_hub_models(self, **filter_params: QueryValue) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req("GET", "/api/v1/hub/models", params=filter_params)
-        )
+        return await self._hub("GET", v2("/hub/models"), params=filters(filter_params))
 
     async def get_hub_model(self, model_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req(
-                "GET", f"/api/v1/hub/models/{quote_path_segment(model_id)}", model_id=model_id
-            )
-        )
+        return await self._hub("GET", model(model_id), model_id)
 
     async def create_hub_model(self, payload: JsonObject) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req("POST", "/api/v1/hub/models", json_body=payload)
-        )
+        if "version" in payload:
+            check_version(payload["version"])
+        return await self._hub("POST", v2("/hub/models"), body=payload, keyed=True)
 
     async def update_hub_model(self, model_id: str, payload: JsonObject) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req(
-                "PUT",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}",
-                model_id=model_id,
-                json_body=payload,
-            )
-        )
+        return await self._hub("PATCH", model(model_id), model_id, body=checked_update(payload))
 
-    async def delete_hub_model(self, model_id: str) -> None:
-        await self._hub_req(
-            "DELETE", f"/api/v1/hub/models/{quote_path_segment(model_id)}", model_id=model_id
+    async def delete_hub_model(self, model_id: str, *, draft_only: bool = False) -> None:
+        await self._hub(
+            "DELETE",
+            model(model_id),
+            model_id,
+            params={"draft_only": "true"} if draft_only else None,
         )
 
     async def finalize_hub_model(self, model_id: str) -> JsonObject:
-        """Flip a draft model live. ``POST /api/v1/hub/models/{model_id}/finalize``."""
-        return ensure_json_object(
-            await self._hub_req(
-                "POST",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/finalize",
-                model_id=model_id,
-            )
-        )
+        return await self._hub("POST", model(model_id) + "/finalize", model_id)
 
     async def list_hub_model_files(
         self, model_id: str, version_id: str | None = None
     ) -> JsonObject:
-        """List a version's files (the latest published one by default)."""
-        return ensure_json_object(
-            await self._hub_req(
-                "GET",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/files",
-                model_id=model_id,
-                params={"version_id": version_id} if version_id else None,
-            )
+        return await self._hub(
+            "GET",
+            model(model_id) + "/files",
+            model_id,
+            params={"version_id": version_id} if version_id else None,
         )
 
     async def upload_model_file(
         self, model_id: str, file_path: str, version_id: str | None = None
     ) -> JsonObject:
-        """Upload a file to a hub model. ``POST /api/v1/hub/models/{model_id}/files[?version_id=]``.
+        check_format(file_path)
+        source = FileSource(Path(file_path))
+        return await self._upload_file(
+            model(model_id) + "/files/uploads",
+            source,
+            {"filename": source.path.name, "size_bytes": len(source)},
+            params={"version_id": version_id} if version_id else None,
+            raise_for=lambda r: raise_for_hub(r, model_id),
+        )
 
-        Without ``version_id`` the file goes to the model's draft version.
-
-        Sends ``multipart/form-data`` with a single ``file`` part; ``httpx`` sets
-        the boundary Content-Type itself, so only the bearer auth header is sent.
-        Files above about 500 MB are not supported yet: the platform refuses the request
-        whatever the plan allows.
-        """
-        path = Path(file_path)
-        with path.open("rb") as fh:
-            resp = await self._request(
-                "POST",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/files",
-                params={"version_id": version_id} if version_id else None,
-                files={"file": (path.name, fh)},
-                timeout=UPLOAD_TIMEOUT,
-            )
-        raise_for_hub(resp, model_id)
-        return ensure_json_object(response_json_value(resp))
-
-    async def download_hub_model(
-        self, model_id: str, file_id: str | None = None, version_id: str | None = None
+    async def add_file_from_training(
+        self,
+        model_id: str,
+        job_id: str,
+        *,
+        artifact: str | None = None,
+        checkpoint_id: str | None = None,
+        version_id: str | None = None,
     ) -> JsonObject:
-        """Issue content links. ``POST /api/v1/hub/models/{model_id}/download[?file_id=&version_id=]``."""
-        params: QueryParams = {}
-        if file_id:
-            params = {**params, "file_id": file_id}
-        if version_id:
-            params = {**params, "version_id": version_id}
-        return ensure_json_object(
-            await self._hub_req(
-                "POST",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/download",
-                model_id=model_id,
-                params=params or None,
-            )
+        return await self._hub(
+            "POST",
+            model(model_id) + "/files/from-training",
+            model_id,
+            body=training_body(job_id, artifact, checkpoint_id),
+            params={"version_id": version_id} if version_id else None,
         )
 
     async def download_hub_model_files(
@@ -163,225 +121,134 @@ class AsyncHubMixin(BaseAsyncDagnamClient):
         file_id: str | None = None,
         version_id: str | None = None,
     ) -> list[Path]:
-        """Save a version's files (one file with ``file_id``) under ``dest_dir``; returns the paths.
+        page = await self.list_hub_model_files(model_id, version_id)
+        targets = download_targets(page, dest_dir, file_id)
+        for fid, dest, checksum in targets:
+            url = self.api_url + v2("/hub/models/{m}/files/{f}/content", m=model_id, f=fid)
+            try:
+                async with self._client.stream("GET", url, headers=self._headers()) as response:
+                    location = redirect_location(response, self.api_url)
+                    if location is None:
+                        if response.is_error:
+                            raise_for_hub(await aread_error_prefix(response), model_id)
+                        raise ResponseError(response.status_code, "Missing storage redirect")
+                async with (
+                    httpx.AsyncClient(timeout=self.timeout) as storage,
+                    storage.stream("GET", location) as data,
+                ):
+                    refuse_second_redirect(data)
+                    if data.status_code != 200:
+                        raise APIError(data.status_code, "Storage download refused")
+                    with staged(dest, checksum) as part:
+                        await self._stream_response_to_file(data, part)
+            except httpx.HTTPError:
+                raise APIError(0, "Hub download interrupted") from None
+        return [dest for _, dest, _ in targets]
 
-        ``version_id`` picks the version (the latest published one by default); it is sent on
-        the listing call only, since each per-file reissue names the file itself.
+    async def delete_hub_model_file(self, model_id: str, file_id: str) -> None:
+        await self._hub("DELETE", v2("/hub/models/{m}/files/{f}", m=model_id, f=file_id), model_id)
 
-        Async mirror of the sync ``download_hub_model_files``: each file's link is issued just
-        before its fetch (a link lasts minutes) and streamed to disk, bounded by
-        ``max_download_bytes``; the API key goes only to the API's own origin (a link on
-        another host, or a 302/307 to object storage, is fetched without it); the file name and
-        its file-id fallback are reduced to a bare basename and the path is checked to lie
-        inside ``dest_dir``.
-        """
-        links = await self.download_hub_model(model_id, file_id, version_id)
-        saved: list[Path] = []
-        for entry in ensure_json_array(links.get("files")):
-            item = ensure_json_object(entry)
-            fid = str(item.get("file_id") or "")
-            if file_id is None and fid:
-                # The listing's links age while earlier files download: issue this one's now.
-                fresh_links = await self.download_hub_model(model_id, fid)
-                for fresh in ensure_json_array(fresh_links.get("files")):
-                    item = ensure_json_object(fresh)
-            link = item.get("url")
-            if not isinstance(link, str):
-                raise ResponseError(0, "Download response names a file without a content link")
-            fallback = safe_download_basename(fid, default="model-file")
-            name = safe_download_basename(str(item.get("file_name") or ""), default=fallback)
-            if not link.startswith(("http://", "https://")):
-                link = build_url(self.api_url, link)
-            saved.append(await self._save_hub_link(link, safe_dest(dest_dir, name), model_id))
-        return saved
-
-    async def _save_hub_link(self, url: str, dest: Path, model_id: str) -> Path:
-        """Stream one content link to ``dest``; the key only to the API's origin, never to a redirect."""
-        headers = self._headers() if same_origin(self.api_url, url) else None
-        try:
-            async with self._client.stream("GET", url, headers=headers) as resp:
-                location = redirect_location(resp, self.api_url)
-                if location is None:
-                    if not resp.is_success:
-                        raise_for_hub(await aread_error_prefix(resp), model_id)
-                    await self._stream_response_to_file(resp, dest)
-                    return dest
-            async with self._client.stream("GET", location) as resp:
-                refuse_second_redirect(resp)
-                if not resp.is_success:
-                    raise_for_hub(await aread_error_prefix(resp), model_id)
-                await self._stream_response_to_file(resp, dest)
-        except httpx.ConnectError as exc:
-            raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
-        except httpx.TimeoutException as exc:
-            raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
-        return dest
-
-    async def list_hub_model_versions(self, model_id: str) -> JsonArray:
-        return ensure_json_array(
-            await self._hub_req(
-                "GET",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/versions",
-                model_id=model_id,
-            )
-        )
+    async def list_hub_model_versions(self, model_id: str) -> JsonObject:
+        return await self._hub("GET", model(model_id) + "/versions", model_id)
 
     async def create_hub_model_version(self, model_id: str, payload: JsonObject) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req(
-                "POST",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/versions",
-                model_id=model_id,
-                json_body=payload,
-            )
+        check_version(payload.get("version"))
+        return await self._hub(
+            "POST", model(model_id) + "/versions", model_id, body=payload, keyed=True
         )
 
     async def finalize_hub_model_version(self, model_id: str, version_id: str) -> JsonObject:
-        """Publish a draft version. ``POST /api/v1/hub/models/{model_id}/versions/{version_id}/finalize``."""
-        return ensure_json_object(
-            await self._hub_req(
-                "POST",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/versions/{quote_path_segment(version_id)}/finalize",
-                model_id=model_id,
-            )
-        )
+        return await self._hub("POST", version_path(model_id, version_id) + "/finalize", model_id)
 
-    async def delete_hub_model_file(self, model_id: str, file_id: str) -> None:
-        """Remove a file from a draft version, or a refused file from any version. ``DELETE .../files/{file_id}``."""
-        await self._hub_req(
-            "DELETE",
-            f"/api/v1/hub/models/{quote_path_segment(model_id)}/files/{quote_path_segment(file_id)}",
-            model_id=model_id,
-        )
+    async def delete_hub_model_version(self, model_id: str, version_id: str) -> None:
+        await self._hub("DELETE", version_path(model_id, version_id), model_id)
 
     async def link_hub_model_design(
         self, model_id: str, version_id: str, body: JsonObject
     ) -> JsonObject:
-        """Link a design to a weights-only version. ``PUT .../versions/{version_id}/architecture``."""
-        return ensure_json_object(
-            await self._hub_req(
-                "PUT",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/versions/{quote_path_segment(version_id)}/architecture",
-                model_id=model_id,
-                json_body=body,
-            )
-        )
-
-    async def delete_hub_model_version(self, model_id: str, version_id: str) -> None:
-        """Delete a draft version. ``DELETE /api/v1/hub/models/{model_id}/versions/{version_id}``."""
-        await self._hub_req(
-            "DELETE",
-            f"/api/v1/hub/models/{quote_path_segment(model_id)}/versions/{quote_path_segment(version_id)}",
-            model_id=model_id,
+        return await self._hub(
+            "PUT", version_path(model_id, version_id) + "/architecture", model_id, body=body
         )
 
     async def get_hub_model_architecture(self, model_id: str, version_id: str) -> JsonObject:
-        """A version's design snapshot. ``GET .../versions/{version_id}/architecture``."""
-        return ensure_json_object(
-            await self._hub_req(
-                "GET",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/versions/{quote_path_segment(version_id)}/architecture",
-                model_id=model_id,
-            )
+        return await self._hub(
+            "GET", version_path(model_id, version_id) + "/architecture", model_id
         )
 
     async def list_hub_model_derivatives(
-        self, model_id: str, *, stage: list[str] | None = None, page: int = 1, limit: int = 20
+        self,
+        model_id: str,
+        *,
+        stage: list[str] | None = None,
+        cursor: str | None = None,
+        limit: int = 20,
     ) -> JsonObject:
-        """Public models derived from this one. ``GET /api/v1/hub/models/{model_id}/derivatives``."""
-        params: QueryParams = {"page": page, "limit": limit}
+        params: dict[str, QueryValue] = dict(page_params(limit, cursor))
         if stage:
-            params = {**params, "stage": list(stage)}
-        return ensure_json_object(
-            await self._hub_req(
-                "GET",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/derivatives",
-                model_id=model_id,
-                params=params,
-            )
-        )
+            params["stage"] = stage
+        return await self._hub("GET", model(model_id) + "/derivatives", model_id, params=params)
 
-    async def star_hub_model(self, model_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req(
-                "POST", f"/api/v1/hub/models/{quote_path_segment(model_id)}/star", model_id=model_id
-            )
-        )
+    async def star_hub_model(self, model_id: str) -> None:
+        await self._hub("POST", model(model_id) + "/star", model_id)
 
-    async def unstar_hub_model(self, model_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req(
-                "DELETE",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/star",
-                model_id=model_id,
-            )
-        )
-
-    async def fork_hub_model(self, model_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req(
-                "POST", f"/api/v1/hub/models/{quote_path_segment(model_id)}/fork", model_id=model_id
-            )
-        )
+    async def unstar_hub_model(self, model_id: str) -> None:
+        await self._hub("DELETE", model(model_id) + "/star", model_id)
 
     async def list_hub_model_reviews(
-        self, model_id: str, page: int = 1, limit: int = 20
+        self,
+        model_id: str,
+        *,
+        cursor: str | None = None,
+        limit: int = 20,
+        sort_by: str | None = None,
     ) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req(
-                "GET",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/reviews",
-                model_id=model_id,
-                params={"page": page, "limit": limit},
-            )
-        )
+        params = page_params(limit, cursor)
+        if sort_by:
+            params["sort_by"] = sort_by
+        return await self._hub("GET", model(model_id) + "/reviews", model_id, params=params)
 
     async def add_hub_model_review(self, model_id: str, payload: JsonObject) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req(
-                "POST",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/reviews",
-                model_id=model_id,
-                json_body=payload,
-            )
-        )
+        return await self._hub("POST", model(model_id) + "/reviews", model_id, body=payload)
 
     async def use_hub_model_in_studio(
         self, model_id: str, payload: JsonObject | None = None
     ) -> JsonObject:
-        """Open a model's design as a project; ``payload`` is ``{visibility?, version_id?}``."""
-        return ensure_json_object(
-            await self._hub_req(
-                "POST",
-                f"/api/v1/hub/models/{quote_path_segment(model_id)}/use-in-studio",
-                model_id=model_id,
-                json_body=payload,
-            )
+        return await self._hub(
+            "POST", model(model_id) + "/use-in-studio", model_id, body=payload, keyed=True
         )
 
-    async def list_hub_categories(self) -> JsonArray | str | None:
-        value = await self._hub_req("GET", "/api/v1/hub/categories")
-        if isinstance(value, list):
-            return ensure_json_array(value)
-        if isinstance(value, str) or value is None:
-            return value
-        raise TypeError(f"Expected JSON array, got {type(value).__name__}")
+    async def list_hub_categories(self) -> JsonObject:
+        return await self._hub("GET", v2("/hub/models/categories"))
 
-    async def get_hub_featured(self) -> JsonArray:
-        return ensure_json_array(await self._hub_req("GET", "/api/v1/hub/featured"))
+    async def get_hub_featured(
+        self, *, limit: int | None = None, cursor: str | None = None
+    ) -> JsonObject:
+        return await self._hub("GET", v2("/hub/models/featured"), params=page_params(limit, cursor))
 
-    async def get_hub_trending(self, days: int = 7) -> JsonArray:
-        return ensure_json_array(
-            await self._hub_req("GET", "/api/v1/hub/trending", params={"days": days})
-        )
+    async def get_hub_trending(self, days: int = 7) -> JsonObject:
+        return await self._hub("GET", v2("/hub/models/trending"), params={"days": days})
 
     async def list_hub_starred(
-        self, sort_by: str = "date_starred", page: int = 1, limit: int = 20
+        self, sort_by: str = "date_starred", *, cursor: str | None = None, limit: int = 20
     ) -> JsonObject:
-        return ensure_json_object(
-            await self._hub_req(
-                "GET",
-                "/api/v1/hub/models/starred",
-                params={"sort_by": sort_by, "page": page, "limit": limit},
-            )
+        return await self._hub(
+            "GET",
+            v2("/hub/models/starred"),
+            params={"sort_by": sort_by, **page_params(limit, cursor)},
+        )
+
+    async def list_hub_drafts(
+        self, *, cursor: str | None = None, limit: int | None = None
+    ) -> JsonObject:
+        return await self._hub("GET", v2("/hub/models/drafts"), params=page_params(limit, cursor))
+
+    async def report_hub_model(
+        self, model_id: str, reason: str, *, details: str | None = None
+    ) -> JsonObject:
+        return await self._hub(
+            "POST",
+            model(model_id) + "/report",
+            model_id,
+            body=fields(reason=reason, details=details),
+            keyed=True,
         )

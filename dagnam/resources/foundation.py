@@ -6,8 +6,8 @@ Fine-tune a curated base model with a shipped training recipe:
 
     import dagnam
 
-    recipe = dagnam.foundation.list_recipes()[0]
-    base = dagnam.foundation.list_bases(limit=5)[0]
+    recipe = dagnam.foundation.list_recipes()["items"][0]
+    base = dagnam.foundation.list_bases(limit=5)["items"][0]
     # `recipe["hyperparameters"]` is a JSON Schema document -- the same one the
     # API validates against. Read the bounds from it; never restate them.
     run = dagnam.foundation.submit(
@@ -37,7 +37,7 @@ import time
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import RunFailedError
 from dagnam._core.resolver import resolve_client
-from dagnam._types import JsonArray, JsonObject
+from dagnam._types import JsonObject
 
 # The job status values a run can settle on; everything else is still moving.
 _COMPLETED = "completed"
@@ -46,22 +46,22 @@ _FAILED_STATES = frozenset({"failed", "cancelled", "timeout"})
 
 def list_bases(
     *,
-    page: int = 1,
-    limit: int = 20,
+    cursor: str | None = None,
+    limit: int | None = None,
     client: DagnamClient | None = None,
     api_key: str | None = None,
     api_url: str | None = None,
-) -> JsonArray:
-    """List curated base models, one page at a time.
+) -> JsonObject:
+    """List curated base models, one page at a time (``items``, ``next_cursor``, ``total``).
 
     Each entry carries the ``family`` a recipe's ``compatible_families``
     matches on, and the ``gated`` flag the submit gate refuses on -- so a
     caller can narrow the list to what it may actually fine-tune.
 
-    ``limit`` is capped by the API; a larger value is rejected, not trimmed.
+    Walk every page with ``dagnam.iter_items(lambda c: list_bases(cursor=c))``.
     """
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.list_foundation_catalog(page=page, limit=limit)
+    return resolved.list_foundation_catalog(cursor=cursor, limit=limit)
 
 
 def list_recipes(
@@ -69,13 +69,12 @@ def list_recipes(
     client: DagnamClient | None = None,
     api_key: str | None = None,
     api_url: str | None = None,
-) -> JsonArray:
+) -> JsonObject:
     """List the shipped training recipes, serialized as the API published them.
 
-    Each entry's ``"hyperparameters"`` is a JSON Schema document describing
-    every tunable the recipe accepts, with its type, default and bounds. It is
-    returned untouched: render from it, and the form cannot advertise a limit
-    the API does not enforce.
+    Each entry's ``"hyperparameters"`` describes every tunable the recipe
+    accepts, with its type, default and bounds. It is returned untouched: render
+    from it, and the form cannot advertise a limit the API does not enforce.
     """
     resolved = resolve_client(client, api_key, api_url)
     return resolved.list_training_recipes()
@@ -89,6 +88,9 @@ def submit(
     recipe_key: str,
     hyperparameters: JsonObject | None = None,
     dataset_field_bindings: JsonObject | None = None,
+    compute: JsonObject | None = None,
+    rate_id: str | None = None,
+    confirm_resource_warning: bool | None = None,
     client: DagnamClient | None = None,
     api_key: str | None = None,
     api_url: str | None = None,
@@ -98,7 +100,8 @@ def submit(
     ``hyperparameters`` is forwarded verbatim and validated by the API against
     the recipe's own schema -- omit it to train on the recipe's defaults.
     ``dataset_field_bindings`` maps the recipe's expected fields onto the
-    dataset's actual column names.
+    dataset's actual column names. ``compute`` is ``{"class": ..., "gpu_count": ...}``
+    and ``rate_id`` the price it was shown at, as for :func:`dagnam.training`.
 
     Returns the created run: ``run_id``, ``training_job_id`` (follow the job
     with the training APIs), the ``resolved_hyperparameters`` the run was
@@ -113,18 +116,25 @@ def submit(
             (422) -- an id that is not a well-formed UUID, or a field the API
             declares but does not honour yet.
         QuotaExceededError: the account is at its concurrent-training limit.
+        ComputeNotSelectableError: the model does not fit the chosen compute; carries
+            the platform's ``suggestion``.
     """
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.create_foundation_run(
-        {
-            "project_id": project_id,
-            "base_catalog_entry_id": base_catalog_entry_id,
-            "dataset_version_id": dataset_version_id,
-            "recipe_key": recipe_key,
-            "hyperparameters": hyperparameters or {},
-            "dataset_field_bindings": dataset_field_bindings or {},
-        }
-    )
+    payload: JsonObject = {
+        "project_id": project_id,
+        "base_catalog_entry_id": base_catalog_entry_id,
+        "dataset_version_id": dataset_version_id,
+        "recipe_key": recipe_key,
+        "hyperparameters": hyperparameters or {},
+        "dataset_field_bindings": dataset_field_bindings or {},
+    }
+    choice: JsonObject = {
+        "compute": compute,
+        "rate_id": rate_id,
+        "confirm_resource_warning": confirm_resource_warning,
+    }
+    payload.update({key: value for key, value in choice.items() if value is not None})
+    return resolved.create_foundation_run(payload)
 
 
 def get_run(
@@ -259,13 +269,13 @@ def list_evaluations(
     client: DagnamClient | None = None,
     api_key: str | None = None,
     api_url: str | None = None,
-) -> JsonArray:
+) -> JsonObject:
     """List every scorer result recorded against a registry model version.
 
     One entry per ``(evaluation_run_id, scorer_key)`` pair that has ever been
     recorded for this version, across every run that scored it -- not just
-    the most recent. A version with no recorded evaluations returns an empty
-    list, not an error.
+    the most recent. Returns the page; a version with no recorded evaluations
+    has no ``items``, and is not an error.
     """
     resolved = resolve_client(client, api_key, api_url)
     return resolved.list_version_evaluations(version_id)

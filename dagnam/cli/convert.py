@@ -1,0 +1,38 @@
+"""``dagnam convert-to-safetensors``: rewrite a PyTorch checkpoint locally."""
+
+from __future__ import annotations
+
+import argparse
+from typing import TYPE_CHECKING
+
+from dagnam.cli.common import print_json
+from dagnam.resources import convert
+
+if TYPE_CHECKING:
+    from dagnam.cli.common import SubParsersAction
+
+
+def cmd_convert(args: argparse.Namespace) -> None:
+    destination, tensors = convert.convert_checkpoint(args.src, args.out, overwrite=args.overwrite)
+    if args.json:
+        print_json({"source": args.src, "destination": str(destination), "tensors": tensors})
+    else:
+        print(f"Wrote {tensors} tensors to {destination}")
+
+
+def register_convert(subparsers: SubParsersAction) -> None:
+    """Register ``convert-to-safetensors`` on the top-level subparsers."""
+    command = subparsers.add_parser(
+        "convert-to-safetensors",
+        help="Convert a PyTorch checkpoint to .safetensors.",
+        description=(
+            "Convert a .pt, .pth, .bin or .ckpt state dict to .safetensors, on this machine. "
+            "The file is read with torch.load(weights_only=True); .pkl and .h5 are refused. "
+            "Needs: pip install 'dagnam[convert]'."
+        ),
+    )
+    command.add_argument("src", help="Checkpoint to convert.")
+    command.add_argument("--out", help="File to write (default: SRC with .safetensors).")
+    command.add_argument("--overwrite", action="store_true", help="Replace an existing file.")
+    command.add_argument("--json", action="store_true", help="Print the result as JSON.")
+    command.set_defaults(func=cmd_convert)

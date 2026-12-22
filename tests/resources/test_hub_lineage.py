@@ -26,19 +26,19 @@ class TestVersionCalls:
         client = _client(list_hub_model_derivatives=MagicMock(return_value={"items": []}))
         assert hub.derivatives("m1", stage="adapter", client=client) == {"items": []}
         client.list_hub_model_derivatives.assert_called_once_with(
-            "m1", stage=["adapter"], page=1, limit=20
+            "m1", stage=["adapter"], cursor=None, limit=20
         )
 
     def test_derivatives_normalizes_each_stage_and_defaults_to_all(self) -> None:
         client = _client(list_hub_model_derivatives=MagicMock(return_value={}))
-        hub.derivatives("m1", stage=["fine-tuned", "merged"], page=2, limit=5, client=client)
+        hub.derivatives("m1", stage=["fine-tuned", "merged"], cursor="c", limit=5, client=client)
         client.list_hub_model_derivatives.assert_called_once_with(
-            "m1", stage=["finetuned", "merged"], page=2, limit=5
+            "m1", stage=["finetuned", "merged"], cursor="c", limit=5
         )
         client.reset_mock()
         hub.derivatives("m1", client=client)
         client.list_hub_model_derivatives.assert_called_once_with(
-            "m1", stage=None, page=1, limit=20
+            "m1", stage=None, cursor=None, limit=20
         )
 
     def test_derivatives_refuses_an_unknown_stage(self) -> None:
@@ -102,11 +102,13 @@ class TestDownload:
             download_hub_model_files=MagicMock(return_value=[]),
             get_hub_model=MagicMock(return_value={"name": "!!!", "latest_version": None}),
             list_hub_model_versions=MagicMock(
-                return_value=[
-                    "junk",
-                    {"id": "v1", "version": "1.0.0", "has_architecture": False},
-                    {"id": "v2", "version": "2.0.0", "has_architecture": True},
-                ]
+                return_value={
+                    "items": [
+                        "junk",
+                        {"id": "v1", "version": "1.0.0", "has_architecture": False},
+                        {"id": "v2", "version": "2.0.0", "has_architecture": True},
+                    ]
+                }
             ),
             get_hub_model_architecture=MagicMock(return_value=DESIGN),
         )
@@ -129,7 +131,9 @@ class TestDownload:
                 }
             ),
             list_hub_model_versions=MagicMock(
-                return_value=[{"id": "v1", "version": "1.0.0", "has_architecture": False}]
+                return_value={
+                    "items": [{"id": "v1", "version": "1.0.0", "has_architecture": False}]
+                }
             ),
         )
         assert hub.download("m1", tmp_path, version_id=version_id, client=c) == []

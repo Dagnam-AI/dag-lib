@@ -25,7 +25,19 @@ if TYPE_CHECKING:
 COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Auth", ("login", "register", "logout", "whoami")),
     ("Data", ("dataset", "cache", "audit")),
-    ("Models", ("projects", "codegen", "hub", "models", "checkpoint", "inference", "deployments")),
+    (
+        "Models",
+        (
+            "projects",
+            "codegen",
+            "hub",
+            "models",
+            "convert-to-safetensors",
+            "checkpoint",
+            "inference",
+            "deployments",
+        ),
+    ),
     ("Training", ("training", "stream")),
     ("Account", ("workspace", "plans", "usage", "profile", "config", "version", "agent")),
 )
@@ -48,6 +60,7 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "codegen": "Generate model code from a project.",
     "hub": "Browse the model hub.",
     "models": "Model registry: push, get, list, download, lineage.",
+    "convert-to-safetensors": "Convert a PyTorch checkpoint to .safetensors.",
     "checkpoint": "List and download training checkpoints.",
     "inference": "Run inference against a deployment.",
     "deployments": "Manage model deployments.",

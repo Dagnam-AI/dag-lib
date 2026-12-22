@@ -19,7 +19,9 @@ def test_preview_dataset_delegates() -> None:
 def test_update_dataset_delegates() -> None:
     c = MagicMock(spec=DagnamClient, update_dataset=MagicMock(return_value={"id": "ds-1"}))
     datasets.update_dataset("ds-1", name="n", description="d", visibility="public", client=c)
-    c.update_dataset.assert_called_once_with("ds-1", name="n", description="d", visibility="public")
+    c.update_dataset.assert_called_once_with(
+        "ds-1", name="n", description="d", visibility="public", clear_description=False
+    )
 
 
 def test_delete_dataset_delegates() -> None:

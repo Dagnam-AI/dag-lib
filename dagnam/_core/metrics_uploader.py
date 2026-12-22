@@ -15,6 +15,8 @@ from dagnam.training_attach import MetricsJsonlTailer, event_with_id
 
 # The ingest endpoint's per-request limit; more is a 422, which is terminal.
 MAX_EVENTS_PER_REQUEST = 100
+# The platform fails a local run after three minutes without a report.
+HEARTBEAT_SECONDS = 60.0
 
 
 class Sink(Protocol):
@@ -52,14 +54,21 @@ class HTTPSink:
 
     def send(self, events: list[dict[str, Any]]) -> None:
         if events:
-            try:
-                self._send(events)
-            except (AuthError, TrainingJobNotFoundError):
-                # An expired run token is answered like a job that is not there.
-                if self._refresh_client is None:
-                    raise
-                self._client = self._refresh_client()
-                self._send(events)
+            self._with_token(lambda: self._send(events))
+
+    def end(self, status: str) -> None:
+        """Tell the platform how the run ended: ``completed`` or ``failed``."""
+        self._with_token(lambda: self._client.end_run(self._job_id, status=status))
+
+    def _with_token(self, call: Callable[[], object]) -> None:
+        try:
+            call()
+        except (AuthError, TrainingJobNotFoundError):
+            # An expired run token is answered like a job that is not there.
+            if self._refresh_client is None:
+                raise
+            self._client = self._refresh_client()
+            call()
 
     def _send(self, events: list[dict[str, Any]]) -> None:
         """Send one batch with the current client."""
@@ -131,6 +140,8 @@ def run_upload_loop(
     upload_backoff = retry_initial_interval
     overflow_warned = False
     sent = 0
+    heartbeats = True
+    last_sent = time.monotonic()
 
     def cap_pending() -> None:
         nonlocal overflow_warned
@@ -146,14 +157,19 @@ def run_upload_loop(
             )
 
     def flush_once() -> bool:
-        nonlocal sent, upload_backoff
+        nonlocal sent, upload_backoff, heartbeats, last_sent
         while pending:
             batch = pending[:MAX_EVENTS_PER_REQUEST]
             try:
                 sink.send(batch)
             except Exception as exc:
                 if is_terminal_upload_error(exc):
-                    raise
+                    if any(event.get("type") != "heartbeat" for event in batch):
+                        raise
+                    # A run that has ended takes no heartbeat; that is not a failure.
+                    heartbeats = False
+                    pending.clear()
+                    return True
                 sys.stderr.write(f"Failed to upload Dagnam training metrics; retrying: {exc}\n")
                 if upload_backoff > 0:
                     time.sleep(upload_backoff)
@@ -162,7 +178,8 @@ def run_upload_loop(
                     retry_max_interval,
                 )
                 return False
-            sent += len(batch)
+            last_sent = time.monotonic()
+            sent += sum(event.get("type") != "heartbeat" for event in batch)
             del pending[: len(batch)]
             upload_backoff = retry_initial_interval
         return True
@@ -190,6 +207,8 @@ def run_upload_loop(
     try:
         while should_continue():
             drain_once()
+            if heartbeats and not pending and time.monotonic() - last_sent >= HEARTBEAT_SECONDS:
+                pending.append({"type": "heartbeat"})
             flush_once()
             time.sleep(poll_interval)
     except KeyboardInterrupt:

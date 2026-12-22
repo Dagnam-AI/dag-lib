@@ -4,7 +4,7 @@ Every file is written through :func:`write_atomic`: to a temp file in the same
 folder that this process alone created, then promoted with ``os.replace``, so a
 reader never sees a partial file and a link planted beforehand is never written
 through. ``split.json`` is the exact body ``create_explicit_splits`` sends
-(``explicit_splits_body``), so the upload step sends it verbatim. Every file read
+(:func:`explicit_splits_body`), so the upload step sends it verbatim. Every file read
 back from an audit directory goes through :func:`read_regular`, which opens a
 regular file or refuses.
 
@@ -31,7 +31,6 @@ import secrets
 import stat
 from typing import Any, TextIO
 
-from dagnam._core.client.datasets import explicit_splits_body
 from dagnam._core.exceptions import DagnamError
 
 SCHEMA = "dagnam.audit.workload/1"
@@ -55,6 +54,13 @@ _BY_FD = (
     and _DIRECTORY != 0
 )
 """Whether a folder can be opened once and worked in through that handle."""
+
+
+def explicit_splits_body(
+    memberships: Mapping[str, Sequence[int]],
+) -> dict[str, dict[str, list[int]]]:
+    """The ``split.json`` document: split name -> owned row indices."""
+    return {"member_row_indices": {name: list(rows) for name, rows in memberships.items()}}
 
 
 class UnsafeWorkloadsError(DagnamError):
