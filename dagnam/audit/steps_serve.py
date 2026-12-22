@@ -33,7 +33,12 @@ from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject
 from dagnam.audit.claims import ClaimError, claim_created
 from dagnam.audit.cleanup_local import DEPLOY_DELETED
-from dagnam.audit.frontier import Endpoint, latency_of, replay_holdout
+from dagnam.audit.frontier import (
+    Endpoint,
+    EndpointNotStartedError,
+    latency_of,
+    replay_holdout,
+)
 from dagnam.audit.never_served import delete_never_served
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
 from dagnam.audit.state import AuditState, StepState, save_state
@@ -306,6 +311,18 @@ def replay_and_score(state: AuditState, ctx: StepContext) -> AuditState:
                 [{"messages": rows[index][0]} for index in todo],
                 on_result=landed,
             )
+    except EndpointNotStartedError:
+        # Says nothing about the candidate's answers: what landed is in the file, and a
+        # rerun sends the rest.
+        state.halted = {
+            "reason": "error",
+            "detail": (
+                f"the {ctx.label} endpoint did not start, so its replay stopped; run "
+                "`dagnam audit run` again later to resume where it stopped"
+            ),
+            "next": f"{ctx.label} replay",
+        }
+        return state
     except InsufficientCreditsError:
         # The account ran dry, which says nothing about the candidate: the refused row and
         # the unsent ones are not in the file, so a rerun sends exactly them. The user

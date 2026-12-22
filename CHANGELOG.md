@@ -34,7 +34,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `inference` and `inference_batch` wait 1110 seconds by default (was 600), past the platform's
   cold-start hold of 750 seconds plus the call itself, so a billed start is not abandoned. The audit
   replay waits as long (was 180), and re-sends a call only on a 429 or 503: a 502 or 504 may follow
-  a call that already ran, so it now counts as that call's error.
+  a call that already ran, so it now counts as that call's error. An audit whose endpoint does not
+  start stops after two long waits, and a rerun resumes it.
 - dagnam 0.26 speaks API v2 only; see MIGRATING.md. A platform that does not serve API v2 raises
   `dagnam.PlatformTooOldError`, and one that no longer accepts this version raises
   `dagnam.ClientTooOldError`. Every request now sends `User-Agent: dagnam/<version>`.

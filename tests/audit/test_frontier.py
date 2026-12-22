@@ -25,6 +25,7 @@ from dagnam.audit.frontier import (
     TRANSIENT_STATUSES,
     CandidateResult,
     Endpoint,
+    EndpointNotStartedError,
     Latency,
     Winner,
     frontier,
@@ -540,3 +541,13 @@ def test_the_replay_reuses_its_connections() -> None:
     assert answers == [f"a:q{i}" for i in range(12)]
     assert latency.errors == 0
     assert len(_ChatHandler.connections) <= 2
+
+
+def test_an_endpoint_that_never_starts_ends_the_replay_after_two_long_holds(
+    requests_mock: RequestsMocker, monkeypatch: PytestMonkeyPatch
+) -> None:
+    monkeypatch.setattr("dagnam.audit.frontier.SLOW_REFUSAL_SECONDS", -1.0)  # every 503 is slow
+    requests_mock.post(CHAT_URL, status_code=503, headers={"Retry-After": "0"})
+    with pytest.raises(EndpointNotStartedError):
+        replay_holdout(ENDPOINT, _rows(20), concurrency=2)
+    assert requests_mock.call_count <= 4  # two calls in flight, two attempts each

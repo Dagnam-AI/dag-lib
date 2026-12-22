@@ -26,7 +26,7 @@ from requests.adapters import HTTPAdapter
 from dagnam._core._retry import parse_retry_after
 from dagnam._core.client.base import DEFAULT_PREDICT_TIMEOUT
 from dagnam._core.client.base_stream import NOTHING_STARTED
-from dagnam._core.exceptions import InsufficientCreditsError
+from dagnam._core.exceptions import DagnamError, InsufficientCreditsError
 from dagnam._types import JsonValue
 from dagnam.audit.steps import Answer
 
@@ -58,12 +58,22 @@ candidate's answer, so neither is counted against it. Every other status fails i
 once, a 502 or 504 included: the gateway also answers so after the candidate has run, and
 sending the call again would bill it twice.
 """
+SLOW_REFUSAL_SECONDS = 60.0
+"""A 503 that took longer than this spent a whole cold start, not a moment's refusal.
+
+The platform holds a call for minutes while the endpoint starts, so such a call is sent once
+more and no further: the second one ends the replay (:class:`EndpointNotStartedError`).
+"""
 OUT_OF_CREDITS_STATUS = 402
 """The route's refusal of an owner whose balance is empty -- read by status alone.
 
 Like a ``TRANSIENT_STATUSES`` reply it is not the candidate's answer, but waiting
 does not cure it: the replay stops (see :func:`replay_holdout`).
 """
+
+
+class EndpointNotStartedError(DagnamError):
+    """The served candidate did not start in two long holds; nothing is scored."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +126,11 @@ def _completion(
     ``Retry-After`` the refusal names -- or, when it names none, after a doubling
     backoff; only an exhausted attempt budget is an error. The reported time is
     that one successful attempt's -- the waits are nobody's latency.
+
+    A 503 that arrives after ``SLOW_REFUSAL_SECONDS`` is retried once; a second one sets
+    ``stop`` and raises :class:`EndpointNotStartedError`.
     """
+    slow_refusals = 0
     for attempt in range(RATE_LIMIT_RETRIES):
         if stop.is_set():
             return None
@@ -134,6 +148,11 @@ def _completion(
                 raise InsufficientCreditsError(
                     "the account has no credits left for the replay", required_credits=1
                 )
+            if response.status_code == 503 and time.perf_counter() - started > SLOW_REFUSAL_SECONDS:
+                slow_refusals += 1
+                if slow_refusals > 1:
+                    stop.set()
+                    raise EndpointNotStartedError("the endpoint did not start")
             if response.status_code in TRANSIENT_STATUSES:
                 if attempt + 1 < RATE_LIMIT_RETRIES:
                     wait = parse_retry_after(
@@ -179,7 +198,8 @@ def replay_holdout(
     sent, a call already in flight still lands, and once those have been
     reported :class:`InsufficientCreditsError` is raised. The refused row is
     never reported to ``on_result`` -- it is neither answered nor failed -- nor
-    is a row that was never sent.
+    is a row that was never sent. An endpoint that does not start stops it the
+    same way, with :class:`EndpointNotStartedError`.
 
     Results keep the rows' order. At most ``concurrency`` calls are in flight,
     so the replay never becomes a load test of a serverless replica.
@@ -195,7 +215,7 @@ def replay_holdout(
     session.mount("http://", HTTPAdapter(pool_connections=1, pool_maxsize=workers))
 
     stop = threading.Event()
-    refusal: InsufficientCreditsError | None = None
+    refusal: InsufficientCreditsError | EndpointNotStartedError | None = None
 
     def call(row: Mapping[str, Any]) -> Answer | None:
         return _completion(session, endpoint, row["messages"], timeout, stop)
@@ -207,7 +227,7 @@ def replay_holdout(
             for future in as_completed(futures):
                 try:
                     answer = future.result()
-                except InsufficientCreditsError as exc:
+                except (InsufficientCreditsError, EndpointNotStartedError) as exc:
                     refusal = exc  # keep draining: the calls still in flight were paid for
                     continue
                 if answer is None:
@@ -230,10 +250,12 @@ __all__ = [
     "RATE_LIMIT_RETRIES",
     "RATE_LIMIT_SLEEP_MAX_SECONDS",
     "RATE_LIMIT_SLEEP_SECONDS",
+    "SLOW_REFUSAL_SECONDS",
     "TRANSIENT_STATUSES",
     "Answer",
     "CandidateResult",
     "Endpoint",
+    "EndpointNotStartedError",
     "Latency",
     "Winner",
     "frontier",
