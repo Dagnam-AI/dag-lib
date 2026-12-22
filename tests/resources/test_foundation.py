@@ -308,3 +308,35 @@ def test_a_base_that_does_not_fit_raises_with_the_suggestion() -> None:
     with pytest.raises(ComputeNotSelectableError) as caught:
         foundation.submit(**SUBMIT_IDS, recipe_key="k", client=c)
     assert caught.value.suggestion == {"gpu_count": 2}
+
+
+def test_a_run_is_priced_with_the_body_a_submit_would_send() -> None:
+    c = MagicMock(spec=DagnamClient, training_compute_options=MagicMock(return_value={"a": 1}))
+    assert foundation.compute_options(**SUBMIT_IDS, recipe_key="k", client=c) == {"a": 1}
+    c.create_foundation_run.return_value = {}
+    foundation.submit(**SUBMIT_IDS, recipe_key="k", client=c)
+    priced = c.training_compute_options.call_args.args[0]
+    assert priced == c.create_foundation_run.call_args.args[0]
+    assert not {"compute", "rate_id"} & priced.keys()
+
+
+def test_a_price_carries_an_accepted_resource_warning() -> None:
+    c = MagicMock(spec=DagnamClient)
+    foundation.compute_options(
+        **SUBMIT_IDS, recipe_key="k", confirm_resource_warning=True, client=c
+    )
+    assert c.training_compute_options.call_args.args[0]["confirm_resource_warning"] is True
+
+
+def test_an_evaluation_can_be_time_capped() -> None:
+    c = MagicMock(spec=DagnamClient, create_evaluation=MagicMock(return_value={}))
+    foundation.evaluate(
+        project_id="p",
+        subject_version_id="v",
+        dataset_version_id="d",
+        dataset_split="test",
+        scorer_keys=["s@1"],
+        max_duration_seconds=120,
+        client=c,
+    )
+    assert c.create_evaluation.call_args.args[0]["max_duration_seconds"] == 120

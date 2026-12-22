@@ -118,8 +118,10 @@ class FoundationClientMixin(BaseDagnamClient):
         transient failure must retry into a server-side replay rather than
         start a second run. Resumable (``resume_creates``), so a process that
         died after the submit landed finds that run instead of paying for a
-        second: the body names the project and the dataset version. A replay is
-        read back, and a run deleted since is submitted afresh.
+        second: the body names the project and the dataset version. Within the
+        server's 24 h replay window the answer is the first run's, even if it has
+        been deleted since: the server does not mark a replay, so it is not
+        read back.
         """
         return self._foundation_request(
             "POST",

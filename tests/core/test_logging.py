@@ -133,3 +133,8 @@ def test_the_transports_own_logs_hide_a_signature(
     assert "SECRET" not in caplog.text
     assert "ALSO" not in caplog.text
     assert "store.test" in caplog.text
+
+
+def test_httpcore_response_headers_are_redacted() -> None:
+    names = [f.__class__ for f in logging.getLogger("httpcore.http11").filters]
+    assert RedactingFilter in names

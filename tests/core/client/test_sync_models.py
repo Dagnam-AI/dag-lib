@@ -102,10 +102,24 @@ def test_a_purge_answers_its_receipt_or_nothing(
 
 
 def test_a_kept_version_raises(client: DagnamClient, rmock: RequestsMocker) -> None:
-    row = {"kind": "version", "id": "v1", "status": "kept", "code": "version_in_use"}
-    rmock.delete(VERSION, status_code=409, json={"detail": row})
-    with pytest.raises(VersionKeptError):
+    message = "A deployment or the model catalogue uses this version"
+    problem = {
+        "type": "about:blank",
+        "title": "Conflict",
+        "status": 409,
+        "code": "weights_served",
+        "detail": message,
+    }
+    rmock.delete(VERSION, status_code=409, json=problem)
+    with pytest.raises(VersionKeptError, match=message) as exc:
         client.purge_model_version("v1")
+    assert exc.value.row == {
+        "kind": "model_version",
+        "id": "v1",
+        "status": "kept",
+        "code": "weights_served",
+        "message": message,
+    }
 
 
 @pytest.mark.parametrize("name", ["w.pt", "w.PTH", "w.bin", "w.ckpt", "w.pkl", "w.h5"])

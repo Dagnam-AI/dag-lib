@@ -81,6 +81,13 @@ def register_training(subparsers: SubParsersAction) -> None:
             parser.add_argument("--confirm-resource-warning", action="store_true", default=None)
         else:
             add_collection_output_args(parser)
+        if name == "options":
+            parser.add_argument(
+                "--base",
+                help="Price a fine-tune of this base model; needs --recipe and --dataset-version.",
+            )
+            parser.add_argument("--recipe", help="Recipe key for --base.")
+            parser.add_argument("--hyperparameters", help="JSON object for --base.")
         if name != "estimate":
             parser.add_argument("--max-duration-seconds", type=int)
         parser.set_defaults(func=handler)

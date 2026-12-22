@@ -24,19 +24,16 @@ if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
-VERSION = f"{API}/api/v1/model-versions/mv-1"
+VERSION = f"{API}/v2/registry/versions/mv-1"
 AUDITS = f"{API}/api/v1/audits"
 SERVED = {
-    "detail": {
-        "error": "weights_served",
-        "message": "A live deployment serves this version; delete it first.",
-        "kind": "model_version",
-        "id": "mv-1",
-        "status": "kept",
-        "code": "weights_served",
-    }
+    "type": "about:blank",
+    "title": "Conflict",
+    "status": 409,
+    "code": "weights_served",
+    "detail": "A deployment or the model catalogue uses this version",
 }
-"""The 409 of ``DELETE /model-versions/{id}`` for a version a live deployment serves."""
+"""The 409 of ``DELETE /v2/registry/versions/{id}`` for a version a live deployment serves."""
 
 
 def _state(audit_dir: Path) -> AuditState:
@@ -58,8 +55,8 @@ def test_the_real_client_keeps_the_409s_body_on_the_error(requests_mock: Request
     with pytest.raises(VersionKeptError) as exc:
         _client().purge_model_version("mv-1")
 
-    assert exc.value.row == SERVED["detail"]
-    assert "serves this version" in str(exc.value)
+    assert exc.value.row["message"] == SERVED["detail"]
+    assert (exc.value.row["status"], exc.value.row["code"]) == ("kept", "weights_served")
 
 
 def test_a_version_a_live_endpoint_serves_is_kept_and_the_unpublished_delete_finishes(
@@ -73,7 +70,7 @@ def test_a_version_a_live_endpoint_serves_is_kept_and_the_unpublished_delete_fin
     rows = {(r["kind"], r["id"]): r for r in receipt_rows(receipt)}
     kept = rows[("model_version", "mv-1")]
     assert (kept["status"], kept["code"]) == ("kept", "weights_served")
-    assert "serves this version" in kept["reason"]
+    assert "uses this version" in kept["reason"]
     assert rows[("project", "proj-1")]["code"] == "project_held"
     assert exit_status(receipt_rows(receipt), receipt.get("audit_status"), verb="delete") == 0
     assert load_state(audit_dir).halted == DELETED_STATE
@@ -83,13 +80,12 @@ def test_a_version_a_live_endpoint_serves_is_kept_and_the_unpublished_delete_fin
 @pytest.mark.parametrize(
     "answer",
     [
-        {"json": {"detail": {**SERVED["detail"], "status": "blocked"}}},
+        {"json": {**SERVED, "code": "version_not_draft"}},
         {"json": {"detail": "a string"}},
         {"json": ["not", "an", "object"]},
         {"text": "not json at all"},
-        {"json": {"error": "weights_served", "status": "kept"}},  # no ``detail`` wrapper
     ],
-    ids=["other status", "string detail", "not an object", "not json", "no detail wrapper"],
+    ids=["other code", "no code", "not an object", "not json"],
 )
 def test_any_other_409_leaves_the_version_and_every_local_file_in_place(
     audit_dir: Path, requests_mock: RequestsMocker, answer: dict[str, Any]

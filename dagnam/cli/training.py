@@ -23,7 +23,7 @@ from dagnam.cli.presentation import (
     render_table,
     sanitize_terminal_text,
 )
-from dagnam.resources import training
+from dagnam.resources import foundation, training
 from dagnam.resources.compute import format_option, pick
 
 
@@ -141,12 +141,34 @@ def cmd_training_pause(args: argparse.Namespace) -> None:
     print_json(training.pause_training_job(args.job_id))
 
 
+def _foundation_options(args: argparse.Namespace) -> JsonObject:
+    """Price a fine-tuning run of a base model, before it is submitted."""
+    versions = args.dataset_version or []
+    if len(versions) != 1 or not args.recipe:
+        error("--base needs --recipe and one --dataset-version.")
+    try:
+        hyperparameters = ensure_json_object(json.loads(args.hyperparameters or "{}"))
+    except (ValueError, TypeError):
+        error("--hyperparameters must be a JSON object.")
+    return foundation.compute_options(
+        project_id=args.project_id,
+        base_catalog_entry_id=args.base,
+        dataset_version_id=versions[0],
+        recipe_key=args.recipe,
+        hyperparameters=hyperparameters,
+    )
+
+
 def cmd_training_options(args: argparse.Namespace) -> None:
-    result = training.compute_options(
-        args.project_id,
-        args.framework,
-        _config(args),
-        max_duration_seconds=args.max_duration_seconds,
+    result = (
+        _foundation_options(args)
+        if args.base
+        else training.compute_options(
+            args.project_id,
+            args.framework,
+            _config(args),
+            max_duration_seconds=args.max_duration_seconds,
+        )
     )
     if args.output:
         write_json_file(args.output, result)

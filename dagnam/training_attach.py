@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -161,6 +162,7 @@ def run_training_attach(
     path.parent.mkdir(parents=True, exist_ok=True)
 
     from dagnam._core.metrics_uploader import (
+        HEARTBEAT_SECONDS,
         HTTPSink,
         UploadRetriesExhaustedError,
         run_upload_loop,
@@ -173,6 +175,16 @@ def run_training_attach(
         env = dict(os.environ)
         env["DAGNAM_METRICS_PATH"] = str(path)
         process = subprocess.Popen(command, env=env)  # noqa: S603
+
+    def wait_keeping_the_run_alive() -> int:
+        # A refused batch ends metric reporting, not the run: keep saying it is alive.
+        assert process is not None
+        while True:
+            try:
+                return int(process.wait(timeout=HEARTBEAT_SECONDS))
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(Exception):
+                    sink.send([{"type": "heartbeat"}])
 
     def terminate_child() -> None:
         if process is None:
@@ -220,6 +232,7 @@ def run_training_attach(
             )
             return 0
 
+        wait_for_exit: Callable[[], int] = process.wait
         try:
             run_upload_loop(
                 path=path,
@@ -238,7 +251,8 @@ def run_training_attach(
                 f"Dagnam: reporting stopped ({str(exc) or type(exc).__name__}); "
                 "the command keeps running.\n"
             )
-        exit_code = int(process.wait())
+            wait_for_exit = wait_keeping_the_run_alive
+        exit_code = int(wait_for_exit())
         process_reaped = True
         # Inside the job the platform's runner ends the run, not this process.
         if os.environ.get("DAGNAM_JOB_ID") != job_id:
