@@ -285,6 +285,16 @@ def create_version(
     return resolved.create_hub_model_version(str(model_id), payload)
 
 
+def licenses(
+    *,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """What each license of the catalogue asks, with its ``terms_url``."""
+    return resolve_client(client, api_key, api_url).list_hub_licenses()
+
+
 def accept_license(
     model_id: str,
     license: str,
@@ -414,6 +424,7 @@ __all__ = [
     "finalize_version",
     "get",
     "get_architecture",
+    "licenses",
     "link_design",
     "list_files",
     "list_reviews",

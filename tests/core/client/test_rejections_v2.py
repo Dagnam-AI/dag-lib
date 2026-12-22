@@ -10,6 +10,7 @@ from tests.core.client.rejection_stubs import (
 
 from dagnam._core.aio import AsyncDagnamClient
 from dagnam._core.client import DagnamClient, common, rejections
+from dagnam._core.client.common_raise import safe_https_url
 from dagnam._core.exceptions import (
     APIError,
     DatasetNotFoundError,
@@ -157,3 +158,10 @@ def test_a_license_link_that_is_not_https_is_dropped() -> None:
     with pytest.raises(LicenseAcceptanceRequiredError) as ei:
         rejections.check_common(_v2(403, text=body))
     assert ei.value.terms_url is None
+
+
+@pytest.mark.parametrize(
+    "url", ["https://x.test/a\n\nTry:", "https://x.test/a b", "https://good.test@evil.test/"]
+)
+def test_a_link_that_could_mislead_is_dropped(url: str) -> None:
+    assert safe_https_url({"u": url}, "u") is None

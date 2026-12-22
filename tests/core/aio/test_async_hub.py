@@ -380,3 +380,16 @@ async def test_boolean_filters_are_sent_lower_case(
     )
     await client.list_hub_models(is_official=True)
     assert route.called
+
+
+async def test_licenses_are_listed_and_accepted(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    mock.get("https://api.test/v2/licences").mock(
+        return_value=httpx.Response(200, json={"items": []})
+    )
+    assert await client.list_hub_licenses() == {"items": []}
+    route = mock.post(ROOT + "/m/licence-acceptance").mock(return_value=httpx.Response(204))
+    await client.accept_hub_license("m", "custom", "ab")
+    body = {"accept": [{"licence": "custom", "terms_sha256": "ab"}]}
+    assert json.loads(route.calls[-1].request.content) == body

@@ -116,16 +116,27 @@ pending_deletion_report = _refusal_report(
 )
 
 
+def license_file_hint(model_id: str) -> str:
+    """Where terms that have no link are read."""
+    return (
+        "no link. They are the LICENSE file of the model, or of the base model they come from: "
+        f"find it with `{shlex.join(['dagnam', 'hub', 'files', model_id])}`"
+    )
+
+
 def license_report(exc: BaseException) -> ErrorReport:
     owed = cast("LicenseAcceptanceRequiredError", exc)
-    terms = owed.terms_url or "no link given; see the model's page (`dagnam hub get <model-id>`)"
+    terms = owed.terms_url or license_file_hint(owed.model_id or "<model-id>")
     fields = [*_detail(exc), ("License", owed.license or "-"), ("Terms", terms)]
     tries = [("", "Read the terms. Accept them only if you agree, then retry.")]
+    if owed.model_id and not owed.terms_url:
+        words = ["dagnam", "hub", "download", owed.model_id, "--file-id"]
+        tries.append((f"{shlex.join(words)} <file-id>", "download the LICENSE file and read it"))
     if owed.model_id and owed.license:
         words = ["dagnam", "hub", "accept-license", owed.model_id, "--license", owed.license]
         if owed.terms_sha256:
             words += ["--terms-sha256", owed.terms_sha256]
-        tries.append((shlex.join(words), "records your agreement to the terms"))
+        tries.append((shlex.join(words), "shows the terms again and asks you to confirm"))
     return ErrorReport(title="accept the model's license first", fields=fields, tries=tries)
 
 

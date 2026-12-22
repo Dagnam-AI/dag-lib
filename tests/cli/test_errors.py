@@ -383,3 +383,12 @@ def test_full_storage_and_the_gpu_limit_say_what_to_free() -> None:
         "Every GPU is in use", code="compute_not_selectable", reason_code="gpu_cap"
     )
     assert "dagnam deployments list" in errors_mod.render_error(capped)
+
+
+def test_terms_with_no_link_point_at_the_license_file() -> None:
+    exc = LicenseAcceptanceRequiredError(
+        "Accept it", model_id="m1", license="custom", terms_sha256="ab"
+    )
+    text = errors_mod.render_error(exc)
+    assert "dagnam hub files m1" in text
+    assert "dagnam hub download m1 --file-id <file-id>" in text

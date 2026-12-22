@@ -111,18 +111,20 @@ def safe_verification_url(source: JsonObject | None) -> str | None:
     have the SDK present a ``javascript:`` URL or a plaintext phishing origin as authoritative.
     Only an absolute ``https`` URL is surfaced; anything else is dropped.
     """
-    return _https_url(source, "verification_url") if source is not None else None
+    return safe_https_url(source, "verification_url") if source is not None else None
 
 
-def _https_url(source: JsonObject, key: str) -> str | None:
+def safe_https_url(source: JsonObject, key: str) -> str | None:
+    """``source[key]`` when it is a link that is safe to print, else None."""
     url = _text(source, key)
-    if url is None:
+    # ``urlparse`` drops newlines and tabs before judging, so they are refused first.
+    if url is None or not url.isprintable() or " " in url:
         return None
     try:
         parsed = urlparse(url)
     except ValueError:
         return None
-    if parsed.scheme.lower() != "https" or not parsed.netloc:
+    if parsed.scheme.lower() != "https" or not parsed.netloc or "@" in parsed.netloc:
         return None
     return url
 
@@ -189,7 +191,7 @@ def _by_code(
             text,
             model_id=_text(source, "model_id"),
             license=_text(source, "licence"),
-            terms_url=_https_url(source, "terms_url"),
+            terms_url=safe_https_url(source, "terms_url"),
             terms_sha256=_text(source, "terms_sha256") or "",
         )
     if code == "insufficient_credits":

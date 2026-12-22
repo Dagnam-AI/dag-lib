@@ -179,9 +179,28 @@ def test_hub_add_from_training(run_cli: CliRunner) -> None:
     m.assert_called_once_with("m1", "j1", artifact=None, checkpoint_id="c", version_id=None)
 
 
-def test_hub_accept_license_sends_what_was_named(run_cli: CliRunner, capsys: StrCapture) -> None:
-    with mock.patch("dagnam.hub.accept_license") as accept:
-        argv = ["hub", "accept-license", "m1", "--license", "custom", "--terms-sha256", "ab"]
+_TERMS = {"items": [{"licence": "gemma", "terms_url": "https://example.test/gemma"}]}
+
+
+def test_hub_accept_license_shows_the_terms_then_sends_what_was_named(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    with (
+        mock.patch("dagnam.hub.licenses", return_value=_TERMS),
+        mock.patch("dagnam.hub.accept_license") as accept,
+    ):
+        argv = ["hub", "accept-license", "m1", "--license", "gemma", "--yes"]
         assert run_cli(argv) == 0
-    accept.assert_called_once_with("m1", "custom", terms_sha256="ab")
-    assert "Accepted the custom license of m1." in capsys.readouterr().out
+    accept.assert_called_once_with("m1", "gemma", terms_sha256="")
+    assert "https://example.test/gemma" in capsys.readouterr().out
+
+
+def test_hub_accept_license_refuses_without_a_terminal_or_yes(run_cli: CliRunner) -> None:
+    with (
+        mock.patch("dagnam.hub.licenses", return_value=_TERMS),
+        mock.patch("dagnam.hub.accept_license") as accept,
+        mock.patch("sys.stdin.isatty", return_value=False),
+        pytest.raises(SystemExit),
+    ):
+        run_cli(["hub", "accept-license", "m1", "--license", "gemma"])
+    accept.assert_not_called()

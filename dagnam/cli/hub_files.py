@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
+import sys
 from typing import TYPE_CHECKING
 
+from dagnam._core.client.common_raise import safe_https_url
 from dagnam._core.exceptions import HubModelNotFoundError
-from dagnam.cli.common import error, print_json
+from dagnam.cli.common import confirm_destructive, error, print_json
 from dagnam.cli.hub_publish import (
     FILE_KINDS_HELP,
     add_design_args,
     design_from_args,
     sdk_usage_errors,
 )
+from dagnam.cli.refusal_reports import license_file_hint
 
 if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
@@ -88,9 +91,35 @@ def cmd_hub_download(args: argparse.Namespace) -> None:
         print(path)
 
 
+def _terms_link(model_id: str, license: str) -> str | None:
+    """Where the license's terms are: the catalogue's link, else the one the model's page gives."""
+    import dagnam
+
+    items = dagnam.hub.licenses().get("items")
+    for item in items if isinstance(items, list) else []:
+        if (
+            isinstance(item, dict)
+            and item.get("licence") == license
+            and (url := safe_https_url(item, "terms_url"))
+        ):
+            return url
+    page = dagnam.hub.get(model_id)
+    return safe_https_url(page, "license_url") if page.get("license") == license else None
+
+
 def cmd_hub_accept_license(args: argparse.Namespace) -> None:
     import dagnam
 
+    terms = _terms_link(args.model_id, args.license)
+    print(f"License: {args.license}")
+    print(f"Terms: {terms or license_file_hint(args.model_id)}")
+    if not args.yes and not sys.stdin.isatty():
+        error("Not accepted: read the terms, then run this in a terminal or add --yes.")
+    confirm_destructive(
+        args.license,
+        yes=args.yes,
+        prompt=(f"Accepting is your agreement to these terms.\nType '{args.license}' to accept: "),
+    )
     dagnam.hub.accept_license(args.model_id, args.license, terms_sha256=args.terms_sha256)
     print(f"Accepted the {args.license} license of {args.model_id}.")
 
@@ -182,8 +211,8 @@ def register_hub_files(hub_sub: SubParsersAction) -> None:
         "accept-license",
         help="Accept a model's license.",
         description=(
-            "Record that you accept a model's license terms. Running this is your agreement: "
-            "read the terms first. A refused download names the license and the command."
+            "Record that you accept a model's license terms. It shows where the terms are and "
+            "asks you to confirm. A refused download names the license and the command."
         ),
     )
     hub_accept.add_argument("model_id", help="ID of the hub model.")
@@ -193,6 +222,9 @@ def register_hub_files(hub_sub: SubParsersAction) -> None:
         dest="terms_sha256",
         default="",
         help="The digest of the terms you read, when the refusal named one.",
+    )
+    hub_accept.add_argument(
+        "--yes", action="store_true", help="Accept without the typed confirmation."
     )
     hub_accept.set_defaults(func=cmd_hub_accept_license)
     hub_download = hub_sub.add_parser(

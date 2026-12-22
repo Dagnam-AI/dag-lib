@@ -210,6 +210,9 @@ class AsyncHubMixin(AsyncDatasetUploadMixin):
     async def add_hub_model_review(self, model_id: str, payload: JsonObject) -> JsonObject:
         return await self._hub("POST", model(model_id) + "/reviews", model_id, body=payload)
 
+    async def list_hub_licenses(self) -> JsonObject:
+        return await self._hub("GET", v2("/licences"))
+
     async def accept_hub_license(self, model_id: str, license: str, terms_sha256: str = "") -> None:
         body: JsonObject = {"accept": [{"licence": license, "terms_sha256": terms_sha256}]}
         await self._hub("POST", model(model_id) + "/licence-acceptance", model_id, body=body)

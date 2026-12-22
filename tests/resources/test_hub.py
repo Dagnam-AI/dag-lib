@@ -60,6 +60,7 @@ _CALLS: list[tuple[str, tuple[Any, ...], dict[str, Any], str, tuple[Any, ...], d
     ),
     ("report", ("m1", "spam"), {}, "report_hub_model", ("m1", "spam"), {"details": None}),
     ("use_in_studio", ("m1",), {}, "use_hub_model_in_studio", ("m1", None), {}),
+    ("licenses", (), {}, "list_hub_licenses", (), {}),
     ("accept_license", ("m1", "gemma"), {}, "accept_hub_license", ("m1", "gemma", ""), {}),
     (
         "add_file_from_training",
