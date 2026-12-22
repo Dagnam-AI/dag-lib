@@ -4,11 +4,12 @@ The platform takes ``.safetensors`` and ``.onnx`` weights only. A checkpoint is 
 loading a pickle can run code, so it is read with ``torch.load(weights_only=True)`` and nothing
 else: what that loader refuses is refused here, with no way round it.
 
-The loader would still hand back memory nobody wrote, which would then be in the file written:
-from the format before torch 1.6, and from a zip that has it construct a tensor or storage of a
-given size. So only the zip format is read, and a file naming such a constructor is not loaded.
-The size of what is written is bounded by the size of the file read; the memory the load itself
-takes is not, since a crafted file can declare more than it holds.
+The loader can still hand back memory nobody wrote, which would then be in the file written. So
+only the zip format is read (the one before torch 1.6 leaves such memory), a tensor whose storage
+can grow is refused (a zip record's cannot; what the loader allocates itself can), and so is a file
+that sets ``.real`` or ``.imag`` on a tensor, which copies values into an accepted one. The size of
+what is written is bounded by the size of the file read; the memory the load itself takes is not,
+since a crafted file can declare more than it holds.
 """
 
 from __future__ import annotations
@@ -37,18 +38,15 @@ _SIZE_RATIO = 4
 _SIZE_SLACK = 64 * 1024 * 1024
 # The first bytes by which ``torch.load`` itself picks its zip reader over the legacy one.
 _ZIP_MAGIC = b"PK\x03\x04"
-# What the weights-only loader allows and can return unfilled memory when a file calls it. So can
-# ``UntypedStorage``, which honest files name too, inside a persistent id: see below.
-_CONSTRUCTORS = ("Tensor", "TypedStorage", "_rebuild_wrapper_subclass")
-# What follows the storage class in a persistent id: key, device, size, then the id is consumed.
-_TEXT = frozenset({"BINUNICODE", "BINGET", "LONG_BINGET"})
-_PERSISTENT_ID_TAIL = (
-    _TEXT,
-    _TEXT,
-    frozenset({"BININT", "BININT1", "BININT2", "LONG1"}),
-    frozenset({"TUPLE"}),
-    frozenset({"BINPERSID"}),
+# The only rebuild functions that set attributes on a tensor, and the only two attributes whose
+# setters copy into its storage.
+_STATE_SETTERS = frozenset(
+    {
+        "torch._tensor _rebuild_from_type_v2",
+        "torch._utils _rebuild_parameter_with_state",
+    }
 )
+_COPYING_ATTRIBUTES = frozenset({"real", "imag"})
 # How much of a file's own entry names a warning repeats.
 _NAMES_SHOWN = 10
 _NAME_LENGTH = 80
@@ -76,10 +74,9 @@ def convert_to_safetensors(
 
     Raises:
         ValueError: another format (``.pkl`` and ``.h5`` among them), a checkpoint that is not
-            zip-format (saved before torch 1.6) or that has the loader construct a tensor or
-            storage, a file the weights-only loader refuses,
-            contents that are not named dense tensors, or tensors far larger together than the
-            file.
+            zip-format (saved before torch 1.6), one that could carry memory nobody wrote, a file
+            the weights-only loader refuses, contents that are not named dense tensors, or
+            tensors far larger together than the file.
         FileExistsError: ``dest`` exists and ``overwrite`` is false.
         ImportError: the ``convert`` extra is not installed, or torch is older than 2.15.
 
@@ -158,13 +155,13 @@ def convert_checkpoint(
 
 
 def _load(torch: Any, handle: IO[bytes], source: Path) -> object:
-    """``torch.load(weights_only=True)``, unless the file constructs tensors or storages."""
+    """``torch.load(weights_only=True)``, unless the file copies values into its own tensors."""
     try:
         handle.seek(0)
         # torch's own zip reader, so the bytes checked are the bytes it unpickles.
         pickled = cast("bytes", torch._C.PyTorchFileReader(handle).get_record("data.pkl"))
-        constructs = _constructs_storage(pickled)
-        if not constructs:
+        copies = _copies_into_a_tensor(pickled)
+        if not copies:
             handle.seek(0)
             # ``mmap`` off whatever the process default: it wants a path, not a handle.
             return cast(
@@ -188,38 +185,25 @@ def _load(torch: Any, handle: IO[bytes], source: Path) -> object:
             f"{source.name} was refused by the weights-only loader: it is damaged, or holds more "
             "than tensors and plain values."
         ) from exc
-    raise ValueError(
-        f"{source.name} has the loader construct a tensor or storage, which can carry memory that "
-        "was never written, and is not loaded. Save the model's state_dict() and convert that."
+    raise ValueError(_unwritten(source))
+
+
+def _unwritten(source: Path) -> str:
+    return (
+        f"{source.name} could carry memory that was never written, and is not converted. "
+        "Save the model's state_dict() and convert that."
     )
 
 
-def _constructs_storage(pickled: bytes) -> bool:
-    """Whether the pickle could call a constructor that leaves memory unfilled.
-
-    ``torch.save`` of named tensors names no such constructor; it names ``UntypedStorage`` only
-    as the type inside a persistent id, and any other use of it counts. A tensor saved with
-    attributes of its own names ``torch.Tensor`` and is refused too; ``state_dict()`` has none.
-    """
-    slots: set[object] = set()  # memo slots holding the storage class
-    expected: list[frozenset[str]] = []  # the rest of the persistent id being built
-    just_pushed = False
+def _copies_into_a_tensor(pickled: bytes) -> bool:
+    """Whether the pickle sets ``real`` or ``imag`` on a tensor it rebuilds."""
+    setter = named = False
     for opcode, arg, _ in pickletools.genops(pickled):
-        if opcode.name in ("BINPUT", "LONG_BINPUT"):
-            if just_pushed:
-                slots.add(arg)
-            continue
-        just_pushed = False
-        if expected and opcode.name not in expected.pop(0):
-            return True
-        name = str(arg).replace(" ", ".").rsplit(".", 1)[-1] if opcode.name == "GLOBAL" else ""
-        if name.endswith(_CONSTRUCTORS):
-            return True
-        if name == "UntypedStorage" or (opcode.name in ("BINGET", "LONG_BINGET") and arg in slots):
-            if expected:
-                return True
-            expected, just_pushed = list(_PERSISTENT_ID_TAIL), True
-    return bool(expected)
+        if opcode.name == "GLOBAL":
+            setter = setter or arg in _STATE_SETTERS
+        elif isinstance(arg, str):
+            named = named or arg in _COPYING_ATTRIBUTES
+    return setter and named
 
 
 def _check_torch_version(installed: str) -> None:
@@ -285,4 +269,8 @@ def _named_tensors(torch: Any, loaded: object, source: Path) -> dict[str, Any]:
                 f"{source.name}: tensor {sanitize_terminal_text(name)!r} is sparse, nested, "
                 "quantized, complex128 or not on the CPU, which .safetensors cannot hold."
             )
-    return named
+        # Through the classes: the file can set instance attributes that shadow the methods.
+        if torch.UntypedStorage.resizable(torch.Tensor.untyped_storage(value)):
+            raise ValueError(_unwritten(source))
+    # Fresh tensor objects, so nothing the file set on one is used from here on.
+    return {name: torch.Tensor.detach(value) for name, value in named.items()}

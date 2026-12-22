@@ -402,8 +402,9 @@ It reads `.pt`, `.pth`, `.bin` and `.ckpt` with `torch.load(weights_only=True)` 
 tensors under `model_state_dict`, `state_dict` or `model` (other entries are dropped, with a
 warning). It needs torch 2.15 or newer; `.pkl` and `.h5` files are refused, because loading them can
 run code. A checkpoint saved before torch 1.6 (not zip-format) is refused too: if you trust where it
-came from, re-save it with a current torch version first. So is a file that has the loader construct
-a tensor or storage, which `torch.save` of a `state_dict()` never does.
+came from, re-save it with a current torch version first. So is a file whose
+loaded tensors could carry memory that was never written, which `torch.save` of a `state_dict()`
+never produces.
 
 ## Async Client
 

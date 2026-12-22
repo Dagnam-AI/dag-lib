@@ -39,6 +39,14 @@ class FakeTensor:
     def element_size(self) -> int:
         return 1
 
+    resizable = False
+
+    def untyped_storage(self) -> FakeTensor:
+        return self
+
+    def detach(self) -> FakeTensor:
+        return self
+
     def clone(self, *, memory_format: str) -> FakeTensor:
         assert memory_format == "contiguous"
         return self
@@ -73,6 +81,7 @@ def frameworks(monkeypatch: PytestMonkeyPatch) -> FakeFrameworks:
     torch.__dict__.update(
         load=load,
         Tensor=FakeTensor,
+        UntypedStorage=SimpleNamespace(resizable=lambda storage: storage.resizable),
         __version__="2.15.0+cpu",
         strided="strided",
         complex128="complex128",
@@ -362,49 +371,14 @@ def test_an_unusable_destination_is_refused_before_the_load(
     assert frameworks.loads == []
 
 
-_STORAGE = b"ctorch.storage\nUntypedStorage\nq\x01"
-# The rest of a persistent id as torch.save writes it: key, device, size, tuple, consume.
-_TAIL = b"X\x01\x00\x00\x000X\x03\x00\x00\x00cpuK\x04tQ"
-_ID = b"(X\x07\x00\x00\x00storage"
-
-
-@pytest.mark.parametrize(
-    "pickled",
-    [
-        b"ctorch\nTensor\nM\x00\x10\x85R.",
-        b"ctorch\nFloatTensor\nM\x00\x10\x85R.",
-        b"ctorch.cuda\nFloatTensor\n.",
-        b"ctorch.storage\nTypedStorage\n.",
-        b"ctorch._utils\n_rebuild_wrapper_subclass\n.",
-        _STORAGE + b"M\x00\x10\x85R.",
-        _ID + _STORAGE + _TAIL + b"h\x01M\x00\x10\x85R.",  # called through the memo
-        _STORAGE + b".",
-    ],
-)
-def test_a_file_that_constructs_tensors_or_storages_is_never_loaded(
-    tmp_path: Path, frameworks: FakeFrameworks, pickled: bytes
+def test_a_tensor_whose_storage_can_grow_is_refused(
+    tmp_path: Path, frameworks: FakeFrameworks
 ) -> None:
-    frameworks.pickled = pickled
+    tensor = FakeTensor()
+    tensor.resizable = True
+    frameworks.loaded = {"grown": tensor}
 
     with pytest.raises(ValueError, match="never written"):
         convert_to_safetensors(_checkpoint(tmp_path))
 
-    assert frameworks.loads == []
-
-
-@pytest.mark.parametrize(
-    "pickled",
-    [
-        _ID + _STORAGE + _TAIL + b".",
-        _ID + _STORAGE + _TAIL + _ID + b"h\x01" + _TAIL + b".",
-        b"ctorch\nFloatStorage\nctorch._utils\n_rebuild_tensor_v2\n.",
-    ],
-)
-def test_what_torch_save_writes_is_loaded(
-    tmp_path: Path, frameworks: FakeFrameworks, pickled: bytes
-) -> None:
-    frameworks.pickled = pickled
-
-    convert_to_safetensors(_checkpoint(tmp_path))
-
-    assert len(frameworks.loads) == 1
+    assert frameworks.saved == []
