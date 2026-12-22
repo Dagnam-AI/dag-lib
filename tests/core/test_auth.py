@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from tests.typing_helpers import PytestMonkeyPatch
 
-from dagnam._core import auth as auth_mod, config as config_mod
+from dagnam._core import auth as auth_mod, config as config_mod, credential_store, dpop, signin
 from dagnam._core.exceptions import AuthError
 
 
@@ -201,3 +201,24 @@ def test_web_url_from_api_url_matches_the_host_exactly() -> None:
     # A path on a known host is still that host.
     assert auth_mod.web_url_from_api_url("https://api.dagnam.ai/v1") == "https://dagnam.ai"
     assert auth_mod.web_url_from_api_url("http://localhost") == "http://localhost:5173"
+
+
+def test_the_environment_key_wins_over_a_stored_session(
+    isolated_config: Path, monkeypatch: PytestMonkeyPatch
+) -> None:
+    current = signin.Session("dat_example", "drt_example", 42, dpop.new_key())
+    credential_store.save("session", current.dump())
+    assert auth_mod.get_api_key() == "dat_example"
+    monkeypatch.setenv("DAGNAM_API_KEY", "override")
+    assert auth_mod.get_api_key() == "override"
+    monkeypatch.delenv("DAGNAM_API_KEY")
+    credential_store.save("key", "stored")
+    assert auth_mod.get_api_key() == "stored"
+
+
+def test_web_url(monkeypatch: PytestMonkeyPatch) -> None:
+    assert auth_mod.get_web_url() == "https://dagnam.ai"
+    monkeypatch.setenv("DAGNAM_WEB_URL", "https://web.test/")
+    assert auth_mod.get_web_url() == "https://web.test"
+    auth_mod.configure(web_url="https://other.test")
+    assert auth_mod.get_web_url() == "https://other.test"

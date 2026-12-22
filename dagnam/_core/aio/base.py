@@ -17,6 +17,7 @@ import re
 from typing import Awaitable, Callable, override
 import uuid
 
+from dagnam._core import signin
 from dagnam._core._resume import UNAVAILABLE_WAIT_CAP, idempotency_unavailable
 from dagnam._core._retry import RetryBudget, run_with_retry_async
 from dagnam._core.aio.base_stream import AsyncStreamMixin
@@ -55,6 +56,7 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
     ) -> None:
         self.api_url = api_url.rstrip("/")
         register_api_prefix(self.api_url)
+        signin.check_issuer(api_key, self.api_url)
         self.api_key = api_key
         self.timeout = timeout
         self._client = httpx.AsyncClient(
@@ -72,6 +74,9 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
 
     @override
     def _headers(self) -> dict[str, str]:
+        # ponytail: the rotation blocks the event loop once per token lifetime; make header
+        # building async if that ever matters.
+        self.api_key = signin.current(self.api_key)
         return bearer_headers(self.api_key)
 
     async def _request(
@@ -104,11 +109,13 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
         if idempotency_key is not None:
             req_headers["Idempotency-Key"] = idempotency_key
         method_upper = method.upper()
+        original = self.api_key
+        refreshed = False
         retryable = raise_for is not None and (
             method_upper in {"GET", "HEAD", "PUT", "DELETE"} or bool(idempotency_key)
         )
 
-        async def _attempt() -> httpx.Response:
+        async def _send() -> httpx.Response:
             try:
                 resp = await self._client.request(
                     method_upper,
@@ -121,6 +128,9 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
                     timeout=timeout or self.timeout,
                 )
             except httpx.TransportError as exc:
+                detail = scrub_secret_params(str(exc))
+                if original:
+                    detail = detail.replace(original, "***")
                 # httpx.TransportError is the umbrella base covering
                 # ConnectError/TimeoutException *and* ReadError, WriteError,
                 # CloseError, ProtocolError, ProxyError — the sync client's
@@ -129,9 +139,32 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
                 # timeout-specific message where it applies.
                 if isinstance(exc, httpx.TimeoutException):
                     raise APIError(
-                        0, f"Request timed out: {scrub_secret_params(str(exc))}"
-                    ) from exc
-                raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
+                        0,
+                        f"Request timed out: {detail}",
+                    ) from None
+                raise APIError(
+                    0,
+                    f"Connection failed: {detail}",
+                ) from None
+            return resp
+
+        async def _attempt() -> httpx.Response:
+            nonlocal refreshed
+            resp = await _send()
+            if (
+                resp.status_code == 401
+                and not refreshed
+                and isinstance(original, signin.AccessToken)
+                and req_headers.get("Authorization") == f"Bearer {original}"
+                and url.startswith(self.api_url + "/")
+            ):
+                refreshed = True
+                await resp.aclose()
+                self.api_key = signin.AccessToken.of(
+                    await asyncio.to_thread(signin.refresh, original)
+                )
+                req_headers["Authorization"] = f"Bearer {self.api_key}"
+                resp = await _send()
             if raise_for is not None:
                 try:
                     raise_for(resp)

@@ -1,246 +1,97 @@
-"""CLI login/logout/whoami/config subcommands."""
-
-from __future__ import annotations
-
-import argparse
-import json
-import os
-from pathlib import Path
-from typing import TYPE_CHECKING
-from unittest import mock
+from unittest.mock import patch
+from urllib.parse import parse_qs
 
 import pytest
+from tests.typing_helpers import CliRunner, RequestsMocker, StrCapture
 
-from dagnam.cli import login as login_mod
+from dagnam._core import config, credential_store as store, dpop, signin
 
-if TYPE_CHECKING:
-    from tests.typing_helpers import CliRunner, PytestMonkeyPatch, StrCapture
-
-
-def _bad_key_prompt(_prompt: str) -> str:
-    return "bad-key"
+API = "https://api.test"
 
 
-def _good_key_prompt(_prompt: str) -> str:
-    return "good-key"
-
-
-def _key_prompt(_prompt: str) -> str:
-    return "k"
-
-
-# ---------------------------------------------------------------- login
-
-
-def test_login_prints_help_block(capsys: StrCapture, monkeypatch: PytestMonkeyPatch) -> None:
-    monkeypatch.setattr(login_mod, "error", lambda msg: (_ for _ in ()).throw(SystemExit(msg)))
-
-    ns = argparse.Namespace(api_url="http://localhost:8000")
-    with pytest.raises(SystemExit):
-        login_mod.cmd_login(ns, getpass_func=lambda _p: "sk_will_fail")
-    out = capsys.readouterr().out
-    assert login_mod.format_ascii_art() in out
-    assert "Don't have an API key yet?" in out
-    assert "http://localhost:5173" in out
-
-
-def test_login_apierror_exits(
-    run_cli: CliRunner, tmp_path: Path, monkeypatch: PytestMonkeyPatch
+@pytest.mark.parametrize("allowed", [True, False])
+def test_login_key_verifies_against_auth_me(
+    run_cli: CliRunner, requests_mock: RequestsMocker, allowed: bool
 ) -> None:
-    config_dir = tmp_path / ".dagnam"
-    config_file = config_dir / "config.json"
-    monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
-    monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-    monkeypatch.setattr("getpass.getpass", _bad_key_prompt)
-    from dagnam._core.exceptions import AuthError
+    config.save_config({"api_key": "legacy", "training_metrics_path": "custom"})
+    requests_mock.get(
+        API + "/v2/auth/me",
+        status_code=200 if allowed else 403,
+        json={"code": "api_key_not_allowed", "detail": "Browser only"},
+    )
+    requests_mock.get(API + "/v2/entitlements/me", json={})
+    with patch("getpass.getpass", return_value="sk_example"):
+        assert run_cli(["login", "--key", "--api-url", API]) == 0
+    assert requests_mock.call_count == (1 if allowed else 2)
+    assert store.load() == ("key", "sk_example")
+    assert config.load_config() == {"api_url": API, "training_metrics_path": "custom"}
 
-    with mock.patch(
-        "dagnam._core.client.DagnamClient.list_datasets",
-        side_effect=AuthError("invalid"),
+
+@pytest.mark.parametrize("key", ["", "sk_invalid"])
+def test_invalid_key_never_saved(
+    run_cli: CliRunner, requests_mock: RequestsMocker, key: str, capsys: StrCapture
+) -> None:
+    requests_mock.get(
+        API + "/v2/auth/me", status_code=403, json={"code": "api_key_paused", "detail": "Paused"}
+    )
+    with patch("getpass.getpass", return_value=key):
+        assert run_cli(["login", "--key", "--api-url", API]) == 1
+    assert store.load() is None
+    assert "sk_invalid" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flags", [[], ["--no-browser"]])
+def test_browser_login(run_cli: CliRunner, flags: list[str], capsys: StrCapture) -> None:
+    current = signin.Session("dat_example", "drt_example", 42, dpop.new_key(), API)
+    with (
+        patch("webbrowser.open", return_value=True) as browser,
+        patch.object(signin, "finish", return_value=current),
     ):
-        with pytest.raises(SystemExit):
-            run_cli(["login"])
-
-
-def test_login_preserves_existing_config(
-    run_cli: CliRunner, tmp_path: Path, monkeypatch: PytestMonkeyPatch
-) -> None:
-    config_dir = tmp_path / ".dagnam"
-    config_dir.mkdir()
-    config_file = config_dir / "config.json"
-    config_file.write_text(json.dumps({"other": "kept"}))
-    monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
-    monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-    monkeypatch.setattr("getpass.getpass", _good_key_prompt)
-    with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
-        run_cli(["login"])
-    data = json.loads(config_file.read_text())
-    assert data["api_key"] == "good-key"
-    assert data["other"] == "kept"
-
-
-def test_login_persists_training_metrics_path(
-    run_cli: CliRunner, tmp_path: Path, monkeypatch: PytestMonkeyPatch
-) -> None:
-    config_dir = tmp_path / ".dagnam"
-    config_file = config_dir / "config.json"
-    metrics_path = tmp_path / "metrics" / "events.jsonl"
-    monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
-    monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-    monkeypatch.setattr("getpass.getpass", _good_key_prompt)
-    with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
-        run_cli(["login", "--training-metrics-path", str(metrics_path)])
-    data = json.loads(config_file.read_text())
-    assert data["api_key"] == "good-key"
-    assert data["training_metrics_path"] == str(metrics_path)
-
-
-def test_login_uses_default_training_metrics_path_when_non_interactive(
-    run_cli: CliRunner,
-    tmp_path: Path,
-    monkeypatch: PytestMonkeyPatch,
-    capsys: StrCapture,
-) -> None:
-    config_dir = tmp_path / ".dagnam"
-    config_file = config_dir / "config.json"
-    monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
-    monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-    monkeypatch.setattr("getpass.getpass", _good_key_prompt)
-    with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
-        run_cli(["login"])
-    data = json.loads(config_file.read_text(encoding="utf-8"))
-    metrics_path = Path(data["training_metrics_path"])
-    assert metrics_path.name == "dagnam_metrics.jsonl"
-    assert metrics_path.parent.name == "training-metrics"
-    captured = capsys.readouterr()
-    assert "Training metrics path:" in captured.out
-    assert "Next: dagnam projects list" in captured.err
-
-
-def test_login_with_custom_api_url(
-    run_cli: CliRunner, tmp_path: Path, monkeypatch: PytestMonkeyPatch
-) -> None:
-    config_dir = tmp_path / ".dagnam"
-    config_file = config_dir / "config.json"
-    monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
-    monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-    monkeypatch.setattr("getpass.getpass", _key_prompt)
-    with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
-        run_cli(["login", "--api-url", "https://custom"])
-    data = json.loads(config_file.read_text())
-    assert data["api_url"] == "https://custom"
-
-
-def test_login_corrupt_existing_config_starts_fresh(
-    run_cli: CliRunner, tmp_path: Path, monkeypatch: PytestMonkeyPatch
-) -> None:
-    config_dir = tmp_path / ".dagnam"
-    config_dir.mkdir()
-    config_file = config_dir / "config.json"
-    config_file.write_text("not json {{{")
-    monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
-    monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-    monkeypatch.setattr("getpass.getpass", _key_prompt)
-    with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
-        run_cli(["login"])
-    data = json.loads(config_file.read_text())
-    assert data["api_key"] == "k"
-    assert Path(data["training_metrics_path"]).name == "dagnam_metrics.jsonl"
-
-
-def test_login_prompts_for_metrics_path_when_interactive(
-    tmp_path: Path, monkeypatch: PytestMonkeyPatch
-) -> None:
-    config_dir = tmp_path / ".dagnam"
-    config_file = config_dir / "config.json"
-    monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
-    monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-
-    class _Tty:
-        def isatty(self) -> bool:
-            return True
-
-    monkeypatch.setattr("sys.stdin", _Tty())
-    entered_path = str(tmp_path / "chosen" / "metrics.jsonl")
-    ns = argparse.Namespace(api_url="https://custom", training_metrics_path=None)
-    with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
-        login_mod.cmd_login(
-            ns,
-            getpass_func=lambda _p: "good-key",
-            input_func=lambda _p: entered_path,
+        assert (
+            run_cli(["login", "--api-url", API, "--training-metrics-path", "somewhere", *flags])
+            == 0
         )
-    data = json.loads(config_file.read_text(encoding="utf-8"))
-    assert data["training_metrics_path"] == entered_path
+    assert browser.called == bool(not flags)
+    assert ("oauth/authorize" in capsys.readouterr().out) == bool(flags)
+    assert store.load() == ("session", current.dump())
+    assert config.load_config()["training_metrics_path"] == "somewhere"
 
 
-def test_login_interactive_empty_input_uses_default(
-    tmp_path: Path, monkeypatch: PytestMonkeyPatch
+def test_logout_revokes_then_clears(run_cli: CliRunner, requests_mock: RequestsMocker) -> None:
+    current = signin.Session("dat_example", "drt_example", 42, dpop.new_key(), API)
+    store.save("session", current.dump())
+    requests_mock.post(API + "/v2/oauth/revoke", status_code=200)
+    assert run_cli(["logout"]) == 0
+    assert parse_qs(requests_mock.last_request.text or "") == {"token": ["drt_example"]}
+    assert "DPoP" not in requests_mock.last_request.headers
+    assert store.load() is None
+
+
+def test_login_key_can_move_a_legacy_key(run_cli: CliRunner, requests_mock: RequestsMocker) -> None:
+    config.save_config({"api_key": "legacy", "api_url": API})
+    requests_mock.get(API + "/v2/auth/me", json={"email": "user@example.org"})
+    with (
+        patch("getpass.getpass", return_value=""),
+        patch("sys.stdin.isatty", return_value=True),
+        patch("builtins.input", return_value="new-path"),
+    ):
+        assert run_cli(["login", "--key"]) == 0
+    assert store.load() == ("key", "legacy")
+    assert config.load_config() == {"api_url": API, "training_metrics_path": "new-path"}
+
+
+def test_failed_revoke_keeps_session_for_retry(
+    run_cli: CliRunner, requests_mock: RequestsMocker
 ) -> None:
-    config_dir = tmp_path / ".dagnam"
-    config_file = config_dir / "config.json"
-    monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
-    monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-
-    class _Tty:
-        def isatty(self) -> bool:
-            return True
-
-    monkeypatch.setattr("sys.stdin", _Tty())
-    ns = argparse.Namespace(api_url="https://custom", training_metrics_path=None)
-    with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
-        login_mod.cmd_login(
-            ns,
-            getpass_func=lambda _p: "good-key",
-            input_func=lambda _p: "   ",
-        )
-    data = json.loads(config_file.read_text(encoding="utf-8"))
-    assert Path(data["training_metrics_path"]).name == "dagnam_metrics.jsonl"
+    current = signin.Session("dat_example", "drt_example", 42, dpop.new_key(), API)
+    store.save("session", current.dump())
+    requests_mock.post(API + "/v2/oauth/revoke", status_code=503)
+    assert run_cli(["logout"]) == 1
+    assert store.load() == ("session", current.dump())
 
 
-def test_login_chmods_config_on_posix(tmp_path: Path, monkeypatch: PytestMonkeyPatch) -> None:
-    """On POSIX the saved config file is chmod'd to 0o600."""
-    config_dir = tmp_path / ".dagnam"
-    config_file = config_dir / "config.json"
-    monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
-    monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-    monkeypatch.setattr("getpass.getpass", _key_prompt)
-    monkeypatch.setattr(login_mod.sys, "platform", "linux")
-    monkeypatch.setattr(login_mod, "_lock_down_config_path", lambda *_a: None)
-
-    chmod_calls: list[tuple[object, int]] = []
-    real_chmod = login_mod.os.chmod
-
-    def _record_chmod(path: str | os.PathLike[str], mode: int) -> None:
-        chmod_calls.append((path, mode))
-        try:
-            real_chmod(path, mode)
-        except (OSError, NotImplementedError):
-            pass
-
-    monkeypatch.setattr(login_mod.os, "chmod", _record_chmod)
-    with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
-        login_mod.cmd_login(argparse.Namespace(api_url="https://custom"))
-
-    assert any(mode == 0o600 for _path, mode in chmod_calls)
-
-
-def test_login_ignores_chmod_oserror_on_posix(
-    tmp_path: Path, monkeypatch: PytestMonkeyPatch
-) -> None:
-    """A failing chmod on POSIX must not crash login."""
-    config_dir = tmp_path / ".dagnam"
-    config_file = config_dir / "config.json"
-    monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
-    monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-    monkeypatch.setattr("getpass.getpass", _key_prompt)
-    monkeypatch.setattr(login_mod.sys, "platform", "linux")
-    monkeypatch.setattr(login_mod, "_lock_down_config_path", lambda *_a: None)
-
-    def _boom(_path: object, _mode: int) -> None:
-        raise OSError("chmod denied")
-
-    monkeypatch.setattr(login_mod.os, "chmod", _boom)
-    with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
-        login_mod.cmd_login(argparse.Namespace(api_url="https://custom"))
-
-    assert json.loads(config_file.read_text(encoding="utf-8"))["api_key"] == "k"
+def test_logout_clears_an_unreadable_login(run_cli: CliRunner, capsys: StrCapture) -> None:
+    store.save("session", "not a session")
+    assert run_cli(["logout"]) == 0
+    assert store.load() is None
+    assert "Settings" in capsys.readouterr().err

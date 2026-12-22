@@ -11,9 +11,9 @@ Drive the Dagnam platform end to end. You have two first-class interfaces: the
 
 ## Setup / auth (do this first)
 Auth resolves in order: explicit argument -> `dagnam.configure(api_key=..., api_url=...)`
--> `DAGNAM_API_KEY` / `DAGNAM_API_URL` env vars -> `~/.dagnam/config.json` -> default
+-> `DAGNAM_API_KEY` / `DAGNAM_API_URL` env vars -> saved login (keychain or private file) and local config -> default
 `https://api.dagnam.ai`. Check identity with `dagnam whoami`. If it errors with an auth
-problem, tell the user to run `dagnam login` (interactive) — never invent or echo API keys.
+problem, tell the user to run `dagnam login` (browser) or `dagnam login --key`. Never read or echo keys, sign-in links or session tokens.
 
 ## CLI vs SDK — which to use
 - **CLI `--json`** for one-shot, inspect, status, logs, a single inference, shell-native

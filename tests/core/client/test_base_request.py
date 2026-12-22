@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 import requests
 
+from dagnam._core import auth, credential_store as store, dpop, signin
 from dagnam._core.client.base import BaseDagnamClient
 from dagnam._core.client.common import raise_for_generic
-from dagnam._core.exceptions import APIError, DatasetNotFoundError
+from dagnam._core.exceptions import APIError, AuthError, DatasetNotFoundError
 from dagnam._core.wire import USER_AGENT
 
 _IN_PROGRESS = {"detail": "A request with this Idempotency-Key is in progress"}
@@ -288,3 +291,47 @@ def test_every_request_sends_the_client_name(requests_mock):
     assert requests_mock.last_request.headers["User-Agent"] == USER_AGENT
     assert USER_AGENT.startswith("dagnam/")
     assert c._headers()["User-Agent"] == USER_AGENT
+
+
+def test_a_401_refreshes_once_then_raises(requests_mock) -> None:
+    url = "https://api.test"
+    old = signin.Session("dat_old", "drt_old", time.time() + 900, dpop.new_key(), url)
+    store.save("session", old.dump())
+    client = BaseDagnamClient(url, auth.get_api_key())
+    identity = client.identity
+    requests_mock.get(url + "/v2/auth/me", status_code=401)
+    requests_mock.post(
+        url + "/v2/oauth/token",
+        json={"access_token": "dat_new", "refresh_token": "drt_new", "expires_in": 900},
+    )
+    with pytest.raises(AuthError):
+        client._request("GET", "/v2/auth/me", raise_for=raise_for_generic)
+    assert requests_mock.call_count == 3
+    assert requests_mock.last_request.headers["Authorization"] == "Bearer dat_new"
+    assert client.identity == identity
+
+
+def test_an_api_key_never_refreshes(requests_mock) -> None:
+    client = BaseDagnamClient("https://api.test", "sk_example")
+    requests_mock.get("https://api.test/v2/auth/me", status_code=401)
+    with pytest.raises(AuthError):
+        client._request("GET", "/v2/auth/me", raise_for=raise_for_generic)
+    assert requests_mock.call_count == 1
+
+
+def test_session_bound_to_issuer() -> None:
+    store.save("session", signin.Session("dat_old", "drt_old", 0, dpop.new_key()).dump())
+    with pytest.raises(AuthError):
+        BaseDagnamClient("https://wrong.test", auth.get_api_key())
+
+
+def test_transport_error_does_not_echo_credential(
+    requests_mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = BaseDagnamClient("https://api.test", "sk_private")
+    requests_mock.get(
+        "https://api.test/v2/auth/me", exc=requests.ConnectionError("Bearer sk_private")
+    )
+    with pytest.raises(APIError) as exc:
+        client._request("GET", "/v2/auth/me", raise_for=raise_for_generic, retry=False)
+    assert "sk_private" not in str(exc.value) + caplog.text

@@ -273,7 +273,8 @@ def test_auth_error_suggests_login() -> None:
     out = errors_mod.render_error(AuthError("No API key found."))
     assert "Error: authentication failed" in out
     assert "dagnam login" in out
-    assert "Not logged in yet?" in out
+    assert "dagnam login --key" in out
+    assert "browser" in out
 
 
 def test_architecture_validation_lists_problems() -> None:

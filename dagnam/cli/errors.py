@@ -291,9 +291,9 @@ def _auth_report(exc: BaseException) -> ErrorReport:
         title="authentication failed",
         fields=[("Detail", str(exc))],
         tries=[
-            ("dagnam login", "sign in with a fresh API key"),
-            ("dagnam whoami", "see which key and server are configured"),
-            ("", "Not logged in yet? Create an API key in your account settings."),
+            ("dagnam login", "sign in through your browser"),
+            ("dagnam login --key", "use an API key from Settings"),
+            ("dagnam whoami", "check your account and workspace"),
         ],
     )
 
