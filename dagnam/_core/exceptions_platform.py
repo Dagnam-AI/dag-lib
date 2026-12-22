@@ -1,6 +1,6 @@
 """Errors the platform raises about the version it speaks and the price or compute it refuses."""
 
-from dagnam._core.exceptions import APIError, DagnamError
+from dagnam._core.exceptions import APIError, DagnamError, PermissionDeniedError
 from dagnam._types import JsonObject
 
 
@@ -93,3 +93,29 @@ class ComputeNotSelectableError(APIError):
         self.have_bytes = have_bytes
         self.suggestion = suggestion
         super().__init__(422, message, code=code, request_id=request_id)
+
+
+class LicenseAcceptanceRequiredError(PermissionDeniedError):
+    """A model's license is accepted before the model is given out (``403 licence_acceptance_required``).
+
+    ``model_id`` is the Hub page to accept on, ``license`` the license that asks, ``terms_url``
+    where its terms are (``None`` when the platform gave no https link; the model's page names
+    them) and ``terms_sha256`` the digest of the terms that an acceptance names (empty for a
+    license with one canonical page). Accept only after reading the terms, with
+    ``dagnam.hub.accept_license``. A model with several licenses asks for one at a time.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        model_id: str | None = None,
+        license: str | None = None,
+        terms_url: str | None = None,
+        terms_sha256: str = "",
+    ) -> None:
+        self.model_id = model_id
+        self.license = license
+        self.terms_url = terms_url
+        self.terms_sha256 = terms_sha256
+        super().__init__(message, reason="licence_acceptance_required")

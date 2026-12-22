@@ -35,7 +35,11 @@ from dagnam._core.exceptions import (
     TrainingStateError,
     UploadError,
 )
-from dagnam._core.exceptions_platform import ComputeNotSelectableError, PriceChangedError
+from dagnam._core.exceptions_platform import (
+    ComputeNotSelectableError,
+    LicenseAcceptanceRequiredError,
+    PriceChangedError,
+)
 from dagnam._types import JsonObject
 
 MAX_PROBLEM_BODY = 64 * 1024
@@ -107,7 +111,11 @@ def safe_verification_url(source: JsonObject | None) -> str | None:
     have the SDK present a ``javascript:`` URL or a plaintext phishing origin as authoritative.
     Only an absolute ``https`` URL is surfaced; anything else is dropped.
     """
-    url = _text(source, "verification_url") if source is not None else None
+    return _https_url(source, "verification_url") if source is not None else None
+
+
+def _https_url(source: JsonObject, key: str) -> str | None:
+    url = _text(source, key)
     if url is None:
         return None
     try:
@@ -176,6 +184,14 @@ def _by_code(
     status: int, code: str, source: JsonObject, text: str, rid: str | None
 ) -> Exception | None:
     """The exception a ``code`` names, or None when the code is the route mapper's to read."""
+    if code == "licence_acceptance_required":
+        return LicenseAcceptanceRequiredError(
+            text,
+            model_id=_text(source, "model_id"),
+            license=_text(source, "licence"),
+            terms_url=_https_url(source, "terms_url"),
+            terms_sha256=_text(source, "terms_sha256") or "",
+        )
     if code == "insufficient_credits":
         return _credits(source, text)
     if code in _QUOTA_CODES:

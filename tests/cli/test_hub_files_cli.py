@@ -177,3 +177,11 @@ def test_hub_add_from_training(run_cli: CliRunner) -> None:
     with mock.patch("dagnam.hub.add_file_from_training", return_value={"id": "f"}) as m:
         assert run_cli(["hub", "add-from-training", "m1", "j1", "--checkpoint-id", "c"]) == 0
     m.assert_called_once_with("m1", "j1", artifact=None, checkpoint_id="c", version_id=None)
+
+
+def test_hub_accept_license_sends_what_was_named(run_cli: CliRunner, capsys: StrCapture) -> None:
+    with mock.patch("dagnam.hub.accept_license") as accept:
+        argv = ["hub", "accept-license", "m1", "--license", "custom", "--terms-sha256", "ab"]
+        assert run_cli(argv) == 0
+    accept.assert_called_once_with("m1", "custom", terms_sha256="ab")
+    assert "Accepted the custom license of m1." in capsys.readouterr().out

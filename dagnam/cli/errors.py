@@ -32,6 +32,7 @@ from dagnam.cli.presentation import ErrorReport, sanitize_terminal_text
 from dagnam.cli.refusal_reports import (
     credits_report,
     email_report,
+    license_report,
     pending_deletion_report,
     permission_report,
     quota_report,
@@ -415,6 +416,8 @@ def _registry() -> tuple[tuple[type[BaseException], Callable[[BaseException], Er
         # The subclass first: a pending deletion is also an AccountSuspendedError.
         (m.AccountPendingDeletionError, pending_deletion_report),
         (m.AccountSuspendedError, suspended_report),
+        # A PermissionDeniedError too, so it comes first.
+        (platform.LicenseAcceptanceRequiredError, license_report),
         (m.PermissionDeniedError, permission_report),
         (platform.PlatformTooOldError, platform_too_old_report),
         (platform.ClientTooOldError, client_too_old_report),

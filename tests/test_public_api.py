@@ -48,6 +48,7 @@ EXCEPTION_EXPORTS = [
     "InspectionTimeoutError",
     "InsufficientCreditsError",
     "InvalidURLError",
+    "LicenseAcceptanceRequiredError",
     "LROFailedError",
     "LROTimeoutError",
     "ModelError",

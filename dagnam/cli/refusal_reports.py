@@ -9,6 +9,7 @@ dispatches to these by exception type.
 from __future__ import annotations
 
 from collections.abc import Callable
+import shlex
 from typing import TYPE_CHECKING, cast
 
 from dagnam.cli.presentation import ErrorReport
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
         InsufficientCreditsError,
         PermissionDeniedError,
     )
+    from dagnam._core.exceptions_platform import LicenseAcceptanceRequiredError
 
 
 def quota_report(exc: BaseException) -> ErrorReport:
@@ -112,6 +114,19 @@ pending_deletion_report = _refusal_report(
     "this account is scheduled for deletion",
     "Sign in to the web app and cancel the deletion, then retry.",
 )
+
+
+def license_report(exc: BaseException) -> ErrorReport:
+    owed = cast("LicenseAcceptanceRequiredError", exc)
+    terms = owed.terms_url or "no link given; see the model's page (`dagnam hub get <model-id>`)"
+    fields = [*_detail(exc), ("License", owed.license or "-"), ("Terms", terms)]
+    tries = [("", "Read the terms. Accept them only if you agree, then retry.")]
+    if owed.model_id and owed.license:
+        words = ["dagnam", "hub", "accept-license", owed.model_id, "--license", owed.license]
+        if owed.terms_sha256:
+            words += ["--terms-sha256", owed.terms_sha256]
+        tries.append((shlex.join(words), "records your agreement to the terms"))
+    return ErrorReport(title="accept the model's license first", fields=fields, tries=tries)
 
 
 _PLAN_GATE_REPORT = (

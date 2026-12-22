@@ -14,7 +14,11 @@ from dagnam._core.exceptions import (
     APIError,
     DatasetNotFoundError,
 )
-from dagnam._core.exceptions_platform import ClientTooOldError, PlatformTooOldError
+from dagnam._core.exceptions_platform import (
+    ClientTooOldError,
+    LicenseAcceptanceRequiredError,
+    PlatformTooOldError,
+)
 
 # API v2: a platform and a library of different versions ----------------------------
 
@@ -135,3 +139,21 @@ def test_the_body_cap_counts_one_character_past_it() -> None:
     at_cap = body + " " * (cap - len(body))
     assert rejections._problem_source(_v2(400, text=at_cap)) == {"code": "x"}
     assert rejections._problem_source(_v2(400, text=at_cap + " ")) is None
+
+
+def test_a_license_refusal_names_what_to_accept() -> None:
+    body = (
+        '{"code": "licence_acceptance_required", "detail": "Accept it", "model_id": "m",'
+        ' "licence": "gemma", "terms_url": "https://example.test/terms", "terms_sha256": ""}'
+    )
+    with pytest.raises(LicenseAcceptanceRequiredError) as ei:
+        rejections.check_common(_v2(403, text=body))
+    assert (ei.value.model_id, ei.value.license, ei.value.terms_sha256) == ("m", "gemma", "")
+    assert ei.value.terms_url == "https://example.test/terms"
+
+
+def test_a_license_link_that_is_not_https_is_dropped() -> None:
+    body = '{"code": "licence_acceptance_required", "terms_url": "javascript:alert(1)"}'
+    with pytest.raises(LicenseAcceptanceRequiredError) as ei:
+        rejections.check_common(_v2(403, text=body))
+    assert ei.value.terms_url is None

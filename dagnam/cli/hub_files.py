@@ -88,6 +88,13 @@ def cmd_hub_download(args: argparse.Namespace) -> None:
         print(path)
 
 
+def cmd_hub_accept_license(args: argparse.Namespace) -> None:
+    import dagnam
+
+    dagnam.hub.accept_license(args.model_id, args.license, terms_sha256=args.terms_sha256)
+    print(f"Accepted the {args.license} license of {args.model_id}.")
+
+
 def cmd_hub_from_training(args: argparse.Namespace) -> None:
     import dagnam
 
@@ -171,6 +178,23 @@ def register_hub_files(hub_sub: SubParsersAction) -> None:
     )
     add_design_args(hub_link)
     hub_link.set_defaults(func=cmd_hub_link_design)
+    hub_accept = hub_sub.add_parser(
+        "accept-license",
+        help="Accept a model's license.",
+        description=(
+            "Record that you accept a model's license terms. Running this is your agreement: "
+            "read the terms first. A refused download names the license and the command."
+        ),
+    )
+    hub_accept.add_argument("model_id", help="ID of the hub model.")
+    hub_accept.add_argument("--license", required=True, help="The license you accept.")
+    hub_accept.add_argument(
+        "--terms-sha256",
+        dest="terms_sha256",
+        default="",
+        help="The digest of the terms you read, when the refusal named one.",
+    )
+    hub_accept.set_defaults(func=cmd_hub_accept_license)
     hub_download = hub_sub.add_parser(
         "download",
         help="Download a model's files.",

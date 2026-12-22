@@ -285,3 +285,14 @@ def test_allows_reading_a_training_job(
     )
     assert code == 0
     assert payload == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dagnam hub accept-license m1 --license gemma",
+        "python -c \"import dagnam; dagnam.hub.accept_license('m1', 'gemma')\"",
+    ],
+)
+def test_accepting_a_license_needs_confirmation(command: str) -> None:
+    assert guardhook._COSTLY.search(command)

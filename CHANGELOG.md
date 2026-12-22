@@ -9,6 +9,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Some models ask you to accept their license before the platform gives them out. A refused call
+  raises `dagnam.LicenseAcceptanceRequiredError`, naming the license and its terms; after reading
+  them, accept with `dagnam hub accept-license` or `dagnam.hub.accept_license`. The library never
+  accepts for you.
 - `dagnam convert-to-safetensors SRC [--out DEST] [--overwrite] [--json]` (SDK:
   `dagnam.resources.convert.convert_to_safetensors`) rewrites a `.pt`, `.pth`, `.bin` or `.ckpt`
   state dict as `.safetensors`, on your machine. The file is read with

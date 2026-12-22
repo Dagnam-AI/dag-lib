@@ -269,6 +269,12 @@ def test_fork_is_gone_and_use_in_studio_posts(client: DagnamClient, rmock: Reque
     assert rmock.last_request.json() == {"version_id": "v"}
 
 
+def test_accepting_a_license_names_the_terms(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(ROOT + "/m/licence-acceptance", status_code=204)
+    client.accept_hub_license("m", "custom", "ab")
+    assert rmock.last_request.json() == {"accept": [{"licence": "custom", "terms_sha256": "ab"}]}
+
+
 def test_drafts_and_report(client: DagnamClient, rmock: RequestsMocker) -> None:
     rmock.get(ROOT + "/drafts?cursor=c", status_code=200, json={"items": []})
     assert client.list_hub_drafts(cursor="c") == {"items": []}

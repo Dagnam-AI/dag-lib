@@ -31,6 +31,7 @@ from dagnam._core.exceptions import (
     TrainingJobNotFoundError,
     UploadError,
 )
+from dagnam._core.exceptions_platform import LicenseAcceptanceRequiredError
 from dagnam.cli import errors as errors_mod
 from dagnam.cli.common import DOCS_URL
 
@@ -360,3 +361,12 @@ def test_unexpected_error_shows_type_and_redacts_message() -> None:
     assert "unexpected error (ValueError)" in out
     assert "--debug" in out
     assert "internal detail" not in out
+
+
+def test_a_license_refusal_shows_the_terms_and_the_command() -> None:
+    exc = LicenseAcceptanceRequiredError(
+        "Accept it", model_id="m1", license="gemma", terms_url="https://example.test/terms"
+    )
+    text = errors_mod.render_error(exc)
+    assert "https://example.test/terms" in text
+    assert "dagnam hub accept-license m1 --license gemma" in text

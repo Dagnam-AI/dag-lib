@@ -285,6 +285,24 @@ def create_version(
     return resolved.create_hub_model_version(str(model_id), payload)
 
 
+def accept_license(
+    model_id: str,
+    license: str,
+    *,
+    terms_sha256: str = "",
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> None:
+    """Record that you accept a model's license, before downloading or using the model.
+
+    Call it only after reading the terms: it is your agreement to them. ``license`` and
+    ``terms_sha256`` are what ``LicenseAcceptanceRequiredError`` named.
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    resolved.accept_hub_license(str(model_id), license, terms_sha256)
+
+
 # ---------------------------------------------------------------------------
 # Social / community
 # ---------------------------------------------------------------------------
@@ -379,6 +397,7 @@ def add_review(
 
 
 __all__ = [
+    "accept_license",
     "add_file_from_training",
     "add_review",
     "categories",
