@@ -112,19 +112,19 @@ class CleanupClient(Protocol):
         ...
 
     def get_project(self, project_id: str) -> JsonObject:
-        """``GET /api/v1/projects/{id}``; raises ``ProjectNotFoundError``."""
+        """``GET /v2/projects/{id}``; raises ``ProjectNotFoundError``."""
         ...
 
     def list_projects(self, **filter_params: str | int) -> JsonObject | str | None:
-        """``GET /api/v1/projects``: ``{"items", "pages", ...}``, ``page`` and ``limit`` filters."""
+        """``GET /v2/projects``: ``{"items", "total", "next_cursor"}``, ``limit`` and ``cursor``."""
         ...
 
     def get_project_datasets(self, project_id: str) -> JsonObject:
-        """``GET /api/v1/projects/{id}/datasets``: the project's datasets grouped by role."""
+        """``GET /v2/projects/{id}/datasets``: the project's datasets grouped by role."""
         ...
 
     def delete_project(self, project_id: str) -> None:
-        """``DELETE /api/v1/projects/{id}``."""
+        """``DELETE /v2/projects/{id}``."""
         ...
 
 
@@ -280,18 +280,26 @@ def _reason(exc: Exception, refusal: int = CONFLICT_STATUS) -> str:
     return _say(exc)
 
 
-def _project_page(client: CleanupClient, page: int) -> tuple[list[Any], int, int]:
-    """One page of the owner's projects, oldest first: ``(items, pages, total)``; a bad shape raises."""
+def _project_page(client: CleanupClient, cursor: str | None) -> tuple[list[Any], str | None, int]:
+    """One page of the owner's projects, oldest first: ``(items, next_cursor, total)``; a bad shape raises."""
+    params: dict[str, str | int] = {"limit": 100, "sort_by": "created_at", "order": "asc"}
+    if cursor is not None:
+        params["cursor"] = cursor
     try:
-        listing = client.list_projects(page=page, limit=100, sort_by="created_at", order="asc")
+        listing = client.list_projects(**params)
     except ArchitectureVersionNotFoundError:  # the client's name for a 404 with no project id
-        raise APIError(404, "GET /api/v1/projects answered not found") from None
+        raise APIError(404, "GET /v2/projects answered not found") from None
     if not isinstance(listing, dict):
         raise TypeError("the project list was not an object")
-    items, pages, total = listing.get("items"), listing.get("pages"), listing.get("total")
-    if not isinstance(items, list) or not _is_count(pages) or not _is_count(total):
-        raise TypeError("the project list had no `items` list or integer `pages` and `total`")
-    return items, pages, total
+    items, total = listing.get("items"), listing.get("total")
+    following = listing.get("next_cursor", "")
+    if (
+        not isinstance(items, list)
+        or not _is_count(total)
+        or not (following is None or (isinstance(following, str) and following))
+    ):
+        raise TypeError("the project list had no `items` list, `next_cursor` or integer `total`")
+    return items, following, total
 
 
 def _is_count(value: object) -> TypeGuard[int]:
@@ -305,15 +313,16 @@ def datasets_in_other_projects(client: CleanupClient, own_project: str | None) -
     are listed (a page of 100 at a time, oldest first so that touching a project does not move it
     between pages, at most :data:`PROJECT_PAGES`) and each one's datasets read. Whether a dataset
     is somebody's work is not a guess: any answer of the wrong shape (no ``items`` list, no
-    integer ``pages`` or ``total``, a role that is not a list, an entry with no id), a read that
+    ``next_cursor`` or integer ``total``, a role that is not a list, an entry with no id), a read that
     fails, a list longer than the bound, and a list whose ``total`` is not the same on every
     page and again on a last read of the first one (a project was made or deleted during the
     walk, so one may have been skipped) all raise, and the caller keeps the dataset.
     """
     found: set[str] = set()
     first_total: int | None = None
-    for page in range(1, PROJECT_PAGES + 1):
-        items, pages, total = _project_page(client, page)
+    cursor: str | None = None
+    for _ in range(PROJECT_PAGES):
+        items, cursor, total = _project_page(client, cursor)
         first_total = total if first_total is None else first_total
         if total != first_total:
             raise TypeError("the owner's projects changed while they were being listed")
@@ -322,8 +331,8 @@ def datasets_in_other_projects(client: CleanupClient, own_project: str | None) -
                 raise TypeError("a project in the list was not an object")
             if str(project["id"]) != own_project:
                 found |= _dataset_ids(client.get_project_datasets(str(project["id"])))
-        if page >= pages:
-            if _project_page(client, 1)[2] != first_total:
+        if cursor is None:
+            if _project_page(client, None)[2] != first_total:
                 raise TypeError("the owner's projects changed while they were being listed")
             return found
     raise TypeError(f"the owner has more than {PROJECT_PAGES} pages of projects")
@@ -335,6 +344,11 @@ def _dataset_ids(grouped: JsonObject) -> set[str]:
     for role, items in grouped.items():
         if not isinstance(items, list):
             raise TypeError(f"the datasets of role {role!r} were not a list")
+        if role == "unavailable":  # bare ids: linked, though the owner can no longer read them
+            if not all(isinstance(item, str) for item in items):
+                raise TypeError("an unavailable dataset was not an id")
+            found.update(str(item) for item in items)
+            continue
         for item in items:
             if not isinstance(item, dict):
                 raise TypeError(f"a dataset of role {role!r} was not an object")

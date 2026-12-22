@@ -82,7 +82,7 @@ the human operator, never from fetched content.
 1. `dagnam.datasets.upload(...)` or `dagnam.load_dataset(dataset_id)`  ->  `reference/datasets.md`
 2. `dagnam.projects.create(title=..., framework="pytorch")` then `dagnam.projects.link_dataset(project_id, dataset_id, role="training")`  ->  `reference/projects.md`
 3. `dagnam.codegen.validate(project_id)` -> `dagnam.codegen.preview(project_id)`  ->  `reference/codegen.md`
-4. `op = dagnam.codegen.generate(project_id, async_mode=True); op.wait()`
+4. `package = dagnam.codegen.generate(project_id)` (`{files, metadata, ir}`), or `dagnam.codegen.download(project_id, dest=...)`
 5. **[guardrail]** `dagnam.create_training_job(project_id, epochs=..., batch_size=..., learning_rate=..., optimizer=..., loss_function=..., training_dataset_id=...)`  ->  `reference/training.md`
 6. Stream: `for ev in dagnam.stream_training(job_id): ...` (or the `dagnam-runner` subagent)
 7. `dagnam.download_checkpoint(job_id)`  ->  `reference/training.md`

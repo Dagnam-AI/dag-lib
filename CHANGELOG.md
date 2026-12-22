@@ -22,6 +22,15 @@ and this project follows [Semantic Versioning](https://semver.org/).
   redirect is an error. Uploads go straight to storage through the presigned URLs the platform
   reserves, in one `PUT` or in parts, and a signed URL never appears in an error or a log. Event streams are opened with the credential in
   an `Authorization` header (and `Last-Event-ID` to resume), never in the URL.
+- **Projects:** lists are cursor pages (`limit`, `cursor`; `page` and the `status` filter are gone);
+  the CLI lists gain `--cursor` and `--all` and lose `--page`. `update` sends only what you give;
+  `clear_description=True` (`--clear-description`) removes the description. `bulk_delete` returns
+  `{deleted, refused}`. New: `projects.list_deleted` and `projects.restore` (`projects deleted`,
+  `projects undelete`). A thumbnail upload returns `{upload}` and is processed afterwards.
+- **Code generation** is one synchronous read, `{files, metadata, ir}`: `async_mode`, `--async`,
+  `codegen.status`, `download`'s `show_progress` and `--no-progress` are removed. The directory or
+  ZIP, with `dag.json`, is written on your machine; a file name that would land outside the
+  destination is refused. `codegen.validate` answers `is_valid`.
 
 ## [0.25.0] - 2026-12-05
 

@@ -33,7 +33,7 @@ Create = Callable[[DagnamClient], JsonObject]
 CREATES: dict[str, tuple[str, str, Create]] = {
     "run": (RUNS, "run_id", lambda c: c.create_foundation_run(RUN)),
     "project": (
-        f"{API}/api/v1/projects",
+        f"{API}/v2/projects",
         "id",
         lambda c: c.create_project(BODY, resume_nonce="nonce-a"),
     ),

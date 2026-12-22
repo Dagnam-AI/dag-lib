@@ -10,12 +10,12 @@ if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, StrCapture
 
 
-def test_thumbnail_upload_prints_url(run_cli: CliRunner, capsys: StrCapture) -> None:
-    upload = mock.Mock(return_value={"thumbnail_url": "https://cdn.test/t.png"})
+def test_thumbnail_upload_says_it_is_processing(run_cli: CliRunner, capsys: StrCapture) -> None:
+    upload = mock.Mock(return_value={"upload": {"id": "u1"}})
     with mock.patch("dagnam.upload_project_thumbnail", upload):
         run_cli(["projects", "thumbnail", "proj-1", "--set", "thumb.png"])
     upload.assert_called_once_with("proj-1", "thumb.png")
-    assert "Thumbnail uploaded: https://cdn.test/t.png" in capsys.readouterr().out
+    assert "Thumbnail uploaded (upload u1)" in capsys.readouterr().out
 
 
 def test_thumbnail_download_explicit_out(

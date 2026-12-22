@@ -24,13 +24,11 @@ _ALLOWED_SITES = {
     ("base_download.py", "_get_stream"),  # streaming GET, (connect, read) timeout tuple
     ("base_download.py", "_get_stream_no_auth"),  # streaming GET, no auth header
     ("datasets.py", "download_dataset"),  # streaming download with Range/resume
-    ("codegen.py", "download_code"),  # conditional streaming: stream=bool(dest_path)
     ("deployments.py", "open_deployment_stream"),  # stream=True SSE read
     ("inference.py", "open_inference_stream"),  # stream=True SSE read
     ("training.py", "open_training_stream"),  # stream=True SSE read
     # Multipart uploads — _request has no files= parameter.
     ("datasets.py", "upload_dataset"),  # multipart, timeout=None
-    ("projects.py", "upload_project_thumbnail"),  # multipart files={"file": ...}
     ("hub.py", "upload_model_file"),  # multipart data= streamed body with Content-Length
     ("models.py", "upload_model_artifact_direct"),  # multipart files={"file": ...}
     ("training.py", "upload_run_artifact"),  # multipart files={"file": ...}

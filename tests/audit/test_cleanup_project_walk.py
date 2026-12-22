@@ -58,13 +58,13 @@ def test_a_project_touched_during_the_walk_is_not_skipped(monkeypatch: pytest.Mo
         asked.append(params)
         stable = params.get("sort_by") == "created_at" and params.get("order") == "asc"
         order = created if stable else recent_first
-        page, limit = int(params["page"]), int(params["limit"])
+        page, limit = int(params.get("cursor", 1)), int(params["limit"])
         items: JsonArray = [{"id": i} for i in order[(page - 1) * limit : page * limit]]
         if page == 1 and not touched:  # the oldest project is updated while the walk runs
             touched = True
             recent_first.remove("p0")
             recent_first.insert(0, "p0")
-        return {"items": items, "pages": 2, "total": 150}
+        return {"items": items, "next_cursor": "2" if page == 1 else None, "total": 150}
 
     monkeypatch.setattr(platform, "list_projects", list_projects)
     platform.project_datasets = {"p0": {"training": [{"id": "ds-oldest"}]}}
@@ -86,7 +86,9 @@ def test_a_total_that_moves_during_the_walk_raises_so_the_dataset_is_kept(
     reads = iter(totals)
 
     def list_projects(**params: str | int) -> JsonObject:
-        return {"items": [{"id": f"p{params['page']}"}], "pages": 2, "total": next(reads)}
+        page = str(params.get("cursor", 1))
+        following = "2" if page == "1" else None
+        return {"items": [{"id": f"p{page}"}], "next_cursor": following, "total": next(reads)}
 
     monkeypatch.setattr(platform, "list_projects", list_projects)
 
@@ -100,7 +102,7 @@ def test_an_unstable_walk_deletes_nothing(
     reads = itertools.count()  # every read finds one more project
 
     def list_projects(**_params: str | int) -> JsonObject:
-        return {"items": [], "pages": 1, "total": next(reads)}
+        return {"items": [], "next_cursor": None, "total": next(reads)}
 
     monkeypatch.setattr(platform, "list_projects", list_projects)
 

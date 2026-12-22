@@ -55,10 +55,9 @@ class TestReadOperations:
     def test_list_passes_filters_as_kwargs(self) -> None:
         c = _client(list_projects=MagicMock(return_value={"items": [], "total": 0}))
         projects.list(
-            page=2,
+            cursor="c1",
             limit=10,
             framework="pytorch",
-            status="active",
             visibility="public",
             tags=["nlp", "cv"],
             search="foo",
@@ -68,7 +67,7 @@ class TestReadOperations:
         )
         args, kwargs = c.list_projects.call_args
         assert args == ()
-        assert kwargs["page"] == 2
+        assert kwargs["cursor"] == "c1"
         assert kwargs["framework"] == "pytorch"
         assert kwargs["tags"] == "nlp,cv"
         assert kwargs["search"] == "foo"
@@ -78,7 +77,7 @@ class TestReadOperations:
         projects.list(client=c)
         kwargs = c.list_projects.call_args.kwargs
         assert "framework" not in kwargs
-        assert "status" not in kwargs
+        assert "cursor" not in kwargs
         assert "visibility" not in kwargs
         assert "tags" not in kwargs
         assert "search" not in kwargs
@@ -272,40 +271,26 @@ class TestErrorPropagation:
             projects.get("p1", client=c)
 
 
-class TestVersionOperations:
-    def test_list_versions_delegates(self) -> None:
-        c = _client(list_project_versions=MagicMock(return_value={"items": [], "total": 0}))
-        out = projects.list_versions("p1", page=2, limit=5, client=c)
-        c.list_project_versions.assert_called_once_with("p1", page=2, limit=5)
-        assert "items" in out
+class TestUpdateAndDeleted:
+    def test_update_omits_none_and_patches(self) -> None:
+        c = _client(update_project=MagicMock(return_value={"id": "p1"}))
+        projects.update("p1", title="New", description=None, client=c)
+        c.update_project.assert_called_once_with("p1", {"title": "New"})
 
-    def test_get_version_delegates(self) -> None:
-        c = _client(get_project_version=MagicMock(return_value={"id": "v1"}))
-        out = projects.get_version("p1", "v1", client=c)
-        c.get_project_version.assert_called_once_with("p1", "v1")
-        assert out["id"] == "v1"
+    def test_clear_description_sends_null(self) -> None:
+        c = _client(update_project=MagicMock(return_value={"id": "p1"}))
+        projects.update("p1", clear_description=True, client=c)
+        c.update_project.assert_called_once_with("p1", {"description": None})
 
-    def test_compare_versions_delegates(self) -> None:
-        c = _client(compare_project_versions=MagicMock(return_value={"version_a": {}}))
-        out = projects.compare_versions("p1", "va", "vb", client=c)
-        c.compare_project_versions.assert_called_once_with("p1", "va", "vb")
-        assert "version_a" in out
+    def test_clear_and_set_together_is_refused(self) -> None:
+        c = _client()
+        with pytest.raises(ValueError, match="not both"):
+            projects.update("p1", description="d", clear_description=True, client=c)
+        c.update_project.assert_not_called()
 
-    def test_restore_version_delegates(self) -> None:
-        c = _client(
-            restore_project_version=MagicMock(return_value={"id": "v2", "is_current": True})
-        )
-        out = projects.restore_version("p1", "v1", client=c)
-        c.restore_project_version.assert_called_once_with("p1", "v1")
-        assert out["is_current"] is True
-
-    def test_delete_version_delegates(self) -> None:
-        c = _client(delete_project_version=MagicMock(return_value=None))
-        assert projects.delete_version("p1", "v1", client=c) is None
-        c.delete_project_version.assert_called_once_with("p1", "v1")
-
-    def test_latest_version_delegates(self) -> None:
-        c = _client(get_latest_project_version=MagicMock(return_value={"id": "v2"}))
-        out = projects.latest_version("p1", client=c)
-        c.get_latest_project_version.assert_called_once_with("p1")
-        assert out["id"] == "v2"
+    def test_list_deleted_and_restore_delegate(self) -> None:
+        c = _client()
+        projects.list_deleted(limit=5, cursor="c", client=c)
+        projects.restore("p1", revoke_share_links=True, client=c)
+        c.list_deleted_projects.assert_called_once_with(limit=5, cursor="c")
+        c.restore_project.assert_called_once_with("p1", True)

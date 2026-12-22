@@ -64,7 +64,7 @@ class FakeCleanup:
         self.other_projects: dict[str, list[str]] = {}
         """Another project of the owner's -> the dataset ids linked into it."""
         self.project_pages: dict[int, Any] = {}
-        """Page number -> the listing answered for it (else every project of ``other_projects``)."""
+        """Page number (the cursor) -> the listing answered for it (else every project of ``other_projects``)."""
         self.project_datasets: dict[str, Any] = {}
         """Project id -> the grouped datasets answered for it (else from ``other_projects``)."""
         self.project_reads_fail: Exception | None = None
@@ -236,13 +236,14 @@ class FakeCleanup:
         return self._need("project", project_id, ProjectNotFoundError)
 
     def list_projects(self, **filter_params: str | int) -> JsonObject | str | None:
-        self.call_log.append(("list_projects", str(filter_params.get("page"))))
+        page = int(str(filter_params.get("cursor", 1)))  # the cursor is the next page's number
+        self.call_log.append(("list_projects", str(page)))
         if self.project_reads_fail is not None:
             raise self.project_reads_fail
         if self.project_pages:
-            return self.project_pages[int(filter_params["page"])]
+            return self.project_pages[page]
         items: JsonArray = [{"id": pid} for pid in self.other_projects]
-        return {"items": items, "pages": 1, "total": len(items)}
+        return {"items": items, "next_cursor": None, "total": len(items)}
 
     def get_project_datasets(self, project_id: str) -> JsonObject:
         self.call_log.append(("get_project_datasets", project_id))

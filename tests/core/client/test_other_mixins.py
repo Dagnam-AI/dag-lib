@@ -178,119 +178,29 @@ def test_open_training_stream_timeout(client: DagnamClient, monkeypatch: PytestM
 # ---------------------------------------------------------------- codegen
 
 
-def test_generate_code_default_payload(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/projects/p1/generate-code", json={"task_id": "t1"})
-    client.generate_code(
-        "p1",
-        framework="tensorflow",
-        version_id="v2",
-        options={"strict": True},
-        async_mode=True,
-    )
-    body = rmock.last_request.json()
-    assert body == {
-        "framework": "tensorflow",
-        "version_id": "v2",
-        "options": {"strict": True},
-    }
-    assert rmock.last_request.qs == {"async_mode": ["true"]}
-
-
-def test_generate_code_explicit_payload(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/projects/p1/generate-code", json={})
-    client.generate_code("p1", payload={"custom": True})
-    assert rmock.last_request.json() == {"custom": True}
-
-
-def test_preview_code(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/code-preview", json={"code": "..."})
-    client.preview_code("p1", "pytorch", version_id="v2")
-    assert rmock.last_request.qs == {"framework": ["pytorch"], "version_id": ["v2"]}
-
-
-def test_preview_code_no_version(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/code-preview", json={"code": "..."})
-    client.preview_code("p1", "pytorch")
-    assert rmock.last_request.qs == {"framework": ["pytorch"]}
-
-
 def test_validate_code_with_and_without_version(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.post(f"{API}/api/v1/projects/p1/validate", json={"valid": True})
+    rmock.post(f"{API}/v2/projects/p1/validate", json={"is_valid": True})
     client.validate_code("p1", version_id="v1")
     assert rmock.last_request.qs == {"version_id": ["v1"]}
-    client.validate_code("p1")
+    client.validate_architecture("p1")
     assert rmock.last_request.qs == {}
-
-
-def test_validate_architecture_alias(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/projects/p1/validate", json={"valid": True})
-    client.validate_architecture("p1", version_id="v1")
-
-
-def test_download_code_returns_bytes(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/download-code", content=b"<code>")
-    result = client.download_code("p1", framework="pytorch", version_id="v1")
-    assert result == b"<code>"
-
-
-def test_download_code_writes_to_file(
-    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
-) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/download-code", content=b"<code>")
-    dest = tmp_path / "out.zip"
-    out = client.download_code("p1", framework="pytorch", dest_path=dest)
-    assert out == dest
-    assert dest.read_bytes() == b"<code>"
-
-
-def test_download_code_zip_alias(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/download-code", content=b"x")
-    assert client.download_code_zip("p1", "pytorch") == b"x"
-
-
-def test_download_code_connectionerror(
-    client: DagnamClient, monkeypatch: PytestMonkeyPatch
-) -> None:
-    def _boom(*_a: object, **_kw: object) -> None:
-        raise requests.ConnectionError("nope")
-
-    monkeypatch.setattr(requests, "get", _boom)
-    with pytest.raises(APIError, match="Connection failed"):
-        client.download_code("p1")
-
-
-def test_download_code_timeout(client: DagnamClient, monkeypatch: PytestMonkeyPatch) -> None:
-    def _boom(*_a: object, **_kw: object) -> None:
-        raise requests.Timeout("slow")
-
-    monkeypatch.setattr(requests, "get", _boom)
-    with pytest.raises(APIError, match="Request timed out"):
-        client.download_code("p1")
-
-
-def test_codegen_500_raises(client: DagnamClient, rmock: RequestsMocker) -> None:
-    # validate is a POST → issued once, never retried; 500 maps via raise_for_codegen.
-    rmock.post(f"{API}/api/v1/projects/p1/validate", status_code=500, text="boom")
-    with pytest.raises(CodegenError):
-        client.validate_code("p1")
 
 
 def test_codegen_get_retries_transient(client: DagnamClient, rmock: RequestsMocker) -> None:
     rmock.get(
-        f"{API}/api/v1/projects/p1/code-preview",
-        [{"status_code": 503}, {"status_code": 200, "json": {"code": "..."}}],
+        f"{API}/v2/projects/p1/code",
+        [{"status_code": 503}, {"status_code": 200, "json": {"files": []}}],
     )
     client._sleep = lambda _s: None
     client._rng = lambda: 1.0
-    assert client.preview_code("p1", "pytorch") == {"code": "..."}
+    assert client.preview_code("p1") == {"files": []}
     assert rmock.call_count == 2
 
 
-def test_codegen_get_500_not_retried_is_post(client: DagnamClient, rmock: RequestsMocker) -> None:
-    # A POST validate is not retried even though 500 is transient.
-    rmock.post(f"{API}/api/v1/projects/p1/validate", status_code=500, text="boom")
+def test_codegen_post_500_is_not_retried(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(f"{API}/v2/projects/p1/validate", status_code=500, text="boom")
     client._sleep = lambda _s: None
     with pytest.raises(CodegenError):
         client.validate_code("p1")
@@ -298,45 +208,9 @@ def test_codegen_get_500_not_retried_is_post(client: DagnamClient, rmock: Reques
 
 
 def test_codegen_400_raises_validation(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/projects/p1/validate", status_code=400, text="bad")
+    rmock.post(f"{API}/v2/projects/p1/validate", status_code=400, text="bad")
     with pytest.raises(CodegenValidationError):
         client.validate_code("p1")
-
-
-def test_codegen_text_response(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(
-        f"{API}/api/v1/projects/p1/code-preview",
-        text="plain",
-        headers={"Content-Type": "text/plain"},
-    )
-    assert client.preview_code("p1", "pytorch") == "plain"
-
-
-def test_codegen_empty_response(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/code-preview", text="", status_code=204)
-    assert client.preview_code("p1", "pytorch") is None
-
-
-def test_codegen_connectionerror(client: DagnamClient, rmock: RequestsMocker) -> None:
-    client._sleep = lambda _s: None
-    rmock.get(f"{API}/api/v1/projects/p1/code-preview", exc=requests.ConnectionError("nope"))
-    with pytest.raises(APIError, match="Request failed"):
-        client.preview_code("p1", "pytorch")
-
-
-def test_codegen_timeout(client: DagnamClient, rmock: RequestsMocker) -> None:
-    client._sleep = lambda _s: None
-    rmock.get(f"{API}/api/v1/projects/p1/code-preview", exc=requests.Timeout("slow"))
-    with pytest.raises(APIError, match="Request failed"):
-        client.preview_code("p1", "pytorch")
-
-
-def test_get_code_status(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/code-status/t1", json={"status": "done"})
-    assert client.get_code_status("p1", "t1") == {"status": "done"}
-
-
-# ---------------------------------------------------------------- checkpoints
 
 
 def test_list_checkpoints(client: DagnamClient, rmock: RequestsMocker) -> None:

@@ -358,9 +358,9 @@ def test_projects_versions_list(run_cli: CliRunner, capsys: StrCapture) -> None:
         )
     )
     with mock.patch("dagnam.projects", fake):
-        run_cli(["projects", "versions", "list", "p1", "--page", "2", "--limit", "5"])
+        run_cli(["projects", "versions", "list", "p1", "--cursor", "c", "--limit", "5"])
     assert "v1" in capsys.readouterr().out
-    fake.list_versions.assert_called_once_with("p1", page=2, limit=5)
+    fake.list_versions.assert_called_once_with("p1", limit=5, cursor="c")
 
 
 def test_projects_versions_get(run_cli: CliRunner, capsys: StrCapture) -> None:

@@ -243,46 +243,57 @@ class TestDatasetsAnotherProjectUses:
     def test_the_project_list_is_read_page_by_page(self) -> None:
         platform = FakeCleanup()
         platform.project_pages = {
-            1: {"items": [{"id": "p1"}], "pages": 3, "total": 3},
-            2: {"items": [{"id": "p2"}], "pages": 3, "total": 3},
-            3: {"items": [{"id": "p3"}], "pages": 3, "total": 3},
+            1: {"items": [{"id": "p1"}], "next_cursor": "2", "total": 3},
+            2: {"items": [{"id": "p2"}], "next_cursor": "3", "total": 3},
+            3: {"items": [{"id": "p3"}], "next_cursor": None, "total": 3},
         }
         platform.project_datasets = {
             "p1": {"training": [{"id": "d-p1"}], "validation": []},
             "p2": {"training": [{"id": "d-p2"}]},
-            "p3": {"training": [{"id": "d-p3"}]},
+            "p3": {"training": [{"id": "d-p3"}], "unavailable": ["d-hidden"]},
         }
 
         found = datasets_in_other_projects(as_cleanup_client(platform), "p2")
 
-        assert found == {"d-p1", "d-p3"}  # p2 is this directory's own project
+        assert found == {"d-p1", "d-p3", "d-hidden"}  # p2 is this directory's own project
 
     @pytest.mark.parametrize(
         ("listing", "groups"),
         [
             ("nope", None),
-            ({"items": None, "pages": 1, "total": 1}, None),
-            ({"pages": 1, "total": 1}, None),
+            ({"items": None, "next_cursor": None, "total": 1}, None),
+            ({"next_cursor": None, "total": 1}, None),
             ({"items": [{"id": "p1"}], "total": 1}, None),
-            ({"items": [{"id": "p1"}], "pages": "1", "total": 1}, None),
-            ({"items": [{"id": "p1"}], "pages": True, "total": 1}, None),
-            ({"items": [{"id": "p1"}], "pages": 1}, None),
-            ({"items": [{"id": "p1"}], "pages": 1, "total": "1"}, None),
-            ({"items": [{"id": "p1"}], "pages": 1, "total": False}, None),
-            ({"rows": [{"id": "p1"}], "pages": 1, "total": 1}, None),
-            ({"items": ["p1"], "pages": 1, "total": 1}, None),
-            ({"items": [{"name": "no id"}], "pages": 1, "total": 1}, None),
-            ({"items": [{"id": "p1"}], "pages": 1, "total": 1}, {"training": {"id": "ds-1"}}),
-            ({"items": [{"id": "p1"}], "pages": 1, "total": 1}, {"training": ["ds-1"]}),
-            ({"items": [{"id": "p1"}], "pages": 1, "total": 1}, {"training": [{"name": "no id"}]}),
+            ({"items": [{"id": "p1"}], "next_cursor": "", "total": 1}, None),
+            ({"items": [{"id": "p1"}], "next_cursor": 2, "total": 1}, None),
+            ({"items": [{"id": "p1"}], "next_cursor": None, "total_": 1, "total": 1}, None),
+            ({"items": [{"id": "p1"}], "next_cursor": None, "total": True}, None),
+            ({"items": [{"id": "p1"}], "next_cursor": None}, None),
+            ({"items": [{"id": "p1"}], "next_cursor": None, "total": "1"}, None),
+            ({"items": [{"id": "p1"}], "next_cursor": None, "total": False}, None),
+            ({"rows": [{"id": "p1"}], "next_cursor": None, "total": 1}, None),
+            ({"items": ["p1"], "next_cursor": None, "total": 1}, None),
+            ({"items": [{"name": "no id"}], "next_cursor": None, "total": 1}, None),
+            (
+                {"items": [{"id": "p1"}], "next_cursor": None, "total": 1},
+                {"training": {"id": "ds-1"}},
+            ),
+            ({"items": [{"id": "p1"}], "next_cursor": None, "total": 1}, {"training": ["ds-1"]}),
+            ({"items": [{"id": "p1"}], "next_cursor": None, "total": 1}, {"unavailable": [{}]}),
+            (
+                {"items": [{"id": "p1"}], "next_cursor": None, "total": 1},
+                {"training": [{"name": "no id"}]},
+            ),
         ],
         ids=[
             "not an object",
             "items null",
             "items missing",
-            "no pages",
-            "pages a string",
-            "pages a bool",
+            "no cursor",
+            "cursor empty",
+            "cursor a number",
+            "total under another key",
+            "total true",
             "no total",
             "total a string",
             "total a bool",
@@ -291,6 +302,7 @@ class TestDatasetsAnotherProjectUses:
             "entry without id",
             "role not a list",
             "dataset not an object",
+            "unavailable not an id",
             "dataset without id",
         ],
     )
@@ -307,11 +319,11 @@ class TestDatasetsAnotherProjectUses:
     @pytest.mark.parametrize(
         "listing",
         [
-            {"items": None, "pages": 1, "total": 1},
+            {"items": None, "next_cursor": None, "total": 1},
             {"items": [{"id": "p1"}], "total": 1},
-            {"pages": 1, "total": 1},
+            {"next_cursor": None, "total": 1},
         ],
-        ids=["items null", "no pages", "items missing"],
+        ids=["items null", "no cursor", "items missing"],
     )
     def test_a_walk_over_a_malformed_listing_keeps_every_dataset_and_says_why(
         self, local: Path, platform: FakeCleanup, listing: dict[str, Any]
@@ -330,7 +342,7 @@ class TestDatasetsAnotherProjectUses:
     ) -> None:
         platform = FakeCleanup()
         platform.project_pages = {
-            n: {"items": [], "pages": 10**6, "total": 1} for n in range(1, 10)
+            n: {"items": [], "next_cursor": str(n + 1), "total": 1} for n in range(1, 10)
         }
         monkeypatch.setattr("dagnam.audit.cleanup_kinds.PROJECT_PAGES", 3)
 
@@ -378,7 +390,7 @@ class TestDatasetsAnotherProjectUses:
         receipt = delete_unpublished(local, as_cleanup_client(platform), load_state(local))
 
         reason = next(x["reason"] for x in receipt_rows(receipt) if x["id"] == "ds-1")
-        assert "GET /api/v1/projects answered not found" in reason
+        assert "GET /v2/projects answered not found" in reason
         assert "Architecture" not in reason
 
 

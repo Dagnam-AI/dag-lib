@@ -19,9 +19,9 @@ if TYPE_CHECKING:
 
 def test_codegen_generate_preview_validate_download(run_cli: CliRunner, capsys: StrCapture) -> None:
     fake = SimpleNamespace(
-        generate=mock.Mock(return_value={"task_id": "t1"}),
+        generate=mock.Mock(return_value={"files": [{"name": "model.py"}]}),
         preview=mock.Mock(return_value={"code": "..."}),
-        validate=mock.Mock(return_value={"valid": True}),
+        validate=mock.Mock(return_value={"is_valid": True}),
         download=mock.Mock(return_value="/tmp/code.zip"),
     )
     with mock.patch("dagnam.codegen", fake):
@@ -30,7 +30,7 @@ def test_codegen_generate_preview_validate_download(run_cli: CliRunner, capsys: 
         run_cli(["codegen", "validate", "p1"])
         run_cli(["codegen", "download", "p1", "--framework", "pytorch", "--dest", "/tmp/out"])
     out = capsys.readouterr().out
-    assert "Generation started (task t1)." in out
+    assert "Generated 1 file(s)." in out
     assert "/tmp/code.zip" in out
     fake.download.assert_called_once()
     assert fake.download.call_args.kwargs["dest"] == "/tmp/out"
@@ -89,7 +89,7 @@ def test_render_preview_ready(run_cli: CliRunner, capsys: StrCapture) -> None:
 
 
 def test_render_validate_valid(run_cli: CliRunner, capsys: StrCapture) -> None:
-    fake = SimpleNamespace(validate=mock.Mock(return_value={"valid": True}))
+    fake = SimpleNamespace(validate=mock.Mock(return_value={"is_valid": True}))
     with mock.patch("dagnam.codegen", fake):
         run_cli(["codegen", "validate", "p1"])
     assert "Project is valid." in capsys.readouterr().out
@@ -97,7 +97,9 @@ def test_render_validate_valid(run_cli: CliRunner, capsys: StrCapture) -> None:
 
 def test_render_validate_invalid_with_errors(run_cli: CliRunner, capsys: StrCapture) -> None:
     fake = SimpleNamespace(
-        validate=mock.Mock(return_value={"valid": False, "errors": ["bad shape", "no output"]})
+        validate=mock.Mock(
+            return_value={"is_valid": False, "errors": [{"message": "bad shape"}, "no output"]}
+        )
     )
     with mock.patch("dagnam.codegen", fake):
         run_cli(["codegen", "validate", "p1"])

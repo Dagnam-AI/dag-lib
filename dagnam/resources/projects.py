@@ -1,6 +1,6 @@
 """Project management — sync SDK surface.
 
-Wraps the ``/api/v1/projects/*`` routes on top of
+Wraps the ``/v2/projects`` routes on top of
 :class:`dagnam.client.DagnamClient`.
 
 The module exposes plain functions (``dagnam.projects.list(...)``) to
@@ -23,8 +23,17 @@ from dagnam_contracts import (
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import ArchitectureValidationError
+from dagnam._core.pagination import page_params
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject, JsonValue, QueryValue, ensure_json_value
+from dagnam.resources.project_versions import (
+    compare_versions,
+    delete_version,
+    get_version,
+    latest_version,
+    list_versions,
+    restore_version,
+)
 
 
 def _stringify_id(value: object) -> str:
@@ -38,10 +47,9 @@ def _stringify_id(value: object) -> str:
 
 def list(
     *,
-    page: int = 1,
     limit: int = 20,
+    cursor: Optional[str] = None,
     framework: Optional[str] = None,
-    status: Optional[str] = None,
     visibility: Optional[str] = None,
     tags: Optional[Sequence[str]] = None,
     search: Optional[str] = None,
@@ -50,22 +58,23 @@ def list(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonObject | str | None:
-    """List projects visible to the current credential.
+) -> JsonObject:
+    """One page of your projects: ``{items, total, next_cursor}``.
+
+    ``dagnam.iter_items`` walks every page::
+
+        dagnam.iter_items(lambda c: dagnam.projects.list(cursor=c))
 
     >>> dagnam.projects.list(framework="pytorch")["items"]
     """
     resolved = resolve_client(client, api_key, api_url)
     params: dict[str, QueryValue] = {
-        "page": page,
-        "limit": limit,
+        **page_params(limit, cursor),
         "sort_by": sort_by,
         "order": order,
     }
     if framework is not None:
         params["framework"] = framework
-    if status is not None:
-        params["status"] = status
     if visibility is not None:
         params["visibility"] = visibility
     if tags is not None:
@@ -124,20 +133,28 @@ def create(
 def update(
     project_id: str,
     *,
+    clear_description: bool = False,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
     **kwargs: JsonValue,
 ) -> JsonObject:
-    """Update mutable project fields (title, description, framework, visibility, tags).
+    """Update project fields (title, description, framework, visibility, tags).
+
+    A field that is left out, or ``None``, stays. ``clear_description=True`` removes
+    the description.
 
     >>> dagnam.projects.update("proj_abc", title="New Title")
     """
     resolved = resolve_client(client, api_key, api_url)
     payload: JsonObject = {}
     for key in ("title", "description", "framework", "visibility", "tags"):
-        if key in kwargs:
+        if kwargs.get(key) is not None:
             payload[key] = kwargs[key]
+    if clear_description:
+        if "description" in payload:
+            raise ValueError("Pass description or clear_description, not both")
+        payload["description"] = None
     return resolved.update_project(_stringify_id(project_id), payload)
 
 
@@ -151,6 +168,37 @@ def delete(
     """Delete a project."""
     resolved = resolve_client(client, api_key, api_url)
     resolved.delete_project(_stringify_id(project_id))
+
+
+def list_deleted(
+    *,
+    limit: int = 20,
+    cursor: Optional[str] = None,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """One page of your deleted projects, newest deletion first."""
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.list_deleted_projects(limit=limit, cursor=cursor)
+
+
+def restore(
+    project_id: str,
+    *,
+    revoke_share_links: Optional[bool] = None,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """Restore a deleted project with its versions.
+
+    A project with live share links needs ``revoke_share_links`` set either way.
+
+    >>> dagnam.projects.restore("proj_abc", revoke_share_links=True)
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.restore_project(_stringify_id(project_id), revoke_share_links)
 
 
 def duplicate(
@@ -283,7 +331,7 @@ def bulk_delete(
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Delete multiple projects at once."""
+    """Delete many projects: ``{"deleted": [id], "refused": [{"id", "code"}]}``."""
     resolved = resolve_client(client, api_key, api_url)
     ids = [_stringify_id(pid) for pid in project_ids]
     return resolved.bulk_delete_projects(ids)
@@ -310,7 +358,7 @@ def get_datasets(
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """List datasets linked to a project."""
+    """The project's datasets by role, plus the ``unavailable`` ids you can no longer read."""
     resolved = resolve_client(client, api_key, api_url)
     return resolved.get_project_datasets(_stringify_id(project_id))
 
@@ -332,95 +380,6 @@ def unlink_dataset(
 
 
 # ---------------------------------------------------------------------------
-# Architecture versioning
-# ---------------------------------------------------------------------------
-
-
-def list_versions(
-    project_id: str,
-    *,
-    page: int = 1,
-    limit: int = 20,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """List a project's architecture versions.
-
-    >>> dagnam.projects.list_versions("proj_abc")["items"]
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.list_project_versions(_stringify_id(project_id), page=page, limit=limit)
-
-
-def get_version(
-    project_id: str,
-    version_id: str,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Get one architecture version (full diagram state + config)."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.get_project_version(_stringify_id(project_id), _stringify_id(version_id))
-
-
-def compare_versions(
-    project_id: str,
-    version_a: str,
-    version_b: str,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Compare two architecture versions of a project."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.compare_project_versions(
-        _stringify_id(project_id), _stringify_id(version_a), _stringify_id(version_b)
-    )
-
-
-def restore_version(
-    project_id: str,
-    version_id: str,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Restore a project to a prior version (creates a new current version)."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.restore_project_version(_stringify_id(project_id), _stringify_id(version_id))
-
-
-def delete_version(
-    project_id: str,
-    version_id: str,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> None:
-    """Delete one architecture version."""
-    resolved = resolve_client(client, api_key, api_url)
-    resolved.delete_project_version(_stringify_id(project_id), _stringify_id(version_id))
-
-
-def latest_version(
-    project_id: str,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Get the current (latest) architecture version of a project."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.get_latest_project_version(_stringify_id(project_id))
-
-
-# ---------------------------------------------------------------------------
 # Thumbnail
 # ---------------------------------------------------------------------------
 
@@ -433,9 +392,11 @@ def upload_project_thumbnail(
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Upload a project thumbnail image, returning ``{"thumbnail_url": ...}``.
+    """Upload a project thumbnail (PNG, JPEG or WebP), returning ``{"upload": ...}``.
 
-    >>> dagnam.upload_project_thumbnail("proj_abc", "thumb.png")["thumbnail_url"]
+    The platform processes the image after the upload; the project shows it once it has.
+
+    >>> dagnam.upload_project_thumbnail("proj_abc", "thumb.png")["upload"]["id"]
     """
     resolved = resolve_client(client, api_key, api_url)
     return resolved.upload_project_thumbnail(_stringify_id(project_id), path)
@@ -470,7 +431,9 @@ __all__ = [
     "latest_version",
     "link_dataset",
     "list",
+    "list_deleted",
     "list_versions",
+    "restore",
     "restore_version",
     "save_architecture",
     "unlink_dataset",

@@ -350,8 +350,7 @@ dagnam.hub.star(models["items"][0]["id"])
 ```
 
 The SDK exposes project CRUD, architecture save/import, dataset linking, model
-hub search and publishing, code preview/validation/download, and async codegen
-jobs through `LongRunningOperation`.
+hub search and publishing, and code preview, validation and download.
 
 ## Model Registry
 

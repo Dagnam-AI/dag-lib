@@ -252,6 +252,6 @@ def test_a_project_read_answered_with_a_non_project_raises_the_type_error_the_ad
     requests_mock: RequestsMocker, answer: dict[str, Any]
 ) -> None:
     """The real client's own reaction to a 200 that is not a project, which the adoption catches."""
-    requests_mock.get(f"{API}/api/v1/projects/proj-1", **answer)
+    requests_mock.get(f"{API}/v2/projects/proj-1", **answer)
     with pytest.raises(TypeError):
         _client().get_project("proj-1")
