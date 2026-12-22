@@ -125,9 +125,11 @@ def watch_training(job_id: str) -> int:
             print(f"[paused] training paused for {job_id}" + (f": {reason}" if reason else ""))
             print(f"[paused] progress is saved; resume with `dagnam training resume {job_id}`")
             return PAUSED_EXIT_CODE
+        if name == "end":
+            name = str(data.get("status"))
         if name == "metric":
             print(f"[metric] {data.get('name')}={data.get('value')} (step {data.get('step')})")
-        elif name == _TERMINAL_OK:
+        elif name in {_TERMINAL_OK, "completed"}:
             print(f"[done] training complete for {job_id}")
             return 0
         elif name in _TERMINAL_FAIL:

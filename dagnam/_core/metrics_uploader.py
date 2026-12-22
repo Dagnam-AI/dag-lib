@@ -54,7 +54,8 @@ class HTTPSink:
         if events:
             try:
                 self._send(events)
-            except AuthError:
+            except (AuthError, TrainingJobNotFoundError):
+                # An expired run token is answered like a job that is not there.
                 if self._refresh_client is None:
                     raise
                 self._client = self._refresh_client()

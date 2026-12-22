@@ -80,6 +80,7 @@ def test_training_estimate_passes_hyperparameters(run_cli: CliRunner, capsys: St
             [
                 "training",
                 "estimate",
+                "p1",
                 "--epochs",
                 "2",
                 "--batch-size",
@@ -95,9 +96,9 @@ def test_training_estimate_passes_hyperparameters(run_cli: CliRunner, capsys: St
             ]
         )
     kwargs = estimate.call_args.kwargs
-    assert kwargs["epochs"] == 2
-    assert kwargs["batch_size"] == 32
-    assert kwargs["training_dataset_id"] == "ds1"
+    assert kwargs["config_overrides"]["epochs"] == 2
+    assert kwargs["config_overrides"]["batch_size"] == 32
+    assert kwargs["config_overrides"]["data"] == {"sources": [{"dataset_id": "ds1"}]}
     out = capsys.readouterr().out
     assert "Estimated memory:   512 MB" in out
     assert "Estimated cost:     1.5" in out
@@ -111,6 +112,7 @@ def test_training_estimate_json_prints_raw(run_cli: CliRunner, capsys: StrCaptur
             [
                 "training",
                 "estimate",
+                "p1",
                 "--epochs",
                 "1",
                 "--batch-size",
@@ -138,6 +140,7 @@ def test_training_estimate_empty_render_has_no_optional_sections(
             [
                 "training",
                 "estimate",
+                "p1",
                 "--epochs",
                 "1",
                 "--batch-size",

@@ -22,23 +22,31 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-RESUME = "/api/v1/training/jobs/j1/resume"
+RESUME = "/v2/training/jobs/j1/resume"
 
 
-async def test_resume_returns_the_requeued_job(
+async def test_resume_returns_the_created_job(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     route = mock.post(RESUME).mock(
-        return_value=httpx.Response(200, json={"id": "j1", "status": "pending"})
+        return_value=httpx.Response(
+            201, json={"id": "j2", "status": "pending", "resumed_from_job_id": "j1"}
+        )
     )
-    assert await client.resume_training_job("j1") == {"id": "j1", "status": "pending"}
+    assert await client.resume_training_job("j1") == {
+        "id": "j2",
+        "status": "pending",
+        "resumed_from_job_id": "j1",
+    }
     assert route.calls[-1].request.headers["Authorization"] == "Bearer k"
 
 
 async def test_resume_402_raises_the_typed_credits_refusal(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post(RESUME).mock(return_value=httpx.Response(402, json=TRAINING_BODY))
+    mock.post(RESUME).mock(
+        return_value=httpx.Response(402, json={**TRAINING_BODY, "code": "insufficient_credits"})
+    )
     with pytest.raises(InsufficientCreditsError) as caught:
         await client.resume_training_job("j1")
     assert caught.value.required_credits == 120
@@ -48,9 +56,7 @@ async def test_resume_409_carries_the_platforms_marker(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     mock.post(RESUME).mock(
-        return_value=httpx.Response(
-            409, json={"detail": {"error": "not_paused", "message": "It is running."}}
-        )
+        return_value=httpx.Response(409, json={"code": "not_paused", "detail": "It is running."})
     )
     with pytest.raises(TrainingStateError) as caught:
         await client.resume_training_job("j1")
@@ -69,7 +75,9 @@ async def test_resume_409_without_a_marker_is_still_typed(
 async def test_resume_404_raises_not_found(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post(RESUME).mock(return_value=httpx.Response(404))
+    mock.post(RESUME).mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
     with pytest.raises(TrainingJobNotFoundError):
         await client.resume_training_job("j1")
 

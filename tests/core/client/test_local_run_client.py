@@ -11,7 +11,7 @@ def test_register_local_run_posts_local_mode():
     client = DagnamClient(API, "key")
     with requests_mock.Mocker() as mocker:
         mocker.post(
-            f"{API}/api/v1/training/jobs",
+            f"{API}/v2/training/jobs",
             json={"id": "run_1", "execution_mode": "local", "status": "pending"},
             status_code=201,
         )
@@ -30,7 +30,7 @@ def test_mint_run_token():
     client = DagnamClient(API, "key")
     with requests_mock.Mocker() as mocker:
         mocker.post(
-            f"{API}/api/v1/training/jobs/run_1/stream-token",
+            f"{API}/v2/training/jobs/run_1/run-token",
             json={"token": "rt", "expires_in": 1800},
         )
         result = client.mint_run_token("run_1")

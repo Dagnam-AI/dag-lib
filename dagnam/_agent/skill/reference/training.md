@@ -1,23 +1,25 @@
 # Training reference
 
 ## CLI (`dagnam training ...`, add `--json` where supported)
-- `dagnam training create <project_id> --epochs N --batch-size N --learning-rate F --optimizer adam --loss-function cross_entropy --dataset-id <id>` — start a job. Required: `--epochs --batch-size --learning-rate --optimizer --loss-function --dataset-id`. Optional: `--framework pytorch` (default), `--val-dataset-id`, `--test-dataset-id`, `--train-split 0.8`, `--val-split 0.1`, `--test-split 0.1`, `--max-duration-seconds`, `--confirm-resource-warning`, `--config @overrides.json`. **[guardrail: costly]**
-- `dagnam training list [--status s] [--project-id id] [--page 1] [--limit 20]` (+ `--json/--verbose/--output`) — list jobs.
+- `dagnam training options <project_id>` lists compute choices and prices. Pass the same settings to `training create <project_id>`. Use `--gpu CLASS[:COUNT]` to select a row. Check the rate and estimated credits with the user before paid creation. If prices change, run options again.
+- Settings such as `--epochs`, `--batch-size`, `--learning-rate`, `--optimizer`, `--loss-function` and `--config @overrides.json` are optional. Repeat `--dataset-id ID[:ROLE]`, pin with `--dataset-version ID=VERSION`, or specify `--seed`, `--train-split`, `--val-split` and `--test-split`. Omitted values come from the saved design.
+- `dagnam training pause <job_id>` requests a pause. Wait for paused status before resuming.
+- `dagnam training list [--status s] [--project-id id] [--cursor CURSOR] [--limit 20]` (+ `--json/--verbose/--output`) — list jobs.
 - `dagnam training get <job_id>` (+ `--json/--verbose/--output`) — job detail.
 - `dagnam stream <job_id> [--heartbeats] [--json]` — stream live SSE events (this is a top-level command, not `training stream`).
 - `dagnam training cancel <job_id>` — cancel a non-terminal job.
-- `dagnam training resume <job_id>` — continue a **paused** job from its last saved checkpoint, under the same id; the next stretch is charged up front. **[guardrail: costly]** Exit 1 with the reason if the balance cannot cover it, the job is not paused, its checkpoint cannot be read, or the previous run is still stopping. `dagnam training get <job_id>` shows `Status: paused` and why.
+- `dagnam training resume <job_id>` — continue a **paused** job from its last saved checkpoint, as a new job. Follow its returned ID. The next stretch is charged up front. **[guardrail: costly]** Exit 1 with the reason if the balance cannot cover it, the job is not paused, its checkpoint cannot be read, or the previous run is still stopping. `dagnam training get <job_id>` shows `Status: paused` and why.
 - `dagnam training delete <job_ids...>` — delete 1–100 jobs. **[guardrail: irreversible]**
-- `dagnam training logs <job_id> [--log-level debug|info|warning|error|critical] [--source stdout] [--page] [--limit 100] [--output]`.
-- `dagnam training metrics <job_id> [--metric-type] [--epoch-start] [--epoch-end] [--epoch-summary] [--page] [--limit 100] [--output]`.
+- `dagnam training logs <job_id> [--log-level debug|info|warning|error|critical] [--source stdout] [--cursor CURSOR] [--limit 100] [--output]`.
+- `dagnam training metrics <job_id> [--metric-type] [--epoch-start] [--epoch-end] [--epoch-summary] [--cursor CURSOR] [--limit 100] [--output]`.
 - `dagnam training metrics-summary <job_id> [--output]`.
-- `dagnam training attach <job_id> [--metrics-path p] [--replay] -- python train.py` — attach a local run's JSONL metrics to a platform job.
+- `dagnam training attach <job_id> [--metrics-path p] [--replay] -- python train.py` — attach a local run's JSONL metrics to its open job (a run token is minted for it; a job the platform runs takes no reports from here).
 
 ## SDK (`import dagnam`)
-- `dagnam.create_training_job(project_id, epochs, batch_size, learning_rate, optimizer, loss_function, training_dataset_id, framework="pytorch", validation_dataset_id=None, test_dataset_id=None, train_split=0.8, val_split=0.1, test_split=0.1, config_overrides=None, max_duration_seconds=None, confirm_resource_warning=False) -> dict` — **[guardrail]** leave `confirm_resource_warning=False` on the first call to surface the resource estimate; only re-call with `True` after the user confirms.
-- `dagnam.stream_training(job_id, last_event_id=None, include_heartbeats=False) -> Iterator[TrainingEvent]` — each event has `.event` (name) / `.data` (dict or str) / `.id`; terminal names: `complete`, `failed`, `cancelled`, `stream_end`. It does not end on a pause by itself (only once the platform closes the stream; a paused job's stream may carry nothing but heartbeats). `dagnam.resources.training_follow.follow_training(job_id)` is the same stream that also ends on a `paused` event, a `status` event whose `new_status` is `paused`, a `stream_end` whose `reason` is `paused`, or when the job's status reads `paused` (checked on connect and once a minute); `dagnam stream` and `scripts/watch_training.py` use it.
+- Use `dagnam.resources.training.compute_options(project_id, framework, config)` and pass `compute={"class": row["class"], "gpu_count": row["gpu_count"]}` and `rate_id=row["rate_id"]` to `dagnam.create_training_job`. Confirm resource warnings only with user approval.
+- `dagnam.stream_training(job_id)` receives job updates, metric and log batches and an end event. A reconnect sends the last event ID. Checkpoint downloads follow one redirect without credentials and check SHA-256 when supplied. Set `require_checkpoint_checksum=true` to refuse missing checksums.
 - `dagnam.resume(job_id) -> dict` — continue a paused job (raises `InsufficientCreditsError`, or `TrainingStateError` with `.reason` `not_paused` / `checkpoint_unavailable`). **[guardrail: costly]**
-- `dagnam.get_training_job(job_id)`, `dagnam.list_training_jobs(page=1, limit=20, status=None, project_id=None)`, `dagnam.cancel_training_job(job_id)`, `dagnam.delete_training_jobs(job_ids)`, `dagnam.training_logs(job_id, ...)`, `dagnam.training_metrics(job_id, ...)`, `dagnam.training_metrics_summary(job_id)`.
+- `dagnam.get_training_job(job_id)`, `dagnam.list_training_jobs(cursor=None, limit=20, status=None, project_id=None)`, `dagnam.cancel_training_job(job_id)`, `dagnam.delete_training_jobs(job_ids)`, `dagnam.training_logs(job_id, ...)`, `dagnam.training_metrics(job_id, ...)`, `dagnam.training_metrics_summary(job_id)`.
 - `dagnam.download_checkpoint(job_id, checkpoint_id=None, *, cache_dir=None, prefer_best=False) -> Path`: the latest checkpoint by default; `prefer_best=True` picks the best one (falling back to the latest).
 
 ## Instrumenting a training script (generated / authored code)
@@ -27,7 +29,7 @@ A run reports back to the platform with the top-level instrumentation API:
 `dagnam.report_system(...)`, `dagnam.report_error(category, technical_summary, ...)`,
 `dagnam.write_training_state(epoch, step, latest_checkpoint_path, ...)`,
 `dagnam.training.push_checkpoint(path, epoch=..., step=...)` (sends a checkpoint file, or a directory as a tar, to the platform during a run on its compute; best-effort, never raises, a no-op elsewhere).
-For local runs that should appear in the platform UI: `dagnam training attach <job_id> -- python train.py`.
+For local runs that should appear in the platform UI: `dagnam training attach <job_id> -- python train.py`. Reports, checkpoints and artifacts are sent with that run token, never the account key.
 
 ## Recipe — train and watch (with guardrail)
 ```python

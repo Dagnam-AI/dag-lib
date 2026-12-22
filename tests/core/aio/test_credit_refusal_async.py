@@ -17,13 +17,15 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-RESTART = "/api/v1/training/jobs/j1/restart"
+RESTART = "/v2/training/jobs/j1/restart"
 
 
 async def test_the_async_client_raises_it(
     client: AsyncDagnamClient, mock: respx.MockRouter
 ) -> None:
-    mock.post(RESTART).mock(return_value=httpx.Response(402, json=TRAINING_BODY))
+    mock.post(RESTART).mock(
+        return_value=httpx.Response(402, json={**TRAINING_BODY, "code": "insufficient_credits"})
+    )
     with pytest.raises(InsufficientCreditsError) as caught:
         await client.restart_training_job("j1")
     assert (caught.value.required_credits, caught.value.available_credits) == (120, 30)

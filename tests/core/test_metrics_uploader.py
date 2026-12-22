@@ -425,3 +425,42 @@ def test_claim_log_keeps_the_old_record_when_the_new_one_cannot_replace_it(
 
     record = json.loads((tmp_path / "metrics.jsonl.job").read_text(encoding="utf-8"))
     assert record == {"job_id": "first", "start": 3}
+
+
+def test_a_retried_batch_is_byte_identical(tmp_path: Path) -> None:
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"type":"heartbeat"}\n')
+    requests: list[bytes] = []
+
+    class Retry:
+        def send(self, events):
+            requests.append(json.dumps(events).encode())
+            if len(requests) == 1:
+                raise OSError
+
+    run_upload_loop(
+        path=path,
+        job_id="j",
+        sink=Retry(),
+        should_continue=lambda: False,
+        replay=True,
+        retry_initial_interval=0,
+    )
+    assert requests[0] == requests[1]
+
+
+def test_a_refused_run_token_is_minted_again_once() -> None:
+    class Client:
+        def __init__(self, error: Exception | None) -> None:
+            self.error = error
+            self.sent = 0
+
+        def upload_training_events(self, job_id: str, events: list[dict[str, object]]) -> None:
+            if self.error:
+                raise self.error
+            self.sent += len(events)
+
+    fresh = Client(None)
+    sink = HTTPSink(Client(TrainingJobNotFoundError("j")), "j", refresh_client=lambda: fresh)
+    sink.send([{"type": "heartbeat"}])
+    assert fresh.sent == 1

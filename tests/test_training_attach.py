@@ -28,6 +28,7 @@ def run_cli(monkeypatch: pytest.MonkeyPatch):
 
 def test_upload_training_events_posts_job_scoped_ingest_with_idempotency_key() -> None:
     client = DagnamClient(API, "sk_test")
+    client.bind_run_token("job-1", "run")
     event = {
         "event_id": "job-1:0",
         "type": "metric",
@@ -39,17 +40,17 @@ def test_upload_training_events_posts_job_scoped_ingest_with_idempotency_key() -
 
     with rm_module.Mocker() as rmock:
         rmock.post(
-            f"{API}/api/v1/training/jobs/job-1/metrics/events",
+            f"{API}/v2/training/jobs/job-1/run/events",
             json={"accepted": 1, "duplicates": 0},
         )
         result = client.upload_training_events("job-1", [event])
 
     assert result == {"accepted": 1, "duplicates": 0}
     request = rmock.last_request
-    assert request.headers["Authorization"] == "Bearer sk_test"
+    assert request.headers["Authorization"] == "Bearer run"
     assert "Idempotency-Key" not in request.headers
     assert request.json() == {
-        "events": [event],
+        "events": [{**event, "schema_version": "1"}],
         "source": {"kind": "local_attach", "sdk_version": mock.ANY},
     }
 
@@ -695,3 +696,29 @@ def test_terminate_child_windows_without_wait(
             poll_interval=0,
         )
     taskkill.assert_called_once()
+
+
+@pytest.mark.parametrize("inside_the_job", [False, True])
+def test_attach_reports_with_a_run_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside_the_job: bool
+) -> None:
+    from dagnam.training_attach import run_training_attach
+
+    monkeypatch.setenv("DAGNAM_API_URL", API)
+    monkeypatch.setenv("DAGNAM_API_KEY", "own-key")
+    if inside_the_job:
+        monkeypatch.setenv("DAGNAM_JOB_ID", "job-1")
+    else:
+        monkeypatch.delenv("DAGNAM_JOB_ID", raising=False)
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"type":"heartbeat"}\n', encoding="utf-8")
+
+    with rm_module.Mocker() as rmock:
+        mint = rmock.post(f"{API}/v2/training/jobs/job-1/run-token", json={"token": "minted"})
+        events = rmock.post(f"{API}/v2/training/jobs/job-1/run/events", json={"accepted": 1})
+        assert run_training_attach(job_id="job-1", metrics_path=path, replay=True) == 0
+
+    assert mint.called is not inside_the_job
+    token = "own-key" if inside_the_job else "minted"
+    assert events.last_request.headers["Authorization"] == f"Bearer {token}"
+    assert ("instance" in events.last_request.json()) is inside_the_job

@@ -36,7 +36,7 @@ DEFAULT_BACKOFF_BASE = 1.0
 
 # A job the platform paused streams ``paused`` and then ``stream_end``; ``stream_end`` is what stops
 # the iteration, so the caller sees the pause first.
-TERMINAL_TRAINING_EVENTS = frozenset({"complete", "failed", "cancelled", "stream_end"})
+TERMINAL_TRAINING_EVENTS = frozenset({"end", "complete", "failed", "cancelled", "stream_end"})
 TERMINAL_DEPLOYMENT_EVENTS = frozenset({"deployment_ready", "deployment_failed", "stream_end"})
 TERMINAL_INFERENCE_EVENTS = frozenset({"complete", "error"})
 
@@ -91,6 +91,8 @@ def is_pause(event: SSEEvent) -> bool:
     ``stream_end`` whose ``reason`` is ``paused``.
     """
     data = event.data if isinstance(event.data, dict) else {}
+    if event.event in {"job", "end"}:
+        return data.get("status") == "paused"
     if event.event == "status":
         return data.get("new_status") == "paused"
     if event.event == "stream_end":

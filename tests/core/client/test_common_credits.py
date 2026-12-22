@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
     from dagnam._core.client import DagnamClient
 
-RESTART = "https://api.test/api/v1/training/jobs/j1/restart"
+RESTART = "https://api.test/v2/training/jobs/j1/restart"
 SUPPORT = "https://dagnam.ai/support"
 TRAINING_MESSAGE = (
     "You don't have enough credits to start this training run. It needs 120 credits to start "
@@ -164,7 +164,7 @@ def test_a_402_whose_marker_is_another_error_stays_a_plan_limit() -> None:
 
 
 def test_the_sync_client_raises_it(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(RESTART, status_code=402, json=TRAINING_BODY)
+    rmock.post(RESTART, status_code=402, json={**TRAINING_BODY, "code": "insufficient_credits"})
     with pytest.raises(InsufficientCreditsError) as caught:
         client.restart_training_job("j1")
     assert caught.value.required_credits == 120

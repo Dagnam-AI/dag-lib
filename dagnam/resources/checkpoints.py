@@ -93,7 +93,7 @@ def download_checkpoint(
 
     if expected_sha:
         actual = compute_file_checksum(local_path)
-        if actual != expected_sha:
+        if actual != expected_sha.lower():
             try:
                 local_path.unlink()
             except OSError:
