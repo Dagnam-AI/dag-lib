@@ -45,15 +45,17 @@ SIDECARS = (
     "tokenizer_config.json",
     "generation_config.json",
     "special_tokens_map.json",
+    "NOTICE",
+    "LICENSE",
 )
-"""The JSON files a version may carry beside its weights, by their exact name."""
+"""The files a version may carry beside its weights, by their exact name."""
 
 
 def check_format(file_path: str) -> None:
     path = Path(file_path)
-    if path.name not in SIDECARS and path.suffix.lower() not in {".onnx", ".safetensors"}:
+    if path.name not in SIDECARS and path.suffix.lower() not in {".gguf", ".onnx", ".safetensors"}:
         raise ValueError(
-            "Upload .safetensors or .onnx weights, or one of "
+            "Upload .safetensors, .onnx or .gguf weights, or one of "
             f"{', '.join(SIDECARS)}. Convert other weights with dagnam convert-to-safetensors."
         )
 

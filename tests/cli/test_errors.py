@@ -29,9 +29,13 @@ from dagnam._core.exceptions import (
     ProjectNotFoundError,
     StreamError,
     TrainingJobNotFoundError,
+    TrainingStateError,
     UploadError,
 )
-from dagnam._core.exceptions_platform import LicenseAcceptanceRequiredError
+from dagnam._core.exceptions_platform import (
+    ComputeNotSelectableError,
+    LicenseAcceptanceRequiredError,
+)
 from dagnam.cli import errors as errors_mod
 from dagnam.cli.common import DOCS_URL
 
@@ -370,3 +374,12 @@ def test_a_license_refusal_shows_the_terms_and_the_command() -> None:
     text = errors_mod.render_error(exc)
     assert "https://example.test/terms" in text
     assert "dagnam hub accept-license m1 --license gemma" in text
+
+
+def test_full_storage_and_the_gpu_limit_say_what_to_free() -> None:
+    full = TrainingStateError("The workspace's storage is full", reason="storage_full")
+    assert "dagnam usage" in errors_mod.render_error(full)
+    capped = ComputeNotSelectableError(
+        "Every GPU is in use", code="compute_not_selectable", reason_code="gpu_cap"
+    )
+    assert "dagnam deployments list" in errors_mod.render_error(capped)

@@ -26,6 +26,10 @@ _TRAINING_STATE_TITLES: dict[str | None, tuple[str, tuple[str, str]]] = {
         "the paused job's saved checkpoint cannot be read",
         ("dagnam checkpoint list <id>", "see which checkpoints are saved, then restore one"),
     ),
+    "storage_full": (
+        "the workspace's storage is full",
+        ("dagnam usage", "see what is used; free some storage, then pause again"),
+    ),
     "not_accepting_checkpoints": ("the training job is not accepting checkpoints", _JOB_GET_TRY),
     "job_not_cancellable": ("the training job cannot be cancelled now", _JOB_GET_TRY),
     "job_not_restartable": ("the training job cannot be restarted now", _JOB_GET_TRY),
@@ -79,11 +83,12 @@ def compute_refusal_report(exc: BaseException) -> ErrorReport:
         fields.append(("Reason", refusal.reason_code))
     if refusal.needed_bytes is not None and refusal.have_bytes is not None:
         fields.append(("Memory", f"needs {refusal.needed_bytes} bytes, has {refusal.have_bytes}"))
-    tries = (
-        [("", f"The platform suggests: {_suggestion_text(refusal.suggestion)}")]
-        if refusal.suggestion
-        else [("", "No change to this request makes it fit; choose a different compute class.")]
-    )
+    if refusal.suggestion:
+        tries = [("", f"The platform suggests: {_suggestion_text(refusal.suggestion)}")]
+    elif refusal.reason_code == "gpu_cap":
+        tries = [("dagnam deployments list", "delete a deployment that holds a GPU, then retry")]
+    else:
+        tries = [("", "No change to this request makes it fit; choose a different compute class.")]
     return ErrorReport(title="that compute choice cannot be used", fields=fields, tries=tries)
 
 

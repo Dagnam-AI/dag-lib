@@ -241,7 +241,7 @@ def upload_file(
 ) -> JsonObject:
     """Upload a file to a hub model you own (into the draft ``version_id`` when given).
 
-    Only ``.safetensors`` and ``.onnx`` weights and the JSON sidecars (``config.json``,
+    Only ``.safetensors``, ``.onnx`` and ``.gguf`` weights and the sidecars (``config.json``,
     ``tokenizer.json``, ...) are taken; anything else raises ``ValueError`` before any request.
     The bytes go straight to storage, in parts when the file is large.
 

@@ -13,6 +13,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
   raises `dagnam.LicenseAcceptanceRequiredError`, naming the license and its terms; after reading
   them, accept with `dagnam hub accept-license` or `dagnam.hub.accept_license`. The library never
   accepts for you.
+- Hub uploads take `.gguf` weights, and the `NOTICE` and `LICENSE` files some base licenses require.
+- A pause refused because storage is full, and a deployment past the account's GPU limit, now say
+  what to free.
 - `dagnam convert-to-safetensors SRC [--out DEST] [--overwrite] [--json]` (SDK:
   `dagnam.resources.convert.convert_to_safetensors`) rewrites a `.pt`, `.pth`, `.bin` or `.ckpt`
   state dict as `.safetensors`, on your machine. The file is read with

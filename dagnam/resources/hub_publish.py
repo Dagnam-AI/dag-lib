@@ -317,7 +317,7 @@ def publish(
     once. A failed send to storage gets its own three attempts and is not retried here. A 409
     after a retry means the first attempt stored the file; it is ``skipped``.
 
-    Only ``.safetensors`` and ``.onnx`` weights and the JSON sidecars (``config.json``,
+    Only ``.safetensors``, ``.onnx`` and ``.gguf`` weights and the sidecars (``config.json``,
     ``tokenizer.json``, ...) are taken; convert other weights first
     (``dagnam convert-to-safetensors``).
 

@@ -6,6 +6,7 @@ import requests
 from tests.typing_helpers import RequestsMocker
 
 from dagnam._core.client import DagnamClient
+from dagnam._core.client.hub import check_format
 from dagnam._core.exceptions import (
     APIError,
     HubError,
@@ -395,3 +396,8 @@ def test_a_full_inspection_queue_is_waited_out(
     )
     assert client.upload_model_file("m", str(path)) == {"id": "f"}
     assert waits == [30]
+
+
+@pytest.mark.parametrize("name", ["model.gguf", "NOTICE", "LICENSE"])
+def test_gguf_weights_and_license_files_are_accepted(name: str) -> None:
+    check_format(name)
