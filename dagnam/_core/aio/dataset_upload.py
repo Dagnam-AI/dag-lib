@@ -13,7 +13,7 @@ from dagnam._core.client.dataset_upload import FileSource, fields, signed_parts
 from dagnam._core.exceptions import ResponseError
 from dagnam._core.transfer import Presigned, parse_ticket
 from dagnam._core.wire import v2
-from dagnam._types import JsonObject, ensure_json_object
+from dagnam._types import JsonObject, ResponseLike, ensure_json_object
 
 
 class AsyncDatasetUploadMixin(BaseAsyncDagnamClient):
@@ -24,9 +24,10 @@ class AsyncDatasetUploadMixin(BaseAsyncDagnamClient):
         body: JsonObject,
         progress_cb: Callable[[int, int], object] | None = None,
         params: dict[str, str] | None = None,
+        raise_for: Callable[[ResponseLike], None] = raise_for_upload,
     ) -> JsonObject:
         response = await self._request(
-            "POST", path, json=body, params=params, idempotent=True, raise_for=raise_for_upload
+            "POST", path, json=body, params=params, idempotent=True, raise_for=raise_for
         )
         reservation = response_json_object(response)
         upload = reservation.get("upload")
@@ -40,7 +41,7 @@ class AsyncDatasetUploadMixin(BaseAsyncDagnamClient):
                 "POST",
                 target + "/parts",
                 json={"part_numbers": list(numbers)},
-                raise_for=raise_for_upload,
+                raise_for=raise_for,
             )
             return signed_parts(response_json_object(response))
 
@@ -65,12 +66,12 @@ class AsyncDatasetUploadMixin(BaseAsyncDagnamClient):
                 target + "/complete",
                 json={"parts": list(rows)},
                 idempotent=True,
-                raise_for=raise_for_upload,
+                raise_for=raise_for,
             )
             return response_json_object(done)
         except BaseException:
             with suppress(Exception):
-                await self._request("DELETE", target, raise_for=raise_for_upload)
+                await self._request("DELETE", target, raise_for=raise_for)
             raise
 
     async def upload_dataset(

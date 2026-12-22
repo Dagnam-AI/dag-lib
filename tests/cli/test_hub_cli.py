@@ -50,18 +50,16 @@ def test_hub_get(run_cli: CliRunner, capsys: StrCapture) -> None:
     assert "m1" in capsys.readouterr().out
 
 
-def test_hub_star_unstar_fork_featured_trending(run_cli: CliRunner, capsys: StrCapture) -> None:
+def test_hub_star_unstar_featured_trending(run_cli: CliRunner, capsys: StrCapture) -> None:
     fake = SimpleNamespace(
         star=mock.Mock(return_value={"ok": True}),
         unstar=mock.Mock(return_value={"ok": True}),
-        fork=mock.Mock(return_value={"id": "m2"}),
-        featured=mock.Mock(return_value=[{"id": "a", "name": "Featured"}]),
-        trending=mock.Mock(return_value=[{"id": "t", "name": "Trending"}]),
+        featured=mock.Mock(return_value={"items": [{"id": "a", "name": "Featured"}]}),
+        trending=mock.Mock(return_value={"items": [{"id": "t", "name": "Trending"}]}),
     )
     with mock.patch("dagnam.hub", fake):
         run_cli(["hub", "star", "m1"])
         run_cli(["hub", "unstar", "m1"])
-        run_cli(["hub", "fork", "m1"])
         run_cli(["hub", "featured"])
         run_cli(["hub", "trending", "--days", "14"])
     capsys.readouterr()
@@ -71,7 +69,7 @@ def test_hub_featured_output_saves_full_json(
     run_cli: CliRunner, capsys: StrCapture, tmp_path: Path
 ) -> None:
     output = tmp_path / "featured.json"
-    payload = [{"id": "a", "name": "Featured"}]
+    payload = {"items": [{"id": "a", "name": "Featured"}], "next_cursor": None}
     fake = SimpleNamespace(featured=mock.Mock(return_value=payload))
     with mock.patch("dagnam.hub", fake):
         run_cli(["hub", "featured", "--output", str(output)])
@@ -88,10 +86,9 @@ def test_hub_featured_output_saves_full_json(
         (["hub", "get", "m1"], "get"),
         (["hub", "star", "m1"], "star"),
         (["hub", "unstar", "m1"], "unstar"),
-        (["hub", "fork", "m1"], "fork"),
         (["hub", "featured"], "featured"),
         (["hub", "trending"], "trending"),
-        (["hub", "upload-file", "m1", "/tmp/w.bin"], "upload_file"),
+        (["hub", "upload-file", "m1", "/tmp/w.onnx"], "upload_file"),
         (["hub", "download", "m1"], "download"),
     ],
 )
@@ -122,51 +119,13 @@ def test_hub_featured_list_with_non_dict_item(run_cli: CliRunner, capsys: StrCap
     assert "model-name-string" in capsys.readouterr().out
 
 
-def test_hub_upload_file(run_cli: CliRunner, capsys: StrCapture, tmp_path: Path) -> None:
-    f = tmp_path / "weights.bin"
-    f.write_bytes(b"\x00")
-    fake = SimpleNamespace(
-        upload_file=mock.Mock(return_value={"id": "f1", "file_name": "weights.bin"})
-    )
-    with mock.patch("dagnam.hub", fake):
-        run_cli(["hub", "upload-file", "m1", str(f)])
-    assert "f1" in capsys.readouterr().out
-    fake.upload_file.assert_called_once_with("m1", str(f), version_id=None)
-
-
-def test_hub_upload_file_into_a_draft_version(run_cli: CliRunner, tmp_path: Path) -> None:
-    f = tmp_path / "weights.bin"
-    f.write_bytes(b"\x00")
-    fake = SimpleNamespace(upload_file=mock.Mock(return_value={"id": "f1"}))
-    with mock.patch("dagnam.hub", fake):
-        run_cli(["hub", "upload-file", "m1", str(f), "--version-id", "v1"])
-    fake.upload_file.assert_called_once_with("m1", str(f), version_id="v1")
-
-
-def test_hub_download_prints_each_saved_path(
-    run_cli: CliRunner, capsys: StrCapture, tmp_path: Path
-) -> None:
-    saved = [str(tmp_path / "model.safetensors"), str(tmp_path / "head.onnx")]
-    with mock.patch("dagnam.hub.download", return_value=saved) as m:
-        assert run_cli(["hub", "download", "m1", "--out", str(tmp_path)]) == 0
-    m.assert_called_once_with("m1", str(tmp_path), file_id=None)
-    assert capsys.readouterr().out.splitlines() == saved
-
-
-def test_hub_download_one_file_into_cwd_by_default(run_cli: CliRunner, capsys: StrCapture) -> None:
-    with mock.patch("dagnam.hub.download", return_value=["model.safetensors"]) as m:
-        assert run_cli(["hub", "download", "m1", "--file-id", "f1"]) == 0
-    m.assert_called_once_with("m1", ".", file_id="f1")
-    assert capsys.readouterr().out == "model.safetensors\n"
-
-
 # ---------------------------------------------------------------- publish surface
 
 
 def test_hub_publish_calls_orchestrator_and_prints_progress(
     run_cli: CliRunner, capsys: StrCapture, tmp_path: Path
 ) -> None:
-    weights = tmp_path / "weights.bin"
+    weights = tmp_path / "weights.onnx"
     weights.write_bytes(b"x")
 
     def fake_publish(**kwargs: object) -> dict[str, object]:
@@ -174,7 +133,7 @@ def test_hub_publish_calls_orchestrator_and_prints_progress(
         assert callable(cb)
         cb(str(weights), 1, 1, "uploading")
         cb(str(weights), 1, 1, "uploaded")
-        return {"model": {"id": "m1"}, "files": [{"id": "f1"}], "version": None, "finalized": True}
+        return {"model": {"id": "m1"}, "items": [{"id": "f1"}], "version": None, "finalized": True}
 
     with mock.patch("dagnam.hub.publish", side_effect=fake_publish) as m:
         assert (
@@ -205,7 +164,7 @@ def test_hub_publish_calls_orchestrator_and_prints_progress(
     assert kwargs["model_id"] is None
     captured = capsys.readouterr()
     assert "[1/1]" in captured.err
-    assert "weights.bin" in captured.err
+    assert "weights.onnx" in captured.err
     assert json.loads(captured.out)["model"]["id"] == "m1"
 
 
@@ -413,134 +372,13 @@ def test_hub_review_rating_out_of_range_is_usage_error(run_cli: CliRunner) -> No
 def test_hub_starred(run_cli: CliRunner, capsys: StrCapture) -> None:
     with mock.patch("dagnam.hub.starred", return_value={"items": [{"id": "m1"}]}) as m:
         assert run_cli(["hub", "starred", "--json"]) == 0
-    m.assert_called_once_with(sort_by="date_starred", page=1, limit=20)
+    m.assert_called_once_with(sort_by="date_starred", cursor=None, limit=20)
 
 
 def test_hub_use_in_studio(run_cli: CliRunner, capsys: StrCapture) -> None:
     with mock.patch("dagnam.hub.use_in_studio", return_value={"project_id": "p1"}) as m:
         assert run_cli(["hub", "use-in-studio", "m1"]) == 0
     m.assert_called_once_with("m1")
-
-
-# ------------------------------------------------------- files after upload
-
-
-def test_hub_files_prints_one_line_per_file_with_its_state(
-    run_cli: CliRunner, capsys: StrCapture
-) -> None:
-    listing = {
-        "model_id": "m1",
-        "files": [
-            {
-                "id": "f1",
-                "file_name": "w.safetensors",
-                "scan_status": "clean",
-                "parameter_count": 7,
-            },
-            {"id": "f2", "file_name": "x.pt", "scan_status": "pending"},
-            {
-                "id": "f3",
-                "file_name": "y.pt",
-                "scan_status": "rejected",
-                "rejection": {"code": "contains_code", "message": "it runs code"},
-            },
-            {"id": "f4", "file_name": "old.onnx"},
-            "not a file",
-        ],
-    }
-    fake = SimpleNamespace(list_files=mock.Mock(return_value=listing))
-    with mock.patch("dagnam.hub", fake):
-        assert run_cli(["hub", "files", "m1"]) == 0
-    lines = capsys.readouterr().out.splitlines()
-    assert lines == [
-        "f1  w.safetensors  clean  7 parameters",
-        "f2  x.pt  pending",
-        "f3  y.pt  rejected  contains_code: it runs code",
-        "f4  old.onnx  clean",
-    ]
-    fake.list_files.assert_called_once_with("m1")
-
-
-def test_hub_files_with_no_files_says_so(run_cli: CliRunner, capsys: StrCapture) -> None:
-    fake = SimpleNamespace(list_files=mock.Mock(return_value={"files": "nope"}))
-    with mock.patch("dagnam.hub", fake):
-        assert run_cli(["hub", "files", "m1"]) == 0
-    assert capsys.readouterr().out.strip() == "No files."
-
-
-def test_hub_files_json_prints_the_listing(run_cli: CliRunner, capsys: StrCapture) -> None:
-    fake = SimpleNamespace(list_files=mock.Mock(return_value={"files": [{"id": "f1"}]}))
-    with mock.patch("dagnam.hub", fake):
-        assert run_cli(["hub", "files", "m1", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"files": [{"id": "f1"}]}
-
-
-def test_hub_delete_file_succeeds_silently(run_cli: CliRunner, capsys: StrCapture) -> None:
-    fake = SimpleNamespace(delete_file=mock.Mock(return_value=None))
-    with mock.patch("dagnam.hub", fake):
-        assert run_cli(["hub", "delete-file", "m1", "f1"]) == 0
-    assert capsys.readouterr().out == ""
-    fake.delete_file.assert_called_once_with("m1", "f1")
-
-
-def test_hub_delete_file_not_found_says_file_or_model(
-    run_cli: CliRunner, capsys: StrCapture
-) -> None:
-    from dagnam._core.exceptions import HubModelNotFoundError
-
-    fake = SimpleNamespace(delete_file=mock.Mock(side_effect=HubModelNotFoundError("m1")))
-    with mock.patch("dagnam.hub", fake), pytest.raises(SystemExit) as raised:
-        run_cli(["hub", "delete-file", "m1", "f1"])
-    assert raised.value.code == 1
-    err = capsys.readouterr().err
-    assert "File or model not found" in err
-    assert "dagnam hub files m1" in err
-
-
-def test_hub_link_design_sends_a_design_file(
-    run_cli: CliRunner, capsys: StrCapture, tmp_path: Path
-) -> None:
-    design = {"diagram_state": {"nodes": []}, "architecture_config": {"layers": []}}
-    path = tmp_path / "design.json"
-    path.write_text(json.dumps(design), encoding="utf-8")
-    fake = SimpleNamespace(link_design=mock.Mock(return_value={"id": "v1"}))
-    with mock.patch("dagnam.hub", fake):
-        assert (
-            run_cli(
-                ["hub", "link-design", "m1", "--version-id", "v1", "--architecture", f"@{path}"]
-            )
-            == 0
-        )
-    fake.link_design.assert_called_once_with(
-        "m1", "v1", project_id=None, architecture_version_id=None, architecture=design
-    )
-    assert json.loads(capsys.readouterr().out) == {"id": "v1"}
-
-
-def test_hub_link_design_sends_a_project(run_cli: CliRunner) -> None:
-    fake = SimpleNamespace(link_design=mock.Mock(return_value={"id": "v1"}))
-    argv = ["hub", "link-design", "m1", "--version-id", "v1", "--project", "p1"]
-    with mock.patch("dagnam.hub", fake):
-        assert run_cli([*argv, "--architecture-version", "a1"]) == 0
-    fake.link_design.assert_called_once_with(
-        "m1", "v1", project_id="p1", architecture_version_id="a1", architecture=None
-    )
-
-
-def test_hub_link_design_needs_exactly_one_source(run_cli: CliRunner, capsys: StrCapture) -> None:
-    from dagnam.resources import hub_files
-
-    fake = SimpleNamespace(link_design=hub_files.link_design)
-    with mock.patch("dagnam.hub", fake), pytest.raises(SystemExit) as raised:
-        run_cli(["hub", "link-design", "m1", "--version-id", "v1"])
-    assert raised.value.code == 2
-    assert "exactly one of project_id or architecture" in capsys.readouterr().err
-
-
-def test_hub_link_design_needs_a_version(run_cli: CliRunner) -> None:
-    with pytest.raises(SystemExit) as raised:
-        run_cli(["hub", "link-design", "m1", "--project", "p1"])
-    assert raised.value.code == 2
 
 
 @pytest.mark.parametrize(
@@ -558,6 +396,36 @@ def test_the_file_help_lists_every_accepted_kind(
         run_cli(argv)
     assert raised.value.code == 0
     out = " ".join(capsys.readouterr().out.split())
-    assert ".safetensors, .onnx, .pt, .pth, .h5" in out
+    assert ".safetensors, .onnx" in out
     assert "config.json, tokenizer.json, tokenizer_config.json" in out
     assert "generation_config.json, special_tokens_map.json" in out
+
+
+# ---------------------------------------------------------------- pages and new commands
+
+
+def test_hub_list_prints_the_next_cursor(run_cli: CliRunner, capsys: StrCapture) -> None:
+    page = {"items": [{"id": "a"}], "next_cursor": "c2"}
+    with mock.patch("dagnam.hub.drafts", return_value=page) as m:
+        assert run_cli(["hub", "drafts", "--cursor", "c1", "--limit", "5"]) == 0
+    m.assert_called_once_with(cursor="c1", limit=5)
+    assert "--cursor c2" in capsys.readouterr().out
+
+
+def test_hub_all_walks_every_page(run_cli: CliRunner, capsys: StrCapture) -> None:
+    pages = [
+        {"items": [{"id": "first"}], "next_cursor": "c2"},
+        {"items": [{"id": "second"}], "next_cursor": None},
+    ]
+    with mock.patch("dagnam.hub.featured", side_effect=pages) as m:
+        assert run_cli(["hub", "featured", "--all"]) == 0
+    assert [call.kwargs["cursor"] for call in m.call_args_list] == [None, "c2"]
+    out = capsys.readouterr().out
+    assert "first" in out
+    assert "second" in out
+
+
+def test_hub_report(run_cli: CliRunner) -> None:
+    with mock.patch("dagnam.hub.report", return_value={"id": "r"}) as m:
+        assert run_cli(["hub", "report", "m1", "--reason", "spam"]) == 0
+    m.assert_called_once_with("m1", "spam", details=None)

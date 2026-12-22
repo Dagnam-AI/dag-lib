@@ -1,8 +1,8 @@
 """Model Hub — sync SDK surface.
 
-Wraps the ``/api/v1/hub/*`` routes on top of
-:class:`dagnam.client.DagnamClient` for browsing, publishing, and managing
-models in the Dagnam Model Hub.
+Browsing, publishing and managing models in the Dagnam Model Hub on top of
+:class:`dagnam.client.DagnamClient`. A list is one page, ``{items, next_cursor}``:
+pass ``next_cursor`` back as ``cursor``, or walk every page with ``dagnam.iter_items``.
 
 The module exposes plain functions (``dagnam.hub.search(...)``) to match
 the Phase 3 style (``dagnam.inference``, ``dagnam.deployments``).
@@ -15,15 +15,13 @@ from uuid import UUID
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.resolver import resolve_client
-from dagnam._types import (
-    JsonArray,
-    JsonObject,
-    JsonValue,
-    ensure_json_array,
-    ensure_json_object,
-    is_json_value,
+from dagnam._types import JsonObject, JsonValue, is_json_value
+from dagnam.resources.hub_files import (
+    add_file_from_training,
+    delete_file,
+    link_design,
+    wait_for_inspection,
 )
-from dagnam.resources.hub_files import delete_file, link_design, wait_for_inspection
 from dagnam.resources.hub_lineage import (
     delete_version,
     derivatives,
@@ -39,12 +37,6 @@ from dagnam.resources.hub_publish import (
     publish,
     publish_version,
 )
-
-
-def _stringify_id(value: object) -> str:
-    if isinstance(value, UUID):
-        return str(value)
-    return str(value)
 
 
 def _json_payload_value(name: str, value: object) -> JsonValue:
@@ -69,7 +61,7 @@ def search(
     is_verified: Optional[bool] = None,
     stage: Optional[list[str]] = None,
     sort_by: str = "popular",
-    page: int = 1,
+    cursor: Optional[str] = None,
     limit: int = 20,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -81,23 +73,6 @@ def search(
     """
     resolved = resolve_client(client, api_key, api_url)
     stages = {"stage": [normalize_stage(item) for item in stage]} if stage else {}
-    legacy_search = getattr(resolved, "hub_search", None)
-    if callable(legacy_search):
-        return ensure_json_object(
-            legacy_search(
-                search=search,
-                task_type=task_type,
-                framework=framework,
-                license=license,
-                tags=tags,
-                is_official=is_official,
-                is_verified=is_verified,
-                sort_by=sort_by,
-                page=page,
-                limit=limit,
-                **stages,
-            )
-        )
     return resolved.list_hub_models(
         search=search,
         task_type=task_type,
@@ -107,7 +82,7 @@ def search(
         is_official=is_official,
         is_verified=is_verified,
         sort_by=sort_by,
-        page=page,
+        cursor=cursor,
         limit=limit,
         **stages,
     )
@@ -118,27 +93,22 @@ def categories(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonArray | str | None:
-    """Return available model categories."""
-    resolved = resolve_client(client, api_key, api_url)
-    legacy_categories = getattr(resolved, "hub_categories", None)
-    if callable(legacy_categories):
-        return ensure_json_array(legacy_categories())
-    return resolved.list_hub_categories()
+) -> JsonObject:
+    """The task types of the listed models and how many each has."""
+    return resolve_client(client, api_key, api_url).list_hub_categories()
 
 
 def featured(
     *,
+    cursor: Optional[str] = None,
+    limit: Optional[int] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonArray:
+) -> JsonObject:
     """Return featured models."""
     resolved = resolve_client(client, api_key, api_url)
-    legacy_featured = getattr(resolved, "hub_featured", None)
-    if callable(legacy_featured):
-        return ensure_json_array(legacy_featured())
-    return resolved.get_hub_featured()
+    return resolved.get_hub_featured(cursor=cursor, limit=limit)
 
 
 def trending(
@@ -147,13 +117,22 @@ def trending(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonArray:
+) -> JsonObject:
     """Return trending models over the given number of days."""
+    return resolve_client(client, api_key, api_url).get_hub_trending(days=days)
+
+
+def drafts(
+    *,
+    cursor: Optional[str] = None,
+    limit: Optional[int] = None,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """The draft models you manage."""
     resolved = resolve_client(client, api_key, api_url)
-    legacy_trending = getattr(resolved, "hub_trending", None)
-    if callable(legacy_trending):
-        return ensure_json_array(legacy_trending(days=days))
-    return resolved.get_hub_trending(days=days)
+    return resolved.list_hub_drafts(cursor=cursor, limit=limit)
 
 
 # ---------------------------------------------------------------------------
@@ -170,10 +149,7 @@ def get(
 ) -> JsonObject:
     """Fetch a single model record."""
     resolved = resolve_client(client, api_key, api_url)
-    legacy_get = getattr(resolved, "hub_get", None)
-    if callable(legacy_get):
-        return ensure_json_object(legacy_get(_stringify_id(model_id)))
-    return resolved.get_hub_model(_stringify_id(model_id))
+    return resolved.get_hub_model(str(model_id))
 
 
 def create(
@@ -207,9 +183,6 @@ def create(
         tags=tags,
         metadata=metadata,
     )
-    legacy_create = getattr(resolved, "hub_create", None)
-    if callable(legacy_create):
-        return ensure_json_object(legacy_create(payload))
     return resolved.create_hub_model(payload)
 
 
@@ -224,26 +197,20 @@ def update(
     """Update mutable model fields."""
     resolved = resolve_client(client, api_key, api_url)
     payload: JsonObject = {key: _json_payload_value(key, value) for key, value in kwargs.items()}
-    legacy_update = getattr(resolved, "hub_update", None)
-    if callable(legacy_update):
-        return ensure_json_object(legacy_update(_stringify_id(model_id), payload))
-    return resolved.update_hub_model(_stringify_id(model_id), payload)
+    return resolved.update_hub_model(str(model_id), payload)
 
 
 def delete(
     model_id: str,
     *,
+    draft_only: bool = False,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> None:
-    """Delete a model from the hub."""
+    """Delete a model from the hub; with ``draft_only`` only one that was never published."""
     resolved = resolve_client(client, api_key, api_url)
-    legacy_delete = getattr(resolved, "hub_delete", None)
-    if callable(legacy_delete):
-        legacy_delete(_stringify_id(model_id))
-        return
-    resolved.delete_hub_model(_stringify_id(model_id))
+    resolved.delete_hub_model(str(model_id), draft_only=draft_only)
 
 
 # ---------------------------------------------------------------------------
@@ -260,10 +227,7 @@ def list_files(
 ) -> JsonObject:
     """List files belonging to a model."""
     resolved = resolve_client(client, api_key, api_url)
-    legacy_list_files = getattr(resolved, "hub_list_files", None)
-    if callable(legacy_list_files):
-        return ensure_json_object(legacy_list_files(_stringify_id(model_id)))
-    return resolved.list_hub_model_files(_stringify_id(model_id))
+    return resolved.list_hub_model_files(str(model_id))
 
 
 def upload_file(
@@ -277,16 +241,15 @@ def upload_file(
 ) -> JsonObject:
     """Upload a file to a hub model you own (into the draft ``version_id`` when given).
 
-    ``.safetensors`` and ``.onnx`` are stored as they are; a PyTorch ``.pt``/``.pth`` file is
-    converted on upload and stored as ``<stem>.safetensors``. Files above about 500 MB are
-    not supported yet: the platform refuses the request whatever the plan allows
-    (``PayloadTooLargeError``).
+    Only ``.safetensors`` and ``.onnx`` weights and the JSON sidecars (``config.json``,
+    ``tokenizer.json``, ...) are taken; anything else raises ``ValueError`` before any request.
+    The bytes go straight to storage, in parts when the file is large.
 
-    >>> dagnam.hub.upload_file("model_abc", "./weights.pt")["file_name"]
-    'weights.safetensors'
+    >>> dagnam.hub.upload_file("model_abc", "./model.safetensors")["scan_status"]
+    'pending'
     """
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.upload_model_file(_stringify_id(model_id), file_path, version_id)
+    return resolved.upload_model_file(str(model_id), file_path, version_id)
 
 
 def list_versions(
@@ -295,13 +258,10 @@ def list_versions(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonArray:
-    """List all versions of a model."""
+) -> JsonObject:
+    """List the versions of a model."""
     resolved = resolve_client(client, api_key, api_url)
-    legacy_list_versions = getattr(resolved, "hub_list_versions", None)
-    if callable(legacy_list_versions):
-        return ensure_json_array(legacy_list_versions(_stringify_id(model_id)))
-    return resolved.list_hub_model_versions(_stringify_id(model_id))
+    return resolved.list_hub_model_versions(str(model_id))
 
 
 def create_version(
@@ -322,12 +282,7 @@ def create_version(
     payload: JsonObject = {"version": version}
     if changelog is not None:
         payload["changelog"] = changelog
-    legacy_create_version = getattr(resolved, "hub_create_version", None)
-    if callable(legacy_create_version):
-        return ensure_json_object(
-            legacy_create_version(_stringify_id(model_id), version=version, changelog=changelog)
-        )
-    return resolved.create_hub_model_version(_stringify_id(model_id), payload)
+    return resolved.create_hub_model_version(str(model_id), payload)
 
 
 # ---------------------------------------------------------------------------
@@ -341,13 +296,9 @@ def star(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonObject:
+) -> None:
     """Star a model."""
-    resolved = resolve_client(client, api_key, api_url)
-    legacy_star = getattr(resolved, "hub_star", None)
-    if callable(legacy_star):
-        return ensure_json_object(legacy_star(_stringify_id(model_id)))
-    return resolved.star_hub_model(_stringify_id(model_id))
+    resolve_client(client, api_key, api_url).star_hub_model(str(model_id))
 
 
 def unstar(
@@ -356,19 +307,15 @@ def unstar(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonObject:
+) -> None:
     """Remove a star from a model."""
-    resolved = resolve_client(client, api_key, api_url)
-    legacy_unstar = getattr(resolved, "hub_unstar", None)
-    if callable(legacy_unstar):
-        return ensure_json_object(legacy_unstar(_stringify_id(model_id)))
-    return resolved.unstar_hub_model(_stringify_id(model_id))
+    resolve_client(client, api_key, api_url).unstar_hub_model(str(model_id))
 
 
 def starred(
     *,
     sort_by: str = "date_starred",
-    page: int = 1,
+    cursor: Optional[str] = None,
     limit: int = 20,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -376,48 +323,42 @@ def starred(
 ) -> JsonObject:
     """List models starred by the current user."""
     resolved = resolve_client(client, api_key, api_url)
-    legacy_starred = getattr(resolved, "hub_starred", None)
-    if callable(legacy_starred):
-        return ensure_json_object(legacy_starred(sort_by=sort_by, page=page, limit=limit))
-    return resolved.list_hub_starred(sort_by=sort_by, page=page, limit=limit)
-
-
-def fork(
-    model_id: str,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Fork a model into the current user's namespace."""
-    resolved = resolve_client(client, api_key, api_url)
-    legacy_fork = getattr(resolved, "hub_fork", None)
-    if callable(legacy_fork):
-        return ensure_json_object(legacy_fork(_stringify_id(model_id)))
-    return resolved.fork_hub_model(_stringify_id(model_id))
+    return resolved.list_hub_starred(sort_by=sort_by, cursor=cursor, limit=limit)
 
 
 def list_reviews(
     model_id: str,
     *,
-    page: int = 1,
+    cursor: Optional[str] = None,
     limit: int = 20,
+    sort_by: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """List reviews for a model."""
+    """List reviews for a model (``sort_by``: ``recent`` or ``rating``)."""
     resolved = resolve_client(client, api_key, api_url)
-    legacy_list_reviews = getattr(resolved, "hub_list_reviews", None)
-    if callable(legacy_list_reviews):
-        return ensure_json_object(
-            legacy_list_reviews(_stringify_id(model_id), page=page, limit=limit)
-        )
     return resolved.list_hub_model_reviews(
-        _stringify_id(model_id),
-        page=page,
-        limit=limit,
+        str(model_id), cursor=cursor, limit=limit, sort_by=sort_by
     )
+
+
+def report(
+    model_id: str,
+    reason: str,
+    *,
+    details: Optional[str] = None,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """Report a model to staff.
+
+    ``reason`` is ``malicious``, ``licence``, ``impersonation``, ``illegal``, ``spam`` or
+    ``other``. The platform takes a report from a signed-in session, not an API key.
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.report_hub_model(str(model_id), reason, details=details)
 
 
 def add_review(
@@ -434,15 +375,11 @@ def add_review(
     payload: JsonObject = {"rating": rating}
     if review_text is not None:
         payload["review_text"] = review_text
-    legacy_add_review = getattr(resolved, "hub_add_review", None)
-    if callable(legacy_add_review):
-        return ensure_json_object(
-            legacy_add_review(_stringify_id(model_id), rating=rating, review_text=review_text)
-        )
-    return resolved.add_hub_model_review(_stringify_id(model_id), payload)
+    return resolved.add_hub_model_review(str(model_id), payload)
 
 
 __all__ = [
+    "add_file_from_training",
     "add_review",
     "categories",
     "create",
@@ -452,10 +389,10 @@ __all__ = [
     "delete_version",
     "derivatives",
     "download",
+    "drafts",
     "featured",
     "finalize",
     "finalize_version",
-    "fork",
     "get",
     "get_architecture",
     "link_design",
@@ -464,6 +401,7 @@ __all__ = [
     "list_versions",
     "publish",
     "publish_version",
+    "report",
     "search",
     "star",
     "starred",

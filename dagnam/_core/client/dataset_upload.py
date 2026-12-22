@@ -11,7 +11,7 @@ from dagnam._core.client.common import raise_for_upload, response_json_object
 from dagnam._core.exceptions import ResponseError
 from dagnam._core.transfer import Presigned, parse_ticket, send
 from dagnam._core.wire import v2
-from dagnam._types import JsonObject, JsonValue, ensure_json_object
+from dagnam._types import JsonObject, JsonValue, ResponseLike, ensure_json_object
 
 
 class FileSource:
@@ -54,6 +54,7 @@ class DatasetUploadMixin(BaseDagnamClient):
         body: JsonObject,
         progress_cb: Callable[[int, int], object] | None = None,
         params: dict[str, str] | None = None,
+        raise_for: Callable[[ResponseLike], None] = raise_for_upload,
     ) -> JsonObject:
         response = self._request(
             "POST",
@@ -61,7 +62,7 @@ class DatasetUploadMixin(BaseDagnamClient):
             json=body,
             params=params,
             idempotent=True,
-            raise_for=raise_for_upload,
+            raise_for=raise_for,
             allow_redirects=False,
         )
         reservation = response_json_object(response)
@@ -76,7 +77,7 @@ class DatasetUploadMixin(BaseDagnamClient):
                 "POST",
                 target + "/parts",
                 json={"part_numbers": numbers},
-                raise_for=raise_for_upload,
+                raise_for=raise_for,
                 allow_redirects=False,
             )
             return signed_parts(response_json_object(response))
@@ -102,13 +103,13 @@ class DatasetUploadMixin(BaseDagnamClient):
                 target + "/complete",
                 json={"parts": rows},
                 idempotent=True,
-                raise_for=raise_for_upload,
+                raise_for=raise_for,
                 allow_redirects=False,
             )
             return response_json_object(done)
         except BaseException:
             with suppress(Exception):
-                self._request("DELETE", target, raise_for=raise_for_upload, allow_redirects=False)
+                self._request("DELETE", target, raise_for=raise_for, allow_redirects=False)
             raise
 
     def upload_dataset(

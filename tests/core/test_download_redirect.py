@@ -22,7 +22,7 @@ FIRST = "https://store.test/first?X-Sig=ONE"
 SECOND = "https://store.test/second?X-Sig=TWO"
 CHECKPOINT = "/api/v1/training/jobs/j1/checkpoints/c1/download"
 ARTIFACT = "/api/v1/model-versions/v1/artifacts/a1/download"
-HUB_LINKS = "/api/v1/hub/models/m1/download"
+HUB_LINKS = "/v2/hub/models/m1/files"
 REFUSED = "redirected more than once"
 
 pytestmark = pytest.mark.anyio
@@ -127,8 +127,9 @@ def test_a_second_redirect_is_refused_for_a_model_artifact(
 def test_a_second_redirect_is_refused_for_a_hub_file(
     client: DagnamClient, rmock: rm_module.Mocker, tmp_path: Path
 ) -> None:
-    link = {"files": [{"file_id": "f1", "file_name": "w.bin", "url": FIRST}]}
-    rmock.post(f"{API}{HUB_LINKS}", json=link)
+    link = {"items": [{"id": "f1", "file_name": "w.onnx"}]}
+    rmock.get(f"{API}{HUB_LINKS}", json=link)
+    rmock.get(f"{API}{HUB_LINKS}/f1/content", status_code=302, headers={"Location": FIRST})
     rmock.get(FIRST, status_code=302, headers={"Location": SECOND})
     rmock.get(SECOND, status_code=302, headers={"Location": FIRST})
     with pytest.raises(APIError, match=REFUSED):
@@ -194,8 +195,11 @@ async def test_async_a_second_redirect_is_refused_for_a_model_artifact(
 async def test_async_a_second_redirect_is_refused_for_a_hub_file(
     aclient: AsyncDagnamClient, mock: respx.MockRouter, tmp_path: Path
 ) -> None:
-    link = {"files": [{"file_id": "f1", "file_name": "w.bin", "url": FIRST}]}
-    mock.post(HUB_LINKS).mock(return_value=httpx.Response(200, json=link))
+    link = {"items": [{"id": "f1", "file_name": "w.onnx"}]}
+    mock.get(HUB_LINKS).mock(return_value=httpx.Response(200, json=link))
+    mock.get(HUB_LINKS + "/f1/content").mock(
+        return_value=httpx.Response(302, headers={"Location": FIRST})
+    )
     mock.get(FIRST).mock(return_value=httpx.Response(302, headers={"location": SECOND}))
     mock.get(SECOND).mock(return_value=httpx.Response(302, headers={"location": FIRST}))
     with pytest.raises(APIError, match=REFUSED):
@@ -224,9 +228,9 @@ def test_a_redirect_that_is_not_https_is_refused_before_any_request(
 def test_a_hub_link_redirect_that_is_not_https_is_refused(
     client: DagnamClient, rmock: rm_module.Mocker, tmp_path: Path
 ) -> None:
-    link = {"files": [{"file_id": "f1", "file_name": "w.bin", "url": FIRST}]}
-    rmock.post(f"{API}{HUB_LINKS}", json=link)
-    rmock.get(FIRST, status_code=302, headers={"Location": SIGNED_HTTP})
+    link = {"items": [{"id": "f1", "file_name": "w.onnx"}]}
+    rmock.get(f"{API}{HUB_LINKS}", json=link)
+    rmock.get(f"{API}{HUB_LINKS}/f1/content", status_code=302, headers={"Location": SIGNED_HTTP})
     with pytest.raises(APIError, match="not https"):
         client.download_hub_model_files("m1", tmp_path)
 

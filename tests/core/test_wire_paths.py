@@ -20,7 +20,6 @@ V1_FILES: frozenset[str] = frozenset(
         "_core/aio/codegen.py",
         "_core/aio/deployments.py",
         "_core/aio/foundation.py",
-        "_core/aio/hub.py",
         "_core/aio/inference.py",
         "_core/aio/models.py",
         "_core/aio/projects.py",
@@ -32,7 +31,6 @@ V1_FILES: frozenset[str] = frozenset(
         "_core/client/common.py",
         "_core/client/deployments.py",
         "_core/client/foundation.py",
-        "_core/client/hub.py",
         "_core/client/inference.py",
         "_core/client/models.py",
         "_core/client/projects.py",
@@ -43,7 +41,6 @@ V1_FILES: frozenset[str] = frozenset(
         "resources/account.py",
         "resources/codegen.py",
         "resources/deployments.py",
-        "resources/hub.py",
         "resources/projects.py",
     }
 )

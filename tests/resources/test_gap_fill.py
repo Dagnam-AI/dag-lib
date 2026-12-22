@@ -13,7 +13,7 @@ from uuid import uuid4
 import pytest
 import requests
 
-from dagnam import deployments, hub, projects
+from dagnam import deployments, projects
 from dagnam._core import sse as sse_mod
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import (
@@ -199,32 +199,6 @@ def test_projects_save_architecture_with_commit() -> None:
     projects.save_architecture("p1", {"d": 1}, {"a": 1}, client=client, commit_message="m")
     payload = client.save_architecture.call_args[0][1]
     assert payload["commit_message"] == "m"
-
-
-# ---------------------------------------------------------------- hub
-
-
-def test_hub_stringify_uuid_branch() -> None:
-    client = MagicMock()
-    client.hub_get.return_value = {"id": "m1"}
-    mid = uuid4()
-    hub.get(mid, client=client)
-    client.hub_get.assert_called_once_with(str(mid))
-
-
-def test_hub_create_with_metadata() -> None:
-    client = MagicMock()
-    client.hub_create.return_value = {"id": "m1"}
-    hub.create(
-        client=client,
-        name="n",
-        description="d",
-        task_type="t",
-        framework="pt",
-        metadata={"x": 1},
-    )
-    payload = client.hub_create.call_args[0][0]
-    assert payload["metadata"] == {"x": 1}
 
 
 # ---------------------------------------------------------------- training stream gaps

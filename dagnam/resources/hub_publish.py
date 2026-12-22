@@ -12,6 +12,7 @@ from typing import Callable, Optional
 from uuid import UUID
 
 from dagnam._core.client import DagnamClient
+from dagnam._core.client.hub import check_format
 from dagnam._core.exceptions import (
     APIError,
     HubError,
@@ -151,8 +152,12 @@ def finalize(
 
 
 def _check_files(files: Sequence[str]) -> None:
-    """``FileNotFoundError`` for a missing file, ``ValueError`` for two with one stored name."""
+    """Refuse a missing file, a refused format or two files with one stored name.
+
+    ``FileNotFoundError`` or ``ValueError``, before a page or a draft exists.
+    """
     for file_path in files:
+        check_format(file_path)
         if not Path(file_path).is_file():
             raise FileNotFoundError(f"No such file: {file_path}")
     # Names are compared ignoring case: refusing a pair that only differs by case costs a
@@ -161,8 +166,8 @@ def _check_files(files: Sequence[str]) -> None:
     duplicates = sorted({entry for entry in stored if stored.count(entry) > 1})
     if duplicates:
         raise ValueError(
-            "Two files would be stored under one name (the hub keeps one file per name, and a "
-            f"PyTorch .pt/.pth or HDF5 .h5 file is stored as <stem>.safetensors): {', '.join(duplicates)}"
+            "Two files would be stored under one name (the hub keeps one file per name): "
+            f"{', '.join(duplicates)}"
         )
 
 
@@ -208,7 +213,7 @@ def _upload_all(
             except (APIError, HubError, UploadError, PayloadTooLargeError, OSError) as exc:
                 if (
                     isinstance(exc, APIError)
-                    and not isinstance(exc, HubRuleError)
+                    and (not isinstance(exc, HubRuleError) or exc.code == "duplicate_file")
                     and exc.status_code == 409
                     and (resume or attempts)
                 ):
@@ -305,12 +310,11 @@ def publish(
     above the size ceiling and a local file that changed mid-send halt at once. A 409 after
     such a retry means the first attempt stored the file; it is ``skipped``.
 
-    Files above about 500 MB are not supported yet: the platform refuses the request
-    whatever the plan allows. PyTorch ``.pt``/``.pth`` and HDF5 ``.h5`` files are converted by the
-    platform and stored as ``<stem>.safetensors``; ``.safetensors``, ``.onnx`` and the JSON
-    sidecars (``config.json``, ``tokenizer.json``, ...) are stored as they are.
+    Only ``.safetensors`` and ``.onnx`` weights and the JSON sidecars (``config.json``,
+    ``tokenizer.json``, ...) are taken; convert other weights first
+    (``dagnam convert-to-safetensors``).
 
-    Raises ``ValueError`` before any network call for an unknown stage or licence, a custom
+    Raises ``ValueError`` before any network call for a refused file format, an unknown stage or licence, a custom
     licence without ``license_url`` on a page that is not private, a post-trained stage without
     ``base`` (unless resuming), the design stage with files, a registry card combined with a
     stage, design or files, two design sources, or two files that would be stored under one

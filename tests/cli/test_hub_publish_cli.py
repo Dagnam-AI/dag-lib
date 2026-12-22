@@ -209,7 +209,7 @@ def test_derivatives_renders_a_table(run_cli: CliRunner, capsys: StrCapture) -> 
     fake = SimpleNamespace(derivatives=mock.Mock(return_value=result))
     with mock.patch("dagnam.hub", fake):
         assert run_cli(["hub", "derivatives", "m1", "--stage", "adapter"]) == 0
-    fake.derivatives.assert_called_once_with("m1", stage=["adapter"], page=1, limit=20)
+    fake.derivatives.assert_called_once_with("m1", stage=["adapter"], cursor=None, limit=20)
     out = capsys.readouterr().out
     assert "Tiny" in out
     assert "adapter" in out
@@ -218,8 +218,8 @@ def test_derivatives_renders_a_table(run_cli: CliRunner, capsys: StrCapture) -> 
 def test_derivatives_without_a_stage_filter(run_cli: CliRunner, capsys: StrCapture) -> None:
     fake = SimpleNamespace(derivatives=mock.Mock(return_value={"items": []}))
     with mock.patch("dagnam.hub", fake):
-        assert run_cli(["hub", "derivatives", "m1", "--page", "2", "--limit", "5"]) == 0
-    fake.derivatives.assert_called_once_with("m1", stage=None, page=2, limit=5)
+        assert run_cli(["hub", "derivatives", "m1", "--cursor", "c", "--limit", "5"]) == 0
+    fake.derivatives.assert_called_once_with("m1", stage=None, cursor="c", limit=5)
     assert "No hub models found." in capsys.readouterr().out
 
 

@@ -54,8 +54,8 @@ def test_top_level_help_includes_workflow_examples(run_cli: CliRunner, capsys: S
         (["hub", "publish", "--help"], "public, private unlisted"),
         (["hub", "publish", "--help"], "publish always prints JSON"),
         (["hub", "update", "--help"], "public, private unlisted"),
-        (["hub", "publish", "--help"], "Files above about 500 MB are not supported yet"),
-        (["hub", "upload-file", "--help"], "Files above about 500 MB are not supported yet"),
+        (["hub", "publish", "--help"], "dagnam convert-to-safetensors"),
+        (["hub", "upload-file", "--help"], "dagnam convert-to-safetensors"),
     ],
 )
 def test_help_documents_supported_values_and_file_inputs(

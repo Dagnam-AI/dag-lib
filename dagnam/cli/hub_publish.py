@@ -19,10 +19,9 @@ if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
 
 FILE_KINDS_HELP = (
-    ".safetensors, .onnx, .pt, .pth, .h5, or one of config.json, tokenizer.json, "
-    "tokenizer_config.json, generation_config.json, special_tokens_map.json. PyTorch (.pt, .pth) "
-    "and HDF5 (.h5) weights are converted to .safetensors, and the platform inspects every file "
-    "before it is published. Files above about 500 MB are not supported yet."
+    ".safetensors, .onnx, or one of config.json, tokenizer.json, tokenizer_config.json, "
+    "generation_config.json, special_tokens_map.json. Convert other weights with "
+    "dagnam convert-to-safetensors. The platform inspects every file before it is published."
 )
 _FILE_HELP = f"A file (repeat for several): {FILE_KINDS_HELP}"
 
