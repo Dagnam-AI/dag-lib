@@ -217,21 +217,12 @@ def test_a_redirect_from_storage_is_not_followed(requests_mock) -> None:
     assert [r.hostname for r in requests_mock.request_history] == ["store.test"]
 
 
-def test_a_session_passed_in_is_used_and_left_open(requests_mock) -> None:
+def test_storage_ignores_ambient_auth(requests_mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(requests.sessions, "get_netrc_auth", lambda url: ("user", "password"))
     requests_mock.put("https://store.test/bucket/object", text="")
-    session = requests.Session()
-    session.headers["Authorization"] = "Bearer must-not-leak"
-    try:
-        send(
-            Ticket("u1", _signed(), 0, 0),
-            _Source(b"abc"),
-            api_url=API,
-            request_parts=lambda _n: [],
-            http=session,
-        )
-    finally:
-        session.close()
+    send(Ticket("u1", _signed(), 0, 0), _Source(b"abc"), api_url=API, request_parts=lambda _n: [])
     assert requests_mock.call_count == 1
+    assert "Authorization" not in requests_mock.last_request.headers
 
 
 # parts --------------------------------------------------------------------------
