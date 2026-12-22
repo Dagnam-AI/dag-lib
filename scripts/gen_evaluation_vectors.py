@@ -6,6 +6,8 @@ throwaway environment. This script is run by hand; nothing imports it.
     uvx --with scikit-learn==1.7.2 --with torchmetrics==1.8.2 \
         python scripts/gen_evaluation_vectors.py classification
     uvx --with scikit-learn==1.7.2 python scripts/gen_evaluation_vectors.py regression
+    uvx --with rouge-score==0.1.2 --with torchmetrics==1.8.2 --with sacrebleu==2.6.0 \
+        --with dagnam-contracts==0.5.0 python scripts/gen_evaluation_vectors.py text
 
 Read the diff it leaves: a changed value is a disagreement with the reference.
 
@@ -107,7 +109,32 @@ def regression() -> tuple[dict[str, Oracle], list[str]]:
     }, ["scikit-learn"]
 
 
-GROUPS = {"classification": classification, "regression": regression}
+def text() -> tuple[dict[str, Oracle], list[str]]:
+    from dagnam_contracts.audit.scoring import normalize_label
+    from rouge_score import rouge_scorer
+    from sacrebleu.metrics import BLEU, CHRF
+    from torchmetrics.functional.text import char_error_rate, word_error_rate
+
+    class Words:
+        def tokenize(self, text: str) -> list[str]:
+            return normalize_label(text).split()
+
+    rouge = rouge_scorer.RougeScorer(["rougeL"], tokenizer=Words())
+
+    def rouge_l(p: Any, r: Any, params: dict[str, Any]) -> float:
+        rows = [rouge.score(t, o)["rougeL"].fmeasure for o, t in zip(p, r, strict=True)]
+        return sum(rows) / len(rows)
+
+    return {
+        "rouge-l@1": rouge_l,
+        "wer@1": lambda p, r, params: float(word_error_rate(p, r)),
+        "cer@1": lambda p, r, params: float(char_error_rate(p, r)),
+        "bleu@1": lambda p, r, params: BLEU().corpus_score(p, [r]).score,
+        "chrf@1": lambda p, r, params: CHRF().corpus_score(p, [r]).score,
+    }, ["rouge-score", "torchmetrics", "sacrebleu"]
+
+
+GROUPS = {"classification": classification, "regression": regression, "text": text}
 
 
 def main(group: str) -> None:
@@ -115,6 +142,8 @@ def main(group: str) -> None:
     path = VECTORS / f"{group}.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     for case in data["cases"]:
+        if case["key"] not in oracles:
+            continue  # no reference library defines it: the hand value stands
         inputs = data["inputs"][case["input"]]
         case["value"] = float(
             oracles[case["key"]](inputs["predictions"], inputs["references"], case["params"])

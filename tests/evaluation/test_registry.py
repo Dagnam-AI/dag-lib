@@ -12,7 +12,13 @@ from dagnam.evaluation import _registry, keys, score, scorer
 KEYS = [
     "accuracy@1",
     "balanced-accuracy@1",
+    "bits-per-byte@1",
+    "bleu@1",
+    "cer@1",
+    "chrf@1",
     "ece@1",
+    "exact-match@1",
+    "json-field-f1@1",
     "log-loss@1",
     "macro-f1@1",
     "macro-precision@1",
@@ -22,25 +28,45 @@ KEYS = [
     "mcc@1",
     "micro-f1@1",
     "mse@1",
+    "perplexity@1",
+    "preference-accuracy@1",
     "r2@1",
     "rmse@1",
     "roc-auc@1",
+    "rouge-l@1",
+    "token-accuracy@1",
+    "token-f1@1",
+    "tool-call-match@1",
     "top-k-accuracy@1",
     "weighted-f1@1",
+    "wer@1",
 ]
 
-# One batch each scorer of an output can score: predictions, references.
+pytestmark = pytest.mark.usefixtures("sacrebleu")
+
+CALL = '{"name": "add", "arguments": {"x": 1}}'
+OBJECT = '{"a": 1, "b": 2}'
+LOGPROBS = np.array([-0.5, -1.0, -0.25, -2.0])
+
+# One batch each scorer of an output can score: predictions, references. A key that
+# reads its output differently has its own entry.
 SAMPLES: dict[str, tuple[Any, Any]] = {
     "class_scores": (
         np.array([[3.0, 1.0, 0.0], [0.0, 2.0, 1.0], [2.0, 0.0, 1.0], [0.0, 1.0, 3.0]]),
         np.array([0, 1, 2, 2]),
     ),
     "number": (np.array([1.0, 2.0, 4.0, 3.0]), np.array([1.5, 2.0, 3.0, 5.0])),
+    "text": (["a b", "c d", "e", "f g h"], ["a b", "c x", "y z", "f g h"]),
+    "token_logprobs": (LOGPROBS, np.array([1, 2, 3, 4])),
+    "token-accuracy@1": (LOGPROBS, np.array([True, False, True, True])),
+    "preference-accuracy@1": (LOGPROBS, np.array([-1.0, -1.0, -1.0, -1.0])),
+    "tool-call-match@1": ([CALL, CALL, "no", CALL], [CALL, CALL, CALL, CALL]),
+    "json-field-f1@1": ([OBJECT, "{}", OBJECT, "no"], [OBJECT, OBJECT, OBJECT, OBJECT]),
 }
 
 
 def sample(key: str) -> tuple[Any, Any]:
-    return SAMPLES[_registry.SCORERS[key].output]
+    return SAMPLES.get(key) or SAMPLES[_registry.SCORERS[key].output]
 
 
 def test_every_key_of_the_contract_group_is_registered() -> None:

@@ -8,7 +8,7 @@ from functools import partial
 import math
 from typing import Any, Literal
 
-from dagnam.evaluation import classification, regression
+from dagnam.evaluation import classification, language, regression, text
 from dagnam.evaluation._base import Score, Scorer
 
 
@@ -58,6 +58,9 @@ SCORERS: dict[str, Spec] = {
         Param("bins", "int", 15, 2, 100),
     ),
     **_rows("number", ("target",), regression.SCORERS),
+    **_rows("token_logprobs", ("text",), language.TOKEN_SCORERS),
+    **_rows("token_logprobs", ("preference",), language.PREFERENCE_SCORERS),
+    **_rows("text", ("reference",), text.SCORERS),
 }
 
 

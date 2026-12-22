@@ -13,6 +13,8 @@ model output        predictions                                   references
 ==================  ============================================  ==================================
 class scores        ``[rows, classes]`` logits or probabilities   class indices ``[rows]``
 numbers             ``[rows]``                                    ``[rows]``
+text                list of strings                               list of strings
+token log probs     per token (see ``language``)                  per token (see ``language``)
 ==================  ============================================  ==================================
 """
 
