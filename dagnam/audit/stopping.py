@@ -1,16 +1,25 @@
 """Where the account's cancel or delete caught a run: what the halt says, and what it stops.
 
-A cancel or delete can finish while the run is still inside a deployment create. The platform's
-walk cannot see an endpoint that is not yet claimed, so the run pauses the one it just made and
-names it in the halt: an endpoint left serving is billed.
+The platform's walk cannot see what was not yet the audit's when it ran: an endpoint claimed
+afterwards, or a training run submitted while it finished (the platform admits one into a halted
+audit). The run stops what it started itself and names it in the halt. An endpoint is paused when
+it is running; one still deploying for the first time cannot be paused and is deleted, as the
+platform's own cancel does.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from pathlib import Path
 
-from dagnam._core.exceptions import DagnamError, DeploymentNotFoundError
-from dagnam.audit.cleanup_local import DEPLOY_PAUSED
+from dagnam._core.exceptions import (
+    DagnamError,
+    DeploymentNotFoundError,
+    TrainingJobNotFoundError,
+    TrainingStateError,
+)
+from dagnam.audit.cleanup_kinds import JOB_ENDED, PAUSED_STATUSES
+from dagnam.audit.cleanup_local import live, mark_cancelled
 from dagnam.audit.publish import DELETED
 from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import PlatformClient
@@ -18,22 +27,52 @@ from dagnam.audit.steps import PlatformClient
 NOT_FOUND_HALT = "audit_not_found"
 """``halted`` when the platform answers 404 for the audit: this key cannot see it. NOT the deleted
 state, which only the platform's own completed delete writes."""
+_NEVER_SERVED = ("deploying", "not_provisioned")
+_OFF = (*PAUSED_STATUSES, "failed")
+
+type Outcome = tuple[str | None, str | None]
+"""``("stopped" | "gone" | None, the sentence for the halt | None)``."""
 
 
-def _pause_made(client: PlatformClient, step: StepState) -> str | None:
-    """Pause the endpoint ``step`` just made; the sentence for the halt, or ``None`` if it is gone."""
-    deployment_id = step.deployment_id
+def made_ids(state: AuditState) -> set[str]:
+    """Every run and endpoint id the state records."""
+    steps = state.all_steps()
+    return {i for s in steps for i in (s.training_job_id, s.deployment_id) if i is not None}
+
+
+def _stop_job(client: PlatformClient, job_id: str) -> Outcome:
     try:
-        client.pause_deployment(str(deployment_id))
-    except DeploymentNotFoundError:
-        return None
+        client.cancel_training_job(job_id)
+    except TrainingJobNotFoundError:
+        return "gone", None
     except DagnamError as exc:
-        return (
-            f"endpoint {deployment_id}, made by this run, could not be paused ({exc}): it may be"
-            f" billing, so check it and run `dagnam deployments delete {deployment_id}`"
+        if isinstance(exc, TrainingStateError) and exc.reason == JOB_ENDED:
+            return None, None
+        return None, (
+            f"training run {job_id}, started by this run, could not be cancelled ({exc}): it may"
+            f" be charging, so run `dagnam training cancel {job_id}`"
         )
-    step.deploy_status = DEPLOY_PAUSED
-    return f"endpoint {deployment_id}, made by this run, was asked to pause"
+    return "stopped", f"training run {job_id}, started by this run, was cancelled"
+
+
+def _stop_endpoint(client: PlatformClient, deployment_id: str, step: StepState) -> Outcome:
+    named = f"endpoint {deployment_id}, made by this run,"
+    by_hand = f"check it and run `dagnam deployments delete {deployment_id}`"
+    try:
+        status = client.get_deployment(deployment_id).get("status")
+        if status in _OFF:
+            return "stopped", None
+        if status not in _NEVER_SERVED:
+            client.pause_deployment(deployment_id)
+            return "stopped", f"{named} was asked to pause"
+        if step.deploy_status == "running":  # it has served: deleting it is the owner's call
+            return None, f"{named} is redeploying and was left: {by_hand}"
+        client.delete_deployment(deployment_id)
+    except DeploymentNotFoundError:
+        return "gone", None
+    except DagnamError as exc:
+        return None, f"{named} could not be stopped ({exc}): it may be billing, so {by_hand}"
+    return "gone", f"{named} never served and was deleted"
 
 
 def stop_run(
@@ -41,26 +80,38 @@ def stop_run(
     state: AuditState,
     reason: str,
     client: PlatformClient,
-    made: StepState | None = None,
+    had: Collection[str],
 ) -> AuditState:
-    """Record the halt: nothing more is run or published.
+    """Stop what this run started and record the halt: nothing more is run or published.
 
-    ``made`` is the candidate whose endpoint was created in the step the cancel or delete caught.
+    ``had`` is :func:`made_ids` as the run found the state: those are the platform's walk's.
     """
-    halted = {"reason": reason}
+    stopped: set[str] = set()
+    gone: set[str] = set()
+    said: list[str] = []
     if reason == DELETED:
-        halted = {
-            "reason": NOT_FOUND_HALT,
-            "detail": "the platform has no audit with this id for this key: deleted in your "
-            "account, or the key belongs to another account",
-        }
-    if made is not None and made.deployment_id is not None:
-        said = _pause_made(client, made)
-        if said is not None:
-            halted["detail"] = "; ".join(filter(None, [halted.get("detail"), said]))
-    state.halted = dict(halted)
+        reason = NOT_FOUND_HALT
+        said.append(
+            "the platform has no audit with this id for this key: deleted in your account, or the"
+            " key belongs to another account"
+        )
+    for step in state.all_steps():
+        for kind, made in live(step):
+            if made in had or made in state.kept_ids:
+                continue
+            if kind == "training_job":
+                outcome, sentence = _stop_job(client, made)
+            else:
+                outcome, sentence = _stop_endpoint(client, made, step)
+            if outcome is not None:
+                (stopped if outcome == "stopped" else gone).add(made)
+            if sentence is not None:
+                said.append(sentence)
+    if stopped or gone:
+        mark_cancelled(state, stopped, gone)
+    state.halted = {"reason": reason, **({"detail": "; ".join(said)} if said else {})}
     save_state(audit_dir, state)
     return state
 
 
-__all__ = ["NOT_FOUND_HALT", "stop_run"]
+__all__ = ["NOT_FOUND_HALT", "made_ids", "stop_run"]

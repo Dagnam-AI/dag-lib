@@ -12,6 +12,7 @@ from unittest.mock import Mock
 
 from dagnam_contracts.audit import DELETED_SCHEMA
 import pytest
+import requests
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import APIError, ModelError, VersionKeptError
@@ -207,11 +208,32 @@ def test_an_accepted_delete_with_no_receipt_does_not_say_nothing_was_touched(
     answer = ask_platform(
         client.delete_audit, "a1", client=client, schema=DELETED_SCHEMA, sleep=lambda _s: None
     )
-    row = unanswered("a1", "delete", answer.failure or "", answer.accepted)["entries"][0]
+    row = unanswered("a1", "delete", answer.failure or "", answer.unknown)["entries"][0]
 
-    assert answer.accepted is True
-    assert "accepted the delete" in row["reason"]
+    assert answer.unknown is True
+    assert "outcome is not known" in row["reason"]
     assert "nothing was touched" not in row["reason"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "unknown"),
+    [
+        ({"exc": requests.ConnectTimeout}, True),
+        ({"status_code": 502, "json": {}}, True),
+        ({"status_code": 403, "json": {}}, False),
+    ],
+)
+def test_a_delete_with_no_answer_is_not_called_untouched(
+    requests_mock: RequestsMocker, reply: dict[str, Any], unknown: bool
+) -> None:
+    requests_mock.get(f"{AUDITS}/a1/receipt", status_code=404, json={})
+    requests_mock.delete(f"{AUDITS}/a1", **reply)
+    client = _client()
+
+    answer = ask_platform(client.delete_audit, "a1", client=client, schema=DELETED_SCHEMA)
+
+    assert answer.receipt is None
+    assert answer.unknown is unknown
 
 
 def test_the_platforms_idempotency_in_progress_409_is_waited_out_by_a_create(

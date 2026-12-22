@@ -152,11 +152,11 @@ def _render_run(audit_dir: Path) -> Any:
     return render
 
 
-def _halt_line(audit_dir: Path, halted: Mapping[str, Any]) -> str:
+def _halt_line(audit_dir: Path, halted: Mapping[str, Any], claim_pending: bool) -> str:
     """Why the run stopped, with its cause; a run that never got its audit says nothing was spent."""
     reason, detail = halted["reason"], halted.get("detail")
     line = f"audit halted: {reason}" + (f": {detail}" if detail else "")
-    if reason == "publish_failed":
+    if reason == "publish_failed" and not claim_pending:
         line += (
             "; nothing was uploaded or spent; once the cause is fixed, run `dagnam audit run` again"
         )
@@ -193,7 +193,11 @@ def cmd_audit_run(args: argparse.Namespace) -> None:
     ) as exc:
         fail(args, str(exc))
     if state.halted is not None:
-        fail(args, _halt_line(audit_dir, state.halted), hint=f"dagnam audit status {audit_dir}")
+        fail(
+            args,
+            _halt_line(audit_dir, state.halted, state.claim_pending),
+            hint=f"dagnam audit status {audit_dir}",
+        )
     emit_result(report, output=None, json_stdout=args.json, render_human=_render_run(audit_dir))
     if args.no_wait:
         print_next_step(f"dagnam audit run {audit_dir} --yes")

@@ -579,8 +579,8 @@ later; the wait is bounded at ten minutes), print it, record what it decided, wr
 the deployment keys. They never finish the job with calls of their own: if the platform does not
 answer, refuses (other than for a serving endpoint, below), or times out, the receipt has one
 `audit blocked [not_answered]` row, no local file is removed, and the exit status is 1: run it
-again. After a refusal or no answer nothing remote changed either; a request the platform accepted
-and wrote no receipt for may still have been carried out, and the row says so. If another cancel or delete
+again. After a refusal (a 4xx) nothing remote changed either; after no answer, a server error, or an
+accepted request with no receipt, the platform may have carried it out, and the row says so. If another cancel or delete
 of the same audit is still running (`409 teardown_in_progress`), the command waits (the platform's `Retry-After`, whatever
 its length up to two minutes in all; five seconds when it sends none) and asks again. A 404 decides nothing: it says
 only that THIS key cannot see the audit (another account's key after `dagnam login`, another

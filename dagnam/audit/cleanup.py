@@ -93,8 +93,8 @@ class Answer:
     failure: str | None = None
     missing: bool = False
     """The answer was a 404: this key cannot see the audit. It decides nothing."""
-    accepted: bool = False
-    """The platform took the request (202) and no receipt came: its outcome is not known."""
+    unknown: bool = False
+    """The platform may have acted: it took the request, or its answer was lost or a failure."""
 
 
 def _pause(exc: TeardownInProgressError) -> float:
@@ -173,8 +173,10 @@ def ask_platform(
     waited = 0.0
     accepted = False
     while True:
+        asked = False
         try:
             before = _latest_receipt(client, audit_id)
+            asked = True
             receipt = call(audit_id)
             if "job_id" in receipt:
                 accepted = True
@@ -193,9 +195,11 @@ def ask_platform(
         except DagnamError as exc:
             if isinstance(exc, APIError) and exc.status_code == NOT_FOUND:
                 return Answer(failure=NO_SUCH_AUDIT, missing=True)
-            return Answer(failure=str(exc), accepted=accepted)
+            refused = isinstance(exc, APIError) and 400 <= exc.status_code < 500
+            lost = asked and isinstance(exc, APIError) and not refused
+            return Answer(failure=str(exc), unknown=accepted or lost)
     if not any(isinstance(receipt.get(key), list) for key in ("items", "entries")):
-        return Answer(failure=NOT_A_RECEIPT, accepted=accepted)
+        return Answer(failure=NOT_A_RECEIPT, unknown=True)
     return Answer(receipt=receipt)
 
 
@@ -280,7 +284,8 @@ def cancel_audit(
 ) -> Mapping[str, Any]:
     """Cancel the audit in ``audit_dir`` (the caller holds its lock); write ``cancelled.json``.
 
-    Published: one call to the platform's cancel, its receipt waited for, recorded and written as sent; what
+    Published: one call to the platform's cancel, its receipt waited for, recorded and written as
+    sent; what
     the platform refused to claim is stopped here. A 404 or a failure leaves everything as it
     was, with an ``audit blocked [not_answered]`` row (``on_missing`` is called on a 404, for the
     caller to say whose account that was). Unpublished: the recorded runs and endpoints are
@@ -307,7 +312,7 @@ def cancel_audit(
             if answer.missing:
                 on_missing()
             receipt = unanswered(
-                state.audit_id, "cancel", answer.failure or NOT_A_RECEIPT, answer.accepted
+                state.audit_id, "cancel", answer.failure or NOT_A_RECEIPT, answer.unknown
             )
         else:
             receipt = settle_cancel(state, answer.receipt)
@@ -382,7 +387,7 @@ def delete_audit(
         receipt = {**deleted_elsewhere("delete"), "entries": forget_locally(audit_dir, state)}
     else:
         receipt = unanswered(
-            state.audit_id, "delete", answer.failure or NOT_A_RECEIPT, answer.accepted
+            state.audit_id, "delete", answer.failure or NOT_A_RECEIPT, answer.unknown
         )
     write_receipt(audit_dir, receipt)
     return receipt

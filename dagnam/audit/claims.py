@@ -25,9 +25,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+import time
 from typing import Protocol
 
-from dagnam._core.exceptions import DagnamError
+from dagnam._core.exceptions import DagnamError, TeardownInProgressError
+from dagnam._core.lro import parse_retry_after
 from dagnam._types import JsonArray, JsonObject
 from dagnam.audit.cleanup_kinds import IN_USE_ELSEWHERE
 from dagnam.audit.cleanup_local import recorded_ids
@@ -38,6 +40,9 @@ CLAIMABLE = ("dataset", "training_job", "deployment", "project")
 BATCH = 200
 """Most entries one claim request may carry."""
 CLAIMED = "claimed"
+BUSY_WAIT = 120.0
+"""Longest a claim waits, in all, for a cancel or delete that holds the audit."""
+BUSY_POLL = 5.0
 
 
 class ClaimClient(Protocol):
@@ -62,12 +67,30 @@ def claim_halt_detail(exc: ClaimError) -> str:
     )
 
 
-def _results(client: ClaimClient, audit_id: str, entries: JsonArray) -> dict[str, tuple[str, str]]:
+def _claim(
+    client: ClaimClient, audit_id: str, batch: JsonArray, sleep: Callable[[float], None]
+) -> JsonObject:
+    """One claim request, asked again while a cancel or delete is walking the audit."""
+    waited = 0.0
+    while True:
+        try:
+            return client.claim_audit_resources(audit_id, batch)
+        except TeardownInProgressError as exc:
+            pause = parse_retry_after(exc.retry_after_header, cap=BUSY_WAIT) or BUSY_POLL
+            if waited + pause > BUSY_WAIT:
+                raise
+            sleep(pause)
+            waited += pause
+
+
+def _results(
+    client: ClaimClient, audit_id: str, entries: JsonArray, sleep: Callable[[float], None]
+) -> dict[str, tuple[str, str]]:
     """``id -> (result, code)`` for every entry, or :class:`ClaimError` if any request fails."""
     answered: dict[str, tuple[str, str]] = {}
     for start in range(0, len(entries), BATCH):
         try:
-            answer = client.claim_audit_resources(audit_id, entries[start : start + BATCH])
+            answer = _claim(client, audit_id, entries[start : start + BATCH], sleep)
         except DagnamError as exc:
             raise ClaimError(str(exc)) from exc
         results = answer.get("results")
@@ -80,7 +103,10 @@ def _results(client: ClaimClient, audit_id: str, entries: JsonArray) -> dict[str
 
 
 def claim_recorded(
-    client: ClaimClient, state: AuditState, say: Callable[[str], None] = lambda _line: None
+    client: ClaimClient,
+    state: AuditState,
+    say: Callable[[str], None] = lambda _line: None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     """Ask the audit to take every id the state records; record what it will not as unclaimed.
 
@@ -94,7 +120,7 @@ def claim_recorded(
     ):
         state.claim_pending = False  # a lone project is tagged by the audit's own create
         return
-    answered = _results(client, state.audit_id, entries)
+    answered = _results(client, state.audit_id, entries, sleep)
     refused: set[str] = set()
     kept: set[str] = set()
     for e in entries:
@@ -126,7 +152,12 @@ def claim_recorded(
         )
 
 
-def claim_created(client: ClaimClient, state: AuditState, audit_dir: Path) -> None:
+def claim_created(
+    client: ClaimClient,
+    state: AuditState,
+    audit_dir: Path,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
     """Hand a published audit what was just made; nothing for an unpublished one.
 
     The id and ``claim_pending`` are on disk BEFORE the request, so an interrupt during it loses
@@ -136,7 +167,7 @@ def claim_created(client: ClaimClient, state: AuditState, audit_dir: Path) -> No
         return
     state.claim_pending = True
     save_state(audit_dir, state)
-    claim_recorded(client, state)
+    claim_recorded(client, state, sleep=sleep)
 
 
 __all__ = [

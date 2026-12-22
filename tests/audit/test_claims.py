@@ -5,10 +5,17 @@ from __future__ import annotations
 import pytest
 from tests.audit._recorded import recorded_state
 
-from dagnam._core.exceptions import APIError
+from dagnam._core.exceptions import APIError, TeardownInProgressError
 from dagnam._types import JsonArray, JsonObject
 from dagnam.audit.candidates import CandidateKind
-from dagnam.audit.claims import BATCH, CLAIMABLE, ClaimError, claim_halt_detail, claim_recorded
+from dagnam.audit.claims import (
+    BATCH,
+    BUSY_WAIT,
+    CLAIMABLE,
+    ClaimError,
+    claim_halt_detail,
+    claim_recorded,
+)
 from dagnam.audit.state import AuditState
 
 
@@ -177,3 +184,29 @@ def test_the_halt_after_a_failed_claim_says_what_is_still_in_the_account() -> No
     assert "still exists" in text
     assert "dagnam audit cancel" in text
     assert "nothing was uploaded or spent" not in text.lower()
+
+
+@pytest.mark.parametrize(("refusals", "claimed"), [(1, True), (100, False)])
+def test_a_claim_waits_out_a_teardown_that_holds_the_audit(refusals: int, claimed: bool) -> None:
+    busy = TeardownInProgressError(409, "busy", retry_after_header="9")
+    client = _Client()
+    answer = client.claim_audit_resources
+    left = [busy] * refusals
+
+    def claim(audit_id: str, entries: JsonArray) -> JsonObject:
+        if left:
+            raise left.pop()
+        return answer(audit_id, entries)
+
+    client.claim_audit_resources = claim
+    state = recorded_state()
+    state.audit_id, state.claim_pending = "audit-1", True
+    slept: list[float] = []
+
+    if claimed:
+        claim_recorded(client, state, sleep=slept.append)
+        assert (slept, state.claim_pending) == ([9], False)
+    else:
+        with pytest.raises(ClaimError):
+            claim_recorded(client, state, sleep=slept.append)
+        assert sum(slept) <= BUSY_WAIT

@@ -156,7 +156,7 @@ def upload(state: AuditState, ctx: StepContext) -> AuditState:
             description=f"workload audit {ctx.label}: derived, redacted rows{tag}",
         )
         step.dataset_id = answer_field(created, "id", "the dataset upload")
-    claim_created(ctx.client, state, ctx.audit_dir)
+    claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep)
     return state
 
 

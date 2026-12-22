@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
+from functools import partial
 import json
 import math
 from pathlib import Path
@@ -63,7 +64,7 @@ from dagnam.audit.steps_train import (
     submit,
     wait_run,
 )
-from dagnam.audit.stopping import stop_run
+from dagnam.audit.stopping import made_ids, stop_run
 from dagnam.audit.structure import StructureClass
 from dagnam.audit.thresholds import FLOOR_JSON, FLOOR_LABEL
 from dagnam.audit.workspace import read_regular, workload_dir
@@ -102,6 +103,7 @@ FLOOR_BY_STRUCTURE: dict[StructureClass, float] = {
 }
 """Default quality floor per structure class; free text is never audited."""
 
+type Stop = Callable[[AuditState, str], AuditState]
 type ScanWorkload = tuple[str, StructureClass, str, bool]
 """``(id, structure class, verdict status, whether the scan derived its rows)``."""
 
@@ -290,13 +292,14 @@ def run_audit_held(
     if check.warning is not None:
         notice(check.warning)
     state = load_state(audit_dir)
+    stop = partial(stop_run, audit_dir, client=client, had=made_ids(state))
     if publisher is not None:
         publisher.follow(state)
         # Before anything that can wait: a cancel landing from here on sticks,
         # and an audit the account already deleted stops the run here.
         publisher.resume()
         if publisher.stopped is not None:
-            return stop_run(audit_dir, state, publisher.stopped, client)
+            return stop(state, publisher.stopped)
     price_table_version = scan.get("price_table_version")
     state.price_table_version = (
         price_table_version if isinstance(price_table_version, str) else None
@@ -347,7 +350,7 @@ def run_audit_held(
             save_state(audit_dir, state)
         if state.claim_pending and state.audit_id is not None:
             try:
-                claim_recorded(client, state, notice)
+                claim_recorded(client, state, notice, sleep)
             except ClaimError as exc:
                 detail = claim_halt_detail(exc)
                 state.halted = {"reason": "publish_failed", "detail": detail}
@@ -387,7 +390,7 @@ def run_audit_held(
                 # status until a step it has not reached yet moves it.
                 publisher.backfill(ctx, step)
                 if publisher.stopped is not None:
-                    return stop_run(audit_dir, state, publisher.stopped, client)
+                    return stop(state, publisher.stopped)
             if step.error:
                 # A recorded failure is terminal for this audit (delete the state
                 # to retry) -- but the publisher above still had to see it, or a
@@ -399,7 +402,7 @@ def run_audit_held(
                 continue
             for run_step in STEPS:
                 if run_step in LONG_WAITS and not wait:
-                    return _finish(audit_dir, state, publisher, client)
+                    return _finish(audit_dir, state, publisher, stop)
                 before = asdict(step)
                 try:
                     state = run_step(state, ctx)
@@ -407,7 +410,7 @@ def run_audit_held(
                     if publisher is not None and publisher.gone():
                         # The owner deleted the audit and the platform took the
                         # job or the endpoint this step was polling with it.
-                        return stop_run(audit_dir, state, DELETED, client, made(run_step, step))
+                        return stop(state, DELETED)
                     state.halted = {
                         "reason": "error",
                         "workload_id": workload_id,
@@ -430,20 +433,14 @@ def run_audit_held(
                     publisher.step(ctx, run_step.__name__, step)
                     save_state(audit_dir, state)  # what the account acknowledged
                     if publisher.stopped is not None:
-                        new = made(run_step, step)
-                        return stop_run(audit_dir, state, publisher.stopped, client, new)
+                        return stop(state, publisher.stopped)
                 if state.halted is not None:
                     _halt(publisher, str(state.halted["reason"]))
                     return state
                 if step.error:
                     stop_workload = error_code(step) in WORKLOAD_STOPPING
                     break
-    return _finish(audit_dir, state, publisher, client)
-
-
-def made(run_step: object, step: StepState) -> StepState | None:
-    """``step`` if ``run_step`` is the one that creates its endpoint."""
-    return step if run_step is create_deployment else None
+    return _finish(audit_dir, state, publisher, stop)
 
 
 def describe_failure(exc: Exception) -> str:
@@ -462,7 +459,7 @@ def _halt(publisher: Publisher | None, reason: str) -> None:
 
 
 def _finish(
-    audit_dir: Path, state: AuditState, publisher: Publisher | None, client: PlatformClient
+    audit_dir: Path, state: AuditState, publisher: Publisher | None, stop: Stop
 ) -> AuditState:
     """End a run that was not halted: flush what the account has not heard yet, and save it."""
     if publisher is None:
@@ -471,7 +468,7 @@ def _finish(
     save_state(audit_dir, state)
     if publisher.stopped is None:
         return state
-    return stop_run(audit_dir, state, publisher.stopped, client)
+    return stop(state, publisher.stopped)
 
 
 __all__ = [

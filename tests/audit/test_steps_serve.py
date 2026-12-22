@@ -11,7 +11,7 @@ import pytest
 from tests.audit._chat import Clock
 from tests.audit._platform import FakePlatform
 
-from dagnam._core.exceptions import APIError
+from dagnam._core.exceptions import APIError, DeploymentNotFoundError
 from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam.audit.candidates import SFT_SMALL, CandidateKind
 from dagnam.audit.claims import ClaimError
@@ -136,7 +136,7 @@ def test_an_endpoint_whose_key_could_not_be_reissued_is_still_claimed(
     assert ctx.step(load_state(ctx.audit_dir)).deployment_id == "dep-9"
 
 
-def test_a_create_whose_key_was_lost_is_asked_again_by_the_next_run(
+def test_a_lost_key_is_rotated_on_the_endpoint_that_exists_never_created_again(
     make_ctx: Callable[..., StepContext], platform: FakePlatform
 ) -> None:
     ctx = make_ctx()
@@ -145,8 +145,25 @@ def test_a_create_whose_key_was_lost_is_asked_again_by_the_next_run(
 
     create_deployment(state, ctx)
 
-    assert platform.call_log == ["deploy_model_version"]
-    assert ctx.step(state).key_ref is not None
+    assert platform.call_log == ["rotate_deployment_key"]
+    assert (ctx.step(state).deployment_id, ctx.step(state).key_ref) == ("dep-9", "w1/head_tune")
+
+
+def test_a_lost_key_of_an_endpoint_that_is_gone_ends_the_candidate(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def gone(_deployment_id: str) -> None:
+        raise DeploymentNotFoundError("dep-9")
+
+    monkeypatch.setattr(platform, "rotate_deployment_key", gone)
+    ctx = make_ctx()
+    state = _trained()
+    ctx.step(state).deployment_id = "dep-9"
+
+    create_deployment(state, ctx)
+
+    assert str(ctx.step(state).error).startswith("deploy_failed:")
+    assert platform.deployments == []
 
 
 def test_an_interrupted_claim_leaves_the_endpoint_on_disk(
@@ -228,7 +245,7 @@ def test_wait_active_records_a_failed_revision(
     assert platform.paused == []
 
 
-def test_wait_active_timeout_pauses_the_deployment(
+def test_wait_active_timeout_cannot_pause_a_first_rollout(
     make_ctx: Callable[..., StepContext], platform: FakePlatform, clock: Clock
 ) -> None:
     platform.revision_final = "stuck"
@@ -236,9 +253,9 @@ def test_wait_active_timeout_pauses_the_deployment(
     step = ctx.step(_served(_trained(), ctx))
     assert (step.deploy_status, step.error) == (
         "timeout",
-        "deploy_timeout: not active after 5s; paused",
+        "deploy_timeout: not active after 5s; it could not be paused",
     )
-    assert platform.paused == ["dep-1"]
+    assert platform.paused == []
     assert clock.t >= 5.0
 
 

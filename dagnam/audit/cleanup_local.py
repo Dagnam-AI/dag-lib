@@ -109,18 +109,18 @@ def now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def unanswered(audit_id: str | None, verb: str, why: str, accepted: bool = False) -> dict[str, Any]:
+def unanswered(audit_id: str | None, verb: str, why: str, unknown: bool = False) -> dict[str, Any]:
     """The receipt of a ``cancel`` or ``delete`` the platform gave no receipt for.
 
-    One ``audit`` row, ``blocked [not_answered]``; no remote call was made and no local file is
-    removed, so running the command again is exactly as safe as the first time. ``accepted`` says the
-    platform took the request: it may have done some or all of it.
+    One ``audit`` row, ``blocked [not_answered]``; no further remote call is made and no local file is
+    removed, so running the command again is exactly as safe as the first time. ``unknown`` says the
+    platform may have done some or all of it.
     """
     reason = f"the platform did not answer the {verb} ({why}); nothing was touched: run it again"
-    if accepted:
+    if unknown:
         reason = (
-            f"the platform accepted the {verb} and its outcome is not known yet ({why}); no local"
-            " file was removed: run it again"
+            f"the platform did not answer the {verb} with a receipt ({why}); it may have carried it"
+            " out, so the outcome is not known; no local file was removed: run it again"
         )
     return {
         "schema": CANCELLED_SCHEMA if verb == "cancel" else SCHEMA,

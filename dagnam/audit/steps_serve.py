@@ -23,6 +23,7 @@ from dagnam_contracts.prompts import parse_chat_prompt
 
 from dagnam._core.exceptions import (
     APIError,
+    DeploymentNotFoundError,
     DeploymentStateError,
     InsufficientCreditsError,
     LROFailedError,
@@ -33,7 +34,7 @@ from dagnam._types import JsonObject
 from dagnam.audit.claims import ClaimError, claim_created
 from dagnam.audit.frontier import Endpoint, latency_of, replay_holdout
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
-from dagnam.audit.state import AuditState
+from dagnam.audit.state import AuditState, save_state
 from dagnam.audit.steps import (
     StepContext,
     answer_field,
@@ -81,14 +82,17 @@ def holdout(ctx: StepContext) -> list[HoldoutRow]:
 def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
     """Deploy the pushed version and put the one-time key in the secret store.
 
-    Done once ``deployment_id`` is set with its key, or the rollout has a status: an id alone is
-    a create whose key could not be re-issued, asked again. The idempotency key names the project,
+    Done once ``deployment_id`` is set with its key, or the rollout has a status. An id alone is
+    an endpoint whose key never reached this machine: its key is rotated, and nothing is created
+    (the create's idempotency key is kept for a day only). The idempotency key names the project,
     candidate and version, so a run that lost the answer replays it instead of
     deploying twice. The route takes no audit id, so a published audit claims the
     deployment right away (:func:`~dagnam.audit.claims.claim_created`).
     """
     step = ctx.step(state)
-    if step.deployment_id is not None and (step.key_ref or step.deploy_status):
+    if step.deployment_id is not None:
+        if step.key_ref is None and step.deploy_status is None:
+            _reissue_key(state, ctx, step.deployment_id)
         return state
     version_id = required(step.model_version_id, "model_version_id")
     project_id = required(state.project_id, "project_id")
@@ -104,15 +108,32 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
         # audit now, so cancel and delete find it even if no rerun ever does.
         step.deployment_id = exc.deployment_id
         with suppress(ClaimError):
-            claim_created(ctx.client, state, ctx.audit_dir)
+            claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep)
         raise
     step.deployment_id = answer_field(created, "id", "the deployment create")
-    key = string_field(created, "api_key")
+    # On disk before the keychain, which may stop to ask.
+    save_state(ctx.audit_dir, state)
+    _keep_key(state, ctx, created)
+    return state
+
+
+def _reissue_key(state: AuditState, ctx: StepContext, deployment_id: str) -> None:
+    """A new key for an endpoint whose first one was lost; an endpoint that is gone ends the candidate."""
+    try:
+        issued = ctx.client.rotate_deployment_key(deployment_id)
+    except DeploymentNotFoundError:
+        ctx.step(state).error = f"deploy_failed: endpoint {deployment_id} no longer exists"
+        return
+    _keep_key(state, ctx, issued)
+
+
+def _keep_key(state: AuditState, ctx: StepContext, answer: JsonObject) -> None:
+    """Store the one-time key, then hand the endpoint to a published audit."""
+    key = string_field(answer, "api_key")
     if key is not None:
         ctx.secrets.store(ctx.label, key)
-        step.key_ref = ctx.label
-    claim_created(ctx.client, state, ctx.audit_dir)
-    return state
+        ctx.step(state).key_ref = ctx.label
+    claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep)
 
 
 def create_revision(state: AuditState, ctx: StepContext) -> AuditState:

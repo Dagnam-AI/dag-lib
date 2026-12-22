@@ -4,8 +4,10 @@ dagnam 0.26 speaks API v2 only. The examples marked `# after` run in the test su
 
 ## Who needs to do anything
 
-- **Everyone using 0.25 or older**, once the platform you use serves API v2. An old library is
-  then refused with "client too old" (`dagnam.ClientTooOldError` from 0.26 on).
+- **Everyone using 0.25 or older**, once the platform you use serves API v2. Such a platform no
+  longer has the old routes, so 0.25 and older get **"not found" errors** (a "dataset not found"
+  for a dataset that is there, for example), with nothing that says to upgrade. From 0.26 on, a
+  library that falls behind is told so (`dagnam.ClientTooOldError`).
 - **Anyone whose platform does not serve API v2** (a private deployment not upgraded yet) stays on
   0.25. 0.26 raises `dagnam.PlatformTooOldError` against it.
 - Scripts that read lists, parse error messages, deploy, train, upload weights or saved object ids
@@ -25,7 +27,8 @@ Before upgrading, finish or delete any `dagnam audit` that is still running (see
 ## Saved ids
 
 Object ids changed with API v2. An id saved from 0.x (a dataset, project, job, deployment, model
-or audit) is not found, and you get the matching `*NotFoundError`. List your objects again and
+or audit) is not found, and you get the matching `*NotFoundError` (for an audit, `APIError` with
+status 404). List your objects again and
 store the new ids. This includes ids written into config files, scripts and audit directories.
 
 ## Signing in
@@ -80,7 +83,7 @@ Errors are matched on the platform's error code, not on the message, and message
 | --- | --- |
 | Not signed in, or the key is invalid or expired | `AuthError` |
 | You are signed in but may not do this | `PermissionDeniedError` (`.reason`) |
-| The object does not exist, is deleted, or is not yours | the matching `*NotFoundError` |
+| The object does not exist, is deleted, or is not yours | the matching `*NotFoundError` (an audit: `APIError` with `status_code` 404) |
 | The action does not fit the object's state (409) | `TrainingStateError`, `DeploymentStateError` or `HubRuleError` |
 | A plan or storage limit | `QuotaExceededError` (`.limit`, `.required_plan`) |
 | Not enough credits | `InsufficientCreditsError` |
@@ -162,7 +165,8 @@ system = dagnam.datasets.list(scope="all", source_type="system")["items"]
   a class that does not fit is refused with a suggestion and never replaced for you.
 - Training settings are optional and default to the saved design.
 - `estimate_resources` now takes the project id first. The CLI `training estimate` takes it too.
-- `pause` is accepted at once and finishes later. `resume`, `restart` and `restore_checkpoint`
+- `pause_training_job` (on the client and in `dagnam.resources.training`) is accepted at once and
+  finishes later. `resume`, `restart` and `restore_checkpoint`
   return a **new** job: follow its id.
 - Stream events are `job`, `metrics`, `logs` and `end`; `metrics` and `logs` carry a list of rows.
   `mint_training_stream_token` is gone: streams authenticate in a header.

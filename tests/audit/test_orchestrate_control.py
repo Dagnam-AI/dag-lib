@@ -167,8 +167,10 @@ def test_a_cancel_on_the_website_stops_a_live_run(
 
     monkeypatch.setattr(platform, "create_foundation_run", create)
     state = run(publisher=Publisher(platform, AuditState()))
-    assert state.halted == {"reason": "cancelled"}
-    assert load_state(audit_dir).halted == {"reason": "cancelled"}
+    assert state.halted is not None
+    assert state.halted["reason"] == "cancelled"
+    assert load_state(audit_dir).halted == state.halted
+    assert platform.cancelled_jobs == ["job-1"]  # admitted into the halted audit: stopped here
     assert platform.submits == 1
     assert "get_foundation_run" not in platform.call_log
     assert platform.halts == []
@@ -192,7 +194,8 @@ def test_a_cancel_between_two_candidates_stops_before_the_second_opens(
 
     monkeypatch.setattr(platform, "create_audit_candidate", open_candidate)
     state = run(publisher=Publisher(platform, AuditState()))
-    assert state.halted == {"reason": "cancelled"}
+    assert state.halted is not None
+    assert state.halted["reason"] == "cancelled"
     assert state.workloads["w1"][HEAD].scored is True
     assert platform.call_log.count("upload_dataset") == 1  # w2 never started
 
@@ -375,12 +378,12 @@ def test_a_deployment_a_cancel_deleted_does_not_halt_the_next_run_on_its_404(
     assert (skipped.deploy_status, skipped.error) == ("deleted", CANCELLED_ERROR)
 
 
-def test_a_cancel_that_finished_during_the_create_pauses_the_endpoint(
+def test_a_cancel_that_finished_during_the_create_deletes_the_endpoint(
     run: Callable[..., AuditState],
     platform: FakePlatform,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The cancel's walk could not see it: the publish that follows meets the halt."""
+    """The cancel's walk could not see it, and a first rollout cannot be paused."""
     real_deploy = platform.deploy_model_version
 
     def deploy(model_version_id: str, **kwargs: Any) -> JsonObject:
@@ -394,5 +397,5 @@ def test_a_cancel_that_finished_during_the_create_pauses_the_endpoint(
 
     assert state.halted is not None
     assert state.halted["reason"] == "cancelled"
-    assert platform.paused == [state.workloads["w1"][HEAD].deployment_id]
-    assert str(platform.paused[0]) in str(state.halted["detail"])
+    assert platform.deleted == ["dep-1"]
+    assert "dep-1" in str(state.halted["detail"])

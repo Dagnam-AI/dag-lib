@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from dagnam._core.exceptions import APIError
+from dagnam._core.exceptions import APIError, DeploymentStateError
 from dagnam._types import JsonArray, JsonObject, JsonValue
 from dagnam.audit.steps import PlatformClient
 
@@ -115,6 +115,9 @@ class FakePlatform:
         """The dataset row's processing state, as ``get_dataset`` reports it."""
         self.deployments: list[JsonObject] = []
         self.paused: list[str] = []
+        self.made: set[str] = set()
+        self.deleted: list[str] = []
+        self.cancelled_jobs: list[str] = []
         self.audits: list[dict[str, Any]] = []
         """``create_audit`` payloads, in order."""
         self.candidates: list[tuple[str, dict[str, Any]]] = []
@@ -341,6 +344,7 @@ class FakePlatform:
             }
         )
         record: JsonObject = {"id": self._next("dep"), "status": "deploying"}
+        self.made.add(str(record["id"]))
         if self.deployment_key is not None:
             record["api_key"] = self.deployment_key
         return record
@@ -358,8 +362,36 @@ class FakePlatform:
             return {"items": [{"id": "rev-1", "status": "failed", "failure_reason": "no gpu"}]}
         return {"items": [{"id": "rev-1", "status": "deploying", "is_active": False}]}
 
+    def _status(self, deployment_id: str) -> str:
+        if deployment_id in self.paused:
+            return "paused"
+        first_rollout = deployment_id in self.made and not (
+            self.revision_final == "active"
+            and self._polls[f"rev:{deployment_id}"] >= self.revision_polls
+        )
+        return "deploying" if first_rollout else "running"
+
+    def get_deployment(self, deployment_id: str) -> JsonObject:
+        self._log("get_deployment")
+        return {"id": deployment_id, "status": self._status(deployment_id)}
+
+    def delete_deployment(self, deployment_id: str) -> None:
+        self._log("delete_deployment")
+        self.deleted.append(deployment_id)
+
+    def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
+        self._log("rotate_deployment_key")
+        return {"api_key": "dk-rotated"}
+
+    def cancel_training_job(self, job_id: str) -> JsonObject:
+        self._log("cancel_training_job")
+        self.cancelled_jobs.append(job_id)
+        return {"id": job_id, "status": "cancelling"}
+
     def pause_deployment(self, deployment_id: str) -> JsonObject:
         self._log("pause_deployment")
+        if self._status(deployment_id) != "running":
+            raise DeploymentStateError("the deployment is not running")
         self.paused.append(deployment_id)
         return {"id": deployment_id, "status": "paused"}
 

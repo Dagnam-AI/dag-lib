@@ -144,6 +144,22 @@ class PlatformClient(Protocol):
         """``POST /v2/deployments/{id}/pause``."""
         ...
 
+    def get_deployment(self, deployment_id: str) -> JsonObject:
+        """``GET /v2/deployments/{id}``."""
+        ...
+
+    def delete_deployment(self, deployment_id: str) -> JsonObject | None:
+        """``DELETE /v2/deployments/{id}``."""
+        ...
+
+    def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
+        """``POST /v2/deployments/{id}/rotate-key`` -> the new ``api_key``, once."""
+        ...
+
+    def cancel_training_job(self, job_id: str) -> JsonObject:
+        """``POST /v2/training/jobs/{id}/cancel``."""
+        ...
+
     # -- publishing the audit to the account (dagnam.audit.publish) -------------
 
     def create_audit(self, payload: JsonObject, *, resume_nonce: str | None = None) -> JsonObject:
