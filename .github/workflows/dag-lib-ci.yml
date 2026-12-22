@@ -74,8 +74,8 @@ jobs:
           print('Base import is clean; no optional ML extras leaked into sys.modules')
           "
       - name: Dependency audit
-        # No advisory is allow-listed: the audit task carries no --ignore-vuln
-        # flags, so any finding fails this job. Fix findings by raising the
+        # Any finding the audit task does not allow-list fails this job (each
+        # --ignore-vuln there states why and until when). Fix findings by raising the
         # floor (a dependency/extra specifier in pyproject.toml, or a
         # `constraint-dependencies` entry in uv.toml for a purely transitive
         # package) rather than by suppressing them here.
