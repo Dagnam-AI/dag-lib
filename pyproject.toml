@@ -51,6 +51,7 @@ dependencies = [
     # cert-verify bypass on session reuse) and requests is the client that
     # carries the API key.
     "requests>=2.32.0",
+    "cryptography>=43",
     # numpy is imported eagerly by the dataset layer (dagnam.data.dataset.base),
     # so it is required for any dataset operation, not optional.
     "numpy>=1.24",

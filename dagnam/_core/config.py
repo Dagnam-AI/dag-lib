@@ -3,10 +3,12 @@
 Reads persistent configuration from ~/.dagnam/config.json.
 """
 
+from contextlib import suppress
 import json
 import logging
 import os
 from pathlib import Path
+import secrets
 import sys
 
 from dagnam._core.exceptions import DagnamError
@@ -108,31 +110,30 @@ def _ensure_secure_config_location() -> None:
             )
 
 
-def save_config(config: JsonObject) -> None:
-    """Write ``config`` to ``CONFIG_FILE`` with owner-only (0o600) permissions.
-
-    Creates ``CONFIG_DIR`` if needed, then writes via ``os.open`` with
-    ``O_CREAT | O_TRUNC | O_WRONLY`` (plus ``O_NOFOLLOW`` where supported, to
-    reject a symlink swap). The ``0o600`` mode passed to ``os.open`` is applied
-    only when the file is newly created, so a fresh config file is never
-    world-readable; when overwriting a pre-existing file the content is
-    truncated in place and the trailing POSIX-only ``chmod`` re-tightens the
-    mode. That ``chmod`` is best-effort - a failure (e.g. on an unusual
-    filesystem) must not abort a config write, and Windows relies on its own
-    filesystem ACLs instead, so the call is skipped there entirely. This is
-    the single writer every CLI command that persists config (login, logout,
-    config set/unset, register) shares, so a secure-write fix only needs to
-    land in one place.
-    """
+def prepare_directory() -> None:
+    if os.path.islink(CONFIG_DIR):
+        raise DagnamError("Refusing a symlinked configuration directory")
     _ensure_secure_config_location()
     CONFIG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(CONFIG_FILE, flags, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(config, indent=2))
-        fh.write("\n")
-    if sys.platform != "win32":
-        try:
-            os.chmod(CONFIG_FILE, 0o600)
-        except OSError:
-            pass
+
+
+def atomic_write(path: Path, text: str) -> None:
+    """Create privately before writing, then replace within the same directory."""
+    prepare_directory()
+    temp = path.with_name(f".{path.name}.{secrets.token_hex(16)}")
+    fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if sys.platform != "win32":
+            with suppress(OSError):
+                os.chmod(temp, 0o600)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def save_config(config: JsonObject) -> None:
+    atomic_write(CONFIG_FILE, json.dumps(config, indent=2) + "\n")
