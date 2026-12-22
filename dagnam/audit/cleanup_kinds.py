@@ -452,6 +452,8 @@ def _stop_deployment(client: CleanupClient, deployment_id: str) -> dict[str, Any
         try:
             if delete_never_served(client, deployment_id):
                 return {**row, "status": "deleted"}
+        except DeploymentNotFoundError:
+            return {**row, "status": "already_absent"}
         except _ANSWERS as failed:
             return blocked("deployment", deployment_id, _say(failed))
         return blocked("deployment", deployment_id, _say(exc))

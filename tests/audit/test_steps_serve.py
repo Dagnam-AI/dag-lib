@@ -15,6 +15,7 @@ from dagnam._core.exceptions import APIError, DeploymentNotFoundError
 from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam.audit.candidates import SFT_SMALL, CandidateKind
 from dagnam.audit.claims import ClaimError
+from dagnam.audit.cleanup_walk import unclaimed
 from dagnam.audit.secrets import SECRETS_FILE
 from dagnam.audit.state import AuditState, StepState, load_state
 from dagnam.audit.steps import StepContext
@@ -287,3 +288,41 @@ def test_wait_active_timeout_says_an_endpoint_it_could_not_shut_may_be_billing(
     ctx = make_ctx(deploy_timeout=5.0)
     step = ctx.step(_served(_trained(), ctx))
     assert "it may be billing" in str(step.error)
+
+
+def test_an_interrupt_at_the_keychain_leaves_the_endpoint_owed_a_claim(
+    make_ctx: Callable[..., StepContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel then treats it as this directory's own and stops it."""
+    ctx = make_ctx()
+    state = _trained()
+    state.audit_id = "audit-1"
+
+    def interrupt(*_args: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ctx.secrets, "store", interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        create_deployment(state, ctx)
+
+    saved = load_state(ctx.audit_dir)
+    assert saved.claim_pending is True
+    assert "dep-1" in unclaimed(saved)
+
+
+def test_a_timeout_that_cannot_shut_the_endpoint_says_it_may_bill_whatever_the_refusal(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def down(_deployment_id: str) -> None:
+        raise APIError(503, "down")
+
+    platform.revision_final = "stuck"
+    monkeypatch.setattr(platform, "pause_deployment", down)
+    monkeypatch.setattr(platform, "get_deployment", down)
+    ctx = make_ctx(deploy_timeout=5.0)
+
+    step = ctx.step(_served(_trained(), ctx))
+
+    assert str(step.error).startswith("deploy_timeout:")
+    assert "may be billing: run `dagnam audit cancel" in str(step.error)

@@ -156,6 +156,14 @@ class PlatformClient(Protocol):
         """``POST /v2/deployments/{id}/rotate-key`` -> the new ``api_key``, once."""
         ...
 
+    def cancel_audit(self, audit_id: str) -> JsonObject:
+        """``POST /v2/audits/{id}/cancel``: the platform's own walk over what is the audit's."""
+        ...
+
+    def get_audit_receipt(self, audit_id: str) -> JsonObject:
+        """``GET /v2/audits/{id}/receipt``; a 404 until one exists."""
+        ...
+
     def cancel_training_job(self, job_id: str) -> JsonObject:
         """``POST /v2/training/jobs/{id}/cancel``."""
         ...

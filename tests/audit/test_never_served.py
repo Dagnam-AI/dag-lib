@@ -41,3 +41,28 @@ def test_a_revision_list_that_cannot_be_read_deletes_nothing(
 
     assert delete_never_served(platform, "d1") is False
     assert platform.present["deployment"] == {"d1"}
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        {"items": []},
+        {"items": [{"is_active": False}], "next_cursor": "c2"},
+        {"items": ["rev-1"]},
+        {"items": [{"status": "deploying"}]},
+        {"items": [{"is_active": False, "status": "superseded"}]},
+    ],
+)
+def test_a_list_not_read_whole_and_clear_deletes_nothing(
+    monkeypatch: pytest.MonkeyPatch, page: JsonObject
+) -> None:
+    platform = FakeCleanup(deployment=["d1"])
+    platform.statuses = {"d1": "deploying"}
+
+    def answer(_deployment_id: str) -> JsonObject:
+        return page
+
+    monkeypatch.setattr(platform, "get_deployment_revisions", answer)
+
+    assert delete_never_served(platform, "d1") is False
+    assert platform.present["deployment"] == {"d1"}

@@ -25,7 +25,6 @@ from dagnam._core.exceptions import (
     APIError,
     DagnamError,
     DeploymentNotFoundError,
-    DeploymentStateError,
     InsufficientCreditsError,
     LROFailedError,
     LROTimeoutError,
@@ -33,10 +32,11 @@ from dagnam._core.exceptions import (
 from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject
 from dagnam.audit.claims import ClaimError, claim_created
+from dagnam.audit.cleanup_local import DEPLOY_DELETED
 from dagnam.audit.frontier import Endpoint, latency_of, replay_holdout
 from dagnam.audit.never_served import delete_never_served
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
-from dagnam.audit.state import AuditState, save_state
+from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import (
     StepContext,
     answer_field,
@@ -113,7 +113,8 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
             claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep)
         raise
     step.deployment_id = answer_field(created, "id", "the deployment create")
-    # On disk before the keychain, which may stop to ask.
+    # On disk, and owed a claim, before the keychain, which may stop to ask.
+    state.claim_pending = state.claim_pending or state.audit_id is not None
     save_state(ctx.audit_dir, state)
     _keep_key(state, ctx, created)
     return state
@@ -193,25 +194,32 @@ def wait_active(state: AuditState, ctx: StepContext) -> AuditState:
             step.error = f"{waited}; `dagnam audit cancel` stops it"
             return state
         # The timeout is recorded either way, and says what became of the endpoint.
-        step.error = f"{waited}; {_shut(ctx, deployment_id)}"
+        step.error = f"{waited}; {_shut(ctx, step, deployment_id)}"
         return state
     step.deploy_status = DEPLOY_RUNNING
     return state
 
 
-def _shut(ctx: StepContext, deployment_id: str) -> str:
+def _shut(ctx: StepContext, step: StepState, deployment_id: str) -> str:
     """Pause the endpoint, or delete one that never served; the words for the candidate's error."""
-    try:
-        ctx.client.pause_deployment(deployment_id)
-        return "paused"
-    except DeploymentStateError:
-        pass
-    try:
-        if delete_never_served(ctx.client, deployment_id):
-            return "it never served and was deleted"
-    except DagnamError as exc:
-        return f"it could not be paused or deleted ({exc}): it may be billing"
-    return "it could not be paused"
+    why = "it was promoted as it was being stopped"
+    for _ in range(2):  # promoted between the two reads: the pause is taken the second time
+        try:
+            ctx.client.pause_deployment(deployment_id)
+        except DagnamError as exc:
+            why = str(exc)
+        else:
+            return "paused"
+        try:
+            if delete_never_served(ctx.client, deployment_id):
+                step.deploy_status = DEPLOY_DELETED
+                return "it never served and was deleted"
+        except DagnamError as exc:
+            why = str(exc)
+    return (
+        f"it could not be paused or deleted ({why}): it may be billing: run `dagnam audit cancel"
+        f" {ctx.audit_dir}`"
+    )
 
 
 def _balance(ctx: StepContext) -> int | None:

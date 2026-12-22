@@ -32,14 +32,22 @@ class EndpointClient(Protocol):
 def delete_never_served(client: EndpointClient, deployment_id: str) -> bool:
     """Delete an endpoint that never served; ``False``, and untouched, for any other.
 
-    Never served is a first-rollout status with no active revision. A revision list that cannot
-    be read as one proves nothing, so nothing is deleted.
+    Never served is a first-rollout status and a whole revision list in which every revision
+    says it is not active and none is ``superseded``. A list that is paged, empty or not of that
+    shape proves nothing, so nothing is deleted. A promotion between the read and the delete is
+    not seen: the route takes no condition.
     """
     if client.get_deployment(deployment_id).get("status") not in FIRST_ROLLOUT_STATUSES:
         return False
-    items = client.get_deployment_revisions(deployment_id).get("items")
-    if not isinstance(items, list) or any(
-        isinstance(item, dict) and item.get("is_active") for item in items
+    page = client.get_deployment_revisions(deployment_id)
+    items = page.get("items")
+    if page.get("next_cursor") is not None or not isinstance(items, list) or not items:
+        return False
+    if not all(
+        isinstance(item, dict)
+        and item.get("is_active") is False
+        and item.get("status") != "superseded"
+        for item in items
     ):
         return False
     client.delete_deployment(deployment_id)

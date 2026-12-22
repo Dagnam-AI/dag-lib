@@ -16,6 +16,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from tests.audit._platform_cancel import cancel_walk, endpoint_status
+
 from dagnam._core.exceptions import APIError, DeploymentStateError
 from dagnam._types import JsonArray, JsonObject, JsonValue
 from dagnam.audit.steps import PlatformClient
@@ -118,6 +120,8 @@ class FakePlatform:
         self.made: set[str] = set()
         self.deleted: list[str] = []
         self.cancelled_jobs: list[str] = []
+        self.kept: set[str] = set()
+        self.audit_jobs: list[str] = []
         self.audits: list[dict[str, Any]] = []
         """``create_audit`` payloads, in order."""
         self.candidates: list[tuple[str, dict[str, Any]]] = []
@@ -301,6 +305,8 @@ class FakePlatform:
         self.submits += 1
         self.submitted.append(payload)
         run_id = self._next("run")
+        if "audit_id" in payload:
+            self.audit_jobs.append(run_id.replace("run", "job"))
         return {
             "run_id": run_id,
             "training_job_id": run_id.replace("run", "job"),
@@ -362,18 +368,15 @@ class FakePlatform:
             return {"items": [{"id": "rev-1", "status": "failed", "failure_reason": "no gpu"}]}
         return {"items": [{"id": "rev-1", "status": "deploying", "is_active": False}]}
 
-    def _status(self, deployment_id: str) -> str:
-        if deployment_id in self.paused:
-            return "paused"
-        first_rollout = deployment_id in self.made and not (
-            self.revision_final == "active"
-            and self._polls[f"rev:{deployment_id}"] >= self.revision_polls
-        )
-        return "deploying" if first_rollout else "running"
+    def rolled_out(self, deployment_id: str) -> bool:
+        return self._polls[f"rev:{deployment_id}"] >= self.revision_polls
+
+    def status(self, deployment_id: str) -> str:
+        return endpoint_status(self, deployment_id)
 
     def get_deployment(self, deployment_id: str) -> JsonObject:
         self._log("get_deployment")
-        return {"id": deployment_id, "status": self._status(deployment_id)}
+        return {"id": deployment_id, "status": self.status(deployment_id)}
 
     def delete_deployment(self, deployment_id: str) -> None:
         self._log("delete_deployment")
@@ -390,7 +393,7 @@ class FakePlatform:
 
     def pause_deployment(self, deployment_id: str) -> JsonObject:
         self._log("pause_deployment")
-        if self._status(deployment_id) != "running":
+        if self.status(deployment_id) != "running":
             raise DeploymentStateError("the deployment is not running")
         self.paused.append(deployment_id)
         return {"id": deployment_id, "status": "paused"}
@@ -428,7 +431,22 @@ class FakePlatform:
         self._publish("get_audit")
         self._gone()
         owner: JsonObject = {} if self.omit_provenance else {"owner_id": self.owner_id}
-        return {"id": audit_id, "status": "halted" if self.audit_halted else "running", **owner}
+        halted: JsonObject = {"status": "running"}
+        if self.audit_halted:
+            halted = {
+                "status": "halted",
+                "halted_reason": (self.halts or [("", "cancelled")])[-1][1],
+            }
+        return {"id": audit_id, **halted, **owner}
+
+    def cancel_audit(self, audit_id: str) -> JsonObject:
+        self._publish("cancel_audit")
+        self._gone()
+        self.audit_halted = True
+        return cancel_walk(self)
+
+    def get_audit_receipt(self, audit_id: str) -> JsonObject:
+        raise APIError(404, "no receipt yet")
 
     def resume_audit(self, audit_id: str) -> JsonObject:
         """Un-halt the audit; an older platform has no such route."""

@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Protocol
 
 from dagnam_contracts.audit import CANCELLED_SCHEMA, DELETED_SCHEMA
 
@@ -103,7 +103,15 @@ def _pause(exc: TeardownInProgressError) -> float:
     return asked if asked is not None and asked > 0 else TEARDOWN_POLL
 
 
-def _latest_receipt(client: CleanupClient, audit_id: str) -> JsonObject | None:
+class ReceiptClient(Protocol):
+    """The one client method reading a receipt needs."""
+
+    def get_audit_receipt(self, audit_id: str) -> JsonObject:
+        """``GET /v2/audits/{id}/receipt``; a 404 until one exists."""
+        ...
+
+
+def _latest_receipt(client: ReceiptClient, audit_id: str) -> JsonObject | None:
     """The receipt the audit holds now, or ``None`` when it has none (404)."""
     try:
         return client.get_audit_receipt(audit_id)
@@ -114,7 +122,7 @@ def _latest_receipt(client: CleanupClient, audit_id: str) -> JsonObject | None:
 
 
 def wait_receipt(
-    client: CleanupClient,
+    client: ReceiptClient,
     audit_id: str,
     *,
     schema: str,
@@ -153,7 +161,7 @@ def ask_platform(
     call: Callable[[str], dict[str, Any]],
     audit_id: str,
     *,
-    client: CleanupClient,
+    client: ReceiptClient,
     schema: str,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Answer:
@@ -284,8 +292,8 @@ def cancel_audit(
 ) -> Mapping[str, Any]:
     """Cancel the audit in ``audit_dir`` (the caller holds its lock); write ``cancelled.json``.
 
-    Published: one call to the platform's cancel, its receipt waited for, recorded and written as
-    sent; what
+    Published: one call to the platform's cancel; its receipt is waited for, recorded and
+    written as sent. What
     the platform refused to claim is stopped here. A 404 or a failure leaves everything as it
     was, with an ``audit blocked [not_answered]`` row (``on_missing`` is called on a 404, for the
     caller to say whose account that was). Unpublished: the recorded runs and endpoints are

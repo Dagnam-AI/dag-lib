@@ -1,4 +1,4 @@
-"""What a run does with what it started itself when a cancel or delete catches it."""
+"""The one way out of a run: what is stopped, what is left, and what is named."""
 
 from __future__ import annotations
 
@@ -13,10 +13,11 @@ from dagnam._core.exceptions import (
     TrainingJobNotFoundError,
     TrainingStateError,
 )
+from dagnam._types import JsonObject
 from dagnam.audit.candidates import CandidateKind
-from dagnam.audit.publish import CANCELLED, DELETED
+from dagnam.audit.publish import CANCELLED, DELETED, Publisher
 from dagnam.audit.state import AuditState, StepState, load_state
-from dagnam.audit.stopping import NOT_FOUND_HALT, made_ids, stop_run
+from dagnam.audit.stopping import NOT_FOUND_HALT, account_ended, guarded, stop_cancelled
 
 
 def _state(
@@ -24,8 +25,9 @@ def _state(
     training_job_id: str | None = None,
     deployment_id: str | None = None,
     deploy_status: str | None = None,
+    audit_id: str | None = "audit-1",
 ) -> AuditState:
-    state = AuditState()
+    state = AuditState(audit_id=audit_id)
     step = StepState(
         training_job_id=training_job_id,
         deployment_id=deployment_id,
@@ -39,48 +41,71 @@ def _step(state: AuditState) -> StepState:
     return state.workloads["w1"][CandidateKind.HEAD_TUNE]
 
 
-def _refusing(error: Exception) -> object:
-    def call(_id: str) -> None:
+def _refusing(error: BaseException) -> object:
+    def call(*_args: object) -> None:
         raise error
 
     return call
 
 
-def test_a_running_endpoint_and_run_it_made_are_stopped_and_named(
+def _stop(
+    audit_dir: Path, state: AuditState, platform: FakePlatform, reason: str = CANCELLED
+) -> str:
+    stop_cancelled(audit_dir, state, reason, platform, lambda _s: None)
+    return str(load_state(audit_dir).halted)
+
+
+def test_what_the_cancel_has_no_row_for_is_stopped_here(
     audit_dir: Path, platform: FakePlatform
 ) -> None:
     state = _state(training_job_id="job-1", deployment_id="dep-1")
 
-    stop_run(audit_dir, state, CANCELLED, platform, set())
+    said = _stop(audit_dir, state, platform)
 
     assert (platform.cancelled_jobs, platform.paused) == (["job-1"], ["dep-1"])
     assert (_step(state).run_status, _step(state).deploy_status) == ("cancelled", "paused")
-    halted = load_state(audit_dir).halted
-    assert halted is not None
-    assert halted["reason"] == CANCELLED
-    assert "job-1" in str(halted["detail"])
-    assert "dep-1" in str(halted["detail"])
+    assert "job-1" in said
+    assert "dep-1" in said
 
 
-def test_what_was_there_before_the_run_is_left_to_the_platform(
-    audit_dir: Path, platform: FakePlatform
+@pytest.mark.parametrize("first_rollout", [False, True])
+def test_an_endpoint_the_owner_keeps_is_left_alone(
+    audit_dir: Path, platform: FakePlatform, first_rollout: bool
 ) -> None:
-    state = _state(training_job_id="job-1", deployment_id="dep-1")
-
-    stop_run(audit_dir, state, CANCELLED, platform, made_ids(state))
-
-    assert platform.call_log == []
-    assert state.halted == {"reason": CANCELLED}
-
-
-def test_a_first_rollout_is_deleted_not_paused(audit_dir: Path, platform: FakePlatform) -> None:
-    platform.made.add("dep-1")
+    if first_rollout:
+        platform.made.add("dep-1")
+    platform.kept.add("dep-1")
+    platform.claims.append(("audit-1", [{"kind": "deployment", "id": "dep-1"}]))
     state = _state(deployment_id="dep-1")
 
-    stop_run(audit_dir, state, CANCELLED, platform, set())
+    _stop(audit_dir, state, platform)
 
-    assert (platform.deleted, platform.paused) == (["dep-1"], [])
-    assert _step(state).deploy_status == "deleted"
+    assert (platform.paused, platform.deleted) == ([], [])
+    assert state.kept_ids == ["dep-1"]
+
+
+def test_without_a_receipt_a_claimed_id_is_named_and_not_touched(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(platform, "cancel_audit", _refusing(APIError(503, "down")))
+
+    said = _stop(audit_dir, _state(deployment_id="dep-1"), platform)
+
+    assert platform.paused == []
+    assert "dagnam deployments delete dep-1" in said
+
+
+def test_a_deleted_audit_stops_what_it_never_claimed(
+    audit_dir: Path, platform: FakePlatform
+) -> None:
+    platform.made.add("dep-1")
+    state = _state(deployment_id="dep-1")
+    state.claim_pending = True
+
+    said = _stop(audit_dir, state, platform, DELETED)
+
+    assert NOT_FOUND_HALT in said
+    assert platform.deleted == ["dep-1"]
 
 
 def test_an_endpoint_that_has_served_is_never_deleted(
@@ -89,49 +114,79 @@ def test_an_endpoint_that_has_served_is_never_deleted(
     platform.made.add("dep-1")
     state = _state(deployment_id="dep-1", deploy_status="running")
 
-    stop_run(audit_dir, state, CANCELLED, platform, set())
+    said = _stop(audit_dir, state, platform)
 
     assert platform.deleted == []
-    assert "deployments delete dep-1" in str((state.halted or {})["detail"])
+    assert "dagnam deployments delete dep-1" in said
 
 
 @pytest.mark.parametrize(
-    ("error", "named"),
-    [(APIError(500, "boom"), True), (DeploymentNotFoundError("dep-1"), False)],
-)
-def test_an_endpoint_that_cannot_be_read_is_named_unless_it_is_gone(
-    audit_dir: Path,
-    platform: FakePlatform,
-    monkeypatch: pytest.MonkeyPatch,
-    error: Exception,
-    named: bool,
-) -> None:
-    monkeypatch.setattr(platform, "get_deployment", _refusing(error))
-
-    state = stop_run(audit_dir, _state(deployment_id="dep-1"), DELETED, platform, set())
-
-    assert state.halted is not None
-    assert state.halted["reason"] == NOT_FOUND_HALT
-    assert ("deployments delete dep-1" in str(state.halted["detail"])) is named
-
-
-@pytest.mark.parametrize(
-    ("error", "named"),
+    ("method", "error", "named"),
     [
-        (APIError(500, "boom"), True),
-        (TrainingStateError("ended", reason="job_not_cancellable"), False),
-        (TrainingJobNotFoundError("job-1"), False),
+        ("get_deployment", APIError(500, "boom"), True),
+        ("get_deployment", DeploymentNotFoundError("dep-1"), False),
+        ("cancel_training_job", APIError(500, "boom"), True),
+        ("cancel_training_job", TrainingStateError("ended", reason="job_not_cancellable"), False),
+        ("cancel_training_job", TrainingJobNotFoundError("job-1"), False),
     ],
 )
-def test_a_run_that_cannot_be_cancelled_is_named_unless_it_is_over(
+def test_what_cannot_be_stopped_is_named_with_its_command(
     audit_dir: Path,
     platform: FakePlatform,
     monkeypatch: pytest.MonkeyPatch,
+    method: str,
     error: Exception,
     named: bool,
 ) -> None:
-    monkeypatch.setattr(platform, "cancel_training_job", _refusing(error))
+    monkeypatch.setattr(platform, method, _refusing(error))
+    state = (
+        _state(deployment_id="dep-1")
+        if method == "get_deployment"
+        else _state(training_job_id="job-1")
+    )
 
-    state = stop_run(audit_dir, _state(training_job_id="job-1"), CANCELLED, platform, set())
+    said = _stop(audit_dir, state, platform)
 
-    assert ("training cancel job-1" in str(state.halted)) is named
+    command = "deployments delete dep-1" if method == "get_deployment" else "training cancel job-1"
+    assert (command in said) is named
+
+
+@pytest.mark.parametrize("error", [RuntimeError("boom"), KeyboardInterrupt()])
+def test_an_error_or_interrupt_stops_nothing_and_names_what_is_live(
+    audit_dir: Path, platform: FakePlatform, error: BaseException
+) -> None:
+    state = _state(training_job_id="job-1")
+    said: list[str] = []
+
+    with pytest.raises(type(error)):
+        with guarded(audit_dir, state, platform, None, said.append, lambda _s: None):
+            raise error
+
+    assert platform.cancelled_jobs == []
+    assert "dagnam training cancel job-1" in said[0]
+
+
+def test_an_error_under_a_cancelled_audit_ends_as_cancelled(
+    audit_dir: Path, platform: FakePlatform
+) -> None:
+    platform.audit_halted = True
+    state = _state(training_job_id="job-1")
+    publisher = Publisher(platform, state)
+
+    with guarded(audit_dir, state, platform, publisher, print, lambda _s: None):
+        raise RuntimeError("the create's answer was lost")
+
+    assert state.halted is not None
+    assert state.halted["reason"] == CANCELLED
+
+
+def test_only_the_owners_cancel_counts_as_ended(
+    platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def halted_on_budget(_audit_id: str) -> JsonObject:
+        return {"status": "halted", "halted_reason": "budget"}
+
+    monkeypatch.setattr(platform, "get_audit", halted_on_budget)
+
+    assert account_ended(platform, "audit-1") is None
+    assert account_ended(platform, None) is None

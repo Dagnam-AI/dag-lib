@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
-from functools import partial
 import json
 import math
 from pathlib import Path
@@ -29,7 +28,7 @@ import uuid
 from dagnam.audit.candidates import CANDIDATES
 from dagnam.audit.claims import ClaimError, claim_halt_detail, claim_recorded
 from dagnam.audit.preflight import PlatformTooOldError, check_platform
-from dagnam.audit.publish import DELETED, Publisher, installed_version, silent
+from dagnam.audit.publish import Publisher, installed_version, silent
 from dagnam.audit.secrets import SecretStore
 from dagnam.audit.state import (
     DELETED_STATE,
@@ -64,7 +63,7 @@ from dagnam.audit.steps_train import (
     submit,
     wait_run,
 )
-from dagnam.audit.stopping import made_ids, stop_run
+from dagnam.audit.stopping import account_ended, guarded
 from dagnam.audit.structure import StructureClass
 from dagnam.audit.thresholds import FLOOR_JSON, FLOOR_LABEL
 from dagnam.audit.workspace import read_regular, workload_dir
@@ -103,7 +102,6 @@ FLOOR_BY_STRUCTURE: dict[StructureClass, float] = {
 }
 """Default quality floor per structure class; free text is never audited."""
 
-type Stop = Callable[[AuditState, str], AuditState]
 type ScanWorkload = tuple[str, StructureClass, str, bool]
 """``(id, structure class, verdict status, whether the scan derived its rows)``."""
 
@@ -292,159 +290,160 @@ def run_audit_held(
     if check.warning is not None:
         notice(check.warning)
     state = load_state(audit_dir)
-    stop = partial(stop_run, audit_dir, client=client, had=made_ids(state))
-    if publisher is not None:
-        publisher.follow(state)
-        # Before anything that can wait: a cancel landing from here on sticks,
-        # and an audit the account already deleted stops the run here.
-        publisher.resume()
-        if publisher.stopped is not None:
-            return stop(state, publisher.stopped)
-    price_table_version = scan.get("price_table_version")
-    state.price_table_version = (
-        price_table_version if isinstance(price_table_version, str) else None
-    )
-    state.halted = None
-    secrets = SecretStore(audit_dir)
-    if state.project_nonce is None:
-        # On disk before any create: a process that dies after the platform
-        # made the project (or the audit, or a dataset) asks again under this
-        # nonce and finds its own.
-        state.project_nonce = uuid.uuid4().hex
-        save_state(audit_dir, state)
-    if state.project_id is None:
-        created = client.create_project(
-            {
-                "title": f"workload-audit-{audit_dir.resolve().name}",
-                "framework": "pytorch",
-                "visibility": "private",
-            },
-            resume_nonce=state.project_nonce,
-        )
-        state.project_id = answer_field(created, "id", "the project create")
-        save_state(audit_dir, state)
-    was_unpublished = state.audit_id is None
-    if publisher is not None:
-        # Without --floor each class keeps its own default, so the audit header
-        # records the strictest of them; every candidate's agreement carries
-        # the floor it was actually held to.
-        publisher.start(
-            audit_dir,
-            scan,
-            [workload_id for workload_id, _ in selected],
-            floor=floor if floor is not None else max(FLOOR_BY_STRUCTURE.values()),
-            max_credits=max_credits,
-            sdk_version=installed_version(),
-        )
-        if publisher.create_failed is not None:
-            # Before the first upload, so nothing was uploaded or spent: what a published run
-            # creates without its audit is untagged, and the platform can never own it.
-            state.halted = {"reason": "publish_failed", "detail": publisher.create_failed}
-            save_state(audit_dir, state)
-            return state
-        if was_unpublished and state.audit_id is not None:
-            # Everything created from here on carries the audit's id; what an earlier,
-            # unpublished run of this directory made is handed over (and asked again until
-            # the platform has answered).
-            state.tagged, state.claim_pending = True, True
-            save_state(audit_dir, state)
-        if state.claim_pending and state.audit_id is not None:
-            try:
-                claim_recorded(client, state, notice, sleep)
-            except ClaimError as exc:
-                detail = claim_halt_detail(exc)
-                state.halted = {"reason": "publish_failed", "detail": detail}
-                save_state(audit_dir, state)
-                _halt(publisher, "error")
+    with guarded(audit_dir, state, client, publisher, notice, sleep):
+        if publisher is not None:
+            publisher.follow(state)
+            # Before anything that can wait: a cancel landing from here on sticks,
+            # and an audit the account already deleted stops the run here.
+            publisher.resume()
+            if publisher.stopped is not None:
                 return state
-    save_state(audit_dir, state)
-
-    for workload_id, structure_class in selected:
-        stop_workload = False
-        for spec in CANDIDATES[structure_class]:
-            step = state.candidate(workload_id, spec.kind)
-            if spec.recipe_key is None or stop_workload:
-                # The hosted floor is priced by the report, never run; a workload
-                # a stopping error ended runs no further candidate.
-                continue
-            ctx = StepContext(
-                audit_dir=audit_dir,
-                workload_id=workload_id,
-                structure_class=structure_class,
-                spec=spec,
-                client=client,
-                secrets=secrets,
-                floor=floor if floor is not None else FLOOR_BY_STRUCTURE[structure_class],
-                max_credits=max_credits,
-                sleep=sleep,
-                now=now,
-                run_timeout=run_timeout,
-                deploy_timeout=deploy_timeout,
-                platform_contracts=check.contracts,
+        price_table_version = scan.get("price_table_version")
+        state.price_table_version = (
+            price_table_version if isinstance(price_table_version, str) else None
+        )
+        state.halted = None
+        secrets = SecretStore(audit_dir)
+        if state.project_nonce is None:
+            # On disk before any create: a process that dies after the platform
+            # made the project (or the audit, or a dataset) asks again under this
+            # nonce and finds its own.
+            state.project_nonce = uuid.uuid4().hex
+            save_state(audit_dir, state)
+        if state.project_id is None:
+            created = client.create_project(
+                {
+                    "title": f"workload-audit-{audit_dir.resolve().name}",
+                    "framework": "pytorch",
+                    "visibility": "private",
+                },
+                resume_nonce=state.project_nonce,
             )
-            if publisher is not None:
-                publisher.candidate(ctx, step)
-                # A step the account never acknowledged -- all of them when the
-                # audit only reached it now -- goes out before the next one;
-                # without this the candidate would sit at its last acknowledged
-                # status until a step it has not reached yet moves it.
-                publisher.backfill(ctx, step)
-                if publisher.stopped is not None:
-                    return stop(state, publisher.stopped)
-            if step.error:
-                # A recorded failure is terminal for this audit (delete the state
-                # to retry) -- but the publisher above still had to see it, or a
-                # run that reached the account late would leave the candidate out
-                # of the audit entirely. Saved because that publish is what
-                # gave the candidate its id: unsaved, the next run opens a
-                # second candidate for the same failure.
+            state.project_id = answer_field(created, "id", "the project create")
+            save_state(audit_dir, state)
+        was_unpublished = state.audit_id is None
+        if publisher is not None:
+            # Without --floor each class keeps its own default, so the audit header
+            # records the strictest of them; every candidate's agreement carries
+            # the floor it was actually held to.
+            publisher.start(
+                audit_dir,
+                scan,
+                [workload_id for workload_id, _ in selected],
+                floor=floor if floor is not None else max(FLOOR_BY_STRUCTURE.values()),
+                max_credits=max_credits,
+                sdk_version=installed_version(),
+            )
+            if publisher.create_failed is not None:
+                # Before the first upload, so nothing was uploaded or spent: what a published run
+                # creates without its audit is untagged, and the platform can never own it.
+                state.halted = {"reason": "publish_failed", "detail": publisher.create_failed}
                 save_state(audit_dir, state)
-                continue
-            for run_step in STEPS:
-                if run_step in LONG_WAITS and not wait:
-                    return _finish(audit_dir, state, publisher, stop)
-                before = asdict(step)
+                return state
+            if was_unpublished and state.audit_id is not None:
+                # Everything created from here on carries the audit's id; what an earlier,
+                # unpublished run of this directory made is handed over (and asked again until
+                # the platform has answered).
+                state.tagged, state.claim_pending = True, True
+                save_state(audit_dir, state)
+            if state.claim_pending and state.audit_id is not None:
                 try:
-                    state = run_step(state, ctx)
-                except Exception as exc:
-                    if publisher is not None and publisher.gone():
-                        # The owner deleted the audit and the platform took the
-                        # job or the endpoint this step was polling with it.
-                        return stop(state, DELETED)
-                    state.halted = {
-                        "reason": "error",
-                        "workload_id": workload_id,
-                        "candidate": spec.kind.value,
-                        "step": run_step.__name__,
-                        "detail": describe_failure(exc),
-                    }
+                    claim_recorded(client, state, notice, sleep)
+                except ClaimError as exc:
+                    detail = claim_halt_detail(exc)
+                    state.halted = {"reason": "publish_failed", "detail": detail}
                     save_state(audit_dir, state)
-                    _halt(publisher, "error")
-                    raise
-                # On disk before it is published: the publish is a network call
-                # that can hang, and a step it loses must not be paid for twice.
-                save_state(audit_dir, state)
-                if publisher is not None and state.halted is None and asdict(step) != before:
-                    # Only a step that recorded something is published: a resumed
-                    # run walks every step again and the ones already done change
-                    # nothing. A step that halted the run did not do what its
-                    # name says (the budget check refuses the submit), so it is
-                    # the halt that is published, never the step it stopped.
-                    publisher.step(ctx, run_step.__name__, step)
-                    save_state(audit_dir, state)  # what the account acknowledged
-                    if publisher.stopped is not None:
-                        return stop(state, publisher.stopped)
-                if state.halted is not None:
-                    _halt(publisher, str(state.halted["reason"]))
                     return state
+        save_state(audit_dir, state)
+
+        for workload_id, structure_class in selected:
+            stop_workload = False
+            for spec in CANDIDATES[structure_class]:
+                step = state.candidate(workload_id, spec.kind)
+                if spec.recipe_key is None or stop_workload:
+                    # The hosted floor is priced by the report, never run; a workload
+                    # a stopping error ended runs no further candidate.
+                    continue
+                ctx = StepContext(
+                    audit_dir=audit_dir,
+                    workload_id=workload_id,
+                    structure_class=structure_class,
+                    spec=spec,
+                    client=client,
+                    secrets=secrets,
+                    floor=floor if floor is not None else FLOOR_BY_STRUCTURE[structure_class],
+                    max_credits=max_credits,
+                    sleep=sleep,
+                    now=now,
+                    run_timeout=run_timeout,
+                    deploy_timeout=deploy_timeout,
+                    platform_contracts=check.contracts,
+                )
+                if publisher is not None:
+                    publisher.candidate(ctx, step)
+                    # A step the account never acknowledged -- all of them when the
+                    # audit only reached it now -- goes out before the next one;
+                    # without this the candidate would sit at its last acknowledged
+                    # status until a step it has not reached yet moves it.
+                    publisher.backfill(ctx, step)
+                    if publisher.stopped is not None:
+                        return state
                 if step.error:
-                    stop_workload = error_code(step) in WORKLOAD_STOPPING
-                    break
-    return _finish(audit_dir, state, publisher, stop)
+                    # A recorded failure is terminal for this audit (delete the state
+                    # to retry) -- but the publisher above still had to see it, or a
+                    # run that reached the account late would leave the candidate out
+                    # of the audit entirely. Saved because that publish is what
+                    # gave the candidate its id: unsaved, the next run opens a
+                    # second candidate for the same failure.
+                    save_state(audit_dir, state)
+                    continue
+                for run_step in STEPS:
+                    if run_step in LONG_WAITS and not wait:
+                        return _finish(audit_dir, state, publisher)
+                    before = asdict(step)
+                    try:
+                        state = run_step(state, ctx)
+                    except Exception as exc:
+                        state.halted = {
+                            "reason": "error",
+                            "workload_id": workload_id,
+                            "candidate": spec.kind.value,
+                            "step": run_step.__name__,
+                            "detail": describe_failure(exc),
+                        }
+                        save_state(audit_dir, state)
+                        raise
+                    # On disk before it is published: the publish is a network call
+                    # that can hang, and a step it loses must not be paid for twice.
+                    save_state(audit_dir, state)
+                    if publisher is not None and state.halted is None and asdict(step) != before:
+                        # Only a step that recorded something is published: a resumed
+                        # run walks every step again and the ones already done change
+                        # nothing. A step that halted the run did not do what its
+                        # name says (the budget check refuses the submit), so it is
+                        # the halt that is published, never the step it stopped.
+                        publisher.step(ctx, run_step.__name__, step)
+                        save_state(audit_dir, state)  # what the account acknowledged
+                        if publisher.stopped is not None:
+                            return state
+                    if state.halted is not None:
+                        return state
+                    # A run admitted while a cancel finished is found now, not after its wait:
+                    # the publish that would have said so can fail in transit.
+                    cancelled = run_step is submit and publisher is not None
+                    if cancelled and account_ended(client, state.audit_id) is not None:
+                        return state
+                    if step.error:
+                        stop_workload = error_code(step) in WORKLOAD_STOPPING
+                        break
+        return _finish(audit_dir, state, publisher)
+    return state  # an error under a cancelled audit ends here
 
 
 def describe_failure(exc: Exception) -> str:
     """What a step failed on, for the halt: a document of the wrong shape is said so, not named by its Python error."""
+    if isinstance(exc, ClaimError):
+        return claim_halt_detail(exc)
     if isinstance(exc, KeyError):
         return f"the platform's answer had no {exc.args[0]!r}"
     if isinstance(exc, TypeError):
@@ -452,23 +451,12 @@ def describe_failure(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-def _halt(publisher: Publisher | None, reason: str) -> None:
-    """Tell the account the run stopped short; a ``None`` publisher keeps it local."""
-    if publisher is not None:
-        publisher.halt(reason)
-
-
-def _finish(
-    audit_dir: Path, state: AuditState, publisher: Publisher | None, stop: Stop
-) -> AuditState:
+def _finish(audit_dir: Path, state: AuditState, publisher: Publisher | None) -> AuditState:
     """End a run that was not halted: flush what the account has not heard yet, and save it."""
-    if publisher is None:
-        return state
-    publisher.flush()
-    save_state(audit_dir, state)
-    if publisher.stopped is None:
-        return state
-    return stop(state, publisher.stopped)
+    if publisher is not None:
+        publisher.flush()
+        save_state(audit_dir, state)
+    return state
 
 
 __all__ = [
