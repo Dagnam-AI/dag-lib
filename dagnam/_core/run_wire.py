@@ -12,6 +12,7 @@ from pathlib import Path
 import secrets
 from typing import Any
 import uuid
+import warnings
 
 from dagnam._core.exceptions import AuthError, ResponseError
 from dagnam._core.tar_stream import FileStream
@@ -72,8 +73,9 @@ def batches(
     for event in events:
         row = stamp(event)
         length = len(json.dumps(row, allow_nan=False))
-        if length + overhead > MAX_BYTES:
-            raise ValueError("Training event exceeds one MiB")
+        if length + overhead > MAX_BYTES:  # never accepted: waiting would block what follows
+            warnings.warn("Dropped a training event over one MiB", stacklevel=2)
+            continue
         if rows and (len(rows) == MAX_EVENTS or size + 2 + length > MAX_BYTES):
             yield {**envelope, "events": rows}
             rows = []

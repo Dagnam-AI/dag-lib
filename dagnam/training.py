@@ -37,6 +37,7 @@ _uploader_thread: threading.Thread | None = None
 _uploader_stop: threading.Event | None = None
 _stream_finalized = False
 _run_failed = False
+_error_summary: str | None = None  # why, as report_error was told
 _finalize_registered = False
 _warned_keys: set[str] = set()
 
@@ -224,8 +225,9 @@ def report_error(
 
     The traceback stays in the local metrics file; it is not uploaded.
     """
-    global _run_failed
+    global _run_failed, _error_summary
     _run_failed = True
+    _error_summary = technical_summary[:500]
     event: dict[str, Any] = {
         "type": "error",
         "timestamp": _utcnow_iso(),
@@ -422,7 +424,10 @@ def _finalize_stream() -> None:
     if os.environ.get("DAGNAM_INTERNAL") or _uploader_thread is None or _stream_finalized:
         return
     _stream_finalized = True
-    _write_event({"type": "failed" if _run_failed else "complete", "timestamp": _utcnow_iso()})
+    event = {"type": "failed" if _run_failed else "complete", "timestamp": _utcnow_iso()}
+    if _error_summary:
+        event["technical_summary"] = _error_summary
+    _write_event(event)
     if _uploader_stop is not None:
         _uploader_stop.set()
     _uploader_thread.join(timeout=30.0)
@@ -455,7 +460,8 @@ def _reset() -> None:  # pyright: ignore[reportUnusedFunction]
     """Reset module state and re-read the metrics path for tests."""
     global _metrics_path, _file, _using_fallback_path, _fallback_warning_emitted
     global _project_id, _schema_version, _uploader_thread, _uploader_stop
-    global _stream_finalized, _run_failed, _run_offset
+    global _stream_finalized, _run_failed, _run_offset, _error_summary
+    _error_summary = None
     _close_file()
     _run_offset = None
     _metrics_path, _using_fallback_path = _resolve_metrics_path()

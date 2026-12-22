@@ -21,7 +21,7 @@ _SPEND_ACTIONS = ("deploy", "train")
 # Terminal SSE event names emitted by ``dagnam.stream_training`` (see
 # ``dagnam._core.sse.TERMINAL_TRAINING_EVENTS``).
 _TERMINAL_OK = "complete"
-_TERMINAL_FAIL = frozenset({"failed", "cancelled"})
+_TERMINAL_FAIL = frozenset({"failed", "cancelled", "timeout"})
 # A run the platform paused because the account could not fund its next stretch. It is neither
 # done nor failed: the progress is saved and ``dagnam training resume`` continues it.
 PAUSED_EXIT_CODE = 3
@@ -101,10 +101,23 @@ def plan_main(argv: Sequence[str] | None = None) -> int:
     return plan_preview(args.action, params)
 
 
+def _failure_message(job_id: str) -> str:
+    """Why a run ended badly: the terminal event carries only the status, so read the job once."""
+    import dagnam
+    from dagnam._core.exceptions import DagnamError
+    from dagnam._core.text import sanitize_terminal_text
+
+    try:
+        message = dagnam.get_training_job(job_id).get("error_message")
+    except DagnamError:
+        message = None
+    return sanitize_terminal_text(str(message)) if message else "unknown"
+
+
 def watch_training(job_id: str) -> int:
     """Stream a training job's SSE events, print a compact summary, return an exit code.
 
-    Returns 0 on the ``complete`` terminal event, 1 on ``failed``/``cancelled``,
+    Returns 0 on the ``complete`` terminal event, 1 on ``failed``/``cancelled``/``timeout``,
     ``PAUSED_EXIT_CODE`` (3) on ``paused`` (add credits, then ``dagnam training resume``),
     and 0 if the stream ends without a terminal event (the job may still be running; the
     agent re-checks).
@@ -127,13 +140,16 @@ def watch_training(job_id: str) -> int:
             return PAUSED_EXIT_CODE
         if name == "end":
             name = str(data.get("status"))
-        if name == "metric":
-            print(f"[metric] {data.get('name')}={data.get('value')} (step {data.get('step')})")
+        if name == "metrics" and isinstance(raw, list):
+            for row in raw:
+                if isinstance(row, dict):
+                    metric = sanitize_terminal_text(row.get("metric_type") or "")
+                    print(f"[metric] {metric}={row.get('value')} (step {row.get('step')})")
         elif name in {_TERMINAL_OK, "completed"}:
             print(f"[done] training complete for {job_id}")
             return 0
         elif name in _TERMINAL_FAIL:
-            print(f"[error] training {name} for {job_id}: {data.get('error', 'unknown')}")
+            print(f"[error] training {name} for {job_id}: {_failure_message(job_id)}")
             return 1
     print(
         f"[info] stream ended after {seen} event(s) with no terminal event; job may still be running."

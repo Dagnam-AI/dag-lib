@@ -27,7 +27,7 @@ from typing import Callable, Optional, Protocol, cast
 import requests
 
 from dagnam._core.exceptions import StreamError
-from dagnam._types import JsonObject, ensure_json_object
+from dagnam._types import JsonArray, JsonObject, ensure_json_array, ensure_json_object
 
 _LOGGER = logging.getLogger("dagnam.sse")
 
@@ -46,7 +46,7 @@ class SSEEvent:
     """A parsed server-sent event."""
 
     event: str
-    data: JsonObject | str
+    data: JsonObject | JsonArray | str
     id: Optional[str] = None
     retry: Optional[int] = None
 
@@ -107,7 +107,12 @@ def parse_raw_event(raw: object) -> SSEEvent:
     data_str = raw_data if isinstance(raw_data, str) else str(raw_data)
     try:
         loaded: object = cast("object", json.loads(data_str)) if data_str else cast("object", {})
-        data = ensure_json_object(cast("object", loaded)) if isinstance(loaded, dict) else data_str
+        if isinstance(loaded, dict):
+            data = ensure_json_object(cast("object", loaded))
+        elif isinstance(loaded, list):
+            data = ensure_json_array(cast("object", loaded))
+        else:
+            data = data_str
     except (json.JSONDecodeError, ValueError):
         data = data_str
 
@@ -215,7 +220,7 @@ async def aiter_with_reconnect(
     translated ``APIError``) surfaces immediately; a mid-stream drop — one of
     ``transient_errors``, or the iterator simply ending without a terminal
     event — triggers a reconnect. Each reconnect re-invokes ``open_stream``,
-    re-minting the short-lived stream token and preserving the Last-Event-ID
+    sending the Last-Event-ID
     cursor, so a stream outlives its token's TTL. After ``max_reconnects``
     consecutive no-progress attempts a :class:`StreamError` is raised, so a
     dropped stream is never silently mistaken for completion.

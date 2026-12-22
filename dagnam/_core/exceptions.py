@@ -143,10 +143,9 @@ class TrainingStateError(APIError):
     """A training-job request was refused because of the job's current state (``409``).
 
     ``reason`` is the platform's machine-readable marker when it sent one:
-    ``not_paused`` (resume of a job that is not paused), ``checkpoint_unavailable`` (the paused
-    job's saved checkpoint cannot be read) or ``not_accepting_checkpoints`` (a checkpoint push
-    to a job that is not running). A 409 without a marker, such as a resume while the previous
-    run is still stopping, has ``reason=None``; ``message`` is the platform's own sentence.
+    a ``resume_*`` code (a resume that cannot start), ``checkpoint_gone`` (the saved checkpoint
+    cannot be read) or ``checkpoint_refused`` (a checkpoint push the run does not take). A 409
+    without a marker has ``reason=None``; ``message`` is the platform's own sentence.
     """
 
     def __init__(self, message: str, *, reason: str | None = None) -> None:

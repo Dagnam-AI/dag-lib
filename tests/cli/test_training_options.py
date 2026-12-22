@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from unittest import mock
 
+import pytest
+
 from dagnam._core.exceptions_platform import PriceChangedError
 
 if TYPE_CHECKING:
@@ -65,7 +67,7 @@ def test_dataset_flags_build_the_data_member(run_cli: CliRunner) -> None:
             ]
         )
     assert create.call_args.kwargs["config_overrides"]["data"] == {
-        "sources": [{"dataset_id": "d", "roles": ["train", "val"], "version": "v"}],
+        "sources": [{"dataset_id": "d", "roles": ["training", "validation"], "version": "v"}],
         "seed": 0,
         "splits": {"train": 0.9},
     }
@@ -106,3 +108,9 @@ def test_options_and_pause(run_cli: CliRunner, capsys: StrCapture) -> None:
     with mock.patch("dagnam.resources.training.pause_training_job", return_value={"id": "j"}):
         run_cli(["training", "pause", "j"])
         assert '"id"' in capsys.readouterr().out
+
+
+def test_an_unknown_dataset_role_is_refused_before_the_request(run_cli: CliRunner) -> None:
+    with mock.patch("dagnam.create_training_job") as create, pytest.raises(SystemExit):
+        run_cli(["training", "create", "p", "--dataset-id", "d:holdout"])
+    create.assert_not_called()
