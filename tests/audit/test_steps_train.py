@@ -133,13 +133,13 @@ def test_a_submit_interrupted_after_the_platform_took_it_is_found_by_the_next_ru
         cache[key] = {"run_id": f"run-{len(started)}", "training_job_id": "job-1"}
         raise KeyboardInterrupt  # committed, cached, and the answer never arrives
 
-    requests_mock.get("https://api.test/api/v1/foundation-catalog", json=BASES)
+    requests_mock.get("https://api.test/v2/registry/foundation-catalog", json={"items": BASES})
     requests_mock.post(
-        "https://api.test/api/v1/training/foundation-runs", status_code=201, json=submit_route
+        "https://api.test/v2/training/foundation-runs", status_code=201, json=submit_route
     )
     # A replayed answer is read back before it is trusted; the run is still there.
     requests_mock.get(
-        "https://api.test/api/v1/training/foundation-runs/run-1", json={"run_id": "run-1"}
+        "https://api.test/v2/training/foundation-runs/run-1", json={"run_id": "run-1"}
     )
 
     def audit_client() -> DagnamClient:

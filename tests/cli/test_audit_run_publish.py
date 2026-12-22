@@ -99,7 +99,7 @@ def test_run_local_only_opens_no_audit_route_and_says_nothing_about_the_account(
     def refuse(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("network")
 
-    platform.forbid_publishing = True  # any /api/v1/audits call is an AssertionError
+    platform.forbid_publishing = True  # any /v2/audits call is an AssertionError
     monkeypatch.setattr(socket, "socket", refuse)
 
     assert (

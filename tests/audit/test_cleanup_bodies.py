@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
-VERSION = f"{API}/api/v1/model-versions/mv-1"
+VERSION = f"{API}/v2/registry/versions/mv-1"
 CAP = 3000
 """More than the cap on platform words (2,048 characters) plus its truncation note."""
 
@@ -56,7 +56,7 @@ def test_an_empty_409_body_on_a_version_that_still_reads_is_a_refusal_with_no_re
 
 
 def test_a_kept_versions_words_are_capped_in_its_row(requests_mock: RequestsMocker) -> None:
-    kept = {"detail": {"status": "kept", "error": "weights_served", "message": "m" * 5_000_000}}
+    kept = {"code": "weights_served", "detail": "m" * 5_000_000}
 
     row = _purge_row(requests_mock, json=kept)
 
