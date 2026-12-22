@@ -16,15 +16,15 @@ log a deployment key.
 - `dagnam inference health <deployment_id> [--json] [--output]`: deployment health/readiness.
 - `DAGNAM_API_KEY=<deployment key> dagnam inference stream <deployment_id> (--input '<json>' | --input-file PATH) [--json]`: tokens as they are generated; the input is at most 65536 bytes.
 
-`--timeout` is whole seconds (default 600). A first call after idle can take several minutes
-while the deployment starts, so do not lower it unless the user prefers to fail fast and retry
+`--timeout` is whole seconds (default 1110). A first call after idle can take several minutes
+while the deployment starts, so do not lower it: a call given up on is still billed. Retry
 on a 503 with `Retry-After`. Do not retry a timed-out call blindly: the platform may still
 answer, and bill, the first one.
 
 ## SDK (`import dagnam`)
 Pass the model input itself (for example `{"text": "..."}`); the SDK sends it as `{"input": ...}`.
-- `dagnam.inference(deployment_id, inputs, api_key=deployment_key, timeout=600) -> dict`: single prediction.
-- `dagnam.inference_batch(deployment_id, inputs, api_key=deployment_key, timeout=600) -> dict`: `{predictions, latency_ms}`.
+- `dagnam.inference(deployment_id, inputs, api_key=deployment_key, timeout=1110) -> dict`: single prediction.
+- `dagnam.inference_batch(deployment_id, inputs, api_key=deployment_key, timeout=1110) -> dict`: `{predictions, latency_ms}`.
 - `dagnam.inference_stream(deployment_id, inputs, api_key=deployment_key)`: streamed events.
 - `dagnam.deployment_health(deployment_id, api_key=deployment_key) -> dict`: readiness/health snapshot.
 

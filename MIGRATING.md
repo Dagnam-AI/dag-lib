@@ -197,7 +197,7 @@ print(job["id"])
 - `pause`, `resume`, `delete` and `set_warm` are accepted at once and return an operation;
   `.wait().result()` blocks until it is done.
 - The stream-token methods are gone.
-- `inference` waits up to 600 seconds, because a first call after idle waits for the deployment to
+- `inference` waits up to 1110 seconds, because a first call after idle waits for the deployment to
   start and is billed. A model that is not ready is an `APIError`, never a made-up answer.
 
 ```python

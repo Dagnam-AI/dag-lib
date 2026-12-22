@@ -33,8 +33,10 @@ from dagnam._types import JsonObject, JsonValue, StatusResponseLike
 _HTTP_LOGGER = logging.getLogger("dagnam.http")
 
 DEFAULT_TIMEOUT = 30  # seconds (used for both connect and per-read on non-streaming calls)
-# A first predict after idle waits out a cold start (minutes), so predict calls get a longer read timeout.
-DEFAULT_PREDICT_TIMEOUT = 600  # seconds
+# The platform holds a call for up to 750 s of cold start, then allows 180 s for a prediction or 300 s
+# for a batch. Giving up sooner loses the answer to a start that is still billed, so predict calls wait
+# past the longer of the two.
+DEFAULT_PREDICT_TIMEOUT = 1110  # seconds
 
 
 _WINDOWS_RESERVED_FILENAMES = {

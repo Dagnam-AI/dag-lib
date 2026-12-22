@@ -18,6 +18,7 @@ from tests.typing_helpers import PytestMonkeyPatch, RequestsMocker
 from dagnam._core.exceptions import InsufficientCreditsError
 from dagnam.audit.candidates import CandidateKind
 from dagnam.audit.frontier import (
+    CHAT_TIMEOUT_SECONDS,
     RATE_LIMIT_RETRIES,
     RATE_LIMIT_SLEEP_MAX_SECONDS,
     RATE_LIMIT_SLEEP_SECONDS,
@@ -313,18 +314,22 @@ def test_a_non_transient_http_error_fails_the_call_without_waiting(
     assert slept == []
 
 
-def test_a_transient_502_is_waited_out_and_the_same_request_retried(
-    requests_mock: RequestsMocker, slept: list[float]
+@pytest.mark.parametrize("status", [502, 504])
+def test_a_call_that_may_have_run_is_never_sent_again(
+    requests_mock: RequestsMocker, slept: list[float], status: int
 ) -> None:
-    requests_mock.post(CHAT_URL, [_refused(502), OK_RESPONSE])
+    requests_mock.post(CHAT_URL, [_refused(status), OK_RESPONSE])
 
     answers, latency = replay_holdout(ENDPOINT, _rows(1), concurrency=1)
 
-    assert answers == ["ok"]
-    assert (latency.calls, latency.errors) == (1, 0)
-    assert slept == [RATE_LIMIT_SLEEP_SECONDS]
-    sent = [json.loads(r.text or "") for r in requests_mock.request_history]
-    assert sent == [{"model": "dep-1", "messages": [{"role": "user", "content": "q0"}]}] * 2
+    assert answers == [None]
+    assert (latency.calls, latency.errors) == (1, 1)
+    assert requests_mock.call_count == 1
+    assert slept == []
+
+
+def test_a_call_waits_past_the_platforms_hold_and_read() -> None:
+    assert CHAT_TIMEOUT_SECONDS > 750 + 180
 
 
 def test_a_503_that_names_a_retry_after_waits_exactly_that_long(
@@ -337,21 +342,6 @@ def test_a_503_that_names_a_retry_after_waits_exactly_that_long(
     assert answers == ["ok"]
     assert (latency.calls, latency.errors) == (1, 0)
     assert slept == [3.0]
-
-
-def test_a_504_on_every_attempt_exhausts_the_budget_and_counts_one_error(
-    requests_mock: RequestsMocker, slept: list[float]
-) -> None:
-    requests_mock.post(CHAT_URL, [_refused(504)] * RATE_LIMIT_RETRIES)
-
-    answers, latency = replay_holdout(ENDPOINT, _rows(1), concurrency=1)
-
-    assert answers == [None]
-    assert (latency.calls, latency.errors) == (1, 1)
-    assert requests_mock.call_count == RATE_LIMIT_RETRIES
-    # The full doubling sequence, and no wait after the attempt that gives up.
-    assert slept == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
-    assert max(slept) <= RATE_LIMIT_SLEEP_MAX_SECONDS
 
 
 OUT_OF_CREDITS = {

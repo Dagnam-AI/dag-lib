@@ -46,12 +46,12 @@ def test_a_missing_deployment_stream_is_typed(client: DagnamClient, rmock: Reque
         client.open_inference_stream("dep1", {"x": 1})
 
 
-def test_predict_waits_600_seconds_by_default_and_uses_the_deployment_key(
+def test_predict_waits_past_the_platforms_hold_by_default_and_uses_the_deployment_key(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
     rmock.post(f"{BASE}/predict", json={"prediction": {}, "latency_ms": 1.0})
     client.predict("dep1", {"x": 1})
-    assert DEFAULT_PREDICT_TIMEOUT == 600
+    assert DEFAULT_PREDICT_TIMEOUT > 750 + 300  # the cold-start hold, then a batch
     assert rmock.last_request.timeout == (DEFAULT_TIMEOUT, DEFAULT_PREDICT_TIMEOUT)
     assert rmock.last_request.headers["Authorization"] == "Bearer k"
 

@@ -37,7 +37,8 @@ def inference(
     """Call a deployed model's /predict endpoint with ``inputs`` as the model input.
 
     A first call after idle can wait out a cold start of several minutes, so
-    ``timeout`` defaults to 600 seconds; lower it to fail fast.
+    ``timeout`` defaults to 1110 seconds, past the platform's cold-start hold. A call given up
+    sooner is still billed and is never sent again.
 
     >>> result = dagnam.inference("dep_abc123", {"text": "hello"}, api_key=deployment_key)
     """

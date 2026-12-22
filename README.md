@@ -337,9 +337,9 @@ objects. Read operations such as `list`, `get`, `health`, `metrics`, `revisions`
 and `logs` return data from the API; lists are one page (`items`, `next_cursor`).
 
 A first call after idle may take up to the deployment's cold-start budget, which
-is minutes, so the default timeout for `inference` and `inference_batch` is 600
-seconds. Lower it with `timeout=` (or `--timeout` on the CLI) if you prefer to
-fail fast and retry on a 503 with `Retry-After`. `dagnam.set_warm(deployment_id,
+is minutes, so the default timeout for `inference` and `inference_batch` is 1110
+seconds: the platform holds a call for up to 750 and then runs it. A call you give up
+on (a lower `timeout=` or `--timeout`) is still billed. Retry on a 503 with `Retry-After`. `dagnam.set_warm(deployment_id,
 True)` (`dagnam deployments warm <id> --on`) keeps one container running to avoid
 the cold start; it costs for as long as it is on.
 

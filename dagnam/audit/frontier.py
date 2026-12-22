@@ -24,17 +24,19 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from dagnam._core._retry import parse_retry_after
+from dagnam._core.client.base import DEFAULT_PREDICT_TIMEOUT
+from dagnam._core.client.base_stream import NOTHING_STARTED
 from dagnam._core.exceptions import InsufficientCreditsError
 from dagnam._types import JsonValue
 from dagnam.audit.steps import Answer
 
-CHAT_TIMEOUT_SECONDS = 180.0
-"""Per-call ceiling; a serverless replica's cold start is inside it."""
+CHAT_TIMEOUT_SECONDS = float(DEFAULT_PREDICT_TIMEOUT)
+"""Per-call ceiling, past the platform's cold-start hold and read: a call given up is still billed."""
 RATE_LIMIT_RETRIES = 8
 """Attempts one replay call gets; a transient refusal is not the candidate's failure.
 
 It bounds both kinds in ``TRANSIENT_STATUSES``: the gateway's rate limit, and the
-gateway failing to reach the replica behind it.
+replica not being warm yet.
 
 Their doubling waits span 127 s, so a call that never sees a ``Retry-After``
 still outlasts a per-minute window before it is called a failure.
@@ -48,15 +50,13 @@ wait would fit every attempt inside the one window that is already exhausted.
 """
 RATE_LIMIT_SLEEP_MAX_SECONDS = 65.0
 """Cap on any single wait, honored or computed: one full per-minute window, and a little slack."""
-TRANSIENT_STATUSES = frozenset({429, 502, 503, 504})
-"""Statuses that refuse to *ask* the candidate, so the same request is retried instead.
+TRANSIENT_STATUSES = NOTHING_STARTED
+"""Statuses that prove the call never reached the candidate, so the same request is sent again.
 
-A 429 is the gateway's rate limit; a 502, 503 or 504 is the gateway failing to
-reach a scale-to-zero replica that hiccupped. None of them is the candidate's
-answer, so none of them is counted against it. Every other status -- any other
-4xx, and a 500, which is the candidate answering badly -- fails its call at
-once. Narrower than ``dagnam._core._retry.TRANSIENT_STATUS`` for exactly that
-reason: a replay must not retry a candidate's own 500 into agreement.
+A 429 is the gateway's rate limit and a 503 a replica still warming up. Neither is the
+candidate's answer, so neither is counted against it. Every other status fails its call at
+once, a 502 or 504 included: the gateway also answers so after the candidate has run, and
+sending the call again would bill it twice.
 """
 OUT_OF_CREDITS_STATUS = 402
 """The route's refusal of an owner whose balance is empty -- read by status alone.
@@ -111,7 +111,7 @@ def _completion(
     call was never (or no longer) sent because ``stop`` was already set.
 
     A ``TRANSIENT_STATUSES`` reply refuses the *replay* -- the gateway's rate
-    limit, or the gateway failing to reach the replica behind it -- rather than
+    limit, or a replica still warming -- rather than
     reporting the candidate failing it, so the same request is retried after the
     ``Retry-After`` the refusal names -- or, when it names none, after a doubling
     backoff; only an exhausted attempt budget is an error. The reported time is
