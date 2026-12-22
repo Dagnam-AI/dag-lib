@@ -20,7 +20,7 @@ from dagnam._core.client.dataset_operations import DatasetOperationsMixin
 from dagnam._core.client.dataset_upload import DatasetUploadMixin, fields
 from dagnam._core.exceptions import APIError
 from dagnam._core.pagination import page_params
-from dagnam._core.transfer import is_safe_target
+from dagnam._core.transfer import is_safe_target, no_netrc
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, JsonValue
 
@@ -157,7 +157,7 @@ class DatasetsClientMixin(DatasetOperationsMixin, DatasetUploadMixin):
                     if not is_safe_target(location, self.api_url):
                         raise APIError(0, "Unsafe download target")
                     storage = stack.enter_context(requests.Session())
-                    storage.trust_env = False
+                    storage.auth = no_netrc
                     response = stack.enter_context(
                         storage.get(
                             location,
@@ -168,7 +168,9 @@ class DatasetsClientMixin(DatasetOperationsMixin, DatasetUploadMixin):
                         )
                     )
                 assert response is not None
-                if response.status_code not in (200, 206):
+                # 416: the partial is already complete or longer than the file.
+                stale = response.status_code == 416 and offset > 0
+                if response.status_code not in (200, 206) and not stale:
                     raise APIError(response.status_code, "Download refused")
                 dest = output_dir / (
                     name
@@ -177,9 +179,9 @@ class DatasetsClientMixin(DatasetOperationsMixin, DatasetUploadMixin):
                     )
                 )
                 partial = dest.with_name(dest.name + ".part")
-                if response.status_code == 206:
+                if stale or response.status_code == 206:
                     match = re.match(r"bytes\s+(\d+)-", response.headers.get("Content-Range", ""))
-                    if not offset or not match or int(match[1]) != offset:
+                    if stale or not offset or not match or int(match[1]) != offset:
                         partial.unlink(missing_ok=True)
                         if not offset:
                             raise APIError(206, "Unexpected partial download")

@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import logging
 
+import pytest
+
 import dagnam
 from dagnam._core._logging import RedactingFilter, enable_debug_logging
 
@@ -116,3 +118,18 @@ def test_redacting_filter_scrubs_presigned_url_signature():
     for secret in ("SECRETSIG", "AKIAEXAMPLE", "DEADBEEF", "AKIA2"):
         assert secret not in out, secret
     assert "a=1" in out  # non-credential params preserved
+
+
+@pytest.mark.parametrize(
+    ("name", "level"), [("httpx", logging.INFO), ("urllib3.connectionpool", logging.DEBUG)]
+)
+def test_the_transports_own_logs_hide_a_signature(
+    name: str, level: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(level, logger=name):
+        logging.getLogger(name).log(
+            level, "PUT %s", "https://store.test/f?X-Amz-Signature=SECRET&X-Amz-Credential=ALSO"
+        )
+    assert "SECRET" not in caplog.text
+    assert "ALSO" not in caplog.text
+    assert "store.test" in caplog.text

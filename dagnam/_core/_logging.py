@@ -70,7 +70,11 @@ class RedactingFilter(logging.Filter):
 # the enable_debug_logging() convenience handler. A Filter on a Logger only
 # fires for records originating at that logger, so this is what makes redaction
 # work regardless of where a consumer attaches their own handler.
-for _child_name in _CHILD_LOGGER_NAMES:
+# ``httpx`` logs every request's full URL at INFO and ``urllib3`` at DEBUG, and
+# a presigned storage URL carries its signature there.
+_TRANSPORT_LOGGER_NAMES = ("httpx", "urllib3.connectionpool")
+
+for _child_name in (*_CHILD_LOGGER_NAMES, *_TRANSPORT_LOGGER_NAMES):
     logging.getLogger(_child_name).addFilter(RedactingFilter())
 
 

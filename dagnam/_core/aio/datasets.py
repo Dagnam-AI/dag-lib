@@ -151,14 +151,16 @@ class AsyncDatasetsMixin(AsyncDatasetOperationsMixin, AsyncDatasetUploadMixin):
                     if not is_safe_target(location, self.api_url):
                         raise APIError(0, "Unsafe download target")
                     storage = await stack.enter_async_context(
-                        httpx.AsyncClient(trust_env=False, timeout=self.timeout)
+                        httpx.AsyncClient(timeout=self.timeout)
                     )
                     response = await stack.enter_async_context(
                         storage.stream("GET", location, headers=headers)
                     )
                     refuse_second_redirect(response)
                 assert response is not None
-                if response.status_code not in (200, 206):
+                # 416: the partial is already complete or longer than the file.
+                stale = response.status_code == 416 and offset > 0
+                if response.status_code not in (200, 206) and not stale:
                     raise APIError(response.status_code, "Download refused")
                 dest = output_dir / (
                     name
@@ -167,9 +169,9 @@ class AsyncDatasetsMixin(AsyncDatasetOperationsMixin, AsyncDatasetUploadMixin):
                     )
                 )
                 partial = dest.with_name(dest.name + ".part")
-                if response.status_code == 206:
+                if stale or response.status_code == 206:
                     match = re.match(r"bytes\s+(\d+)-", response.headers.get("Content-Range", ""))
-                    if not offset or not match or int(match[1]) != offset:
+                    if stale or not offset or not match or int(match[1]) != offset:
                         partial.unlink(missing_ok=True)
                         if not offset:
                             raise APIError(206, "Unexpected partial download")

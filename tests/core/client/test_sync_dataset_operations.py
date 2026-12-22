@@ -1,6 +1,8 @@
+import pytest
 from tests.typing_helpers import RequestsMocker
 
 from dagnam._core.client import DagnamClient
+from dagnam._core.exceptions import APIError
 
 ROOT = "https://api.test/v2/datasets/d/versions/v"
 
@@ -26,3 +28,21 @@ def test_version_actions(client: DagnamClient, rmock: RequestsMocker) -> None:
     rmock.get(ROOT + "/reports?cursor=c", status_code=200, json={"items": []})
     assert client.list_version_reports("d", "v", cursor="c") == {"items": []}
     assert rmock.call_count > 0
+
+
+def test_a_pii_policy_is_sent(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(ROOT + "/operations", status_code=202, json={"id": "a"})
+    client.scan_pii("d", "v", {"email": "redact"})
+    assert rmock.last_request.json() == {
+        "kind": "pii_scan",
+        "params": {"policy": {"email": "redact"}},
+    }
+
+
+def test_a_refused_split_carries_the_platforms_text(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.post(ROOT + "/operations", status_code=422, json={"detail": "row 9 is out of range"})
+    with pytest.raises(APIError, match="row 9 is out of range"):
+        client.create_explicit_splits("d", "v", {"train": [9]})
+    assert rmock.call_count == 1

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING
-from urllib.parse import parse_qsl
 
 import pytest
 import requests
@@ -63,8 +62,7 @@ def test_update_dataset_sends_only_provided_fields(
     rmock.patch(DATASET, json={"id": "ds-1", "name": "new"})
     result = client.update_dataset("ds-1", name="new", visibility="public")
     assert result == {"id": "ds-1", "name": "new"}
-    body = dict(parse_qsl(rmock.last_request.text or ""))
-    assert body == {"name": "new", "visibility": "public"}
+    assert rmock.last_request.json() == {"name": "new", "visibility": "public"}
 
 
 def test_update_dataset_requires_a_field(client: DagnamClient) -> None:
@@ -75,7 +73,7 @@ def test_update_dataset_requires_a_field(client: DagnamClient) -> None:
 def test_update_dataset_description_only(client: DagnamClient, rmock: RequestsMocker) -> None:
     rmock.patch(DATASET, json={"id": "ds-1"})
     client.update_dataset("ds-1", description="desc")
-    assert dict(parse_qsl(rmock.last_request.text or "")) == {"description": "desc"}
+    assert rmock.last_request.json() == {"description": "desc"}
 
 
 # ---------------------------------------------------------------------- delete
@@ -172,3 +170,9 @@ def test_timeout_wrapped(
     register(rmock, exc=requests.exceptions.Timeout("slow"))
     with pytest.raises(APIError, match="Request failed"):
         call(client)
+
+
+def test_clear_description_sends_null(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.patch(DATASET, json={"id": "ds-1"})
+    client.update_dataset("ds-1", clear_description=True)
+    assert rmock.last_request.json() == {"description": None}

@@ -24,8 +24,8 @@ def test_import_url_is_json_and_polled() -> None:
     client.get_dataset.return_value = {"analysis_status": "failed", "analysis_error": "bad file"}
     with pytest.raises(LROFailedError, match="bad file"):
         datasets.upload_from_url(
-            "https://example.test/a", "n", "text", "json", client=client
-        ).wait()
+            "https://example.test/a", "n", "text", "json", description="d", client=client
+        ).wait().result()
     client.get_dataset.assert_called_once_with("d")
 
 
@@ -43,7 +43,7 @@ def test_a_failed_operation_raises_with_the_platforms_reason() -> None:
     client.scan_pii.return_value = {"id": "o"}
     client.get_dataset_operation.return_value = {"status": "rejected", "error_code": "contaminated"}
     with pytest.raises(LROFailedError, match="contaminated"):
-        datasets.scan_pii("d", "v", client=client).wait()
+        datasets.scan_pii("d", "v", client=client).wait().result()
 
 
 def test_dataset_resources() -> None:
@@ -62,3 +62,17 @@ def test_dataset_resources() -> None:
     assert not hasattr(datasets, "list_system")
     with pytest.raises(ValueError, match="id"):
         datasets.scan_pii("d", "v", client=client)
+
+
+def test_upload_and_scan_pass_their_options_through() -> None:
+    client = MagicMock(spec=DagnamClient)
+    client.upload_dataset.return_value = {"id": "d"}
+    client.scan_pii.return_value = {"id": "o"}
+
+    def progress(sent: int, total: int) -> None:
+        del sent, total
+
+    datasets.upload("x", "n", "text", "json", progress_cb=progress, client=client)
+    assert client.upload_dataset.call_args.kwargs["progress_cb"] is progress
+    datasets.scan_pii("d", "v", {"email": "redact"}, client=client)
+    client.scan_pii.assert_called_once_with("d", "v", {"email": "redact"})

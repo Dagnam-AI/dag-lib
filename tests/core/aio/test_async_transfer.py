@@ -339,3 +339,16 @@ async def test_a_failing_part_is_retried_on_its_own(store: respx.MockRouter) -> 
     )
     assert rows == [{"part_number": 1, "etag": "e1"}]
     assert route.call_count == 2
+
+
+async def test_storage_reads_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[bool] = []
+
+    async def request(self: httpx.AsyncClient, *_args: object, **_kwargs: object) -> httpx.Response:
+        seen.append(self.trust_env)
+        return httpx.Response(200)
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", request)
+    ticket = Ticket("u", Presigned("PUT", "https://store.test/f", {}), 0, 0)
+    await asend(ticket, _Source(b"a"), api_url="https://api.test", request_parts=_no_parts)
+    assert seen == [True]

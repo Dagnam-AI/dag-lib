@@ -12,6 +12,7 @@ from dagnam._core.aio import AsyncDagnamClient
 from dagnam._core.exceptions import (
     APIError,
     DatasetNotFoundError,
+    DownloadTooLargeError,
 )
 
 if TYPE_CHECKING:
@@ -221,3 +222,72 @@ async def test_resume_sends_range_to_the_storage_url(
     assert result.read_bytes() == b"abc"
     assert "Range" not in first.calls[-1].request.headers
     assert second.calls[-1].request.headers["Range"] == "bytes=1-"
+
+
+@pytest.mark.parametrize(
+    ("status", "headers"),
+    [(206, {"Content-Range": "bytes 0-2/3"}), (206, {}), (416, {})],
+    ids=["wrong_start", "no_content_range", "range_not_satisfiable"],
+)
+async def test_an_unusable_partial_is_downloaded_again(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    tmp_path: Path,
+    status: int,
+    headers: dict[str, str],
+) -> None:
+    (tmp_path / "x.part").write_bytes(b"a")
+    url = "https://store.test/d"
+    mock.get(ROOT + "/d/download").mock(return_value=httpx.Response(302, headers={"Location": url}))
+    store = mock.get(url).mock(
+        side_effect=[
+            httpx.Response(status, headers=headers, content=b"abc"),
+            httpx.Response(200, content=b"abc"),
+        ]
+    )
+    result = await client.download_dataset("d", tmp_path, filename="x")
+    assert result.read_bytes() == b"abc"
+    assert store.call_count == 2
+    assert "Range" not in store.calls[-1].request.headers
+
+
+async def test_an_append_past_the_byte_limit_is_refused(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("dagnam._core.aio.datasets.resolve_max_download_bytes", lambda: 2)
+    (tmp_path / "x.part").write_bytes(b"a")
+    url = "https://store.test/d"
+    mock.get(ROOT + "/d/download").mock(return_value=httpx.Response(302, headers={"Location": url}))
+    mock.get(url).mock(
+        return_value=httpx.Response(206, headers={"Content-Range": "bytes 1-2/3"}, content=b"bc")
+    )
+    with pytest.raises(DownloadTooLargeError):
+        await client.download_dataset("d", tmp_path, filename="x")
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "match"),
+    [
+        ("http://store.test/d", None, "not https"),
+        ("https://store.test/d", "https://other.test/d", "redirected more than once"),
+    ],
+    ids=["plain_http", "second_redirect"],
+)
+async def test_an_unsafe_download_redirect_is_refused(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    tmp_path: Path,
+    first: str,
+    second: str | None,
+    match: str,
+) -> None:
+    mock.get(ROOT + "/d/download").mock(
+        return_value=httpx.Response(302, headers={"Location": first})
+    )
+    if second is not None:
+        mock.get(first).mock(return_value=httpx.Response(302, headers={"Location": second}))
+    with pytest.raises(APIError, match=match):
+        await client.download_dataset("d", tmp_path, filename="x")

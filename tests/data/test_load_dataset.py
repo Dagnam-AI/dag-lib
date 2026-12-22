@@ -451,3 +451,28 @@ def test_a_null_checksum_skips_verification_and_warns_once(
 
 def test_load_sources_is_unchanged() -> None:
     assert load_sources is pool_load
+
+
+def test_a_signed_url_is_not_cached_and_no_checksum_means_no_resume(
+    tmp_path: Path, requests_mock: RequestsMocker
+) -> None:
+    url = f"https://api.test/v2/datasets/{USER_DATASET_ID}"
+    signed = {"download_url": "https://store.test/s", "download_url_expires_at": "soon"}
+    meta = {**USER_META, **signed, "checksum": None, "filename": "x.csv"}
+    requests_mock.get(url + "/meta", json=meta)
+    requests_mock.get(
+        url + "/download", status_code=302, headers={"Location": "https://store.test/x"}
+    )
+    requests_mock.get("https://store.test/x", content=b"x\n1")
+    with patch.object(
+        DagnamClient,
+        "download_dataset",
+        autospec=True,
+        side_effect=DagnamClient.download_dataset,
+    ) as download:
+        load_dataset(
+            USER_DATASET_ID, api_key="key", api_url="https://api.test", cache_dir=str(tmp_path)
+        )
+    assert download.call_args.kwargs["resume"] is False
+    saved = cache.load_metadata(USER_DATASET_ID, base_dir=tmp_path)
+    assert not set(signed) & set(saved)

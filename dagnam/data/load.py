@@ -75,7 +75,7 @@ def _system_dataset_id(client: DagnamClient, name: str) -> str:
             return str(row["id"])
     raise DatasetNotFoundError(
         name,
-        hint='No built-in dataset has that name; dagnam.datasets.list(scope="all") lists them.',
+        hint='No built-in dataset has that name; dagnam.datasets.list(scope="all", source_type="system") lists them.',
     )
 
 
@@ -228,7 +228,8 @@ def load_dataset(
                 download_url=effective_download_url,
                 filename=_optional_meta_str(meta, "filename"),
                 version=version,
-                resume=resume,
+                # Without a checksum nothing would catch a wrong old partial.
+                resume=resume and checksum is not None,
                 show_progress=show_progress,
             )
 
@@ -252,7 +253,9 @@ def load_dataset(
             # Stat the FINAL path, post-rename -- recording the staging path's
             # mtime would make the next verify_cached() cheap-check fail
             # spuriously (see cache.save_metadata's contract note).
-            save_metadata(cache_key, meta, base_dir=cache_dir_path, data_file=final_data_file)
+            # A signed URL is a short-lived credential: never written to disk.
+            kept = {k: v for k, v in meta.items() if not k.startswith("download_url")}
+            save_metadata(cache_key, kept, base_dir=cache_dir_path, data_file=final_data_file)
             save_checksum(cache_key, checksum or "", base_dir=cache_dir_path)
             touch_cache(cache_key, base_dir=cache_dir_path)
     except filelock.Timeout as exc:

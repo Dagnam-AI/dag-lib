@@ -157,7 +157,7 @@ framework adapter construction.
 # User dataset by UUID
 ds = dagnam.load_dataset("550e8400-e29b-41d4-a716-446655440000")
 
-# Built-in dataset by name (dagnam.datasets.list_system() lists them)
+# Built-in dataset by name (dagnam.datasets.list(scope="all", source_type="system") lists them)
 mnist = dagnam.load_dataset("MNIST Handwritten Digits")
 
 # Specific dataset version
@@ -166,7 +166,7 @@ v2 = dagnam.load_dataset("550e8400-e29b-41d4-a716-446655440000", version="v2")
 # Presigned download URL, useful in generated code
 signed = dagnam.load_dataset(
     "550e8400-e29b-41d4-a716-446655440000",
-    presigned_url="https://api.dagnam.ai/api/v1/datasets/.../download?token=...",
+    presigned_url="https://storage.example.com/data.csv?X-Amz-Signature=...",
 )
 ```
 
@@ -261,7 +261,7 @@ uploaded = dagnam.datasets.upload(
     name="customer-churn",
     dataset_type="tabular",
     format="csv",
-)
+).wait(timeout=600).result()  # the call returns once sent; this waits for the analysis
 
 op = dagnam.datasets.upload_from_url(
     "https://example.com/data.csv",

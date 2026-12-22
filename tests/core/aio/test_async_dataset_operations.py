@@ -41,3 +41,14 @@ async def test_version_actions(client: AsyncDagnamClient, mock: RespxMockRouter)
     )
     assert await client.list_version_reports("d", "v", cursor="c") == {"items": []}
     assert reports.called
+
+
+async def test_a_pii_policy_is_sent(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    route = mock.post("https://api.test/v2/datasets/d/versions/v/operations").mock(
+        return_value=httpx.Response(202, json={"id": "a"})
+    )
+    await client.scan_pii("d", "v", {"email": "redact"})
+    assert json.loads(route.calls[-1].request.content) == {
+        "kind": "pii_scan",
+        "params": {"policy": {"email": "redact"}},
+    }

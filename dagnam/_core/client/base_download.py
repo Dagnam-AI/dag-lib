@@ -17,7 +17,7 @@ from tqdm import tqdm
 
 from dagnam._core.config import get_config_value
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
-from dagnam._core.transfer import is_safe_target
+from dagnam._core.transfer import is_safe_target, no_netrc
 from dagnam._types import ResponseLike
 
 _CHUNK_SIZE = 8192  # 8KB
@@ -178,6 +178,7 @@ class DownloadMixin:
         try:
             return requests.get(
                 url,
+                auth=no_netrc,
                 timeout=(STREAM_CONNECT_TIMEOUT, STREAM_READ_TIMEOUT),
                 stream=True,
                 allow_redirects=ALLOW_REDIRECTS,

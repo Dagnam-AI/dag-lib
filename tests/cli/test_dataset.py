@@ -438,3 +438,26 @@ def test_dataset_import_url_no_wait_prints_task(run_cli: CliRunner, capsys: StrC
         )
     op.wait.assert_not_called()
     assert json.loads(capsys.readouterr().out)["task_id"] == "t1"
+
+
+def test_dataset_upload_no_wait_prints_the_initial_answer(
+    run_cli: CliRunner, capsys: StrCapture, tmp_path: Path
+) -> None:
+    data_file = tmp_path / "d.csv"
+    data_file.write_text("x\n")
+    with mock.patch("dagnam.datasets.upload") as upload:
+        upload.return_value.initial.return_value = {"id": "d"}
+        run_cli(
+            [
+                "dataset",
+                "upload",
+                str(data_file),
+                "--type",
+                "tabular",
+                "--format",
+                "csv",
+                "--no-wait",
+            ]
+        )
+    upload.return_value.wait.assert_not_called()
+    assert json.loads(capsys.readouterr().out) == {"id": "d"}

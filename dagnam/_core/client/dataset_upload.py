@@ -77,6 +77,7 @@ class DatasetUploadMixin(BaseDagnamClient):
                 "POST",
                 target + "/parts",
                 json={"part_numbers": numbers},
+                idempotent=True,
                 raise_for=raise_for,
                 allow_redirects=False,
             )
@@ -109,7 +110,9 @@ class DatasetUploadMixin(BaseDagnamClient):
             return response_json_object(done)
         except BaseException:
             with suppress(Exception):
-                self._request("DELETE", target, raise_for=raise_for, allow_redirects=False)
+                self._request(
+                    "DELETE", target, raise_for=raise_for, allow_redirects=False, retry=False
+                )
             raise
 
     def upload_dataset(

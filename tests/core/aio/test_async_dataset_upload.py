@@ -95,3 +95,31 @@ async def test_url_import(client: AsyncDagnamClient, mock: RespxMockRouter) -> N
         "format": "json",
         "visibility": "private",
     }
+
+
+async def test_a_part_request_that_fails_once_is_asked_again(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def no_wait(_seconds: float) -> None:
+        pass
+
+    monkeypatch.setattr(client, "_async_sleep", no_wait)
+    path = tmp_path / "d"
+    path.write_bytes(b"a")
+    reserve = {"upload": {"id": "u"}, "multipart": {"part_count": 1, "part_bytes": 2}}
+    mock.post(ROOT).mock(return_value=httpx.Response(201, json=reserve))
+    parts = mock.post(ROOT + "/u/parts").mock(
+        side_effect=[
+            httpx.Response(503, json={}),
+            httpx.Response(200, json={"parts": [{"part_number": 1, "put": PUT}]}),
+        ]
+    )
+    mock.put(URL).mock(return_value=httpx.Response(200, headers={"ETag": "tag"}))
+    mock.post(ROOT + "/u/complete").mock(
+        return_value=httpx.Response(200, json={"dataset": {"id": "d"}})
+    )
+    assert await client.upload_dataset(path, "x", "tabular", "csv") == {"id": "d"}
+    assert parts.call_count == 2

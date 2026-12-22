@@ -24,3 +24,10 @@ def test_explicit_and_scan(run_cli: CliRunner) -> None:
             start.return_value.initial.return_value = {"id": "o"}
             run_cli(["dataset", command, "d", "v", *extra, "--no-wait"])
             start.return_value.initial.assert_called_once()
+
+
+def test_reports_all_walks_every_page(run_cli: CliRunner) -> None:
+    pages = [{"items": [{"id": 1}], "next_cursor": "c"}, {"items": [], "next_cursor": None}]
+    with patch("dagnam.datasets.list_version_reports", side_effect=pages) as reports:
+        run_cli(["dataset", "reports", "d", "v", "--all"])
+    assert [call.kwargs["cursor"] for call in reports.call_args_list] == [None, "c"]

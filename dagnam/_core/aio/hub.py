@@ -132,7 +132,7 @@ class AsyncHubMixin(AsyncDatasetUploadMixin):
                             raise_for_hub(response, model_id)
                         raise ResponseError(response.status_code, "Missing storage redirect")
                 async with (
-                    httpx.AsyncClient(trust_env=False, timeout=self.timeout) as storage,
+                    httpx.AsyncClient(timeout=self.timeout) as storage,
                     storage.stream("GET", location) as data,
                 ):
                     refuse_second_redirect(data)

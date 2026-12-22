@@ -41,6 +41,7 @@ class AsyncDatasetUploadMixin(BaseAsyncDagnamClient):
                 "POST",
                 target + "/parts",
                 json={"part_numbers": list(numbers)},
+                idempotent=True,
                 raise_for=raise_for,
             )
             return signed_parts(response_json_object(response))
@@ -71,7 +72,7 @@ class AsyncDatasetUploadMixin(BaseAsyncDagnamClient):
             return response_json_object(done)
         except BaseException:
             with suppress(Exception):
-                await self._request("DELETE", target, raise_for=raise_for)
+                await self._request("DELETE", target)
             raise
 
     async def upload_dataset(
