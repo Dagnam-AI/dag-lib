@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from typing import TYPE_CHECKING
 
-from dagnam.cli.common import add_collection_output_args
+from dagnam.cli.common import add_collection_output_args, error
 from dagnam.cli.presentation import emit_result
 
 if TYPE_CHECKING:
@@ -95,7 +96,12 @@ def cmd_codegen_download(args: argparse.Namespace) -> None:
         version_id=args.version_id,
         dest=args.dest,
     )
-    print(str(result))
+    if not isinstance(result, bytes):
+        print(str(result))
+    elif sys.stdout.isatty():
+        error("Pass --dest, or redirect the ZIP to a file.")
+    else:
+        sys.stdout.buffer.write(result)
 
 
 def register_codegen(subparsers: SubParsersAction) -> None:
@@ -126,7 +132,7 @@ def register_codegen(subparsers: SubParsersAction) -> None:
         if command_name == "download":
             command.add_argument(
                 "--dest",
-                help="A directory for the files, or the path of the ZIP to write.",
+                help="A directory for the files, or the ZIP to write (default: the ZIP on stdout).",
             )
         else:
             add_collection_output_args(command)

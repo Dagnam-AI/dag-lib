@@ -135,7 +135,9 @@ ready = dagnam.codegen.validate("project-id")["is_valid"]
 
 A training job's code is read the same way. `dagnam.download_code` and `dagnam.download_dag` are
 unchanged. On the client, `download_training_code` and `download_dag` are replaced by
-`get_training_code(job_id)`, which returns `{"files", "ir"}`.
+`get_training_code(job_id)`, which returns `{"files", "ir"}`. The client methods
+`download_code`, `download_code_zip` and `get_code_status` are gone: use `dagnam.codegen.generate` or
+`dagnam.codegen.download`.
 
 ## Datasets
 

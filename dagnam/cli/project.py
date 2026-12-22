@@ -290,7 +290,7 @@ def cmd_projects_bulk_delete(args: argparse.Namespace) -> None:
         f"delete {count}",
         yes=args.yes,
         prompt=(
-            f"About to permanently delete {count} project(s): {', '.join(args.project_ids)}\n"
+            f"About to delete {count} project(s): {', '.join(args.project_ids)}\n"
             f"Type 'delete {count}' to continue: "
         ),
     )
@@ -375,7 +375,9 @@ def register_projects(subparsers: SubParsersAction) -> None:
     add_collection_output_args(project_create)
     project_create.set_defaults(func=cmd_projects_create)
     project_delete = project_sub.add_parser(
-        "delete", help="Delete a project.", description="Delete a project permanently."
+        "delete",
+        help="Delete a project.",
+        description="Delete a project. Restore it with `dagnam projects undelete`.",
     )
     project_delete.add_argument("project_id", help="ID of the project to delete.")
     project_delete.set_defaults(func=cmd_projects_delete)
@@ -443,7 +445,7 @@ def register_projects(subparsers: SubParsersAction) -> None:
     project_bulk_delete = project_sub.add_parser(
         "bulk-delete",
         help="Delete multiple projects.",
-        description="Permanently delete multiple projects at once.",
+        description="Delete multiple projects at once. Each can be restored with undelete.",
     )
     project_bulk_delete.add_argument("project_ids", nargs="+", help="IDs of the projects.")
     project_bulk_delete.add_argument(
@@ -457,7 +459,9 @@ def register_projects(subparsers: SubParsersAction) -> None:
     project_link.add_argument("project_id", help="ID of the project.")
     project_link.add_argument("dataset_id", help="ID of the dataset.")
     project_link.add_argument(
-        "--role", required=True, help="Dataset role in the project (e.g. train, validation)."
+        "--role",
+        required=True,
+        help="Dataset role in the project: training, validation or testing.",
     )
     project_link.set_defaults(func=cmd_projects_link_dataset)
 

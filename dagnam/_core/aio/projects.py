@@ -19,8 +19,9 @@ from dagnam._core.client.projects import (
     no_parts,
     raise_for_thumbnail,
     thumbnail_reservation,
+    warn_partly_deleted,
 )
-from dagnam._core.exceptions import APIError, ResponseError
+from dagnam._core.exceptions import APIError, DagnamError, ResponseError
 from dagnam._core.pagination import page_params
 from dagnam._core.tar_stream import FileStream
 from dagnam._core.transfer import Presigned, parse_ticket
@@ -173,13 +174,17 @@ class AsyncProjectsMixin(BaseAsyncDagnamClient):
         refused: list[JsonValue] = []
         ids: list[JsonValue] = [str(project_id) for project_id in project_ids]
         for start in range(0, len(ids), BULK_DELETE_CHUNK):
-            answer = ensure_json_object(
-                await self._project_req(
-                    "POST",
-                    v2("/projects/bulk-delete"),
-                    json_body={"project_ids": ids[start : start + BULK_DELETE_CHUNK]},
+            try:
+                answer = ensure_json_object(
+                    await self._project_req(
+                        "POST",
+                        v2("/projects/bulk-delete"),
+                        json_body={"project_ids": ids[start : start + BULK_DELETE_CHUNK]},
+                    )
                 )
-            )
+            except DagnamError:
+                warn_partly_deleted(deleted)
+                raise
             deleted.extend(ensure_json_array(answer.get("deleted")))
             refused.extend(ensure_json_array(answer.get("refused")))
         return {"deleted": deleted, "refused": refused}

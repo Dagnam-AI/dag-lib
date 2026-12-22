@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from unittest import mock
 
 import pytest
 import requests
@@ -168,3 +169,13 @@ def test_a_connection_failure_is_an_api_error(client: DagnamClient, rmock: Reque
     rmock.get(f"{P}/p1", exc=requests.ConnectionError("down"))
     with pytest.raises(APIError):
         client.get_project("p1")
+
+
+def test_a_bulk_delete_that_fails_late_names_what_is_gone(client: DagnamClient) -> None:
+    answers = [{"deleted": ["p0"], "refused": []}, APIError(500, "boom")]
+    with (
+        mock.patch.object(client, "_project_request", side_effect=answers),
+        pytest.warns(UserWarning, match="p0"),
+        pytest.raises(APIError),
+    ):
+        client.bulk_delete_projects([f"p{i}" for i in range(101)])

@@ -15,6 +15,7 @@ from typing import Optional, Union
 import zipfile
 
 from dagnam._core.client import DagnamClient
+from dagnam._core.client.base import safe_download_basename
 from dagnam._core.client.hub import safe_dest
 from dagnam._core.exceptions import ResponseError
 from dagnam._core.resolver import resolve_client
@@ -24,8 +25,17 @@ IR_FILENAME = "dag.json"
 
 
 def _plain_name(name: str) -> bool:
-    """Whether ``name`` is one file's name: no folder, drive, ``..`` or NUL, on any system."""
-    return name not in {"", ".", ".."} and not any(char in name for char in "/\\:\x00")
+    """Whether ``name`` is one file's name on every system.
+
+    No folder, drive, ``..``, NUL or Windows device name, and no trailing dot or space (Windows
+    drops it).
+    """
+    return (
+        bool(name)
+        and "\x00" not in name
+        and name == name.rstrip(" .")
+        and safe_download_basename(name, default="") == name
+    )
 
 
 def _members(package: JsonObject) -> list[tuple[str, bytes]]:
@@ -44,7 +54,7 @@ def _members(package: JsonObject) -> list[tuple[str, bytes]]:
             raise ResponseError(200, "malformed code package: a file without a name or content")
         if not _plain_name(name):
             raise ResponseError(200, f"code package refused: {name!r} is not a plain file name")
-        if name in members:
+        if name.casefold() in {taken.casefold() for taken in members}:  # one file on macOS
             raise ResponseError(200, f"code package refused: {name!r} appears twice")
         try:
             members[name] = content.encode("utf-8")

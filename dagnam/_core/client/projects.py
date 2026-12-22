@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+import warnings
 
 from dagnam._core._resume import confirmed_by, created_body, gone
 from dagnam._core.client.base import (
@@ -19,7 +20,13 @@ from dagnam._core.client.common import (
     requests_query_params,
     response_json_value,
 )
-from dagnam._core.exceptions import APIError, ProjectNotFoundError, ResponseError, UploadError
+from dagnam._core.exceptions import (
+    APIError,
+    DagnamError,
+    ProjectNotFoundError,
+    ResponseError,
+    UploadError,
+)
 from dagnam._core.pagination import page_params
 from dagnam._core.tar_stream import FileStream
 from dagnam._core.transfer import Presigned, parse_ticket, send
@@ -59,6 +66,14 @@ def raise_for_thumbnail(resp: requests.Response | ResponseLike, project_id: str)
 def no_parts(numbers: list[int]) -> list[tuple[int, Presigned]]:
     """A thumbnail is one PUT: the platform has no part route for it."""
     raise UploadError("the platform asked for a thumbnail in parts")
+
+
+def warn_partly_deleted(deleted: list[JsonValue]) -> None:
+    """Name what a bulk delete had already removed before a later chunk failed."""
+    if deleted:
+        warnings.warn(
+            f"Already deleted before this failed: {', '.join(map(str, deleted))}", stacklevel=3
+        )
 
 
 class ProjectsClientMixin(BaseDagnamClient):
@@ -227,13 +242,17 @@ class ProjectsClientMixin(BaseDagnamClient):
         refused: list[JsonValue] = []
         ids: list[JsonValue] = [str(project_id) for project_id in project_ids]
         for start in range(0, len(ids), BULK_DELETE_CHUNK):
-            answer = self._expect_object(
-                self._project_request(
-                    "POST",
-                    v2("/projects/bulk-delete"),
-                    json_body={"project_ids": ids[start : start + BULK_DELETE_CHUNK]},
+            try:
+                answer = self._expect_object(
+                    self._project_request(
+                        "POST",
+                        v2("/projects/bulk-delete"),
+                        json_body={"project_ids": ids[start : start + BULK_DELETE_CHUNK]},
+                    )
                 )
-            )
+            except DagnamError:
+                warn_partly_deleted(deleted)
+                raise
             deleted.extend(ensure_json_array(answer.get("deleted")))
             refused.extend(ensure_json_array(answer.get("refused")))
         return {"deleted": deleted, "refused": refused}

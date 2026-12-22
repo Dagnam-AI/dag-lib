@@ -134,3 +134,16 @@ class TestWritePackage:
         with pytest.raises(ResponseError):
             codegen.write_package(package, tmp_path / "out", as_zip=False)
         assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("name", ["NUL", "con.py", "a.py.", "a.py "])
+def test_a_name_windows_would_change_is_refused(tmp_path: Path, name: str) -> None:
+    package: JsonObject = {"files": [{"name": name, "content": "x"}], "ir": {}}
+    with pytest.raises(ResponseError):
+        codegen.write_package(package, tmp_path, as_zip=False)
+
+
+def test_two_names_that_differ_in_case_are_refused(tmp_path: Path) -> None:
+    files = [{"name": "A.py", "content": "x"}, {"name": "a.py", "content": "y"}]
+    with pytest.raises(ResponseError):
+        codegen.write_package({"files": files, "ir": {}}, tmp_path, as_zip=False)
