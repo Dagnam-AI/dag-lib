@@ -225,3 +225,31 @@ def test_accepting_a_recorded_license_shows_its_text_and_sends_its_digest(
 def test_accept_license_names_exactly_one_model(run_cli: CliRunner) -> None:
     with pytest.raises(SystemExit):
         run_cli(["hub", "accept-license", "--license", "custom"])
+
+
+@pytest.mark.parametrize("items", [[], [{"licence": "other"}], "nope"])
+def test_a_recorded_license_the_model_does_not_ask_for_is_not_accepted(
+    run_cli: CliRunner, capsys: StrCapture, items: object
+) -> None:
+    with (
+        mock.patch("dagnam.hub.recorded_license_terms", return_value={"items": items}),
+        mock.patch("dagnam.hub.accept_recorded_license") as accept,
+        pytest.raises(SystemExit),
+    ):
+        run_cli(["hub", "accept-license", "--version-id", "v1", "--license", "custom", "--yes"])
+    accept.assert_not_called()
+    assert "Nothing to accept" in capsys.readouterr().err
+
+
+def test_accept_license_takes_a_non_catalogue_link_from_the_page(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    page = {"license": "custom", "license_url": "https://example.test/own"}
+    with (
+        mock.patch("dagnam.hub.licenses", return_value=_TERMS),
+        mock.patch("dagnam.hub.get", return_value=page),
+        mock.patch("dagnam.hub.accept_license") as accept,
+    ):
+        assert run_cli(["hub", "accept-license", "m1", "--license", "custom", "--yes"]) == 0
+    accept.assert_called_once()
+    assert "https://example.test/own" in capsys.readouterr().out

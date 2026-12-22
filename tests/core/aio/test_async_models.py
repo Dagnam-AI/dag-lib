@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+import json
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING
 
 import httpx
 import pytest
 
 from dagnam._core.aio import AsyncDagnamClient
+from dagnam._core.client.hub import TERMS_CHANGED
 from dagnam._core.exceptions import (
     APIError,
+    ModelError,
     ModelNotFoundError,
     ResponseError,
     VersionKeptError,
@@ -166,3 +170,36 @@ async def test_a_served_version_is_kept(client: AsyncDagnamClient, mock: RespxMo
     mock.delete(VERSION).mock(return_value=httpx.Response(409, json=problem))
     with pytest.raises(VersionKeptError, match="in use"):
         await client.purge_model_version("v1")
+
+
+async def test_recorded_license_terms_are_read_then_accepted(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    mock.get("https://api.test/v2/registry/licence-terms?version_id=v1").mock(
+        return_value=httpx.Response(200, json={"items": []})
+    )
+    accept = mock.post("https://api.test/v2/registry/licence-acceptance").mock(
+        return_value=httpx.Response(204)
+    )
+
+    assert await client.recorded_license_terms(version_id="v1") == {"items": []}
+    await client.accept_recorded_license("gemma", catalog_entry_id="c1", terms_sha256="ab")
+
+    assert json.loads(accept.calls[-1].request.content) == {
+        "catalog_entry_id": "c1",
+        "accept": [{"licence": "gemma", "terms_sha256": "ab"}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "said"), [("accept", TERMS_CHANGED), ("version_id", "version_id")]
+)
+async def test_a_refused_recorded_license_says_when_the_terms_changed(
+    client: AsyncDagnamClient, mock: RespxMockRouter, field: str, said: str
+) -> None:
+    mock.post("https://api.test/v2/registry/licence-acceptance").mock(
+        return_value=httpx.Response(422, json={"code": "validation_error", "detail": field})
+    )
+
+    with pytest.raises(ModelError, match=re.escape(said)):
+        await client.accept_recorded_license("custom", version_id="v1", terms_sha256="old")

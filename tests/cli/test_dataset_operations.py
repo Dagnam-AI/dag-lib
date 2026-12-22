@@ -37,3 +37,10 @@ def test_runs_lists_a_datasets_runs(run_cli: CliRunner) -> None:
     with patch("dagnam.datasets.runs", return_value={"items": [], "next_cursor": None}) as runs:
         run_cli(["dataset", "runs", "d", "--cursor", "c"])
     runs.assert_called_once_with("d", cursor="c")
+
+
+def test_runs_all_walks_every_page(run_cli: CliRunner) -> None:
+    pages = [{"items": [{"id": 1}], "next_cursor": "c"}, {"items": [], "next_cursor": None}]
+    with patch("dagnam.datasets.runs", side_effect=pages) as runs:
+        run_cli(["dataset", "runs", "d", "--all"])
+    assert [call.kwargs["cursor"] for call in runs.call_args_list] == [None, "c"]
