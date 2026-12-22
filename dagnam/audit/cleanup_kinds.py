@@ -11,7 +11,7 @@ fails on does not cost the receipt for every other one.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Set
 from contextlib import suppress
 import json
 from typing import Any, Protocol, TypeGuard
@@ -447,7 +447,9 @@ def _stop_deployment(client: CleanupClient, deployment_id: str) -> dict[str, Any
     except DeploymentNotFoundError:
         return {**row, "status": "already_absent"}
     except _ANSWERS as exc:
-        if _is_paused(client, deployment_id):  # the owner paused it already: nothing to stop
+        if _has_status(
+            client, deployment_id, PAUSED_STATUSES
+        ):  # the owner paused it already: nothing to stop
             return {**row, "status": STOPPED, "code": ALREADY_STOPPED}
         try:
             if delete_never_served(client, deployment_id):
@@ -456,14 +458,18 @@ def _stop_deployment(client: CleanupClient, deployment_id: str) -> dict[str, Any
             return {**row, "status": "already_absent"}
         except _ANSWERS as failed:
             return blocked("deployment", deployment_id, _say(failed))
+        if _has_status(
+            client, deployment_id, {"failed"}
+        ):  # nothing runs: as the platform counts it
+            return {**row, "status": STOPPED, "code": ALREADY_STOPPED}
         return blocked("deployment", deployment_id, _say(exc))
     return {**row, "status": STOPPED}
 
 
-def _is_paused(client: CleanupClient, deployment_id: str) -> bool:
-    """Whether the endpoint itself says it is paused or stopped (a refused pause is read back once)."""
+def _has_status(client: CleanupClient, deployment_id: str, statuses: Set[str]) -> bool:
+    """Whether the endpoint itself says it is in one of ``statuses`` (read back after a refusal)."""
     try:
-        return client.get_deployment(deployment_id).get("status") in PAUSED_STATUSES
+        return client.get_deployment(deployment_id).get("status") in statuses
     except _ANSWERS:
         return False
 

@@ -392,3 +392,8 @@ def test_terms_with_no_link_point_at_the_license_file() -> None:
     text = errors_mod.render_error(exc)
     assert "dagnam hub files m1" in text
     assert "dagnam hub download m1 --file-id <file-id>" in text
+
+
+def test_a_resume_refusal_points_at_the_checkpoints() -> None:
+    exc = TrainingStateError("Its design changed.", reason="resume_design_changed")
+    assert "dagnam checkpoint list" in errors_mod.render_error(exc)

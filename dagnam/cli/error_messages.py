@@ -38,6 +38,10 @@ _TRAINING_STATE_TITLES: dict[str | None, tuple[str, tuple[str, str]]] = {
         ("dagnam training list", "find the retrain that is already running"),
     ),
 }
+_CANNOT_RESUME = (
+    "the training job cannot be resumed",
+    ("dagnam checkpoint list <id>", "see which checkpoints are saved"),
+)
 _TRAINING_NOT_READY = (
     "the training job is not ready for that yet",
     ("", "Wait a few minutes, then retry."),
@@ -46,7 +50,10 @@ _TRAINING_NOT_READY = (
 
 def training_state_report(exc: BaseException) -> ErrorReport:
     state = cast("TrainingStateError", exc)
-    title, hint = _TRAINING_STATE_TITLES.get(state.reason, _TRAINING_NOT_READY)
+    fallback = _TRAINING_NOT_READY
+    if (state.reason or "").startswith("resume_"):
+        fallback = _CANNOT_RESUME
+    title, hint = _TRAINING_STATE_TITLES.get(state.reason, fallback)
     return ErrorReport(title=title, fields=[("Detail", state.message)], tries=[hint])
 
 

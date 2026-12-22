@@ -18,6 +18,7 @@ from tests.core.client.test_common_credits import TRAINING_BODY
 
 from dagnam._core import auth, checkpoint_push
 from dagnam._core.checkpoint_push import push_checkpoint
+from dagnam._core.exceptions import TrainingStateError
 
 if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch, RequestsMocker
@@ -514,3 +515,10 @@ def test_an_unfunded_account_is_warned_once_and_ends_the_pushing(
     assert len(log.lines) == 1
     assert "HTTP 402" in log.text
     assert "no more checkpoints will be pushed" in log.text
+
+
+def test_a_refused_checkpoint_stops_later_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(checkpoint_push, "_stopped", False)
+    refused = TrainingStateError("The final checkpoint exists.", reason="checkpoint_refused")
+    checkpoint_push._remember(refused, 1, 1, lambda level, message: None)
+    assert checkpoint_push._stopped

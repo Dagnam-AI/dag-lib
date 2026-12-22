@@ -121,7 +121,8 @@ def _remember(exc: Exception, epoch: int, step: int, log: _Log) -> None:
     """Remember what the platform's answer means for later pushes, and warn if that is news."""
     global _stopped, _not_before
     status = _status(exc)
-    if isinstance(exc, TrainingStateError) and exc.reason == _NOT_ACCEPTING:
+    # A 409 ``checkpoint_refused`` is final too: the run is over, or its last checkpoint exists.
+    if isinstance(exc, TrainingStateError) and exc.reason in {_NOT_ACCEPTING, "checkpoint_refused"}:
         _stopped = True
         return
     if status == 429:
