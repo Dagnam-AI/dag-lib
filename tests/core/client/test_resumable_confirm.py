@@ -196,13 +196,13 @@ def test_a_training_job_create_replayed_without_its_body_is_read_back(
         "detail": "This request already completed with status 201; its response body was not retained.",
     }
     requests_mock.post(
-        f"{API}/api/v1/training/jobs",
+        f"{API}/v2/training/jobs",
         [
             {"exc": requests.exceptions.ReadTimeout("timed out")},
             {"json": marker, "status_code": 201, "headers": {"Idempotency-Replayed": "true"}},
         ],
     )
-    requests_mock.get(f"{API}/api/v1/training/jobs/job-9", json={"id": "job-9", "status": "queued"})
+    requests_mock.get(f"{API}/v2/training/jobs/job-9", json={"id": "job-9", "status": "queued"})
 
     assert new_client(resume=False).create_training_job({"project_id": "p1"}) == {
         "id": "job-9",

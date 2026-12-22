@@ -3,7 +3,7 @@
 Covers ``restart``, ``resume``, ``restore_checkpoint``, ``estimate_resources``,
 ``allowed_strategies``, ``download_code``, and ``download_dag`` - each thin
 wrapper's delegation to the resolved client - plus the shared
-``_build_training_config`` helper that ``create_training_job`` and
+``build_training_config`` helper that ``create_training_job`` and
 ``estimate_resources`` both use.
 """
 
@@ -14,8 +14,8 @@ from unittest.mock import MagicMock
 
 from dagnam._core.client import DagnamClient
 from dagnam.resources.training import (
-    _build_training_config,
     allowed_strategies,
+    build_training_config,
     create_training_job,
     download_code,
     download_dag,
@@ -56,6 +56,7 @@ def test_estimate_resources_builds_config_and_delegates() -> None:
         estimate_training_resources=MagicMock(return_value={"estimated_memory_mb": 512}),
     )
     out = estimate_resources(
+        "proj_1",
         epochs=3,
         batch_size=16,
         learning_rate=0.01,
@@ -67,14 +68,14 @@ def test_estimate_resources_builds_config_and_delegates() -> None:
         client=c,
     )
     assert out == {"estimated_memory_mb": 512}
-    config = c.estimate_training_resources.call_args.args[0]
+    config = c.estimate_training_resources.call_args.args[0]["config"]
     assert config["epochs"] == 3
     assert config["optimizer"] == "sgd"
     assert config["logging_config"] == {"log_frequency": 5}
-    ds = config["dataset_config"]
-    assert ds["training_dataset_id"] == "ds_1"
-    assert ds["validation_dataset_id"] == "ds_val"
-    assert "test_dataset_id" not in ds
+    assert config["data"]["sources"] == [
+        {"dataset_id": "ds_1", "roles": ["train"]},
+        {"dataset_id": "ds_val", "roles": ["val"]},
+    ]
 
 
 def test_estimate_shares_build_config_with_create() -> None:
@@ -93,14 +94,14 @@ def test_estimate_shares_build_config_with_create() -> None:
         "loss_function": "cross_entropy",
         "training_dataset_id": "ds_1",
     }
-    estimate_resources(client=est_client, **kwargs)  # type: ignore[arg-type]
+    estimate_resources("proj_1", client=est_client, **kwargs)  # type: ignore[arg-type]
     create_training_job("proj_1", client=create_client, **kwargs)  # type: ignore[arg-type]
 
-    est_config = est_client.estimate_training_resources.call_args.args[0]
+    est_config = est_client.estimate_training_resources.call_args.args[0]["config"]
     created_config = create_client.create_training_job.call_args.args[0]["config"]
     assert est_config == created_config
     # And both equal a direct call to the shared helper.
-    assert est_config == _build_training_config(
+    assert est_config == build_training_config(
         epochs=2,
         batch_size=32,
         learning_rate=1e-3,
@@ -109,9 +110,9 @@ def test_estimate_shares_build_config_with_create() -> None:
         training_dataset_id="ds_1",
         validation_dataset_id=None,
         test_dataset_id=None,
-        train_split=0.8,
-        val_split=0.1,
-        test_split=0.1,
+        train_split=None,
+        val_split=None,
+        test_split=None,
         config_overrides=None,
     )
 

@@ -1,16 +1,14 @@
 """``push_checkpoint``: the best-effort mid-run checkpoint push, against the documented route.
 
-``POST /api/v1/training/jobs/{id}/checkpoints/push?epoch=&step=&name=`` with the raw file (or an
-uncompressed tar of a directory) as the body, authorized by the run token in the environment.
+Reserve (``POST /v2/training/jobs/{id}/run/checkpoints``), ``PUT`` the file (or an uncompressed tar of
+a directory) to storage, complete; the API calls carry the run token in the environment.
 Every refusal the route documents is logged and skipped; nothing may stop the training loop.
 """
 
 from __future__ import annotations
 
-import io
 import os
 from pathlib import Path
-import tarfile
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -25,7 +23,7 @@ if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch, RequestsMocker
 
 API = "https://api.test"
-PUSH = f"{API}/api/v1/training/jobs/job-1/checkpoints/push"
+PUSH = f"{API}/v2/training/jobs/job-1/run/checkpoints"
 RUN_TOKEN = "run-token-SECRET-123"
 
 
@@ -65,12 +63,16 @@ def log() -> _Log:
     return _Log()
 
 
-def _saved(rmock: RequestsMocker, **body: object) -> None:
-    rmock.post(
-        PUSH,
-        status_code=201,
-        json={"checkpoint_id": "ck-1", "epoch": 3, "step": 900, "size_bytes": 4, **body},
-    )
+TICKET = {
+    "upload": {"id": "u"},
+    "put": {"url": "https://store.test/checkpoint", "method": "PUT", "headers": {}},
+}
+
+
+def _saved(rmock: RequestsMocker, checkpoint_id: str = "ck-1", push: str = PUSH) -> None:
+    rmock.post(push, status_code=201, json=TICKET)
+    rmock.put("https://store.test/checkpoint", status_code=200)
+    rmock.post(push + "/u/complete", json={"id": checkpoint_id})
 
 
 def _file(tmp_path: Path, name: str = "checkpoint_epoch_3.pth", data: bytes = b"WEIGHTS") -> Path:
@@ -82,56 +84,26 @@ def _file(tmp_path: Path, name: str = "checkpoint_epoch_3.pth", data: bytes = b"
 # ------------------------------------------------------------------ what is sent
 
 
-def test_a_file_is_sent_raw_with_the_run_token(
+def test_a_file_is_sent_with_the_run_token_only_on_api_calls(
     tmp_path: Path, rmock: RequestsMocker, log: _Log
 ) -> None:
-    received: list[bytes] = []
-
-    def reply(request: Any, context: Any) -> dict[str, object]:
-        received.append(b"".join(request.body))
-        context.status_code = 201
-        return {"checkpoint_id": "ck-1"}
-
-    rmock.post(PUSH, json=reply)
-
-    saved = push_checkpoint(_file(tmp_path), epoch=3, step=900, log=log)
-
-    assert saved == "ck-1"
-    assert received == [b"WEIGHTS"]
-    sent = rmock.last_request
-    assert sent.headers["Authorization"] == f"Bearer {RUN_TOKEN}"
-    assert sent.headers["Content-Type"] == "application/octet-stream"
-    assert sent.headers["Content-Length"] == "7"
-    assert "Transfer-Encoding" not in sent.headers
-    assert sent.qs == {"epoch": ["3"], "step": ["900"], "name": ["checkpoint_epoch_3.pth"]}
-    assert sent.timeout == (10, 900)
-    assert log.lines == []
-
-
-def test_a_directory_is_sent_as_one_uncompressed_tar_with_its_exact_length(
-    tmp_path: Path, rmock: RequestsMocker, log: _Log
-) -> None:
-    root = tmp_path / "ckpt-dir"
-    (root / "sub").mkdir(parents=True)
-    (root / "a.bin").write_bytes(b"A" * 600)
-    (root / "sub" / "b.json").write_text("{}")
-    received: list[bytes] = []
-
-    def reply(request: Any, context: Any) -> dict[str, object]:
-        received.append(b"".join(request.body))
-        context.status_code = 201
-        return {"checkpoint_id": "ck-2"}
-
-    rmock.post(PUSH, json=reply)
-
-    assert push_checkpoint(root, epoch=1, step=10, log=log) == "ck-2"
-
-    sent = rmock.last_request
-    assert sent.qs["name"] == ["ckpt-dir.tar"]
-    assert sent.headers["Content-Length"] == str(len(received[0]))
-    assert "Transfer-Encoding" not in sent.headers
-    with tarfile.open(fileobj=io.BytesIO(received[0])) as tar:
-        assert sorted(tar.getnames()) == ["a.bin", "sub/b.json"]
+    _saved(rmock)
+    assert push_checkpoint(_file(tmp_path), epoch=3, step=900, log=log) == "ck-1"
+    reserve, put, complete = rmock.request_history
+    assert reserve.json() == {
+        "epoch": 3,
+        "step": 900,
+        "name": "checkpoint_epoch_3.pth",
+        "size_bytes": 7,
+    }
+    assert (
+        reserve.headers["Authorization"]
+        == complete.headers["Authorization"]
+        == f"Bearer {RUN_TOKEN}"
+    )
+    assert "Authorization" not in put.headers
+    assert put.headers["Content-Length"] == "7"
+    assert not log.lines
 
 
 def test_the_path_may_be_a_pathlike_or_a_string(
@@ -149,7 +121,7 @@ def test_a_relative_path_is_named_by_what_it_resolves_to(
     monkeypatch.chdir(tmp_path)
     _saved(rmock)
     assert push_checkpoint("./sub/../latest.pt", epoch=0, step=0, log=log) == "ck-1"
-    assert rmock.last_request.qs["name"] == ["latest.pt"]
+    assert rmock.request_history[0].json()["name"] == "latest.pt"
 
 
 def test_a_response_without_an_id_saves_nothing_to_report(
@@ -199,11 +171,12 @@ def test_a_passing_refusal_is_logged_and_the_next_push_is_tried(
     body: dict[str, object],
     shown: str,
 ) -> None:
+    _saved(rmock, "ck-2")
     rmock.post(
         PUSH,
         [
             {"status_code": status, "json": body},
-            {"status_code": 201, "json": {"checkpoint_id": "ck-2"}},
+            {"status_code": 201, "json": TICKET},
         ],
     )
 
@@ -248,7 +221,12 @@ def test_a_refusal_that_will_repeat_is_warned_once_and_ends_the_pushing(
 def test_a_platform_without_the_route_produces_one_warning_per_run(
     tmp_path: Path, rmock: RequestsMocker, log: _Log
 ) -> None:
-    rmock.post(PUSH, status_code=404, json={"detail": "Not Found"})
+    rmock.post(
+        PUSH,
+        status_code=404,
+        headers={"Content-Type": "application/problem+json"},
+        json={"detail": "Not Found"},
+    )
     for epoch in range(10):
         push_checkpoint(_file(tmp_path), epoch=epoch, step=epoch, log=log)
     assert rmock.call_count == 1
@@ -283,11 +261,12 @@ def test_a_rate_limit_is_silent_and_waits_as_long_as_the_platform_says(
     wait: float,
 ) -> None:
     headers = {} if header is None else {"Retry-After": header}
+    _saved(rmock, "ck-3")
     rmock.post(
         PUSH,
         [
             {"status_code": 429, "json": {"detail": "slow"}, "headers": headers},
-            {"status_code": 201, "json": {"checkpoint_id": "ck-3"}},
+            {"status_code": 201, "json": TICKET},
         ],
     )
 
@@ -297,7 +276,7 @@ def test_a_rate_limit_is_silent_and_waits_as_long_as_the_platform_says(
     assert rmock.call_count == 1
     clock.now += 1
     assert push_checkpoint(_file(tmp_path), epoch=3, step=3, log=log) == "ck-3"
-    assert rmock.call_count == 2
+    assert rmock.call_count == 4
     assert log.lines == []
 
 
@@ -359,11 +338,7 @@ def test_without_a_url_in_the_environment_the_default_platform_is_used(
 ) -> None:
     monkeypatch.delenv("DAGNAM_API_URL")
     monkeypatch.setattr(auth, "_api_url", "https://elsewhere.test")
-    rmock.post(
-        "https://api.dagnam.ai/api/v1/training/jobs/job-1/checkpoints/push",
-        status_code=201,
-        json={"checkpoint_id": "ck-d"},
-    )
+    _saved(rmock, "ck-d", "https://api.dagnam.ai/v2/training/jobs/job-1/run/checkpoints")
     assert push_checkpoint(_file(tmp_path), epoch=3, step=1, log=log) == "ck-d"
 
 
@@ -382,7 +357,7 @@ def test_a_job_that_stopped_taking_checkpoints_ends_the_pushing_quietly(
     rmock.post(
         PUSH,
         status_code=409,
-        json={"detail": {"error": "not_accepting_checkpoints", "message": "not running"}},
+        json={"code": "not_accepting_checkpoints", "detail": "not running"},
     )
 
     assert push_checkpoint(_file(tmp_path), epoch=3, step=1, log=log) is None
@@ -395,17 +370,18 @@ def test_a_job_that_stopped_taking_checkpoints_ends_the_pushing_quietly(
 def test_a_busy_409_does_not_end_the_pushing(
     tmp_path: Path, rmock: RequestsMocker, log: _Log
 ) -> None:
+    _saved(rmock, "ck-9")
     rmock.post(
         PUSH,
         [
             {"status_code": 409, "json": {"detail": "busy"}},
-            {"status_code": 201, "json": {"checkpoint_id": "ck-9"}},
+            {"status_code": 201, "json": TICKET},
         ],
     )
 
     assert push_checkpoint(_file(tmp_path), epoch=3, step=1, log=log) is None
     assert push_checkpoint(_file(tmp_path), epoch=4, step=2, log=log) == "ck-9"
-    assert rmock.call_count == 2
+    assert rmock.call_count == 4
 
 
 # --------------------------------------------------------------- not on the platform
@@ -474,7 +450,7 @@ def test_a_symlinked_checkpoint_path_is_the_users_choice_and_is_followed(
     (tmp_path / "latest.pth").symlink_to(real)
     _saved(rmock)
     assert push_checkpoint(tmp_path / "latest.pth", epoch=9, step=1, log=log) == "ck-1"
-    assert rmock.last_request.qs["name"] == ["latest.pth"]
+    assert rmock.request_history[0].json()["name"] == "latest.pth"
 
 
 def test_a_file_that_changes_while_it_is_sent_is_a_logged_failure_not_a_checkpoint(
@@ -493,7 +469,8 @@ def test_a_file_that_changes_while_it_is_sent_is_a_logged_failure_not_a_checkpoi
         context.status_code = 201
         return {"checkpoint_id": "ck-x"}
 
-    rmock.post(PUSH, json=reply)
+    _saved(rmock)
+    rmock.put("https://store.test/checkpoint", json=reply)
 
     assert push_checkpoint(victim, epoch=1, step=1, log=log) is None
 
@@ -515,7 +492,8 @@ def test_a_file_that_vanishes_while_it_is_sent_says_so_and_not_network_error(
             raise requests.ConnectionError("Connection aborted.") from exc
         return {}
 
-    rmock.post(PUSH, json=reply)
+    _saved(rmock)
+    rmock.put("https://store.test/checkpoint", json=reply)
 
     assert push_checkpoint(victim, epoch=1, step=1, log=log) is None
 

@@ -12,6 +12,7 @@ from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_checkpoint,
     raise_for_training_job,
+    response_json_object,
 )
 from dagnam._core.exceptions import APIError
 from dagnam._types import JsonObject, ensure_json_array, ensure_json_object
@@ -23,10 +24,13 @@ class AsyncCheckpointsMixin(BaseAsyncDagnamClient):
     async def list_checkpoints(self, job_id: str) -> list[JsonObject]:
         resp = await self._request(
             "GET",
-            f"/api/v1/training/jobs/{quote_path_segment(job_id)}/checkpoints",
+            f"/v2/training/jobs/{quote_path_segment(job_id)}/checkpoints",
             raise_for=lambda r: raise_for_training_job(r, job_id),
         )
-        return [ensure_json_object(item) for item in ensure_json_array(resp.json())]
+        return [
+            ensure_json_object(item)
+            for item in ensure_json_array(response_json_object(resp)["items"])
+        ]
 
     async def _raise_for_checkpoint(self, resp: httpx.Response, checkpoint_id: str) -> None:
         await resp.aread()  # read the body so the mapper sees its markers
@@ -38,7 +42,7 @@ class AsyncCheckpointsMixin(BaseAsyncDagnamClient):
         """Download a checkpoint file to ``dest_path``.
 
         The backend may either stream the bytes directly (local storage) or
-        respond with a 307/308 redirect whose ``Location`` is a presigned
+        respond with a 302/303/307/308 redirect whose ``Location`` is a presigned
         object-storage URL serving the bytes. Both paths are streamed straight to
         disk (never buffered in memory — a large checkpoint would OOM) and the
         presigned URL is fetched WITHOUT the API key.
@@ -53,7 +57,7 @@ class AsyncCheckpointsMixin(BaseAsyncDagnamClient):
         local digest with ``dagnam.data.cache.compute_file_checksum``.
         """
         path = (
-            f"/api/v1/training/jobs/{quote_path_segment(job_id)}"
+            f"/v2/training/jobs/{quote_path_segment(job_id)}"
             f"/checkpoints/{quote_path_segment(checkpoint_id)}/download"
         )
         url = f"{self.api_url}{path}"

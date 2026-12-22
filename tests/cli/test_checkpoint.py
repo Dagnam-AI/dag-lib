@@ -35,7 +35,7 @@ def test_checkpoint_list_with_rows(
                 "step": 100,
                 "is_best": True,
                 "is_final": False,
-                "file_size": 2048,
+                "size_bytes": 2048,
             }
         ],
     ):
@@ -118,7 +118,7 @@ def test_checkpoint_list_ignores_non_dict_items(
     monkeypatch.setenv("DAGNAM_API_KEY", "k")
     with mock.patch(
         "dagnam._core.client.DagnamClient.list_checkpoints",
-        return_value=["not-a-dict", {"id": "ck-1", "epoch": 1, "step": 2, "file_size": 1024}],
+        return_value=["not-a-dict", {"id": "ck-1", "epoch": 1, "step": 2, "size_bytes": 1024}],
     ):
         run_cli(["checkpoint", "list", "job-1"])
     assert "ck-1" in capsys.readouterr().out
@@ -132,8 +132,8 @@ def test_checkpoint_list_handles_bool_and_missing_file_size(
     with mock.patch(
         "dagnam._core.client.DagnamClient.list_checkpoints",
         return_value=[
-            {"id": "ck-bool", "epoch": 1, "step": 1, "file_size": True},
-            {"id": "ck-str", "epoch": 1, "step": 2, "file_size": "not-a-number"},
+            {"id": "ck-bool", "epoch": 1, "step": 1, "size_bytes": True},
+            {"id": "ck-str", "epoch": 1, "step": 2, "size_bytes": "not-a-number"},
             {"id": "ck-missing", "epoch": 1, "step": 3},
         ],
     ):

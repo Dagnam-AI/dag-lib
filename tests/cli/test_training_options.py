@@ -1,0 +1,108 @@
+"""Paid training previews and dataset overrides."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+from unittest import mock
+
+from dagnam._core.exceptions_platform import PriceChangedError
+
+if TYPE_CHECKING:
+    from tests.typing_helpers import CliRunner, StrCapture
+OPTIONS = {
+    "default": {"class": "demo", "gpu_count": 2},
+    "options": [
+        {
+            "class": "demo",
+            "gpu_count": 2,
+            "credits_per_hour": 19,
+            "credits_min": 3,
+            "credits_max": 8,
+            "rate_id": "r",
+            "selectable": True,
+        }
+    ],
+}
+
+
+def test_create_sends_the_chosen_class_count_and_rate(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    def create(*args: object, **kwargs: object) -> dict[str, str]:
+        output = capsys.readouterr().err
+        for text in ("demo", "19", "3", "8"):
+            assert text in output
+        assert kwargs["compute"] == {"class": "demo", "gpu_count": 2}
+        assert kwargs["rate_id"] == "r"
+        return {"id": "j"}
+
+    with (
+        mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS),
+        mock.patch("dagnam.create_training_job", create),
+    ):
+        run_cli(["training", "create", "p", "--gpu", "demo:2"])
+
+
+def test_dataset_flags_build_the_data_member(run_cli: CliRunner) -> None:
+    with mock.patch("dagnam.create_training_job", return_value={"id": "j"}) as create:
+        run_cli(
+            [
+                "training",
+                "create",
+                "p",
+                "--execution-mode",
+                "local",
+                "--dataset-id",
+                "d:train",
+                "--dataset-id",
+                "d:val",
+                "--dataset-version",
+                "d=v",
+                "--seed",
+                "0",
+                "--train-split",
+                "0.9",
+            ]
+        )
+    assert create.call_args.kwargs["config_overrides"]["data"] == {
+        "sources": [{"dataset_id": "d", "roles": ["train", "val"], "version": "v"}],
+        "seed": 0,
+        "splits": {"train": 0.9},
+    }
+
+
+def test_a_moved_price_tells_the_user_to_run_options_again(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    with (
+        mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS),
+        mock.patch("dagnam.create_training_job", side_effect=PriceChangedError("changed")),
+    ):
+        assert run_cli(["training", "create", "p"]) == 1
+    assert "options again" in capsys.readouterr().err
+
+
+def test_cli_prints_the_way_out(run_cli: CliRunner, capsys: StrCapture) -> None:
+    options = {
+        "options": [
+            {
+                "class": "demo",
+                "gpu_count": 1,
+                "selectable": False,
+                "reason": "too large",
+                "suggestion": {"class": "larger"},
+            }
+        ]
+    }
+    with mock.patch("dagnam.resources.training.compute_options", return_value=options):
+        assert run_cli(["training", "create", "p", "--gpu", "demo"]) == 1
+    assert "larger" in capsys.readouterr().err
+
+
+def test_options_and_pause(run_cli: CliRunner, capsys: StrCapture) -> None:
+    with mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS):
+        run_cli(["training", "options", "p"])
+        assert "demo" in capsys.readouterr().out
+    with mock.patch("dagnam.resources.training.pause_training_job", return_value={"id": "j"}):
+        run_cli(["training", "pause", "j"])
+        assert '"id"' in capsys.readouterr().out

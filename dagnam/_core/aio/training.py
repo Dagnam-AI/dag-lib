@@ -1,36 +1,23 @@
-"""Async training client methods.
-
-Async mirror of ``dagnam._core.client.training.TrainingClientMixin``: job
-lifecycle (create / register-local / token / get / list / cancel / bulk-delete),
-logs + metrics reads, local metrics-event upload, and a single-connection
-Server-Sent-Events stream.
-
-The connection/timeout wrapping that the sync mixin performs per call is handled
-once by the shared ``_request`` transport, so the request helpers below only map
-the response body. The SSE stream uses :func:`httpx_sse.aconnect_sse` (the async
-counterpart to the sync ``sseclient`` path) and decodes events through the shared
-:func:`dagnam._core.sse.parse_raw_event`.
-"""
+"""Async training jobs and event streams."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import cast
 
 import httpx
-from httpx_sse import aconnect_sse
+from httpx_sse import EventSource
 
-from dagnam._core.aio.base import BaseAsyncDagnamClient, content_disposition_safe_name
-from dagnam._core.client.base_download import SSE_READ_TIMEOUT, scrub_secret_params
+from dagnam._core.aio.base import content_disposition_safe_name
+from dagnam._core.aio.compute import AsyncComputeMixin
 from dagnam._core.client.common import (
     quote_path_segment,
+    raise_for_checkpoint,
     raise_for_generic,
     raise_for_training_job,
     raise_for_training_state,
     response_json_object,
     response_json_value,
-    stream_query_params,
 )
 from dagnam._core.exceptions import APIError, ResponseError, TrainingJobNotFoundError
 from dagnam._core.sse import (
@@ -48,7 +35,7 @@ from dagnam._types import (
 )
 
 
-class AsyncTrainingMixin(BaseAsyncDagnamClient):
+class AsyncTrainingMixin(AsyncComputeMixin):
     """Async Training resource methods for AsyncDagnamClient."""
 
     async def _training_req(
@@ -90,198 +77,105 @@ class AsyncTrainingMixin(BaseAsyncDagnamClient):
             return resp.text
 
     async def create_training_job(self, payload: JsonObject) -> JsonObject:
-        """Create a platform training job. ``POST /api/v1/training/jobs``."""
+        """Create a platform training job. ``POST /v2/training/jobs``."""
         return ensure_json_object(
             await self._training_req(
-                "POST", "/api/v1/training/jobs", json_body=payload, idempotent=True
+                "POST", "/v2/training/jobs", json_body=payload, idempotent=True
             )
         )
-
-    async def register_local_run(
-        self,
-        *,
-        project_id: str,
-        framework: str,
-        config: JsonObject,
-        max_duration_seconds: int | None = None,
-    ) -> JsonObject:
-        """Create a local-execution run that is never enqueued remotely."""
-        payload: JsonObject = {
-            "project_id": str(project_id),
-            "framework": framework,
-            "execution_mode": "local",
-            "config": config,
-        }
-        if max_duration_seconds is not None:
-            payload["max_duration_seconds"] = max_duration_seconds
-        return ensure_json_object(
-            await self._training_req("POST", "/api/v1/training/jobs", json_body=payload)
-        )
-
-    async def mint_run_token(self, job_id: str) -> JsonObject:
-        """Mint or refresh a short-lived upload token for one run."""
-        return ensure_json_object(
-            await self._training_req(
-                "POST",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}/stream-token",
-                job_id=job_id,
-            )
-        )
-
-    async def mint_training_stream_token(self, job_id: str) -> str:
-        """Mint a short-lived stream-access token for one training job's SSE stream."""
-        body = ensure_json_object(
-            await self._training_req(
-                "POST",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}/stream-access-token",
-                job_id=job_id,
-            )
-        )
-        return str(body["token"])
 
     async def get_training_job(self, job_id: str) -> JsonObject:
-        """Fetch one training job. ``GET /api/v1/training/jobs/{id}``."""
+        """Fetch one training job. ``GET /v2/training/jobs/{id}``."""
         return ensure_json_object(
             await self._training_req(
                 "GET",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}",
+                f"/v2/training/jobs/{quote_path_segment(job_id)}",
                 job_id=job_id,
             )
         )
 
     async def list_training_jobs(self, **filters: QueryValue) -> JsonObject:
-        """List training jobs for the credential. ``GET /api/v1/training/jobs``."""
+        """List training jobs for the credential. ``GET /v2/training/jobs``."""
         return ensure_json_object(
-            await self._training_req("GET", "/api/v1/training/jobs", params=filters)
+            await self._training_req("GET", "/v2/training/jobs", params=filters)
         )
 
     async def cancel_training_job(self, job_id: str) -> JsonObject:
-        """Cancel a non-terminal job. ``POST /api/v1/training/jobs/{id}/cancel``."""
+        """Cancel a non-terminal job. ``POST /v2/training/jobs/{id}/cancel``."""
         return ensure_json_object(
             await self._training_req(
                 "POST",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}/cancel",
+                f"/v2/training/jobs/{quote_path_segment(job_id)}/cancel",
                 job_id=job_id,
             )
         )
 
     async def restart_training_job(self, job_id: str) -> JsonObject:
-        """Restart a terminal job. ``POST /api/v1/training/jobs/{id}/restart``."""
+        """Restart a terminal job. ``POST /v2/training/jobs/{id}/restart``."""
         return ensure_json_object(
             await self._training_req(
                 "POST",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}/restart",
-                job_id=job_id,
-            )
-        )
-
-    async def resume_training_job(self, job_id: str) -> JsonObject:
-        """Async mirror of ``TrainingClientMixin.resume_training_job``."""
-        resp = await self._request(
-            "POST",
-            f"/api/v1/training/jobs/{quote_path_segment(job_id)}/resume",
-            raise_for=lambda r: raise_for_training_state(r, job_id),
-        )
-        return response_json_object(resp)
-
-    async def restore_from_checkpoint(self, job_id: str, checkpoint_id: str) -> JsonObject:
-        """Start a new job from one of a job's checkpoints; returns the new job.
-
-        ``POST /api/v1/training/jobs/{job_id}/checkpoints/{checkpoint_id}/restore``.
-        An API key with write access to training works, under the same checks as
-        :meth:`restart_training_job`.
-        """
-        return ensure_json_object(
-            await self._training_req(
-                "POST",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}"
-                f"/checkpoints/{quote_path_segment(checkpoint_id)}/restore",
-                job_id=job_id,
-            )
-        )
-
-    # ------------------------------------------------------- run artifacts
-
-    async def initiate_run_artifacts(self, job_id: str, payload: JsonObject) -> JsonObject:
-        """Async mirror of ``TrainingClientMixin.initiate_run_artifacts``."""
-        return ensure_json_object(
-            await self._training_req(
-                "POST",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}/artifacts",
-                job_id=job_id,
-                json_body=payload,
+                f"/v2/training/jobs/{quote_path_segment(job_id)}/restart",
                 idempotent=True,
+                job_id=job_id,
             )
         )
 
-    async def upload_run_artifact(self, job_id: str, artifact_id: str, file_path: Path) -> bool:
-        """Async mirror of ``TrainingClientMixin.upload_run_artifact``.
+    async def pause_training_job(self, job_id: str) -> JsonObject:
+        """Request a pause. The job may still be running when accepted."""
+        return await self._job_action(job_id, "pause", None)
 
-        ``httpx`` sets its own multipart boundary Content-Type even through
-        ``self._request`` (see ``AsyncModelsMixin.upload_model_artifact_direct``),
-        so no raw-client workaround is needed here. ``raise_for`` is applied by
-        hand because a 409 is not a failure: it means an earlier attempt already
-        committed these bytes, so the caller skips the file.
-        """
-        path = Path(file_path)
-        route = (
-            f"/api/v1/training/jobs/{quote_path_segment(job_id)}"
-            f"/artifacts/{quote_path_segment(artifact_id)}/upload"
-        )
-        with path.open("rb") as fh:
-            resp = await self._request("POST", route, files={"file": (path.name, fh)})
-        if resp.status_code == 409:
-            return False
-        raise_for_generic(resp, TrainingJobNotFoundError, job_id)
-        return True
+    async def resume_training_job(self, job_id: str, **settings: JsonValue) -> JsonObject:
+        """Start a new job from the paused job's checkpoint."""
+        return await self._job_action(job_id, "resume", settings)
 
-    async def complete_run_artifact(
-        self, job_id: str, artifact_id: str, payload: JsonObject
+    async def restore_from_checkpoint(
+        self, job_id: str, checkpoint_id: str, **settings: JsonValue
     ) -> JsonObject:
-        """Async mirror of ``TrainingClientMixin.complete_run_artifact``."""
-        return ensure_json_object(
-            await self._training_req(
-                "POST",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}"
-                f"/artifacts/{quote_path_segment(artifact_id)}/complete",
-                job_id=job_id,
-                json_body=payload,
-            )
+        return await self._job_action(
+            job_id,
+            f"checkpoints/{quote_path_segment(checkpoint_id)}/restore",
+            settings,
+            checkpoint_id,
         )
 
-    async def finalize_run_artifacts(self, job_id: str) -> JsonObject:
-        """Async mirror of ``TrainingClientMixin.finalize_run_artifacts``."""
-        return ensure_json_object(
-            await self._training_req(
-                "POST",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}/artifacts:finalize",
-                job_id=job_id,
-            )
+    async def _job_action(
+        self, job_id: str, action: str, body: JsonObject | None, checkpoint_id: str | None = None
+    ) -> JsonObject:
+        response = await self._request(
+            "POST",
+            f"/v2/training/jobs/{quote_path_segment(job_id)}/{action}",
+            json=body,
+            idempotent=body is not None,
+            raise_for=lambda r: (
+                raise_for_checkpoint(r, checkpoint_id or job_id)
+                if r.status_code == 410
+                else raise_for_training_state(r, job_id)
+            ),
         )
+        return response_json_object(response)
 
     async def estimate_training_resources(self, config: JsonObject) -> JsonObject:
         """Estimate compute cost for a training config.
 
-        ``POST /api/v1/training/estimate-resources`` (a collection route: the
+        ``POST /v2/training/estimate-resources`` (a collection route: the
         body is a ``TrainingConfig`` dict and there is no job to miss).
         """
         return ensure_json_object(
-            await self._training_req(
-                "POST", "/api/v1/training/estimate-resources", json_body=config
-            )
+            await self._training_req("POST", "/v2/training/estimate-resources", json_body=config)
         )
 
     async def get_allowed_strategies(self) -> JsonObject:
         """List distribution strategies available to the credential.
 
-        ``GET /api/v1/training/allowed-strategies`` returns a flat
+        ``GET /v2/training/allowed-strategies`` returns a flat
         ``{strategy_label: available}`` map plus a registry-driven
         ``required_tiers`` ``{strategy_label: tier}`` entry naming the minimum
         tier that unlocks each *lockable* strategy (free strategies omitted).
         The whole object is returned untouched.
         """
         return ensure_json_object(
-            await self._training_req("GET", "/api/v1/training/allowed-strategies")
+            await self._training_req("GET", "/v2/training/allowed-strategies")
         )
 
     async def _stream_training_download(
@@ -336,11 +230,11 @@ class AsyncTrainingMixin(BaseAsyncDagnamClient):
         )
 
     async def bulk_delete_training_jobs(self, job_ids: list[str]) -> JsonObject:
-        """Delete multiple jobs. ``POST /api/v1/training/jobs/bulk-delete``."""
+        """Delete multiple jobs. ``POST /v2/training/jobs/delete``."""
         return ensure_json_object(
             await self._training_req(
                 "POST",
-                "/api/v1/training/jobs/bulk-delete",
+                "/v2/training/jobs/delete",
                 json_body={"job_ids": [str(job_id) for job_id in job_ids]},
             )
         )
@@ -350,7 +244,7 @@ class AsyncTrainingMixin(BaseAsyncDagnamClient):
         return ensure_json_object(
             await self._training_req(
                 "GET",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}/logs",
+                f"/v2/training/jobs/{quote_path_segment(job_id)}/logs",
                 job_id=job_id,
                 params=filters,
             )
@@ -361,7 +255,7 @@ class AsyncTrainingMixin(BaseAsyncDagnamClient):
         return ensure_json_object(
             await self._training_req(
                 "GET",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}/metrics",
+                f"/v2/training/jobs/{quote_path_segment(job_id)}/metrics",
                 job_id=job_id,
                 params=filters,
             )
@@ -372,102 +266,29 @@ class AsyncTrainingMixin(BaseAsyncDagnamClient):
         return ensure_json_object(
             await self._training_req(
                 "GET",
-                f"/api/v1/training/jobs/{quote_path_segment(job_id)}/metrics/summary",
+                f"/v2/training/jobs/{quote_path_segment(job_id)}/metrics/summary",
                 job_id=job_id,
             )
         )
 
-    async def upload_training_events(
-        self,
-        job_id: str,
-        events: list[dict],
-        *,
-        source: dict | None = None,
-    ) -> JsonObject:
-        """Upload local training metrics events for an attached job."""
-        if not events:
-            return {"accepted": 0, "duplicates": 0}
-
-        from importlib.metadata import PackageNotFoundError, version
-
-        try:
-            sdk_version = version("dagnam")
-        except PackageNotFoundError:
-            sdk_version = "0+unknown"
-
-        # ``events``/``source`` are caller-supplied, by-contract JSON-serializable
-        # dicts (the signature mirrors the sync client); cast at this boundary so
-        # the strictly-typed ``_request`` transport accepts them.
-        payload = cast(
-            "JsonValue",
-            {
-                "events": events,
-                "source": source or {"kind": "local_attach", "sdk_version": sdk_version},
-            },
-        )
-        resp = await self._request(
-            "POST",
-            f"/api/v1/training/jobs/{quote_path_segment(job_id)}/metrics/events",
-            json=payload,
-            raise_for=lambda r: raise_for_training_job(r, job_id),
-        )
-        return response_json_object(resp)
-
     async def _open_training_stream(
         self, job_id: str, cursor: str | None
     ) -> AsyncIterator[SSEEvent]:
-        """One connection's worth of training events.
-
-        Mints a fresh stream token, connects, and yields parsed events. A
-        connect-time ConnectError/timeout is translated to ``APIError`` (which
-        the reconnect loop treats as non-transient and surfaces immediately); a
-        mid-stream transport drop propagates as an ``httpx.TransportError`` so
-        :func:`aiter_with_reconnect` reconnects.
-        """
-        token = await self.mint_training_stream_token(job_id)
-        job_path = quote_path_segment(job_id)
-        url = f"{self.api_url}/api/v1/streaming/training-jobs/{job_path}/stream"
-        headers = {"Accept": "text/event-stream"}
-        if cursor:
-            headers["Last-Event-ID"] = cursor
-        try:
-            async with aconnect_sse(
-                self._client,
-                "GET",
-                url,
-                params=stream_query_params(token),
-                headers=headers,
-                # A read timeout above the ~30s server heartbeat avoids spurious
-                # ReadTimeouts that would churn the reconnect loop; connect stays
-                # at self.timeout. Mirrors the sync SSE_READ_TIMEOUT.
-                timeout=httpx.Timeout(self.timeout, read=SSE_READ_TIMEOUT),
-            ) as event_source:
-                response = event_source.response
-                if not 200 <= response.status_code < 300:
-                    await response.aread()
-                    raise_for_training_job(response, job_id)
-                async for sse in event_source.aiter_sse():
-                    yield parse_raw_event(sse)
-        # The stream token rides in params, so scrub it out of the exception text.
-        except httpx.ConnectError as exc:
-            raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
-        except httpx.ConnectTimeout as exc:
-            raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
+        async with self._open_sse(
+            "GET",
+            f"/v2/training/jobs/{quote_path_segment(job_id)}/events",
+            raise_for=lambda r: raise_for_training_job(r, job_id),
+            last_event_id=cursor,
+        ) as response:
+            async for event in EventSource(response).aiter_sse():
+                yield parse_raw_event(event)
 
     def stream_training_events(
         self, job_id: str, last_event_id: str | None = None
     ) -> AsyncIterator[SSEEvent]:
         """Yield parsed SSE events for a training job, reconnecting transparently.
 
-        Async counterpart to the sync ``open_training_stream``. A dropped
-        connection (LB idle timeout, network blip, or the server closing when a
-        short-lived stream token expires) is reconnected with a freshly minted
-        token and the preserved ``Last-Event-ID`` cursor, so a multi-hour stream
-        survives; it ends only on a terminal event, or raises ``StreamError``
-        after repeated failures. A dropped stream is therefore never mistaken
-        for normal completion.
-
-        ``GET /api/v1/streaming/training-jobs/{job_id}/stream?token=...``
+        A reconnect sends the last event id and uses the same account credential.
         """
         return aiter_with_reconnect(
             lambda cursor: self._open_training_stream(job_id, cursor),

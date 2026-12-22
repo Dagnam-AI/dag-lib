@@ -32,7 +32,7 @@ def follow_training(
 ) -> Iterator[TrainingEvent]:
     """Like :func:`stream_training`, but it also ends when the job is paused.
 
-    A pause is recognised from the stream (a ``paused`` event, a ``status`` event whose
+    A pause is recognised from a job or end frame with paused status, from the stream (a ``paused`` event, a ``status`` event whose
     ``new_status`` is ``paused``, or a ``stream_end`` whose ``reason`` is ``paused``) and from
     the job itself: its status is read before the stream is opened, so a job that is already
     paused is reported at once, and then at most every ``check_every`` seconds as events or

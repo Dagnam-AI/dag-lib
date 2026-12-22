@@ -15,7 +15,6 @@ V1_PREFIX = "/api/v1"
 V1_FILES: frozenset[str] = frozenset(
     {
         "_core/aio/audit.py",
-        "_core/aio/checkpoints.py",
         "_core/aio/datasets.py",
         "_core/aio/deployments.py",
         "_core/aio/foundation.py",
@@ -24,7 +23,6 @@ V1_FILES: frozenset[str] = frozenset(
         "_core/aio/models.py",
         "_core/aio/training.py",
         "_core/client/audit.py",
-        "_core/client/checkpoints.py",
         "_core/client/common.py",
         "_core/client/datasets.py",
         "_core/client/deployments.py",

@@ -164,6 +164,7 @@ def push_checkpoint(
         return None
     try:
         client = DagnamClient(os.environ.get("DAGNAM_API_URL") or _DEFAULT_API_URL, token)
+        client.bind_run_token(job_id, token)
         return _send(client, job_id, Path(path), epoch, step)
     except Exception as exc:
         _remember(exc, epoch, step, log)

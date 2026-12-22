@@ -371,6 +371,8 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
 
     def _loop() -> None:
         upload_client = client_class(api_url, token)
+        # An attached job may be a platform run, whose batches name their container.
+        upload_client.bind_run_token(run_id, token, platform=source_kind == "local_attach")
         sink = uploader_mod.HTTPSink(
             upload_client,
             run_id,

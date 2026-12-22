@@ -17,6 +17,7 @@ from collections.abc import Sequence
 import logging
 import os
 from pathlib import Path
+import time
 
 import requests
 
@@ -28,9 +29,15 @@ from dagnam._core.client.base import (
 )
 from dagnam._core.client.base_download import ALLOW_REDIRECTS, scrub_secret_params
 from dagnam._core.config import load_config
-from dagnam._core.exceptions import APIError, ChecksumError, ModelError, ModelNotFoundError
+from dagnam._core.exceptions import (
+    APIError,
+    ChecksumError,
+    ModelError,
+    ModelNotFoundError,
+    TrainingStateError,
+)
 from dagnam._core.resolver import resolve_client
-from dagnam._types import JsonArray, JsonObject, JsonValue, ensure_json_array, ensure_json_object
+from dagnam._types import JsonArray, JsonObject, JsonValue
 from dagnam.data.cache import (
     cache_dir_name,
     compute_file_checksum,
@@ -207,6 +214,10 @@ def push(
     return resolved.finalize_model_version(version_id)
 
 
+# The platform publishes only once it has checked every file: ask again, about four minutes in all.
+_FINALIZE_WAITS = (5, 10, 20, 30, 30, 30, 30, 30, 30)
+
+
 def push_run_artifacts(
     *,
     files: Sequence[str],
@@ -217,53 +228,28 @@ def push_run_artifacts(
 ) -> JsonObject:
     """Publish a training run's own output to the registry, from inside the run.
 
-    The narrow counterpart to :func:`push`: the caller declares only the files
-    it produced, and the server derives the registry entry, the version, each
-    artifact's type and its storage key from the training job itself. So an
-    off-host or local run can hand back its weights with nothing but the
-    run-scoped credential it already has, which can write artifacts for its own
-    job and nothing else — it can neither name what it writes to nor reach any
-    other run. Use :func:`push` when the caller legitimately chooses the name
-    and slug of a model it is importing.
+    The narrow counterpart to :func:`push`: the caller declares only the files it
+    produced, and the platform derives the registry entry and version from the
+    training job. Each file is one artifact, its type read from its name
+    (``model.safetensors`` is the weights), so two files of one type are refused.
 
-    ``job_id`` defaults to ``DAGNAM_JOB_ID`` (set in the run's environment
-    alongside the ``DAGNAM_API_KEY`` run token), so a run pushes its own output
-    without being told which run it is.
+    ``job_id`` defaults to ``DAGNAM_JOB_ID``. Inside that job the resolved
+    credential is the run token; otherwise a run token is minted for the job.
+    A ``client`` you pass must already hold one.
 
-    The whole call is safely re-runnable, because version resolution is keyed
-    on the job and every entry of the push response says whether its bytes are
-    already in: an entry marked ``committed`` is skipped outright — not
-    re-uploaded, not re-completed — and carries no upload capability, since a
-    verified artifact's bytes are frozen and the version's digest is computed
-    over them. So an interrupted push uploads only what is left, a finished one
-    comes back with an empty artifact list and ``status == "ready"``, and
-    finalize is the single commit point: until it succeeds nothing downstream
-    resolves the version.
+    Safe to run again: a file the platform has already verified is skipped, and
+    a published version is answered unchanged.
 
-    Returns the finalized version (``{"version_id", "status": "ready", ...}``).
-
-    Every leg surfaces: a push that dies part-way never reports success, and
-    never leaves a finalized version behind. **A caller that must survive a
-    failed push — a training run whose compute is already spent — should catch
-    ``DagnamError``, never ``APIError`` alone**, because the object-storage
-    upload leg (the production path) raises ``ModelError``, which is not an
-    ``APIError``. Only ``FileNotFoundError``/``OSError`` fall outside
-    ``DagnamError``, and both are raised before any network call.
+    Returns ``{"version_id", "status": "ready"}``.
 
     Raises:
-        FileNotFoundError: a path in ``files`` does not exist. Checked up
-            front, before any network call, so a typo never leaves an orphaned
-            draft version on the server. (``OSError`` if a file is unreadable
-            or disappears between that check and being sized.)
-        ModelError: no job id was given and none is in the environment, or an
-            upload to a presigned object-storage URL was rejected (e.g. an
-            expired signature).
-        AuthError: no credential was resolved, or the server rejected it.
-        TrainingJobNotFoundError: no such job, not this credential's, or no
-            version to push to — one uniform answer for all three.
-        QuotaExceededError: a plan limit or size ceiling refused the upload.
-        APIError: any other rejection, a transport failure on an API leg, or a
-            malformed response body (``ResponseError``).
+        FileNotFoundError: a path in ``files`` does not exist, before any request.
+        ModelError: no job id, or two files of one artifact type.
+        UploadError: storage did not take a file.
+        AuthError: no usable run token.
+        TrainingJobNotFoundError: no such job, or the run token opens nothing now.
+        TrainingStateError: the job takes no artifacts.
+        APIError: any other refusal, including a model still unverified after the waits.
     """
     paths = [Path(file_str) for file_str in files]
     for path in paths:
@@ -276,37 +262,33 @@ def push_run_artifacts(
             "no training job id: pass job_id=... or set DAGNAM_JOB_ID in the run's environment"
         )
 
+    typed = {_infer_artifact_type(path): path for path in paths}
+    if len(typed) != len(paths):
+        raise ModelError("two files are the same artifact type; push one file of each type")
+
     resolved = resolve_client(client, api_key, api_url)
-    payload: JsonObject = {
-        "files": [{"filename": p.name, "size_bytes": p.stat().st_size} for p in paths]
-    }
-    opened = resolved.initiate_run_artifacts(run_id, payload)
+    if client is None:
+        if run_id == os.environ.get("DAGNAM_JOB_ID"):
+            resolved.bind_run_token(run_id, resolved.api_key)
+        else:
+            resolved.mint_run_token(run_id)
 
-    by_name = {p.name: p for p in paths}
-    for entry in ensure_json_array(opened.get("artifacts") or []):
-        target = ensure_json_object(entry)
-        if target.get("committed"):
-            # Already uploaded and verified by an earlier attempt: the entry carries no
-            # write capability (no route, no presigned URL), because those bytes are
-            # frozen, their digest computed at finalize.
-            continue
-        file_path = by_name[str(target["filename"])]
-        artifact_id = str(target["artifact_id"])
-        if target["upload_method"] == "PUT":
-            _put_to_presigned_url(str(target["upload_url"]), file_path, target.get("headers"))
-        elif not resolved.upload_run_artifact(run_id, artifact_id, file_path):
-            # An earlier attempt already committed these bytes; the registry
-            # freezes a verified artifact, so resuming skips it.
-            continue
-        resolved.complete_run_artifact(
-            run_id,
-            artifact_id,
-            {
-                "sha256": compute_file_checksum(file_path),
-                "size_bytes": file_path.stat().st_size,
-            },
-        )
+    for name, path in typed.items():
+        try:
+            resolved.upload_run_artifact(
+                run_id, path, name=name, sha256=compute_file_checksum(path)
+            )
+        except TrainingStateError as exc:
+            if exc.reason != "duplicate_artifact":
+                raise
 
+    for wait in _FINALIZE_WAITS:
+        try:
+            return resolved.finalize_run_artifacts(run_id)
+        except APIError as exc:
+            if exc.status_code != 422:
+                raise
+        time.sleep(wait)
     return resolved.finalize_run_artifacts(run_id)
 
 

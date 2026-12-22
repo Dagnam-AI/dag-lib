@@ -43,7 +43,7 @@ def _render_checkpoints(result: object) -> str:
     rows = [
         {
             **checkpoint,
-            "size": human_size(_numeric_json_value(checkpoint.get("file_size"))),
+            "size": human_size(_numeric_json_value(checkpoint.get("size_bytes"))),
         }
         for checkpoint in checkpoints
         if isinstance(checkpoint, dict)

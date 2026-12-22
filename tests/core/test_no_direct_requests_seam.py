@@ -31,7 +31,6 @@ _ALLOWED_SITES = {
     ("datasets.py", "upload_dataset"),  # multipart, timeout=None
     ("hub.py", "upload_model_file"),  # multipart data= streamed body with Content-Length
     ("models.py", "upload_model_artifact_direct"),  # multipart files={"file": ...}
-    ("training.py", "upload_run_artifact"),  # multipart files={"file": ...}
     # Unauthenticated registration POST — _request always attaches the bearer
     # auth header this must NOT send.
     ("account.py", "register"),

@@ -14,7 +14,7 @@ from dagnam._core.client.hub import HubClientMixin
 from dagnam._core.client.inference import InferenceClientMixin
 from dagnam._core.client.models import ModelsClientMixin
 from dagnam._core.client.projects import ProjectsClientMixin
-from dagnam._core.client.training import TrainingClientMixin
+from dagnam._core.client.runs import RunsClientMixin
 
 
 class DagnamClient(
@@ -28,7 +28,7 @@ class DagnamClient(
     ModelsClientMixin,
     ProjectsClientMixin,
     CodegenClientMixin,
-    TrainingClientMixin,
+    RunsClientMixin,
     FoundationClientMixin,
     BaseDagnamClient,
 ):

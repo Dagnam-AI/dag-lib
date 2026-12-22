@@ -23,6 +23,8 @@ from dagnam.cli.training import (
     cmd_training_logs,
     cmd_training_metrics,
     cmd_training_metrics_summary,
+    cmd_training_options,
+    cmd_training_pause,
     cmd_training_restart,
     cmd_training_restore,
     cmd_training_resume,
@@ -51,66 +53,50 @@ def register_training(subparsers: SubParsersAction) -> None:
     )
     training_sub = training_cmd.add_subparsers(dest="training_command", required=True)
 
-    training_create = training_sub.add_parser(
-        "create",
-        help="Create a training job.",
-        description="Create a platform training job for a project.",
-    )
-    training_create.add_argument("project_id", help="ID of the project to train.")
-    training_create.add_argument(
-        "--framework", default="pytorch", help="pytorch, tensorflow, or flax (default: pytorch)."
-    )
-    training_create.add_argument(
-        "--epochs", type=int, required=True, help="Number of training epochs (required)."
-    )
-    training_create.add_argument(
-        "--batch-size", type=int, required=True, help="Training batch size (required)."
-    )
-    training_create.add_argument(
-        "--learning-rate", type=float, required=True, help="Initial learning rate (required)."
-    )
-    training_create.add_argument(
-        "--optimizer",
-        required=True,
-        help="adam, adamw, sgd, rmsprop, or adagrad (required).",
-    )
-    training_create.add_argument(
-        "--loss-function", required=True, help="Loss function name (required)."
-    )
-    training_create.add_argument(
-        "--dataset-id", required=True, help="Training dataset ID (required)."
-    )
-    training_create.add_argument("--val-dataset-id", help="Validation dataset ID (optional).")
-    training_create.add_argument("--test-dataset-id", help="Test dataset ID (optional).")
-    training_create.add_argument(
-        "--train-split", type=float, default=0.8, help="Train split ratio (default: 0.8)."
-    )
-    training_create.add_argument(
-        "--val-split", type=float, default=0.1, help="Validation split ratio (default: 0.1)."
-    )
-    training_create.add_argument(
-        "--test-split", type=float, default=0.1, help="Test split ratio (default: 0.1)."
-    )
-    training_create.add_argument(
-        "--max-duration-seconds", type=int, help="Hard cap on run time, in seconds."
-    )
-    training_create.add_argument(
-        "--confirm-resource-warning",
-        action="store_true",
-        help="Acknowledge a soft resource warning and proceed.",
-    )
-    training_create.add_argument(
-        "--config",
-        help="Advanced TrainingConfig overrides as a JSON literal or @path/to/file.json.",
-    )
-    training_create.set_defaults(func=cmd_training_create)
+    for name, handler in (
+        ("create", cmd_training_create),
+        ("estimate", cmd_training_estimate),
+        ("options", cmd_training_options),
+    ):
+        parser = training_sub.add_parser(name, help=f"Training {name} for a project.")
+        parser.add_argument("project_id")
+        parser.add_argument("--framework", default="pytorch")
+        parser.add_argument("--epochs", type=int)
+        parser.add_argument("--batch-size", type=int)
+        parser.add_argument("--learning-rate", type=float)
+        parser.add_argument("--optimizer")
+        parser.add_argument("--loss-function")
+        parser.add_argument("--dataset-id", action="append", metavar="ID[:ROLE]")
+        parser.add_argument("--dataset-version", action="append", metavar="ID=VERSION")
+        parser.add_argument("--seed", type=int)
+        for split in ("train", "val", "test"):
+            parser.add_argument(f"--{split}-split", type=float)
+            if split != "train":
+                parser.add_argument(f"--{split}-dataset-id")
+        parser.add_argument("--config", help="JSON overrides or @path")
+        if name == "create":
+            parser.add_argument("--execution-mode", choices=("local", "platform"))
+            parser.add_argument("--audit-id")
+            parser.add_argument("--gpu", metavar="CLASS[:COUNT]")
+            parser.add_argument("--confirm-resource-warning", action="store_true", default=None)
+        else:
+            add_collection_output_args(parser)
+        if name != "estimate":
+            parser.add_argument("--max-duration-seconds", type=int)
+        parser.set_defaults(func=handler)
+
+    pause = training_sub.add_parser("pause", help="Request a pause.")
+    pause.add_argument("job_id")
+    pause.set_defaults(func=cmd_training_pause)
 
     training_list = training_sub.add_parser(
         "list", help="List training jobs.", description="List your training jobs."
     )
+    for flag in ("framework", "device", "created-after", "kind", "order"):
+        training_list.add_argument("--" + flag)
     training_list.add_argument("--status", help="Filter by status (comma-separated).")
     training_list.add_argument("--project-id", help="Filter by project ID.")
-    training_list.add_argument("--page", type=int, default=1, help="Page number (default: 1).")
+    training_list.add_argument("--cursor", help="The previous page's next_cursor.")
     training_list.add_argument(
         "--limit", type=int, default=20, help="Results per page (default: 20)."
     )
@@ -142,7 +128,7 @@ def register_training(subparsers: SubParsersAction) -> None:
         "resume",
         help="Resume a paused training job.",
         description=(
-            "Continue a paused training job from its last saved checkpoint, under the same id. "
+            "Continue a paused training job from its last saved checkpoint, as a new job. "
             "The next stretch is charged up front."
         ),
     )
@@ -157,47 +143,6 @@ def register_training(subparsers: SubParsersAction) -> None:
     training_restore.add_argument("job_id", help="ID of the training job.")
     training_restore.add_argument("checkpoint_id", help="ID of the checkpoint to restore from.")
     training_restore.set_defaults(func=cmd_training_restore)
-
-    training_estimate = training_sub.add_parser(
-        "estimate",
-        help="Estimate training resources.",
-        description="Estimate compute cost for a training config without creating a job.",
-    )
-    training_estimate.add_argument(
-        "--epochs", type=int, required=True, help="Number of training epochs (required)."
-    )
-    training_estimate.add_argument(
-        "--batch-size", type=int, required=True, help="Training batch size (required)."
-    )
-    training_estimate.add_argument(
-        "--learning-rate", type=float, required=True, help="Initial learning rate (required)."
-    )
-    training_estimate.add_argument(
-        "--optimizer", required=True, help="adam, adamw, sgd, rmsprop, or adagrad (required)."
-    )
-    training_estimate.add_argument(
-        "--loss-function", required=True, help="Loss function name (required)."
-    )
-    training_estimate.add_argument(
-        "--dataset-id", required=True, help="Training dataset ID (required)."
-    )
-    training_estimate.add_argument("--val-dataset-id", help="Validation dataset ID (optional).")
-    training_estimate.add_argument("--test-dataset-id", help="Test dataset ID (optional).")
-    training_estimate.add_argument(
-        "--train-split", type=float, default=0.8, help="Train split ratio (default: 0.8)."
-    )
-    training_estimate.add_argument(
-        "--val-split", type=float, default=0.1, help="Validation split ratio (default: 0.1)."
-    )
-    training_estimate.add_argument(
-        "--test-split", type=float, default=0.1, help="Test split ratio (default: 0.1)."
-    )
-    training_estimate.add_argument(
-        "--config",
-        help="Advanced TrainingConfig overrides as a JSON literal or @path/to/file.json.",
-    )
-    add_collection_output_args(training_estimate)
-    training_estimate.set_defaults(func=cmd_training_estimate)
 
     training_strategies = training_sub.add_parser(
         "allowed-strategies",
@@ -251,7 +196,7 @@ def register_training(subparsers: SubParsersAction) -> None:
         help="Filter by log level.",
     )
     training_logs.add_argument("--source", help="Filter by source, such as stdout or system.")
-    training_logs.add_argument("--page", type=int, default=1, help="Page number (default: 1).")
+    training_logs.add_argument("--cursor", help="The previous page's next_cursor.")
     training_logs.add_argument(
         "--limit", type=int, default=100, help="Results per page (default: 100)."
     )
@@ -272,7 +217,7 @@ def register_training(subparsers: SubParsersAction) -> None:
         action="store_true",
         help="Return the final metric value for each epoch and metric type.",
     )
-    training_metrics.add_argument("--page", type=int, default=1, help="Page number (default: 1).")
+    training_metrics.add_argument("--cursor", help="The previous page's next_cursor.")
     training_metrics.add_argument(
         "--limit", type=int, default=100, help="Results per page (default: 100)."
     )

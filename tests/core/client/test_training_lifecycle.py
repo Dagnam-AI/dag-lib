@@ -24,10 +24,10 @@ if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
-RESTART = f"{API}/api/v1/training/jobs/j1/restart"
-RESTORE = f"{API}/api/v1/training/jobs/j1/checkpoints/c1/restore"
-ESTIMATE = f"{API}/api/v1/training/estimate-resources"
-STRATEGIES = f"{API}/api/v1/training/allowed-strategies"
+RESTART = f"{API}/v2/training/jobs/j1/restart"
+RESTORE = f"{API}/v2/training/jobs/j1/checkpoints/c1/restore"
+ESTIMATE = f"{API}/v2/training/estimate-resources"
+STRATEGIES = f"{API}/v2/training/allowed-strategies"
 
 
 # ----------------------------------------------------------------- restart
@@ -46,7 +46,12 @@ def test_restart_402_raises_quota(client: DagnamClient, rmock: RequestsMocker) -
 
 
 def test_restart_404_raises_not_found(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(RESTART, status_code=404, text="missing")
+    rmock.post(
+        RESTART,
+        status_code=404,
+        headers={"Content-Type": "application/problem+json"},
+        text="missing",
+    )
     with pytest.raises(TrainingJobNotFoundError):
         client.restart_training_job("j1")
 
@@ -62,7 +67,12 @@ def test_restore_returns_new_job(client: DagnamClient, rmock: RequestsMocker) ->
 
 
 def test_restore_404_raises_not_found(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(RESTORE, status_code=404, text="missing")
+    rmock.post(
+        RESTORE,
+        status_code=404,
+        headers={"Content-Type": "application/problem+json"},
+        text="missing",
+    )
     with pytest.raises(TrainingJobNotFoundError):
         client.restore_from_checkpoint("j1", "c1")
 
