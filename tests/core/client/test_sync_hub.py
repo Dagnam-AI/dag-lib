@@ -401,3 +401,12 @@ def test_a_full_inspection_queue_is_waited_out(
 @pytest.mark.parametrize("name", ["model.gguf", "NOTICE", "LICENSE"])
 def test_gguf_weights_and_license_files_are_accepted(name: str) -> None:
     check_format(name)
+
+
+def test_accepting_stale_terms_says_to_look_again(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    body = {"code": "validation_failed", "detail": "accept"}
+    rmock.post(ROOT + "/m/licence-acceptance", status_code=422, json=body)
+    with pytest.raises(HubError, match="terms changed"):
+        client.accept_hub_license("m", "custom", "old")

@@ -49,7 +49,7 @@ problem, tell the user to run `dagnam login` (browser) or `dagnam login --key`. 
 Read / build / generate / preview run freely. For anything that **spends money, is
 irreversible, or is public** — create a training job, create/delete a deployment, delete a
 project or training job, resume/restart/restore a training job (each charges credits up
-front), or publish a model to the hub — you MUST first show a plan and get
+front), accept a model's license, or publish a model to the hub — you MUST first show a plan and get
 explicit user confirmation before executing:
 1. Use native previews where they exist: `dagnam.codegen.validate(project_id)` then
    `dagnam.codegen.preview(project_id)`; for training, leave `confirm_resource_warning=False`
@@ -59,6 +59,9 @@ explicit user confirmation before executing:
    `python scripts/plan.py --action <deploy|train|publish|delete> --param key=value ...`
    to print the execution plan, then STOP and ask the user to confirm.
 3. Only after the user says go, make the real call.
+
+A license has no plan to print: show the user its name and where its terms are, and accept only
+when they say they accept.
 
 > A PreToolUse guard hook additionally denies un-confirmed costly `dagnam` commands
 > (CLI and SDK shapes). It is **best-effort defense-in-depth only** — it can be

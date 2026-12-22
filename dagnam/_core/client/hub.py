@@ -20,10 +20,14 @@ from dagnam._core.client.common import (
     response_json_object,
 )
 from dagnam._core.client.dataset_upload import DatasetUploadMixin, FileSource, fields
-from dagnam._core.exceptions import APIError, ChecksumError, ResponseError
+from dagnam._core.exceptions import APIError, ChecksumError, HubError, ResponseError
 from dagnam._core.pagination import page_params
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, QueryParams, QueryValue
+
+TERMS_CHANGED = (
+    "Not accepted: the terms changed or were not named. Run the download again to see them."
+)
 
 
 def model(model_id: str) -> str:
@@ -357,7 +361,12 @@ class HubClientMixin(DatasetUploadMixin):
 
     def accept_hub_license(self, model_id: str, license: str, terms_sha256: str = "") -> None:
         body: JsonObject = {"accept": [{"licence": license, "terms_sha256": terms_sha256}]}
-        self._hub("POST", model(model_id) + "/licence-acceptance", model_id, body=body)
+        try:
+            self._hub("POST", model(model_id) + "/licence-acceptance", model_id, body=body)
+        except HubError as exc:
+            if str(exc) != "accept":  # the field name the platform's 422 answers with
+                raise
+            raise HubError(TERMS_CHANGED) from exc
 
     def use_hub_model_in_studio(
         self, model_id: str, payload: JsonObject | None = None

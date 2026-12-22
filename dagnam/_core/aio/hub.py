@@ -12,6 +12,7 @@ from dagnam._core.aio.dataset_upload import AsyncDatasetUploadMixin
 from dagnam._core.client.common import raise_for_hub, response_json_object
 from dagnam._core.client.dataset_upload import FileSource, fields
 from dagnam._core.client.hub import (
+    TERMS_CHANGED,
     check_format,
     check_version,
     checked_update,
@@ -22,7 +23,7 @@ from dagnam._core.client.hub import (
     training_body,
     version_path,
 )
-from dagnam._core.exceptions import APIError, ResponseError
+from dagnam._core.exceptions import APIError, HubError, ResponseError
 from dagnam._core.pagination import page_params
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, QueryParams, QueryValue
@@ -215,7 +216,12 @@ class AsyncHubMixin(AsyncDatasetUploadMixin):
 
     async def accept_hub_license(self, model_id: str, license: str, terms_sha256: str = "") -> None:
         body: JsonObject = {"accept": [{"licence": license, "terms_sha256": terms_sha256}]}
-        await self._hub("POST", model(model_id) + "/licence-acceptance", model_id, body=body)
+        try:
+            await self._hub("POST", model(model_id) + "/licence-acceptance", model_id, body=body)
+        except HubError as exc:
+            if str(exc) != "accept":  # the field name the platform's 422 answers with
+                raise
+            raise HubError(TERMS_CHANGED) from exc
 
     async def use_hub_model_in_studio(
         self, model_id: str, payload: JsonObject | None = None

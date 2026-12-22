@@ -182,18 +182,29 @@ def _credits(source: JsonObject, text: str) -> Exception:
     )
 
 
+def _license_owed(source: JsonObject, text: str) -> Exception:
+    name = _text(source, "licence")
+    url = safe_https_url(source, "terms_url")
+    said = [text.rstrip(".") + "."]
+    if name:
+        said.append(f"License: {name}.")
+    if url:
+        said.append(f"Terms: {url}")
+    return LicenseAcceptanceRequiredError(
+        " ".join(said),
+        model_id=_text(source, "model_id"),
+        license=name,
+        terms_url=url,
+        terms_sha256=_text(source, "terms_sha256") or "",
+    )
+
+
 def _by_code(
     status: int, code: str, source: JsonObject, text: str, rid: str | None
 ) -> Exception | None:
     """The exception a ``code`` names, or None when the code is the route mapper's to read."""
     if code == "licence_acceptance_required":
-        return LicenseAcceptanceRequiredError(
-            text,
-            model_id=_text(source, "model_id"),
-            license=_text(source, "licence"),
-            terms_url=safe_https_url(source, "terms_url"),
-            terms_sha256=_text(source, "terms_sha256") or "",
-        )
+        return _license_owed(source, text)
     if code == "insufficient_credits":
         return _credits(source, text)
     if code in _QUOTA_CODES:

@@ -39,8 +39,9 @@ _COSTLY = re.compile(
     r"|deployments?\s*\.\s*(?:create|delete|deploy_model_version)"  # SDK shape of the above
     r"|training\s*\.\s*(?:create|delete)"  # SDK: dagnam.training.create(
     r"|projects?\s*\.\s*delete"
-    r"|hub\s+publish"  # CLI: dagnam hub publish (public by default)
-    r"|hub\s+accept-license|accept_(?:hub_)?license"  # a legal agreement in the user's name
+    r"|hub[\s\\]+publish"  # CLI: dagnam hub publish (public by default), also line-continued
+    r"|hub[\s\\]+accept-license|accept_(?:hub_)?license"  # a legal agreement in the user's name
+    r"|licence-acceptance"  # the same agreement, sent to the platform's route by hand
     r"|hub\s+version\s+create"  # CLI: dagnam hub version create (publishes a version)
     r"|hub\s*\.\s*(?:create|publish|finalize)"  # SDK: publish to the hub / make a draft live
     r"|(?:resume|restart|restore_checkpoint)\s*\("  # SDK: dagnam.resume(jid), restart(jid), ...
@@ -59,7 +60,9 @@ _CONFIRMED = re.compile(r"(?:^|[;&|\n]\s*)DAGNAM_CONFIRM=1\b")
 _DENY_REASON = (
     "Dagnam guardrail: this is a costly/irreversible action. Show the user an execution "
     "plan (scripts/plan.py, or codegen.validate/preview + account.entitlements) and get "
-    "explicit confirmation, then re-run the command prefixed with DAGNAM_CONFIRM=1."
+    "explicit confirmation, then re-run the command prefixed with DAGNAM_CONFIRM=1. "
+    "To accept a model's license, show the user the license and where its terms are, and run "
+    "it only after they say they accept."
 )
 
 

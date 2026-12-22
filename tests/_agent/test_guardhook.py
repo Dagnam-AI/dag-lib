@@ -296,3 +296,19 @@ def test_allows_reading_a_training_job(
 )
 def test_accepting_a_license_needs_confirmation(command: str) -> None:
     assert guardhook._COSTLY.search(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dagnam hub \\\n  accept-license m1 --license gemma",
+        "curl -X POST https://api.dagnam.ai/v2/hub/models/m1/licence-acceptance",
+    ],
+)
+def test_other_shapes_of_accepting_a_license_are_denied(
+    command: str, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    event = {"tool_input": {"command": command}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+    assert guardhook.main() == 0
+    assert "deny" in capsys.readouterr().out

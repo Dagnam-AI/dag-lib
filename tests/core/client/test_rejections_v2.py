@@ -165,3 +165,13 @@ def test_a_license_link_that_is_not_https_is_dropped() -> None:
 )
 def test_a_link_that_could_mislead_is_dropped(url: str) -> None:
     assert safe_https_url({"u": url}, "u") is None
+
+
+def test_the_license_message_names_the_license_and_its_link() -> None:
+    body = (
+        '{"code": "licence_acceptance_required", "detail": "Accept it",'
+        ' "licence": "gemma", "terms_url": "https://example.test/terms"}'
+    )
+    with pytest.raises(LicenseAcceptanceRequiredError) as ei:
+        rejections.check_common(_v2(403, text=body))
+    assert "License: gemma. Terms: https://example.test/terms" in str(ei.value)
