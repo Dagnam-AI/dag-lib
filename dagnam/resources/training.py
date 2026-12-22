@@ -19,7 +19,7 @@ from dagnam._core.sse import (
     SSEEvent,
     iter_with_reconnect,
 )
-from dagnam._types import JsonObject, QueryValue
+from dagnam._types import JsonObject, JsonValue, QueryValue
 
 TrainingEvent = SSEEvent
 
@@ -37,7 +37,6 @@ def stream_training(
     """Yield training events for ``job_id`` until the job terminates."""
     resolved = resolve_client(client, api_key, api_url)
 
-    # open_training_stream mints a fresh stream token per call, so iter_with_reconnect re-mints on every reconnect.
     def _open(cursor: Optional[str]):
         return resolved.open_training_stream(job_id, last_event_id=cursor)
 
@@ -60,94 +59,108 @@ def _stringify_id(value: object) -> str:
     return str(value)
 
 
-def _build_training_config(
+def build_training_config(
     *,
-    epochs: int,
-    batch_size: int,
-    learning_rate: float,
-    optimizer: str,
-    loss_function: str,
-    training_dataset_id: str | UUID,
-    validation_dataset_id: Optional[str | UUID],
-    test_dataset_id: Optional[str | UUID],
-    train_split: float,
-    val_split: float,
-    test_split: float,
-    config_overrides: Optional[JsonObject],
+    epochs: int | None = None,
+    batch_size: int | None = None,
+    learning_rate: float | None = None,
+    optimizer: str | None = None,
+    loss_function: str | None = None,
+    training_dataset_id: str | UUID | None = None,
+    validation_dataset_id: Optional[str | UUID] = None,
+    test_dataset_id: Optional[str | UUID] = None,
+    train_split: float | None = None,
+    val_split: float | None = None,
+    test_split: float | None = None,
+    data: JsonObject | None = None,
+    config_overrides: Optional[JsonObject] = None,
 ) -> JsonObject:
-    """Assemble the backend ``TrainingConfig`` body from hyperparameters + splits.
-
-    Shared by :func:`create_training_job` and :func:`estimate_resources` so the
-    two never drift; ``config_overrides`` is merged on top of the built config.
-    """
-    dataset_config: JsonObject = {
-        "training_dataset_id": _stringify_id(training_dataset_id),
-        "train_split": train_split,
-        "val_split": val_split,
-        "test_split": test_split,
-    }
-    if validation_dataset_id is not None:
-        dataset_config["validation_dataset_id"] = _stringify_id(validation_dataset_id)
-    if test_dataset_id is not None:
-        dataset_config["test_dataset_id"] = _stringify_id(test_dataset_id)
-
-    config: JsonObject = {
+    config: JsonObject = {}
+    settings: JsonObject = {
         "epochs": epochs,
         "batch_size": batch_size,
         "learning_rate": learning_rate,
         "optimizer": optimizer,
         "loss_function": loss_function,
-        "dataset_config": dataset_config,
     }
-    if config_overrides:
-        config.update(config_overrides)
+    config.update({k: v for k, v in settings.items() if v is not None})
+    inputs: JsonObject = dict(data or {})
+    splits = {
+        k: v
+        for k, v in (("train", train_split), ("val", val_split), ("test", test_split))
+        if v is not None
+    }
+    if splits:
+        inputs["splits"] = dict[str, JsonValue](splits)
+    separate = validation_dataset_id is not None or test_dataset_id is not None
+    sources: list[JsonValue] = []
+    for role, dataset in (
+        ("train", training_dataset_id),
+        ("val", validation_dataset_id),
+        ("test", test_dataset_id),
+    ):
+        if dataset is not None:
+            source: JsonObject = {"dataset_id": str(dataset)}
+            if separate:
+                source["roles"] = [role]
+            sources.append(source)
+    if sources:
+        inputs["sources"] = sources
+    if inputs:
+        config["data"] = inputs
+    config.update(config_overrides or {})
     return config
+
+
+def compute_options(
+    project_id: str | UUID,
+    framework: str = "pytorch",
+    config: JsonObject | None = None,
+    *,
+    max_duration_seconds: int | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    payload: JsonObject = {"project_id": str(project_id), "framework": framework}
+    if config:
+        payload["config"] = config
+    if max_duration_seconds is not None:
+        payload["max_duration_seconds"] = max_duration_seconds
+    return resolve_client(client, api_key, api_url).training_compute_options(payload)
 
 
 def create_training_job(
     project_id: str | UUID,
     *,
-    epochs: int,
-    batch_size: int,
-    learning_rate: float,
-    optimizer: str,
-    loss_function: str,
-    training_dataset_id: str | UUID,
+    epochs: int | None = None,
+    batch_size: int | None = None,
+    learning_rate: float | None = None,
+    optimizer: str | None = None,
+    loss_function: str | None = None,
+    training_dataset_id: str | UUID | None = None,
     framework: str = "pytorch",
     validation_dataset_id: Optional[str | UUID] = None,
     test_dataset_id: Optional[str | UUID] = None,
-    train_split: float = 0.8,
-    val_split: float = 0.1,
-    test_split: float = 0.1,
+    train_split: float | None = None,
+    val_split: float | None = None,
+    test_split: float | None = None,
+    data: JsonObject | None = None,
     config_overrides: Optional[JsonObject] = None,
     max_duration_seconds: Optional[int] = None,
-    confirm_resource_warning: bool = False,
+    confirm_resource_warning: bool | None = None,
+    compute: JsonObject | None = None,
+    rate_id: str | None = None,
+    execution_mode: str | None = None,
+    audit_id: str | None = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Create a platform training job and return the created job record.
-
-    The required hyperparameters and dataset split are assembled into the
-    backend ``TrainingConfig``. Pass ``config_overrides`` to set advanced
-    ``TrainingConfig`` fields (``lr_scheduler``, ``regularization``,
-    ``compute_config``, ``logging_config``, ``resume_*``, etc.); they are merged on
-    top of the built config. For total control over the request body, call
-    :meth:`DagnamClient.create_training_job` with a raw payload instead.
-
-    >>> job = dagnam.create_training_job(
-    ...     "proj_abc",
-    ...     epochs=2,
-    ...     batch_size=32,
-    ...     learning_rate=1e-3,
-    ...     optimizer="adam",
-    ...     loss_function="cross_entropy",
-    ...     training_dataset_id="ds_123",
-    ... )
-    """
+    """Start a run, leaving omitted settings to the saved design."""
     resolved = resolve_client(client, api_key, api_url)
 
-    config = _build_training_config(
+    config = build_training_config(
         epochs=epochs,
         batch_size=batch_size,
         learning_rate=learning_rate,
@@ -159,19 +172,24 @@ def create_training_job(
         train_split=train_split,
         val_split=val_split,
         test_split=test_split,
+        data=data,
         config_overrides=config_overrides,
     )
 
     payload: JsonObject = {
         "project_id": _stringify_id(project_id),
         "framework": framework,
-        "config": config,
+        "config": config or None,
+        "compute": compute,
+        "rate_id": rate_id,
+        "execution_mode": execution_mode,
+        "audit_id": audit_id,
         "confirm_resource_warning": confirm_resource_warning,
     }
     if max_duration_seconds is not None:
         payload["max_duration_seconds"] = max_duration_seconds
 
-    return resolved.create_training_job(payload)
+    return resolved.create_training_job({k: v for k, v in payload.items() if v is not None})
 
 
 def get_training_job(
@@ -188,11 +206,14 @@ def get_training_job(
 
 def list_training_jobs(
     *,
-    page: int = 1,
+    cursor: str | None = None,
     limit: int = 20,
     status: Optional[str | Sequence[str]] = None,
     project_id: Optional[str | UUID] = None,
-    sort_by: str = "created_at",
+    framework: str | None = None,
+    device: str | None = None,
+    created_after: str | None = None,
+    kind: str | None = None,
     order: str = "desc",
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -201,19 +222,22 @@ def list_training_jobs(
     """List training jobs visible to the current credential.
 
     ``status`` accepts a single status or a sequence; it is sent to the backend
-    as the comma-separated ``status_filter`` query parameter.
+    as the comma-separated ``status`` query parameter.
 
     >>> dagnam.list_training_jobs(status=["running", "completed"])["items"]
     """
     resolved = resolve_client(client, api_key, api_url)
     params: dict[str, QueryValue] = {
-        "page": page,
+        "cursor": cursor,
         "limit": limit,
-        "sort_by": sort_by,
+        "framework": framework,
+        "device": device,
+        "created_after": created_after,
+        "kind": kind,
         "order": order,
     }
     if status is not None:
-        params["status_filter"] = status if isinstance(status, str) else ",".join(status)
+        params["status"] = status if isinstance(status, str) else ",".join(status)
     if project_id is not None:
         params["project_id"] = _stringify_id(project_id)
     return resolved.list_training_jobs(**params)
@@ -248,7 +272,7 @@ def training_logs(
     *,
     log_level: Optional[str] = None,
     source: Optional[str] = None,
-    page: int = 1,
+    cursor: str | None = None,
     limit: int = 100,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -258,9 +282,9 @@ def training_logs(
     resolved = resolve_client(client, api_key, api_url)
     return resolved.get_training_logs(
         _stringify_id(job_id),
-        log_level=log_level,
+        level=log_level,
         source=source,
-        page=page,
+        cursor=cursor,
         limit=limit,
     )
 
@@ -272,7 +296,7 @@ def training_metrics(
     epoch_start: Optional[int] = None,
     epoch_end: Optional[int] = None,
     epoch_summary: bool = False,
-    page: int = 1,
+    cursor: str | None = None,
     limit: int = 100,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -285,8 +309,8 @@ def training_metrics(
         metric_type=metric_type,
         epoch_start=epoch_start,
         epoch_end=epoch_end,
-        epoch_summary=epoch_summary,
-        page=page,
+        summary="epoch" if epoch_summary else None,
+        cursor=cursor,
         limit=limit,
     )
 
@@ -315,6 +339,16 @@ def restart(
     return resolved.restart_training_job(_stringify_id(job_id))
 
 
+def pause_training_job(
+    job_id: str | UUID,
+    *,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    return resolve_client(client, api_key, api_url).pause_training_job(str(job_id))
+
+
 def resume(
     job_id: str | UUID,
     *,
@@ -322,18 +356,7 @@ def resume(
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Resume a paused training job, under the same id, and return the job record.
-
-    A run pauses at its last saved checkpoint when the account cannot fund its next stretch.
-    Resuming charges that stretch up front and continues from the checkpoint.
-
-    Raises:
-        InsufficientCreditsError: the balance cannot cover the next stretch.
-        TrainingStateError: the job is not paused (``reason == "not_paused"``), its saved
-            checkpoint cannot be read (``"checkpoint_unavailable"``), or the previous run is
-            still stopping (``reason`` is ``None``); try again in a few minutes.
-        TrainingJobNotFoundError: no such job for this credential.
-    """
+    """Start a new job from a paused job. Follow the returned id."""
     resolved = resolve_client(client, api_key, api_url)
     return resolved.resume_training_job(_stringify_id(job_id))
 
@@ -356,34 +379,29 @@ def restore_checkpoint(
 
 
 def estimate_resources(
+    project_id: str | UUID,
     *,
-    epochs: int,
-    batch_size: int,
-    learning_rate: float,
-    optimizer: str,
-    loss_function: str,
-    training_dataset_id: str | UUID,
+    framework: str = "pytorch",
+    epochs: int | None = None,
+    batch_size: int | None = None,
+    learning_rate: float | None = None,
+    optimizer: str | None = None,
+    loss_function: str | None = None,
+    training_dataset_id: str | UUID | None = None,
     validation_dataset_id: Optional[str | UUID] = None,
     test_dataset_id: Optional[str | UUID] = None,
-    train_split: float = 0.8,
-    val_split: float = 0.1,
-    test_split: float = 0.1,
+    train_split: float | None = None,
+    val_split: float | None = None,
+    test_split: float | None = None,
+    data: JsonObject | None = None,
     config_overrides: Optional[JsonObject] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Estimate compute cost for a training config without creating a job.
-
-    Accepts the same hyperparameters and dataset split as
-    :func:`create_training_job` (minus the project and run-level flags), builds
-    the backend ``TrainingConfig``, and returns a ``ResourceEstimate``
-    (``estimated_memory_mb``, ``estimated_training_time_seconds``,
-    ``estimated_disk_space_mb``, ``estimated_cost_usd``, ``warnings``,
-    ``recommendations``).
-    """
+    """Size a project with the same overrides as create."""
     resolved = resolve_client(client, api_key, api_url)
-    config = _build_training_config(
+    config = build_training_config(
         epochs=epochs,
         batch_size=batch_size,
         learning_rate=learning_rate,
@@ -395,9 +413,13 @@ def estimate_resources(
         train_split=train_split,
         val_split=val_split,
         test_split=test_split,
+        data=data,
         config_overrides=config_overrides,
     )
-    return resolved.estimate_training_resources(config)
+    payload: JsonObject = {"project_id": str(project_id), "framework": framework}
+    if config:
+        payload["config"] = config
+    return resolved.estimate_training_resources(payload)
 
 
 def allowed_strategies(

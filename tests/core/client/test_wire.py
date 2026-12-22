@@ -91,7 +91,7 @@ def test_checkpoint_download_streams_and_returns_checksum(
 ) -> None:
     body = b"weights-bytes"
     sha = hashlib.sha256(body).hexdigest()
-    url = f"{API}/api/v1/training/jobs/job_1/checkpoints/ck_1/download"
+    url = f"{API}/v2/training/jobs/job_1/checkpoints/ck_1/download"
     rmock.get(
         url,
         content=body,
@@ -111,22 +111,16 @@ def test_checkpoint_download_streams_and_returns_checksum(
     assert rmock.last_request.headers["Authorization"] == "Bearer k"
 
 
-def test_sse_mints_stream_token_query_param_not_api_key(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    """Contract: SSE uses a minted short-lived ?token=, never ?api_key=."""
-    rmock.post(
-        f"{API}/api/v1/training/jobs/job_1/stream-access-token",
-        json={"token": "stream-t"},
-    )
-    url = f"{API}/api/v1/streaming/training-jobs/job_1/stream"
+def test_no_token_is_minted(client: DagnamClient, rmock: RequestsMocker) -> None:
+    """Contract: SSE keeps credentials out of the URL."""
+    url = f"{API}/v2/training/jobs/job_1/events"
     rmock.get(url, text="")
 
     resp = client.open_training_stream("job_1", last_event_id="42")
     resp.close()
 
     req = rmock.last_request
-    assert req.qs.get("token") == ["stream-t"]
+    assert not req.qs
     assert "api_key" not in req.qs
     assert req.headers["Accept"] == "text/event-stream"
     assert req.headers["Last-Event-ID"] == "42"
@@ -144,7 +138,7 @@ def test_inference_404_maps_to_deploymenterror(client: DagnamClient, rmock: Requ
 def test_checkpoint_401_maps_to_autherror(
     client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
 ) -> None:
-    url = f"{API}/api/v1/training/jobs/job_1/checkpoints/ck_1/download"
+    url = f"{API}/v2/training/jobs/job_1/checkpoints/ck_1/download"
     rmock.get(url, status_code=401, text="unauthorized")
 
     with pytest.raises(AuthError):
@@ -154,8 +148,10 @@ def test_checkpoint_401_maps_to_autherror(
 def test_checkpoint_404_maps_to_checkpoint_not_found(
     client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
 ) -> None:
-    url = f"{API}/api/v1/training/jobs/job_1/checkpoints/ck_bad/download"
-    rmock.get(url, status_code=404, text="not found")
+    url = f"{API}/v2/training/jobs/job_1/checkpoints/ck_bad/download"
+    rmock.get(
+        url, status_code=404, headers={"Content-Type": "application/problem+json"}, text="not found"
+    )
 
     with pytest.raises(CheckpointNotFoundError):
         client.download_checkpoint_stream("job_1", "ck_bad", tmp_path / "x.pt")
@@ -171,7 +167,7 @@ def test_checkpoint_redirect_is_followed_to_presigned_url(
     """
     body = b"weights-from-s3"
     sha = hashlib.sha256(body).hexdigest()
-    url = f"{API}/api/v1/training/jobs/job_1/checkpoints/ck_1/download"
+    url = f"{API}/v2/training/jobs/job_1/checkpoints/ck_1/download"
     presigned = "https://bucket.s3.example.com/ck_1?sig=xyz"
     rmock.get(url, status_code=307, headers={"Location": presigned})
     rmock.get(presigned, content=body, headers={"X-Checksum-SHA256": sha})
@@ -187,11 +183,7 @@ def test_checkpoint_redirect_is_followed_to_presigned_url(
 
 
 def test_sse_redirect_is_rejected(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(
-        f"{API}/api/v1/training/jobs/job_1/stream-access-token",
-        json={"token": "stream-t"},
-    )
-    url = f"{API}/api/v1/streaming/training-jobs/job_1/stream"
+    url = f"{API}/v2/training/jobs/job_1/events"
     rmock.get(url, status_code=302, headers={"Location": "https://evil.test/stream"})
 
     with pytest.raises(APIError):
@@ -278,7 +270,7 @@ def test_codegen_download_uses_project_download_route(
 
 
 def test_create_training_job_posts_payload(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/training/jobs"
+    url = f"{API}/v2/training/jobs"
     rmock.post(url, status_code=201, json={"id": "j1", "status": "pending"})
 
     payload: JsonObject = {"project_id": "p1", "framework": "pytorch", "config": {"epochs": 1}}
@@ -294,7 +286,7 @@ def test_create_training_job_over_limit_maps_to_quota_exceeded(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
     """A 402 plan-limit rejection surfaces as QuotaExceededError."""
-    url = f"{API}/api/v1/training/jobs"
+    url = f"{API}/v2/training/jobs"
     rmock.post(url, status_code=402, json={"detail": "limit_exceeded"})
 
     with pytest.raises(QuotaExceededError):
@@ -302,7 +294,7 @@ def test_create_training_job_over_limit_maps_to_quota_exceeded(
 
 
 def test_get_training_job(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/training/jobs/j1"
+    url = f"{API}/v2/training/jobs/j1"
     rmock.get(url, json={"id": "j1", "status": "running"})
 
     assert client.get_training_job("j1") == {"id": "j1", "status": "running"}
@@ -311,33 +303,35 @@ def test_get_training_job(client: DagnamClient, rmock: RequestsMocker) -> None:
 def test_get_training_job_404_maps_to_not_found(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    url = f"{API}/api/v1/training/jobs/missing"
-    rmock.get(url, status_code=404, text="not found")
+    url = f"{API}/v2/training/jobs/missing"
+    rmock.get(
+        url, status_code=404, headers={"Content-Type": "application/problem+json"}, text="not found"
+    )
 
     with pytest.raises(TrainingJobNotFoundError):
         client.get_training_job("missing")
 
 
 def test_list_training_jobs_passes_query(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/training/jobs"
+    url = f"{API}/v2/training/jobs"
     rmock.get(url, json={"items": [], "total": 0})
 
-    client.list_training_jobs(page=2, limit=5, status_filter="running,completed", project_id="p1")
+    client.list_training_jobs(cursor="2", limit=5, status="running,completed", project_id="p1")
     qs = rmock.last_request.qs
-    assert qs["page"] == ["2"]
-    assert qs["status_filter"] == ["running,completed"]
+    assert qs["cursor"] == ["2"]
+    assert qs["status"] == ["running,completed"]
     assert qs["project_id"] == ["p1"]
 
 
 def test_cancel_training_job_posts(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/training/jobs/j1/cancel"
+    url = f"{API}/v2/training/jobs/j1/cancel"
     rmock.post(url, json={"message": "Training job cancelled successfully"})
 
     assert client.cancel_training_job("j1") == {"message": "Training job cancelled successfully"}
 
 
 def test_cancel_terminal_job_maps_to_apierror(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/training/jobs/j1/cancel"
+    url = f"{API}/v2/training/jobs/j1/cancel"
     rmock.post(url, status_code=400, json={"detail": "Cannot cancel job with status completed"})
 
     with pytest.raises(APIError) as excinfo:
@@ -346,7 +340,7 @@ def test_cancel_terminal_job_maps_to_apierror(client: DagnamClient, rmock: Reque
 
 
 def test_bulk_delete_training_jobs_posts_ids(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/training/jobs/bulk-delete"
+    url = f"{API}/v2/training/jobs/delete"
     rmock.post(url, json={"deleted": 2})
 
     assert client.bulk_delete_training_jobs(["j1", "j2"]) == {"deleted": 2}
@@ -354,40 +348,40 @@ def test_bulk_delete_training_jobs_posts_ids(client: DagnamClient, rmock: Reques
 
 
 def test_training_job_path_is_percent_encoded(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/training/jobs/a%2Fb/cancel"
+    url = f"{API}/v2/training/jobs/a%2Fb/cancel"
     rmock.post(url, json={"message": "ok"})
 
     client.cancel_training_job("a/b")
-    assert rmock.last_request.path.lower() == "/api/v1/training/jobs/a%2fb/cancel"
+    assert rmock.last_request.path.lower() == "/v2/training/jobs/a%2fb/cancel"
 
 
 def test_training_logs_pass_query(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/training/jobs/job-1/logs"
+    url = f"{API}/v2/training/jobs/job-1/logs"
     rmock.get(url, json={"items": []})
 
-    assert client.get_training_logs("job-1", log_level="error", page=2, limit=5) == {"items": []}
+    assert client.get_training_logs("job-1", level="error", cursor="2", limit=5) == {"items": []}
     assert rmock.last_request.qs == {
-        "log_level": ["error"],
-        "page": ["2"],
+        "level": ["error"],
+        "cursor": ["2"],
         "limit": ["5"],
     }
 
 
 def test_training_metrics_pass_query(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/training/jobs/job-1/metrics"
+    url = f"{API}/v2/training/jobs/job-1/metrics"
     rmock.get(url, json={"items": []})
 
-    assert client.get_training_metrics("job-1", metric_type="train_loss", epoch_summary=True) == {
+    assert client.get_training_metrics("job-1", metric_type="train_loss", summary="epoch") == {
         "items": []
     }
     assert rmock.last_request.qs == {
         "metric_type": ["train_loss"],
-        "epoch_summary": ["true"],
+        "summary": ["epoch"],
     }
 
 
 def test_training_metrics_summary_wire(client: DagnamClient, rmock: RequestsMocker) -> None:
-    url = f"{API}/api/v1/training/jobs/job-1/metrics/summary"
+    url = f"{API}/v2/training/jobs/job-1/metrics/summary"
     rmock.get(url, json={"best_epoch": 2})
 
     assert client.get_training_metrics_summary("job-1") == {"best_epoch": 2}
