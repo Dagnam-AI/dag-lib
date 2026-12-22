@@ -168,8 +168,10 @@ class DeploymentsClientMixin(BaseDagnamClient):
 
         Answers the deployment, its provision ``operation`` and its ``api_key``,
         once. An ``Idempotency-Key`` is minted when none is given, so a retried
-        request replays instead of creating a second deployment. A replay carries
-        no key, so one is re-issued through :meth:`rotate_deployment_key`, which
+        request replays instead of creating a second deployment. Deleting the
+        deployment ends the replay: the same key and body then make a new, billable
+        one. A replay carries no key, so one is re-issued through
+        :meth:`rotate_deployment_key`, which
         revokes the earlier one: a caller who replays with its own
         ``idempotency_key`` must store the new key.
         """

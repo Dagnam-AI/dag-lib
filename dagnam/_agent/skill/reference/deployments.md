@@ -9,7 +9,7 @@ irreversible; `update` only renames.
 - `dagnam deployments list [--status] [--platform] [--project-id] [--search] [--limit 20] [--cursor C | --all]` (+ `--json/--verbose/--output`): one page of deployments.
 - `dagnam deployments get <deployment_id>`: deployment detail.
 - `dagnam deployments options <version_id> [--context-window N] [--weight-form F] [--json]`: what a model version can be served on, with price, window and how long a cold start takes (it is billed). Free; run it before deploying.
-- `dagnam deployments deploy-version <version_id> --name NAME --project-id ID [--gpu CLASS[:COUNT]] [--context-window N] [--warm] [--idempotency-key K] [--json] [--output PATH]`: deploy a model version in one call. It prints the deployment key once; never echo or log it. Each run without the same `--idempotency-key` is another deployment, so do not re-run after an unclear failure without checking `list` first. **[guardrail: costly]**
+- `dagnam deployments deploy-version <version_id> --name NAME --project-id ID [--gpu CLASS[:COUNT]] [--context-window N] [--warm] [--idempotency-key K] [--json] [--output PATH]`: deploy a model version in one call. It prints the deployment key once; never echo or log it. Each run without the same `--idempotency-key` is another deployment, and so is a re-run with it once the first is deleted, so do not re-run after an unclear failure without checking `list` first. **[guardrail: costly]**
 - `dagnam deployments pause <deployment_id>` / `dagnam deployments resume <deployment_id>`: wait until the platform has done it. Resume is **[guardrail: costly]**.
 - `dagnam deployments update <deployment_id> --name NAME`: rename a deployment.
 - `dagnam deployments delete <deployment_id>`: **[guardrail: irreversible]**.

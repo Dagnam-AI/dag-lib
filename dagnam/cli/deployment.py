@@ -322,7 +322,8 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     )
     deploy_version.add_argument(
         "--idempotency-key",
-        help="Re-running with the same key answers the first deployment (and replaces its key).",
+        help="Re-running with the same key answers the first deployment (and replaces its key);"
+        " once that is deleted, it makes a new, billable one.",
     )
     deploy_version.add_argument("--json", action="store_true", help="Print raw JSON.")
     deploy_version.add_argument("--output", help="Write the raw JSON to this path.")

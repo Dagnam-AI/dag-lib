@@ -779,7 +779,8 @@ The client is resilient to transient platform failures out of the box:
   its run, deployment and audit creates derive the key from the request, so a
   run you interrupt and start again finds what the first attempt created
   instead of paying for it twice, for as long as the platform keeps the answer
-  (24 hours).
+  (24 hours). A deleted deployment is not replayed: the same ask deploys a new,
+  billable one.
 - **Cross-process cache safety.** Cache writes and LRU eviction are serialized
   with a file lock, so multiple processes sharing a cache root don't corrupt it.
 - **Credential-safe logging.** Namespaced loggers

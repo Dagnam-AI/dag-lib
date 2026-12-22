@@ -217,7 +217,8 @@ def deploy_model_version(
     not fit is refused, never replaced. Left out, the platform takes the cheapest
     that holds the model. Each call is a new deployment; pass the same
     ``idempotency_key`` to make a re-run answer the first one (it also replaces
-    that deployment's key).
+    that deployment's key). Once that deployment is deleted, the same key and
+    arguments make a new, billable one.
 
     >>> dep = dagnam.deployments.deploy_model_version(
     ...     "mv_123", name="support-bot", project_id="p_1"

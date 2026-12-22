@@ -97,7 +97,8 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
     an endpoint whose key never reached this machine: its key is rotated, and nothing is created
     (the create's idempotency key is kept for a day only). The idempotency key names the project,
     candidate and version, so a run that lost the answer replays it instead of
-    deploying twice. The route takes no audit id, so a published audit claims the
+    deploying twice; a deployment deleted since is not replayed, so the run deploys again. The
+    route takes no audit id, so a published audit claims the
     deployment right away (:func:`~dagnam.audit.claims.claim_created`).
     """
     step = ctx.step(state)
