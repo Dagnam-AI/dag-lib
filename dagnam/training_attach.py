@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 import json
 import os
 from pathlib import Path
@@ -114,6 +114,25 @@ def event_with_id(job_id: str, item: dict[str, Any]) -> dict[str, Any]:
     return event
 
 
+def _reporting_client(job_id: str) -> tuple[DagnamClient, Callable[[], DagnamClient] | None]:
+    """A client holding the job's run token, and how to get a fresh one.
+
+    Inside the job (``DAGNAM_JOB_ID``) the configured key is its run token;
+    elsewhere one is minted, which the platform grants for a local run only.
+    """
+    key = get_api_key()
+    client = DagnamClient(get_api_url(), key)
+    if os.environ.get("DAGNAM_JOB_ID") == job_id:
+        client.bind_run_token(job_id, key, platform=True)
+        return client, None
+
+    def mint() -> DagnamClient:
+        client.mint_run_token(job_id)
+        return client
+
+    return mint(), mint
+
+
 def run_training_attach(
     *,
     job_id: str,
@@ -129,7 +148,10 @@ def run_training_attach(
     final_upload_attempts: int = 3,
     child_shutdown_timeout: float = 5.0,
 ) -> int:
-    """Run an attach session, optionally launching a child training command."""
+    """Run an attach session, optionally launching a child training command.
+
+    A ``client`` you pass must already hold the job's run token.
+    """
     command = list(command or [])
     path = (
         Path(metrics_path)
@@ -144,8 +166,8 @@ def run_training_attach(
         run_upload_loop,
     )
 
-    resolved_client = client or DagnamClient(get_api_url(), get_api_key())
-    sink = HTTPSink(resolved_client, job_id)
+    resolved_client, refresh_client = (client, None) if client else _reporting_client(job_id)
+    sink = HTTPSink(resolved_client, job_id, refresh_client=refresh_client)
     process = None
     if command:
         env = dict(os.environ)

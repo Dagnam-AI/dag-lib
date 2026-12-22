@@ -7,11 +7,14 @@ from datetime import UTC, datetime
 import hashlib
 from importlib import metadata
 import json
+import os
+from pathlib import Path
 import secrets
 from typing import Any
 import uuid
 
 from dagnam._core.exceptions import AuthError, ResponseError
+from dagnam._core.tar_stream import FileStream
 from dagnam._core.transfer import Presigned, Source, parse_ticket
 from dagnam._types import JsonObject, ensure_json_array, ensure_json_object
 
@@ -113,6 +116,11 @@ def signed_parts(body: JsonObject) -> list[tuple[int, Presigned]]:
             raise ResponseError(200, "Missing part URL")
         result.append((number, put))
     return result
+
+
+def artifact_body(path: Path) -> FileStream:
+    """The file to upload, a link resolved first (``FileStream`` refuses to follow one)."""
+    return FileStream(os.path.realpath(path))
 
 
 class CheckpointBody:

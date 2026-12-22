@@ -16,11 +16,11 @@ from dagnam._core.run_wire import (
     CheckpointBody,
     RunCredential,
     accumulate,
+    artifact_body,
     batches,
     ending,
     signed_parts,
 )
-from dagnam._core.tar_stream import FileStream
 from dagnam._core.transfer import Presigned, Source, parse_ticket, send
 from dagnam._types import JsonObject, JsonValue
 
@@ -127,10 +127,13 @@ class RunsClientMixin(RunCredential, TrainingClientMixin):
     def initiate_run_artifacts(self, job_id: str, payload: JsonObject) -> JsonObject:
         return self._report(job_id, "artifacts", payload)
 
-    def upload_run_artifact(self, job_id: str, file_path: Path) -> JsonObject:
-        body = FileStream(file_path)
+    def upload_run_artifact(
+        self, job_id: str, file_path: Path, *, name: str, sha256: str
+    ) -> JsonObject:
+        """Send one file of the run's model as its artifact of type ``name``."""
+        body = artifact_body(file_path)
         reserved = self.initiate_run_artifacts(
-            job_id, {"name": file_path.name, "size_bytes": len(body)}
+            job_id, {"name": name, "size_bytes": len(body), "sha256": sha256}
         )
         upload, completion = self._transfer(job_id, "artifacts", reserved, body)
         return self.complete_run_artifact(job_id, upload, completion)

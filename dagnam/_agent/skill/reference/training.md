@@ -13,7 +13,7 @@
 - `dagnam training logs <job_id> [--log-level debug|info|warning|error|critical] [--source stdout] [--cursor CURSOR] [--limit 100] [--output]`.
 - `dagnam training metrics <job_id> [--metric-type] [--epoch-start] [--epoch-end] [--epoch-summary] [--cursor CURSOR] [--limit 100] [--output]`.
 - `dagnam training metrics-summary <job_id> [--output]`.
-- `dagnam training attach <job_id> [--metrics-path p] [--replay] -- python train.py` — attach a local run's JSONL metrics to a platform job.
+- `dagnam training attach <job_id> [--metrics-path p] [--replay] -- python train.py` — attach a local run's JSONL metrics to its open job (a run token is minted for it; a job the platform runs takes no reports from here).
 
 ## SDK (`import dagnam`)
 - Use `dagnam.resources.training.compute_options(project_id, framework, config)` and pass `compute={"class": row["class"], "gpu_count": row["gpu_count"]}` and `rate_id=row["rate_id"]` to `dagnam.create_training_job`. Confirm resource warnings only with user approval.
@@ -29,7 +29,7 @@ A run reports back to the platform with the top-level instrumentation API:
 `dagnam.report_system(...)`, `dagnam.report_error(category, technical_summary, ...)`,
 `dagnam.write_training_state(epoch, step, latest_checkpoint_path, ...)`,
 `dagnam.training.push_checkpoint(path, epoch=..., step=...)` (sends a checkpoint file, or a directory as a tar, to the platform during a run on its compute; best-effort, never raises, a no-op elsewhere).
-For local runs that should appear in the platform UI: `dagnam training attach <job_id> -- python train.py`.
+For local runs that should appear in the platform UI: `dagnam training attach <job_id> -- python train.py`. Reports, checkpoints and artifacts are sent with that run token, never the account key.
 
 ## Recipe — train and watch (with guardrail)
 ```python

@@ -45,27 +45,8 @@ def upload_target(
         return UploadTarget(attached_job_id, api_key, "local_attach", None)
 
     machine_client = client_class(api_url, api_key)
-    # The producer doesn't know the real hyperparameters — generated train.py
-    # only emits metrics. These are schema-satisfying placeholders for the
-    # backend's TrainingConfig (learning_rate must be >0, batch_size >=1); the
-    # platform never trains a local run, so they have no compute effect.
-    config = {
-        "epochs": int(os.environ.get("DAGNAM_TOTAL_EPOCHS", "1") or 1),
-        "batch_size": 1,
-        "learning_rate": 0.001,
-        "optimizer": "adam",
-        "loss_function": "unknown",
-        "dataset_config": {
-            "training_dataset_id": os.environ.get(
-                "DAGNAM_DATASET_ID",
-                "00000000-0000-0000-0000-000000000000",
-            ),
-            "train_split": 0.8,
-            "val_split": 0.1,
-            "test_split": 0.1,
-        },
-        "run_name": name,
-    }
+    # Only what the script knows: the platform never trains a local run.
+    config = {"epochs": int(os.environ.get("DAGNAM_TOTAL_EPOCHS", "1") or 1), "run_name": name}
     try:
         run = machine_client.register_local_run(
             project_id=project_id,
@@ -83,6 +64,8 @@ def upload_target(
 
     def _refresh_upload_client() -> Any:
         refreshed_token = str(machine_client.mint_run_token(run_id)["token"])
-        return client_class(api_url, refreshed_token)
+        refreshed = client_class(api_url, refreshed_token)
+        refreshed.bind_run_token(run_id, refreshed_token)
+        return refreshed
 
     return UploadTarget(run_id, token, "local_stream", _refresh_upload_client)

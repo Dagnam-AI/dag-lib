@@ -18,6 +18,9 @@ class _Client:
         self.api_url = api_url
         self.token = token
 
+    def bind_run_token(self, run_id: str, token: str) -> None:
+        self.bound = (run_id, token)
+
     def register_local_run(self, **kwargs: Any) -> dict[str, str]:
         self.calls.append(("register", kwargs))
         return {"id": "run-1"}
@@ -66,11 +69,11 @@ def test_a_local_run_is_registered_and_can_refresh_its_token(
     assert (target.run_id, target.token, target.source_kind) == ("run-1", "token-1", "local_stream")
     registered = client.calls[0][1]
     assert (registered["project_id"], registered["framework"]) == ("p1", "pytorch")
-    assert registered["config"]["epochs"] == 3
-    assert registered["config"]["run_name"] == "happy-otter"
+    assert registered["config"] == {"epochs": 3, "run_name": "happy-otter"}
     assert target.refresh_client is not None
     refreshed = target.refresh_client()
     assert (refreshed.api_url, refreshed.token) == ("http://api", "token-2")
+    assert refreshed.bound == ("run-1", "token-2")
 
 
 def test_a_failed_registration_gives_no_target_and_says_why(

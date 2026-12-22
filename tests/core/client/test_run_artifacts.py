@@ -9,15 +9,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-import requests
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import APIError, AuthError, TrainingJobNotFoundError
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
-    from tests.typing_helpers import PytestMonkeyPatch, RequestsMocker
+    from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
 
@@ -28,8 +25,9 @@ API = "https://api.test"
 def test_initiate_run_artifacts_posts_the_declared_file_set(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
+    client.bind_run_token("j1", "run")
     rmock.post(
-        f"{API}/api/v1/training/jobs/j1/artifacts",
+        f"{API}/v2/training/jobs/j1/run/artifacts",
         json={"version_id": "v1", "status": "draft", "artifacts": []},
     )
     result = client.initiate_run_artifacts(
@@ -39,20 +37,27 @@ def test_initiate_run_artifacts_posts_the_declared_file_set(
     assert rmock.last_request.json() == {
         "files": [{"filename": "model.safetensors", "size_bytes": 7}]
     }
-    assert rmock.last_request.headers["Authorization"] == "Bearer k"
+    assert rmock.last_request.headers["Authorization"] == "Bearer run"
 
 
 def test_initiate_run_artifacts_quotes_the_job_id(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.post(f"{API}/api/v1/training/jobs/a%2Fb/artifacts", json={"version_id": "v1"})
+    client.bind_run_token("j1", "run")
+    client.bind_run_token("a/b", "run")
+    rmock.post(f"{API}/v2/training/jobs/a%2Fb/run/artifacts", json={"version_id": "v1"})
     assert client.initiate_run_artifacts("a/b", {"files": []})["version_id"] == "v1"
 
 
 def test_initiate_run_artifacts_maps_404_to_job_not_found(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.post(f"{API}/api/v1/training/jobs/j1/artifacts", status_code=404)
+    client.bind_run_token("j1", "run")
+    rmock.post(
+        f"{API}/v2/training/jobs/j1/run/artifacts",
+        status_code=404,
+        headers={"Content-Type": "application/problem+json"},
+    )
     with pytest.raises(TrainingJobNotFoundError):
         client.initiate_run_artifacts("j1", {"files": []})
 
@@ -60,8 +65,9 @@ def test_initiate_run_artifacts_maps_404_to_job_not_found(
 def test_initiate_run_artifacts_surfaces_a_conflict(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
+    client.bind_run_token("j1", "run")
     rmock.post(
-        f"{API}/api/v1/training/jobs/j1/artifacts",
+        f"{API}/v2/training/jobs/j1/run/artifacts",
         status_code=409,
         json={"detail": "a concurrent push for this run is already in progress; retry"},
     )
@@ -73,7 +79,8 @@ def test_initiate_run_artifacts_surfaces_a_conflict(
 def test_initiate_run_artifacts_maps_401_to_auth_error(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.post(f"{API}/api/v1/training/jobs/j1/artifacts", status_code=401)
+    client.bind_run_token("j1", "run")
+    rmock.post(f"{API}/v2/training/jobs/j1/run/artifacts", status_code=401)
     with pytest.raises(AuthError):
         client.initiate_run_artifacts("j1", {"files": []})
 
@@ -81,113 +88,36 @@ def test_initiate_run_artifacts_maps_401_to_auth_error(
 # ------------------------------------------------------------------- upload
 
 
-def test_upload_run_artifact_posts_multipart(
-    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
-) -> None:
-    weights = tmp_path / "model.safetensors"
-    weights.write_bytes(b"\x00\x01\x02")
-    rmock.post(f"{API}/api/v1/training/jobs/j1/artifacts/a1/upload", status_code=204)
-
-    assert client.upload_run_artifact("j1", "a1", weights) is True
-    body = rmock.last_request.text
-    assert body is not None
-    assert 'name="file"' in body
-    assert rmock.last_request.headers["Authorization"] == "Bearer k"
-
-
-def test_upload_run_artifact_returns_false_when_already_committed(
-    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
-) -> None:
-    weights = tmp_path / "model.safetensors"
-    weights.write_bytes(b"\x00")
+def test_complete_run_artifact_posts_the_parts(client: DagnamClient, rmock: RequestsMocker) -> None:
+    client.bind_run_token("j1", "run")
     rmock.post(
-        f"{API}/api/v1/training/jobs/j1/artifacts/a1/upload",
-        status_code=409,
-        json={"detail": "artifact a1 is already verified; its bytes cannot be replaced"},
-    )
-    assert client.upload_run_artifact("j1", "a1", weights) is False
-
-
-def test_upload_run_artifact_maps_404_to_job_not_found(
-    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
-) -> None:
-    weights = tmp_path / "model.safetensors"
-    weights.write_bytes(b"\x00")
-    rmock.post(f"{API}/api/v1/training/jobs/j1/artifacts/nope/upload", status_code=404)
-    with pytest.raises(TrainingJobNotFoundError):
-        client.upload_run_artifact("j1", "nope", weights)
-
-
-def test_upload_run_artifact_surfaces_a_rejected_body(
-    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
-) -> None:
-    weights = tmp_path / "model.safetensors"
-    weights.write_bytes(b"\x00")
-    rmock.post(
-        f"{API}/api/v1/training/jobs/j1/artifacts/a1/upload",
-        status_code=422,
-        json={"detail": "upload exceeds the declared size"},
-    )
-    with pytest.raises(APIError, match="exceeds the declared size"):
-        client.upload_run_artifact("j1", "a1", weights)
-
-
-def test_upload_run_artifact_connectionerror(
-    client: DagnamClient, monkeypatch: PytestMonkeyPatch, tmp_path: Path
-) -> None:
-    weights = tmp_path / "model.safetensors"
-    weights.write_bytes(b"\x00")
-
-    def _boom(*_a: object, **_kw: object) -> None:
-        raise requests.ConnectionError("nope")
-
-    monkeypatch.setattr(requests, "post", _boom)
-    with pytest.raises(APIError, match="Connection failed"):
-        client.upload_run_artifact("j1", "a1", weights)
-
-
-def test_upload_run_artifact_timeout(
-    client: DagnamClient, monkeypatch: PytestMonkeyPatch, tmp_path: Path
-) -> None:
-    weights = tmp_path / "model.safetensors"
-    weights.write_bytes(b"\x00")
-
-    def _boom(*_a: object, **_kw: object) -> None:
-        raise requests.Timeout("slow")
-
-    monkeypatch.setattr(requests, "post", _boom)
-    with pytest.raises(APIError, match="Request timed out"):
-        client.upload_run_artifact("j1", "a1", weights)
-
-
-# --------------------------------------------------------- complete/finalize
-
-
-def test_complete_run_artifact_posts_the_digest(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(
-        f"{API}/api/v1/training/jobs/j1/artifacts/a1/complete",
+        f"{API}/v2/training/jobs/j1/run/artifacts/a1/complete",
         json={"id": "a1", "verification_status": "verified"},
     )
-    result = client.complete_run_artifact("j1", "a1", {"sha256": "abc", "size_bytes": 3})
+    result = client.complete_run_artifact("j1", "a1", {"parts": []})
     assert result["verification_status"] == "verified"
-    assert rmock.last_request.json() == {"sha256": "abc", "size_bytes": 3}
+    assert rmock.last_request.json() == {"parts": []}
 
 
 def test_complete_run_artifact_maps_404_to_job_not_found(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.post(f"{API}/api/v1/training/jobs/j1/artifacts/a1/complete", status_code=404)
+    client.bind_run_token("j1", "run")
+    rmock.post(
+        f"{API}/v2/training/jobs/j1/run/artifacts/a1/complete",
+        status_code=404,
+        headers={"Content-Type": "application/problem+json"},
+    )
     with pytest.raises(TrainingJobNotFoundError):
-        client.complete_run_artifact("j1", "a1", {"sha256": "abc", "size_bytes": 3})
+        client.complete_run_artifact("j1", "a1", {"parts": []})
 
 
 def test_finalize_run_artifacts_commits_the_version(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
+    client.bind_run_token("j1", "run")
     rmock.post(
-        f"{API}/api/v1/training/jobs/j1/artifacts:finalize",
+        f"{API}/v2/training/jobs/j1/run/artifacts:finalize",
         json={"version_id": "v1", "status": "ready", "artifacts": []},
     )
     assert client.finalize_run_artifacts("j1") == {
@@ -200,8 +130,9 @@ def test_finalize_run_artifacts_commits_the_version(
 def test_finalize_run_artifacts_surfaces_an_incomplete_version(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
+    client.bind_run_token("j1", "run")
     rmock.post(
-        f"{API}/api/v1/training/jobs/j1/artifacts:finalize",
+        f"{API}/v2/training/jobs/j1/run/artifacts:finalize",
         status_code=422,
         json={"detail": "cannot finalize a version with an artifact that is not verified"},
     )
