@@ -98,11 +98,15 @@ class ComputeNotSelectableError(APIError):
 class LicenseAcceptanceRequiredError(PermissionDeniedError):
     """A model's license is accepted before the model is given out (``403 licence_acceptance_required``).
 
-    ``model_id`` is the Hub page to accept on, ``license`` the license that asks, ``terms_url``
-    where its terms are (``None`` when the platform gave no https link; the model's page names
-    them) and ``terms_sha256`` the digest of the terms that an acceptance names (empty for a
-    license with one canonical page). Accept only after reading the terms, with
-    ``dagnam.hub.accept_license``. A model with several licenses asks for one at a time.
+    Exactly one of three ids says what to accept on: ``model_id`` (a Hub page, accepted with
+    ``dagnam.hub.accept_license``), or ``catalog_entry_id`` (a catalogue base model) or
+    ``version_id`` (a registry model version), both accepted with
+    ``dagnam.hub.accept_recorded_license``. ``license`` is the license that asks, ``terms_url``
+    where its terms are (``None`` when the platform gave no https link) and ``terms_sha256`` the
+    digest of the terms that an acceptance names (empty for a license with one canonical page).
+    ``base_model_id`` is the public page of the base model the license is inherited from, the one
+    holding its ``LICENSE`` file. Accept only after reading the terms. A model with several
+    licenses asks for one at a time.
     """
 
     def __init__(
@@ -113,8 +117,14 @@ class LicenseAcceptanceRequiredError(PermissionDeniedError):
         license: str | None = None,
         terms_url: str | None = None,
         terms_sha256: str = "",
+        catalog_entry_id: str | None = None,
+        version_id: str | None = None,
+        base_model_id: str | None = None,
     ) -> None:
         self.model_id = model_id
+        self.catalog_entry_id = catalog_entry_id
+        self.version_id = version_id
+        self.base_model_id = base_model_id
         self.license = license
         self.terms_url = terms_url
         self.terms_sha256 = terms_sha256

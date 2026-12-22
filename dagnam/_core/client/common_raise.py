@@ -196,6 +196,9 @@ def _license_owed(source: JsonObject, text: str) -> Exception:
         license=name,
         terms_url=url,
         terms_sha256=_text(source, "terms_sha256") or "",
+        catalog_entry_id=_text(source, "catalog_entry_id"),
+        version_id=_text(source, "version_id"),
+        base_model_id=_text(source, "base_model_id"),
     )
 
 

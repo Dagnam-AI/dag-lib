@@ -175,3 +175,19 @@ def test_the_license_message_names_the_license_and_its_link() -> None:
     with pytest.raises(LicenseAcceptanceRequiredError) as ei:
         rejections.check_common(_v2(403, text=body))
     assert "License: gemma. Terms: https://example.test/terms" in str(ei.value)
+
+
+def test_a_recorded_license_refusal_names_the_version_and_base() -> None:
+    body = (
+        '{"code": "licence_acceptance_required", "model_id": null, "version_id": "v",'
+        ' "base_model_id": "b", "licence": "gemma"}'
+    )
+    with pytest.raises(LicenseAcceptanceRequiredError) as ei:
+        rejections.check_common(_v2(403, text=body))
+    owed = ei.value
+    assert (owed.model_id, owed.version_id, owed.catalog_entry_id, owed.base_model_id) == (
+        None,
+        "v",
+        None,
+        "b",
+    )

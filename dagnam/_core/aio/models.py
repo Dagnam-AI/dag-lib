@@ -13,13 +13,15 @@ from dagnam._core.aio.base_stream import aread_error_prefix
 from dagnam._core.aio.dataset_upload import AsyncDatasetUploadMixin
 from dagnam._core.client.common import raise_for_model, raise_for_purge, response_json_object
 from dagnam._core.client.dataset_upload import FileSource
+from dagnam._core.client.hub import TERMS_CHANGED
 from dagnam._core.client.models import (
     artifact_reservation,
     check_artifact_format,
     entry_path,
+    license_subject,
     version_path,
 )
-from dagnam._core.exceptions import APIError, ResponseError
+from dagnam._core.exceptions import APIError, ModelError, ResponseError
 from dagnam._core.pagination import page_params
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, QueryParams, QueryValue
@@ -164,3 +166,28 @@ class AsyncModelsMixin(AsyncDatasetUploadMixin):
         except httpx.HTTPError:
             raise APIError(0, "Artifact download interrupted") from None
         return Path(dest_path)
+
+    # --------------------------------------------------------------- licenses
+
+    async def recorded_license_terms(
+        self, *, catalog_entry_id: str | None = None, version_id: str | None = None
+    ) -> JsonObject:
+        subject = license_subject(catalog_entry_id, version_id)
+        return await self._registry("GET", v2("/registry/licence-terms"), params=dict(subject))
+
+    async def accept_recorded_license(
+        self,
+        license: str,
+        *,
+        catalog_entry_id: str | None = None,
+        version_id: str | None = None,
+        terms_sha256: str = "",
+    ) -> None:
+        body: JsonObject = dict(license_subject(catalog_entry_id, version_id))
+        body["accept"] = [{"licence": license, "terms_sha256": terms_sha256}]
+        try:
+            await self._registry("POST", v2("/registry/licence-acceptance"), body=body)
+        except ModelError as exc:
+            if str(exc) != "accept":  # the field name the platform's 422 answers with
+                raise
+            raise ModelError(TERMS_CHANGED) from exc

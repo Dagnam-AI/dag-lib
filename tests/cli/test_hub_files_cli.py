@@ -204,3 +204,24 @@ def test_hub_accept_license_refuses_without_a_terminal_or_yes(run_cli: CliRunner
     ):
         run_cli(["hub", "accept-license", "m1", "--license", "gemma"])
     accept.assert_not_called()
+
+
+def test_accepting_a_recorded_license_shows_its_text_and_sends_its_digest(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    item = {"licence": "custom", "terms_url": None, "terms_text": "the terms", "terms_sha256": "ab"}
+    with (
+        mock.patch("dagnam.hub.recorded_license_terms", return_value={"items": [item]}),
+        mock.patch("dagnam.hub.accept_recorded_license") as accept,
+    ):
+        argv = ["hub", "accept-license", "--version-id", "v1", "--license", "custom", "--yes"]
+        assert run_cli(argv) == 0
+    accept.assert_called_once_with(
+        "custom", terms_sha256="ab", catalog_entry_id=None, version_id="v1"
+    )
+    assert "the terms" in capsys.readouterr().out
+
+
+def test_accept_license_names_exactly_one_model(run_cli: CliRunner) -> None:
+    with pytest.raises(SystemExit):
+        run_cli(["hub", "accept-license", "--license", "custom"])

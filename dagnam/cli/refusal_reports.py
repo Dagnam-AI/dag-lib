@@ -119,22 +119,39 @@ pending_deletion_report = _refusal_report(
 def license_file_hint(model_id: str) -> str:
     """Where terms that have no link are read."""
     return (
-        "no link. They are the LICENSE file of the model, or of the base model they come from: "
+        "no link. They are the LICENSE and NOTICE files of the model, or of the base model they "
+        "come from: "
         f"find it with `{shlex.join(['dagnam', 'hub', 'files', model_id])}`"
     )
 
 
 def license_report(exc: BaseException) -> ErrorReport:
     owed = cast("LicenseAcceptanceRequiredError", exc)
-    terms = owed.terms_url or license_file_hint(owed.model_id or "<model-id>")
+    page = owed.model_id
+    # The LICENSE of an inherited term is on the base model's page.
+    holder = (owed.base_model_id or page) if page else None
+    if owed.terms_url:
+        terms = owed.terms_url
+    elif holder:
+        terms = license_file_hint(holder)
+    else:
+        terms = "no link; the accept command below shows what the platform has"
     fields = [*_detail(exc), ("License", owed.license or "-"), ("Terms", terms)]
     tries = [("", "Read the terms. Accept them only if you agree, then retry.")]
-    if owed.model_id and not owed.terms_url:
-        words = ["dagnam", "hub", "download", owed.model_id, "--file-id"]
+    if holder and not owed.terms_url:
+        words = ["dagnam", "hub", "download", holder, "--file-id"]
         tries.append((f"{shlex.join(words)} <file-id>", "download the LICENSE file and read it"))
-    if owed.model_id and owed.license:
-        words = ["dagnam", "hub", "accept-license", owed.model_id, "--license", owed.license]
-        if owed.terms_sha256:
+    if page:
+        on = [page]
+    elif owed.catalog_entry_id:
+        on = ["--catalog-entry-id", owed.catalog_entry_id]
+    elif owed.version_id:
+        on = ["--version-id", owed.version_id]
+    else:
+        on = []
+    if on and owed.license:
+        words = ["dagnam", "hub", "accept-license", *on, "--license", owed.license]
+        if page and owed.terms_sha256:
             words += ["--terms-sha256", owed.terms_sha256]
         tries.append((shlex.join(words), "shows the terms again and asks you to confirm"))
     return ErrorReport(title="accept the model's license first", fields=fields, tries=tries)

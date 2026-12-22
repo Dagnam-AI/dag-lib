@@ -198,3 +198,34 @@ def test_a_storage_refusal_or_failure_never_shows_the_url(
     with pytest.raises(APIError, match="interrupted") as dropped:
         client.download_model_artifact_stream("v1", "a1", tmp_path / "w")
     assert "secret" not in f"{refused.value}{dropped.value}"
+
+
+def test_recorded_license_terms_are_read_then_accepted(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.get(f"{API}/v2/registry/licence-terms?version_id=v1", json={"items": []})
+    assert client.recorded_license_terms(version_id="v1") == {"items": []}
+    rmock.post(f"{API}/v2/registry/licence-acceptance", status_code=204)
+    client.accept_recorded_license("gemma", catalog_entry_id="c1", terms_sha256="ab")
+    assert rmock.last_request.json() == {
+        "catalog_entry_id": "c1",
+        "accept": [{"licence": "gemma", "terms_sha256": "ab"}],
+    }
+
+
+def test_changed_recorded_terms_say_so(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(
+        f"{API}/v2/registry/licence-acceptance",
+        status_code=422,
+        json={"code": "validation_failed", "detail": "accept"},
+    )
+    with pytest.raises(ModelError, match="terms changed"):
+        client.accept_recorded_license("custom", version_id="v1", terms_sha256="old")
+
+
+@pytest.mark.parametrize("ids", [{}, {"catalog_entry_id": "c", "version_id": "v"}])
+def test_a_recorded_license_names_exactly_one_model(
+    client: DagnamClient, ids: dict[str, str]
+) -> None:
+    with pytest.raises(ValueError, match="exactly one"):
+        client.recorded_license_terms(**ids)

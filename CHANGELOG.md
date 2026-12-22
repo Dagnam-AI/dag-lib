@@ -16,6 +16,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
   asks for confirmation before any of these.
 - `dagnam.datasets.runs` and `dagnam dataset runs` list your workspace's training runs that read a
   dataset.
+- A license that no Hub page presents (a catalogue base model or a registry version) is accepted
+  with `dagnam hub accept-license --catalog-entry-id` or `--version-id`, which shows the recorded
+  terms first (SDK: `dagnam.hub.recorded_license_terms` and `accept_recorded_license`). The
+  refusal names which, and the base model whose `LICENSE` and `NOTICE` files to read.
 - Hub uploads take `.gguf` weights, and the `NOTICE` and `LICENSE` files some base licenses require.
 - A pause refused because storage is full, and a deployment past the account's GPU limit, now say
   what to free.

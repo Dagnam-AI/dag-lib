@@ -313,6 +313,47 @@ def accept_license(
     resolved.accept_hub_license(str(model_id), license, terms_sha256)
 
 
+def recorded_license_terms(
+    *,
+    catalog_entry_id: str | None = None,
+    version_id: str | None = None,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """The license terms a catalogue base model or a registry version asks you to accept.
+
+    Each item has ``licence``, ``terms_url``, ``terms_text``, ``terms_sha256`` and ``accepted``;
+    none are listed when nothing has to be accepted. Pass exactly one of the two ids.
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.recorded_license_terms(catalog_entry_id=catalog_entry_id, version_id=version_id)
+
+
+def accept_recorded_license(
+    license: str,
+    *,
+    catalog_entry_id: str | None = None,
+    version_id: str | None = None,
+    terms_sha256: str = "",
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> None:
+    """Record that you accept the license of a catalogue base model or a registry version.
+
+    For a refusal that names no Hub page. Call it only after reading the terms: it is your
+    agreement to them. Pass exactly one of the two ids, with the ``license`` and
+    ``terms_sha256`` that ``LicenseAcceptanceRequiredError`` named.
+    """
+    resolve_client(client, api_key, api_url).accept_recorded_license(
+        license,
+        catalog_entry_id=catalog_entry_id,
+        version_id=version_id,
+        terms_sha256=terms_sha256,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Social / community
 # ---------------------------------------------------------------------------
@@ -408,6 +449,7 @@ def add_review(
 
 __all__ = [
     "accept_license",
+    "accept_recorded_license",
     "add_file_from_training",
     "add_review",
     "categories",

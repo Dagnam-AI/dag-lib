@@ -17,7 +17,8 @@ from dagnam._core.client.common import (
     response_json_object,
 )
 from dagnam._core.client.dataset_upload import DatasetUploadMixin, FileSource
-from dagnam._core.exceptions import APIError, ResponseError
+from dagnam._core.client.hub import TERMS_CHANGED
+from dagnam._core.exceptions import APIError, ModelError, ResponseError
 from dagnam._core.pagination import page_params
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, QueryParams, QueryValue
@@ -53,6 +54,15 @@ def entry_path(model_id: str) -> str:
 
 def version_path(version_id: str) -> str:
     return v2("/registry/versions/{v}", v=version_id)
+
+
+def license_subject(catalog_entry_id: str | None, version_id: str | None) -> dict[str, str]:
+    """The one model a recorded license is read or accepted on."""
+    if (catalog_entry_id is None) == (version_id is None):
+        raise ValueError("Pass exactly one of catalog_entry_id or version_id")
+    if catalog_entry_id is not None:
+        return {"catalog_entry_id": catalog_entry_id}
+    return {"version_id": str(version_id)}
 
 
 class ModelsClientMixin(DatasetUploadMixin):
@@ -187,3 +197,28 @@ class ModelsClientMixin(DatasetUploadMixin):
                     return self._stream_response_to_file(data, Path(dest_path))
         except requests.RequestException:
             raise APIError(0, "Artifact download interrupted") from None
+
+    # --------------------------------------------------------------- licenses
+
+    def recorded_license_terms(
+        self, *, catalog_entry_id: str | None = None, version_id: str | None = None
+    ) -> JsonObject:
+        subject = license_subject(catalog_entry_id, version_id)
+        return self._registry("GET", v2("/registry/licence-terms"), params=dict(subject))
+
+    def accept_recorded_license(
+        self,
+        license: str,
+        *,
+        catalog_entry_id: str | None = None,
+        version_id: str | None = None,
+        terms_sha256: str = "",
+    ) -> None:
+        body: JsonObject = dict(license_subject(catalog_entry_id, version_id))
+        body["accept"] = [{"licence": license, "terms_sha256": terms_sha256}]
+        try:
+            self._registry("POST", v2("/registry/licence-acceptance"), body=body)
+        except ModelError as exc:
+            if str(exc) != "accept":  # the field name the platform's 422 answers with
+                raise
+            raise ModelError(TERMS_CHANGED) from exc

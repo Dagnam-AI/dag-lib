@@ -397,3 +397,16 @@ def test_terms_with_no_link_point_at_the_license_file() -> None:
 def test_a_resume_refusal_points_at_the_checkpoints() -> None:
     exc = TrainingStateError("Its design changed.", reason="resume_design_changed")
     assert "dagnam checkpoint list" in errors_mod.render_error(exc)
+
+
+def test_a_recorded_license_refusal_names_the_id_to_accept_on() -> None:
+    exc = LicenseAcceptanceRequiredError("Accept it", catalog_entry_id="c1", license="gemma")
+    text = errors_mod.render_error(exc)
+    assert "dagnam hub accept-license --catalog-entry-id c1 --license gemma" in text
+
+
+def test_an_inherited_license_points_at_the_base_models_files() -> None:
+    exc = LicenseAcceptanceRequiredError(
+        "Accept it", model_id="m1", license="custom", base_model_id="b1"
+    )
+    assert "dagnam hub files b1" in errors_mod.render_error(exc)

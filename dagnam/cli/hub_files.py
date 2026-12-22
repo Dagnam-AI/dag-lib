@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from dagnam._core.client.common_raise import safe_https_url
 from dagnam._core.exceptions import HubModelNotFoundError
+from dagnam._core.text import sanitize_terminal_text
 from dagnam.cli.common import confirm_destructive, error, print_json
 from dagnam.cli.hub_publish import (
     FILE_KINDS_HELP,
@@ -107,12 +108,7 @@ def _terms_link(model_id: str, license: str) -> str | None:
     return safe_https_url(page, "license_url") if page.get("license") == license else None
 
 
-def cmd_hub_accept_license(args: argparse.Namespace) -> None:
-    import dagnam
-
-    terms = _terms_link(args.model_id, args.license)
-    print(f"License: {args.license}")
-    print(f"Terms: {terms or license_file_hint(args.model_id)}")
+def _confirm_license(args: argparse.Namespace) -> None:
     if not args.yes and not sys.stdin.isatty():
         error("Not accepted: read the terms, then run this in a terminal or add --yes.")
     confirm_destructive(
@@ -120,6 +116,44 @@ def cmd_hub_accept_license(args: argparse.Namespace) -> None:
         yes=args.yes,
         prompt=(f"Accepting is your agreement to these terms.\nType '{args.license}' to accept: "),
     )
+
+
+def _accept_recorded(args: argparse.Namespace) -> None:
+    """A license with no Hub page: show what the platform has recorded, then accept exactly that."""
+    import dagnam
+
+    on = {"catalog_entry_id": args.catalog_entry_id, "version_id": args.version_id}
+    items = dagnam.hub.recorded_license_terms(**on).get("items")
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and item.get("licence") == args.license:
+            break
+    else:
+        error(f"Nothing to accept: this model asks for no '{args.license}' license.")
+        return
+    print(f"License: {args.license}")
+    print(f"Terms: {safe_https_url(item, 'terms_url') or 'no link'}")
+    if text := item.get("terms_text"):
+        print(sanitize_terminal_text(text))
+    _confirm_license(args)
+    digest = item.get("terms_sha256")
+    dagnam.hub.accept_recorded_license(
+        args.license, terms_sha256=digest if isinstance(digest, str) else "", **on
+    )
+    print(f"Accepted the {args.license} license.")
+
+
+def cmd_hub_accept_license(args: argparse.Namespace) -> None:
+    import dagnam
+
+    if sum(x is not None for x in (args.model_id, args.catalog_entry_id, args.version_id)) != 1:
+        error("Name exactly one of: a model ID, --catalog-entry-id or --version-id.")
+    if args.model_id is None:
+        _accept_recorded(args)
+        return
+    terms = _terms_link(args.model_id, args.license)
+    print(f"License: {args.license}")
+    print(f"Terms: {terms or license_file_hint(args.model_id)}")
+    _confirm_license(args)
     dagnam.hub.accept_license(args.model_id, args.license, terms_sha256=args.terms_sha256)
     print(f"Accepted the {args.license} license of {args.model_id}.")
 
@@ -215,7 +249,17 @@ def register_hub_files(hub_sub: SubParsersAction) -> None:
             "asks you to confirm. A refused download names the license and the command."
         ),
     )
-    hub_accept.add_argument("model_id", help="ID of the hub model.")
+    hub_accept.add_argument("model_id", nargs="?", help="ID of the hub model.")
+    hub_accept.add_argument(
+        "--catalog-entry-id",
+        dest="catalog_entry_id",
+        help="A catalogue base model, when the refusal names no hub model.",
+    )
+    hub_accept.add_argument(
+        "--version-id",
+        dest="version_id",
+        help="A registry model version, when the refusal names no hub model.",
+    )
     hub_accept.add_argument("--license", required=True, help="The license you accept.")
     hub_accept.add_argument(
         "--terms-sha256",

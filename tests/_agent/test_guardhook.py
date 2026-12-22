@@ -291,6 +291,7 @@ def test_allows_reading_a_training_job(
     "command",
     [
         "dagnam hub accept-license m1 --license gemma",
+        "python -c \"import dagnam; dagnam.hub.accept_recorded_license('g', version_id='v')\"",
         "python -c \"import dagnam; dagnam.hub.accept_license('m1', 'gemma')\"",
     ],
 )
