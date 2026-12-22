@@ -113,6 +113,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   deployment is sent once, and an audit says when a resource it made could not be handed to it.
   `push_run_artifacts` stops at once for a file that was never pushed, and `TaskNotFoundError`,
   which nothing raised, is removed.
+- A local audit's `cancel` or `delete` keeps a dataset that a deleted project, still restorable,
+  links.
 
 ## [0.25.0] - 2026-12-05
 

@@ -10,9 +10,10 @@ import pytest
 from tests.audit._cleanup import FakeCleanup, as_cleanup_client
 from tests.audit._recorded import recorded_state
 
+from dagnam._core.exceptions import ArchitectureVersionNotFoundError
 from dagnam._types import JsonArray, JsonObject
 from dagnam.audit.cleanup import delete_unpublished, receipt_rows
-from dagnam.audit.cleanup_kinds import datasets_in_other_projects
+from dagnam.audit.cleanup_project_walk import datasets_in_other_projects
 from dagnam.audit.receipt_rows import exit_status
 from dagnam.audit.secrets import SecretStore
 from dagnam.audit.state import load_state, save_state
@@ -111,3 +112,63 @@ def test_an_unstable_walk_deletes_nothing(
     assert _statuses(receipt)[("dataset", "ds-1")] == "blocked"
     assert ("delete_dataset", "ds-1") not in platform.call_log
     assert _exit(receipt) == 1
+
+
+def test_a_dataset_a_deleted_project_still_links_is_kept(
+    local: Path, platform: FakeCleanup
+) -> None:
+    """A restore would bring the link back, so the dataset is not this audit's to delete."""
+    platform.deleted_projects = {"gone-1": ["ds-1"]}
+
+    receipt = delete_unpublished(local, as_cleanup_client(platform), load_state(local))
+
+    assert _statuses(receipt)[("dataset", "ds-1")] == "kept"
+    assert ("delete_dataset", "ds-1") not in platform.call_log
+    assert ("delete_dataset", "ds-2") in platform.call_log
+
+
+def test_the_directory_s_own_deleted_project_holds_nothing(platform: FakeCleanup) -> None:
+    platform.deleted_projects = {"proj-1": ["ds-1"], "gone-1": ["ds-2"]}
+
+    assert datasets_in_other_projects(as_cleanup_client(platform), "proj-1") == {"ds-2"}
+
+
+def test_every_page_of_the_deleted_list_is_read(
+    monkeypatch: pytest.MonkeyPatch, platform: FakeCleanup
+) -> None:
+    asked: list[str | None] = []
+
+    def list_deleted(*, limit: int | None = None, cursor: str | None = None) -> JsonObject:
+        asked.append(cursor)
+        following = "2" if cursor is None else None
+        return {"items": [{"id": f"gone-{cursor}"}], "next_cursor": following, "total": 2}
+
+    monkeypatch.setattr(platform, "list_deleted_projects", list_deleted)
+    platform.project_datasets = {"gone-2": {"training": [{"id": "ds-far"}]}}
+
+    assert datasets_in_other_projects(as_cleanup_client(platform), None) == {"ds-far"}
+    assert asked == [None, "2"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [ArchitectureVersionNotFoundError("unknown"), {"items": [], "total": 0}],
+    ids=["not found", "no next_cursor"],
+)
+def test_a_deleted_list_that_cannot_be_read_keeps_the_dataset(
+    monkeypatch: pytest.MonkeyPatch,
+    local: Path,
+    platform: FakeCleanup,
+    answer: Exception | JsonObject,
+) -> None:
+    def list_deleted(*, limit: int | None = None, cursor: str | None = None) -> JsonObject:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(platform, "list_deleted_projects", list_deleted)
+
+    receipt = delete_unpublished(local, as_cleanup_client(platform), load_state(local))
+
+    assert _statuses(receipt)[("dataset", "ds-1")] == "blocked"
+    assert ("delete_dataset", "ds-1") not in platform.call_log

@@ -628,7 +628,8 @@ and deleted from here, each re-read to confirm it is gone; a registry version is
 own route (`DELETE /v2/registry/versions/{id}`), never by deleting its registry entry, and one the
 platform cannot purge is reported `blocked [platform_only]`; one a live endpoint serves is refused
 by the platform and shown as `kept [weights_served]` (the delete finishes around it). A dataset a
-project this directory did not create has linked is `kept [in_use_elsewhere]`, never deleted, and
+project this directory did not create has linked (a deleted project you can still restore counts)
+is `kept [in_use_elsewhere]`, never deleted, and
 recorded in `state.json` so no later walk or cancel touches it; if the owner's projects cannot be
 read to check (an answer of the wrong shape, a failed read, more than 100 pages of projects), the
 dataset is `blocked`, not guessed at. The project stays while anything in it

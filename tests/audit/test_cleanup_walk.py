@@ -13,7 +13,8 @@ from tests.audit._recorded import HEAD, recorded_state
 
 from dagnam._core.exceptions import APIError, ArchitectureVersionNotFoundError, VersionKeptError
 from dagnam.audit.cleanup import cancel_audit, delete_audit, delete_unpublished, receipt_rows
-from dagnam.audit.cleanup_kinds import IN_USE_ELSEWHERE, datasets_in_other_projects
+from dagnam.audit.cleanup_kinds import IN_USE_ELSEWHERE
+from dagnam.audit.cleanup_project_walk import datasets_in_other_projects
 from dagnam.audit.cleanup_walk import remember
 from dagnam.audit.receipt_rows import exit_status
 from dagnam.audit.secrets import SecretStore
@@ -344,7 +345,7 @@ class TestDatasetsAnotherProjectUses:
         platform.project_pages = {
             n: {"items": [], "next_cursor": str(n + 1), "total": 1} for n in range(1, 10)
         }
-        monkeypatch.setattr("dagnam.audit.cleanup_kinds.PROJECT_PAGES", 3)
+        monkeypatch.setattr("dagnam.audit.cleanup_project_walk.PROJECT_PAGES", 3)
 
         with pytest.raises(TypeError, match="more than 3 pages"):
             datasets_in_other_projects(as_cleanup_client(platform), None)

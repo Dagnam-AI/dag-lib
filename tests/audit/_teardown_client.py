@@ -220,6 +220,13 @@ class WorldClient:
         items: JsonArray = [{"id": r.id} for r in self.world.alive("project")]
         return {"items": items, "next_cursor": None, "total": len(items)}
 
+    def list_deleted_projects(
+        self, *, limit: int | None = None, cursor: str | None = None
+    ) -> JsonObject:
+        """The world deletes a project for good."""
+        self.calls.append("list_deleted_projects")
+        return {"items": [], "next_cursor": None, "total": 0}
+
     def get_project_datasets(self, project_id: str) -> JsonObject:
         """The datasets linked into one project, grouped by role."""
         self.calls.append(f"get_project_datasets:{project_id}")

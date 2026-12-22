@@ -64,6 +64,8 @@ class FakeCleanup:
         """dataset id -> job id: the live FK, a 409 for as long as that job exists."""
         self.other_projects: dict[str, list[str]] = {}
         """Another project of the owner's -> the dataset ids linked into it."""
+        self.deleted_projects: dict[str, list[str]] = {}
+        """A deleted project the owner may restore -> the dataset ids it still links."""
         self.project_pages: dict[int, Any] = {}
         """Page number (the cursor) -> the listing answered for it (else every project of ``other_projects``)."""
         self.project_datasets: dict[str, Any] = {}
@@ -257,11 +259,19 @@ class FakeCleanup:
         items: JsonArray = [{"id": pid} for pid in self.other_projects]
         return {"items": items, "next_cursor": None, "total": len(items)}
 
+    def list_deleted_projects(
+        self, *, limit: int | None = None, cursor: str | None = None
+    ) -> JsonObject:
+        self.call_log.append(("list_deleted_projects", cursor or "1"))
+        items: JsonArray = [{"id": pid} for pid in self.deleted_projects]
+        return {"items": items, "next_cursor": None, "total": len(items)}
+
     def get_project_datasets(self, project_id: str) -> JsonObject:
         self.call_log.append(("get_project_datasets", project_id))
         if project_id in self.project_datasets:
             return self.project_datasets[project_id]
-        linked: JsonArray = [{"id": i} for i in self.other_projects.get(project_id, [])]
+        ids = self.other_projects.get(project_id, self.deleted_projects.get(project_id, []))
+        linked: JsonArray = [{"id": i} for i in ids]
         return {"training": linked, "validation": []}
 
     def delete_project(self, project_id: str) -> None:

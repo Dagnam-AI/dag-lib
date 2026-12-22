@@ -33,7 +33,6 @@ from dagnam.audit.cleanup_kinds import (
     WEIGHTS_SERVED,
     CleanupClient,
     can_read,
-    datasets_in_other_projects,
     delete_one,
 )
 from dagnam.audit.cleanup_local import (
@@ -46,6 +45,7 @@ from dagnam.audit.cleanup_local import (
     unanswered,
     write_receipt,
 )
+from dagnam.audit.cleanup_project_walk import datasets_in_other_projects
 from dagnam.audit.receipt_rows import (
     ALREADY_ABSENT,
     DELETED,
