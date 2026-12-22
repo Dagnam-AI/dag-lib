@@ -573,12 +573,14 @@ its own upload after an interrupted one.
 
 **Cancel and delete.** For a published audit the platform's own cancel and delete are the only
 things that touch its resources. `dagnam audit cancel ./audit` and `dagnam audit delete ./audit`
-ask the platform once, wait for its receipt (the platform
-accepts the request and finishes it later; the wait is bounded at ten minutes), print it, record what it decided, write `cancelled.json` /
+ask the platform once, wait for its receipt (the platform accepts the request and finishes it
+later; the wait is bounded at ten minutes), print it, record what it decided, write `cancelled.json` /
 `deleted.json`, and (for a delete the platform completed) remove the local `workloads/` rows and
 the deployment keys. They never finish the job with calls of their own: if the platform does not
-answer, refuses (other than for a serving endpoint, below), or times out, the receipt has one `audit blocked [not_answered]` row, nothing
-remote or local is touched, and the exit status is 1 -- run it again. If another cancel or delete
+answer, refuses (other than for a serving endpoint, below), or times out, the receipt has one
+`audit blocked [not_answered]` row, no local file is removed, and the exit status is 1: run it
+again. After a refusal or no answer nothing remote changed either; a request the platform accepted
+and wrote no receipt for may still have been carried out, and the row says so. If another cancel or delete
 of the same audit is still running (`409 teardown_in_progress`), the command waits (the platform's `Retry-After`, whatever
 its length up to two minutes in all; five seconds when it sends none) and asks again. A 404 decides nothing: it says
 only that THIS key cannot see the audit (another account's key after `dagnam login`, another

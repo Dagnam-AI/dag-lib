@@ -100,11 +100,12 @@ def test_what_the_platform_refuses_to_claim_is_recorded_as_unclaimed_and_said(
     assert any("handle them directly" in line for line in spoken)
 
 
-def test_a_fresh_directory_claims_nothing_but_is_tagged(
+def test_a_fresh_published_run_claims_its_own_upload_and_is_tagged(
     run: Callable[..., AuditState], platform: FakePlatform
 ) -> None:
     state = run(wait=False, publisher=Publisher(platform, AuditState()))
-    assert platform.claims == []
+    [(_, entries)] = platform.claims
+    assert [e["id"] for e in entries if isinstance(e, dict) and e["kind"] == "dataset"] == ["ds-1"]
     assert (state.tagged, state.claim_pending) == (True, False)
 
 

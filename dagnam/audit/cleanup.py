@@ -93,6 +93,8 @@ class Answer:
     failure: str | None = None
     missing: bool = False
     """The answer was a 404: this key cannot see the audit. It decides nothing."""
+    accepted: bool = False
+    """The platform took the request (202) and no receipt came: its outcome is not known."""
 
 
 def _pause(exc: TeardownInProgressError) -> float:
@@ -142,10 +144,7 @@ def wait_receipt(
             if found is not None and found.get("schema") == schema and found != before:
                 return found
         if waited + pause > timeout:
-            raise DagnamError(
-                f"the platform accepted the request and had written no receipt after {timeout:.0f}s;"
-                " it may still be working: run the command again"
-            )
+            raise DagnamError(f"no receipt after {timeout:.0f}s: the platform may still be working")
         sleep(pause)
         waited += pause
 
@@ -163,9 +162,8 @@ def ask_platform(
     An accepted request (``job_id``) is followed by :func:`wait_receipt` for a new receipt of
     ``schema``; a stored receipt answered directly is taken as it is.
 
-    A 404 is :attr:`Answer.missing`, not a decision. A 409 saying another walk holds the audit
-    (or a 503 saying its lock is unavailable, which also carries a ``Retry-After``) is waited
-    out -- the platform's own pause, whatever its size, else :data:`TEARDOWN_POLL` -- up to
+    A 404 is :attr:`Answer.missing`, not a decision. A 409 saying another walk holds the audit is
+    waited out -- the platform's own pause, whatever its size, else :data:`TEARDOWN_POLL` -- up to
     :data:`TEARDOWN_WAIT` in all, then asked again; past that it is a failure to answer. A 409
     saying an endpoint is serving is neither waited on nor a failure to answer: it is the
     platform's refusal, and is raised for the caller to show. A 200
@@ -173,11 +171,13 @@ def ask_platform(
     "nothing is left": an empty list is a receipt, a missing one is not.
     """
     waited = 0.0
+    accepted = False
     while True:
         try:
             before = _latest_receipt(client, audit_id)
             receipt = call(audit_id)
             if "job_id" in receipt:
+                accepted = True
                 receipt = wait_receipt(client, audit_id, schema=schema, before=before, sleep=sleep)
             break
         except TeardownInProgressError as exc:
@@ -193,9 +193,9 @@ def ask_platform(
         except DagnamError as exc:
             if isinstance(exc, APIError) and exc.status_code == NOT_FOUND:
                 return Answer(failure=NO_SUCH_AUDIT, missing=True)
-            return Answer(failure=str(exc))
+            return Answer(failure=str(exc), accepted=accepted)
     if not any(isinstance(receipt.get(key), list) for key in ("items", "entries")):
-        return Answer(failure=NOT_A_RECEIPT)
+        return Answer(failure=NOT_A_RECEIPT, accepted=accepted)
     return Answer(receipt=receipt)
 
 
@@ -280,7 +280,7 @@ def cancel_audit(
 ) -> Mapping[str, Any]:
     """Cancel the audit in ``audit_dir`` (the caller holds its lock); write ``cancelled.json``.
 
-    Published: one call to the platform's cancel, its receipt recorded and written as sent; what
+    Published: one call to the platform's cancel, its receipt waited for, recorded and written as sent; what
     the platform refused to claim is stopped here. A 404 or a failure leaves everything as it
     was, with an ``audit blocked [not_answered]`` row (``on_missing`` is called on a 404, for the
     caller to say whose account that was). Unpublished: the recorded runs and endpoints are
@@ -306,7 +306,9 @@ def cancel_audit(
         if answer.receipt is None:
             if answer.missing:
                 on_missing()
-            receipt = unanswered(state.audit_id, "cancel", answer.failure or NOT_A_RECEIPT)
+            receipt = unanswered(
+                state.audit_id, "cancel", answer.failure or NOT_A_RECEIPT, answer.accepted
+            )
         else:
             receipt = settle_cancel(state, answer.receipt)
             seen = {str(r.get("id")) for r in receipt_rows(receipt)}  # the platform's own: not ours
@@ -379,7 +381,9 @@ def delete_audit(
     if answer.missing and assume_gone:
         receipt = {**deleted_elsewhere("delete"), "entries": forget_locally(audit_dir, state)}
     else:
-        receipt = unanswered(state.audit_id, "delete", answer.failure or NOT_A_RECEIPT)
+        receipt = unanswered(
+            state.audit_id, "delete", answer.failure or NOT_A_RECEIPT, answer.accepted
+        )
     write_receipt(audit_dir, receipt)
     return receipt
 

@@ -23,7 +23,6 @@ from dagnam_contracts.prompts import parse_chat_prompt
 
 from dagnam._core.exceptions import (
     APIError,
-    DagnamError,
     DeploymentStateError,
     InsufficientCreditsError,
     LROFailedError,
@@ -31,7 +30,7 @@ from dagnam._core.exceptions import (
 )
 from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject
-from dagnam.audit.claims import claim_created
+from dagnam.audit.claims import ClaimError, claim_created
 from dagnam.audit.frontier import Endpoint, latency_of, replay_holdout
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
 from dagnam.audit.state import AuditState
@@ -82,13 +81,14 @@ def holdout(ctx: StepContext) -> list[HoldoutRow]:
 def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
     """Deploy the pushed version and put the one-time key in the secret store.
 
-    Done once ``deployment_id`` is set. The idempotency key names the project,
+    Done once ``deployment_id`` is set with its key, or the rollout has a status: an id alone is
+    a create whose key could not be re-issued, asked again. The idempotency key names the project,
     candidate and version, so a run that lost the answer replays it instead of
     deploying twice. The route takes no audit id, so a published audit claims the
     deployment right away (:func:`~dagnam.audit.claims.claim_created`).
     """
     step = ctx.step(state)
-    if step.deployment_id is not None:
+    if step.deployment_id is not None and (step.key_ref or step.deploy_status):
         return state
     version_id = required(step.model_version_id, "model_version_id")
     project_id = required(state.project_id, "project_id")
@@ -100,20 +100,18 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
             idempotency_key=f"audit-{project_id}-{ctx.label}-{version_id}",
         )
     except DeploymentKeyError as exc:
-        # The endpoint exists though this run has no key for it: hand it to the audit now, so its
-        # cancel and delete find it even if no rerun ever does.
-        if state.audit_id is not None:
-            with suppress(DagnamError):
-                ctx.client.claim_audit_resources(
-                    state.audit_id, [{"kind": "deployment", "id": exc.deployment_id}]
-                )
+        # The endpoint exists though this run has no key for it: record it and hand it to the
+        # audit now, so cancel and delete find it even if no rerun ever does.
+        step.deployment_id = exc.deployment_id
+        with suppress(ClaimError):
+            claim_created(ctx.client, state, ctx.audit_dir)
         raise
     step.deployment_id = answer_field(created, "id", "the deployment create")
     key = string_field(created, "api_key")
     if key is not None:
         ctx.secrets.store(ctx.label, key)
         step.key_ref = ctx.label
-    claim_created(ctx.client, state)
+    claim_created(ctx.client, state, ctx.audit_dir)
     return state
 
 

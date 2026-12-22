@@ -65,7 +65,12 @@ def _cancel_under_live_run(
         client.cancel_audit, state.audit_id, client=client, schema=CANCELLED_SCHEMA
     )
     if answer.receipt is None:
-        why = f"the platform did not answer the cancel ({answer.failure})"
+        said = (
+            "accepted the cancel and gave no receipt"
+            if answer.accepted
+            else "did not answer the cancel"
+        )
+        why = f"the platform {said} ({answer.failure})"
         fail(args, f"{busy}: {why}; stop that `dagnam audit run` (Ctrl+C), then cancel again")
     return answer.receipt
 

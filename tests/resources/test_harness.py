@@ -84,3 +84,11 @@ def test_a_codex_without_the_template_is_a_clear_refusal() -> None:
         pytest.raises(DeploymentValidationError),
     ):
         harness.bundled_codex_entry()
+
+
+def test_a_path_outside_the_basic_plane_is_still_toml() -> None:
+    path = "/home/\U0001d53b/model_catalog.json"
+    files = harness.config(
+        "dep-1", "codex", capabilities=CAPS, catalog_path=path, catalog_entry=TEMPLATE, api_url=API
+    )
+    assert tomllib.loads(files["config.toml"])["model_catalog_json"] == path

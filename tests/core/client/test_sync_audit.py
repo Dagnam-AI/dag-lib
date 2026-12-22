@@ -14,6 +14,7 @@ from dagnam._core.client.base import DEFAULT_TIMEOUT
 from dagnam._core.exceptions import (
     APIError,
     AuthError,
+    DagnamError,
     EndpointsServingError,
     TeardownInProgressError,
 )
@@ -390,3 +391,22 @@ def test_a_long_refusal_sentence_is_not_cut_at_the_generic_error_cap(
     with pytest.raises(EndpointsServingError) as huge:
         client.delete_audit("a1")
     assert len(huge.value.message) == 8192
+
+
+@pytest.mark.parametrize("failing", ["put", "complete"])
+def test_a_failed_scan_upload_names_the_reserved_audit(
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path, failing: str
+) -> None:
+    export = tmp_path / "export.jsonl"
+    export.write_text("{}\n", encoding="utf-8")
+    storage = "https://storage.test/put"
+    upload = {"upload": {"id": "u1"}, "put": {"method": "PUT", "url": storage, "headers": {}}}
+    rmock.post(f"{AUDITS}/scans", status_code=201, json={"audit_id": "a1", "upload": upload})
+    rmock.put(storage, status_code=403 if failing == "put" else 200)
+    rmock.post(f"{AUDITS}/a1/scan/complete", status_code=503, json={"code": "scan_queue_full"})
+
+    with pytest.raises(DagnamError) as exc:
+        client.upload_audit_scan(export, name="n", source="jsonl", consent_version="1")
+
+    assert exc.value.audit_id == "a1"
+    assert "complete_audit_scan('a1')" in exc.value.__notes__[0]

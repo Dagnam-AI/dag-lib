@@ -16,7 +16,7 @@ from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam.audit.candidates import SFT_SMALL, CandidateKind
 from dagnam.audit.claims import ClaimError
 from dagnam.audit.secrets import SECRETS_FILE
-from dagnam.audit.state import AuditState, StepState
+from dagnam.audit.state import AuditState, StepState, load_state
 from dagnam.audit.steps import StepContext
 from dagnam.audit.steps_serve import (
     _revision_status,
@@ -131,7 +131,40 @@ def test_an_endpoint_whose_key_could_not_be_reissued_is_still_claimed(
     state.audit_id = "audit-1"
     with pytest.raises(DeploymentKeyError):
         create_deployment(state, make_ctx())
-    assert platform.claims == [("audit-1", [{"kind": "deployment", "id": "dep-9"}])]
+    assert {"kind": "deployment", "id": "dep-9"} in platform.claims[-1][1]
+    ctx = make_ctx()
+    assert ctx.step(load_state(ctx.audit_dir)).deployment_id == "dep-9"
+
+
+def test_a_create_whose_key_was_lost_is_asked_again_by_the_next_run(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform
+) -> None:
+    ctx = make_ctx()
+    state = _trained()
+    ctx.step(state).deployment_id = "dep-9"
+
+    create_deployment(state, ctx)
+
+    assert platform.call_log == ["deploy_model_version"]
+    assert ctx.step(state).key_ref is not None
+
+
+def test_an_interrupted_claim_leaves_the_endpoint_on_disk(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(*_args: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(platform, "claim_audit_resources", interrupt)
+    ctx = make_ctx()
+    state = _trained()
+    state.audit_id = "audit-1"
+
+    with pytest.raises(KeyboardInterrupt):
+        create_deployment(state, ctx)
+
+    saved = load_state(ctx.audit_dir)
+    assert (ctx.step(saved).deployment_id, saved.claim_pending) == ("dep-1", True)
 
 
 def test_create_deployment_without_a_key_leaves_no_key_ref(

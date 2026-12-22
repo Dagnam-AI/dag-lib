@@ -63,6 +63,7 @@ from dagnam.audit.steps_train import (
     submit,
     wait_run,
 )
+from dagnam.audit.stopping import stop_run
 from dagnam.audit.structure import StructureClass
 from dagnam.audit.thresholds import FLOOR_JSON, FLOOR_LABEL
 from dagnam.audit.workspace import read_regular, workload_dir
@@ -295,7 +296,7 @@ def run_audit_held(
         # and an audit the account already deleted stops the run here.
         publisher.resume()
         if publisher.stopped is not None:
-            return _stopped(audit_dir, state, publisher.stopped)
+            return stop_run(audit_dir, state, publisher.stopped, client)
     price_table_version = scan.get("price_table_version")
     state.price_table_version = (
         price_table_version if isinstance(price_table_version, str) else None
@@ -386,7 +387,7 @@ def run_audit_held(
                 # status until a step it has not reached yet moves it.
                 publisher.backfill(ctx, step)
                 if publisher.stopped is not None:
-                    return _stopped(audit_dir, state, publisher.stopped)
+                    return stop_run(audit_dir, state, publisher.stopped, client)
             if step.error:
                 # A recorded failure is terminal for this audit (delete the state
                 # to retry) -- but the publisher above still had to see it, or a
@@ -398,7 +399,7 @@ def run_audit_held(
                 continue
             for run_step in STEPS:
                 if run_step in LONG_WAITS and not wait:
-                    return _finish(audit_dir, state, publisher)
+                    return _finish(audit_dir, state, publisher, client)
                 before = asdict(step)
                 try:
                     state = run_step(state, ctx)
@@ -406,7 +407,7 @@ def run_audit_held(
                     if publisher is not None and publisher.gone():
                         # The owner deleted the audit and the platform took the
                         # job or the endpoint this step was polling with it.
-                        return _stopped(audit_dir, state, DELETED)
+                        return stop_run(audit_dir, state, DELETED, client, made(run_step, step))
                     state.halted = {
                         "reason": "error",
                         "workload_id": workload_id,
@@ -429,14 +430,20 @@ def run_audit_held(
                     publisher.step(ctx, run_step.__name__, step)
                     save_state(audit_dir, state)  # what the account acknowledged
                     if publisher.stopped is not None:
-                        return _stopped(audit_dir, state, publisher.stopped)
+                        new = made(run_step, step)
+                        return stop_run(audit_dir, state, publisher.stopped, client, new)
                 if state.halted is not None:
                     _halt(publisher, str(state.halted["reason"]))
                     return state
                 if step.error:
                     stop_workload = error_code(step) in WORKLOAD_STOPPING
                     break
-    return _finish(audit_dir, state, publisher)
+    return _finish(audit_dir, state, publisher, client)
+
+
+def made(run_step: object, step: StepState) -> StepState | None:
+    """``step`` if ``run_step`` is the one that creates its endpoint."""
+    return step if run_step is create_deployment else None
 
 
 def describe_failure(exc: Exception) -> str:
@@ -454,33 +461,17 @@ def _halt(publisher: Publisher | None, reason: str) -> None:
         publisher.halt(reason)
 
 
-def _finish(audit_dir: Path, state: AuditState, publisher: Publisher | None) -> AuditState:
+def _finish(
+    audit_dir: Path, state: AuditState, publisher: Publisher | None, client: PlatformClient
+) -> AuditState:
     """End a run that was not halted: flush what the account has not heard yet, and save it."""
     if publisher is None:
         return state
     publisher.flush()
     save_state(audit_dir, state)
-    return state if publisher.stopped is None else _stopped(audit_dir, state, publisher.stopped)
-
-
-NOT_FOUND_HALT = "audit_not_found"
-"""``halted`` when the platform answers 404 for the audit: this key cannot see it. NOT the deleted
-state, which only the platform's own completed delete writes."""
-
-
-def _stopped(audit_dir: Path, state: AuditState, reason: str) -> AuditState:
-    """Stop where the account's cancel or delete caught the run: nothing more is run or published."""
-    state.halted = (
-        {
-            "reason": NOT_FOUND_HALT,
-            "detail": "the platform has no audit with this id for this key: deleted in your "
-            "account, or the key belongs to another account",
-        }
-        if reason == DELETED
-        else {"reason": reason}
-    )
-    save_state(audit_dir, state)
-    return state
+    if publisher.stopped is None:
+        return state
+    return stop_run(audit_dir, state, publisher.stopped, client)
 
 
 __all__ = [

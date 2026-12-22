@@ -24,13 +24,14 @@ the next time.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Protocol
 
 from dagnam._core.exceptions import DagnamError
 from dagnam._types import JsonArray, JsonObject
 from dagnam.audit.cleanup_kinds import IN_USE_ELSEWHERE
 from dagnam.audit.cleanup_local import recorded_ids
-from dagnam.audit.state import AuditState
+from dagnam.audit.state import AuditState, save_state
 
 CLAIMABLE = ("dataset", "training_job", "deployment", "project")
 """The kinds the claim route takes; a registry version inherits its run's tag."""
@@ -112,28 +113,29 @@ def claim_recorded(
     if kept:
         count = len(kept)
         say(
-            f"{count} resource{'s' if count != 1 else ''} the earlier local-only run made"
+            f"{count} resource{'s' if count != 1 else ''} this directory made"
             " is in use by something else of yours; it is left alone and"
             " `dagnam audit delete` and `dagnam audit cancel` never touch it"
         )
     if refused:
         count = len(refused)
         say(
-            f"{count} resource{'s' if count != 1 else ''} the earlier local-only run made could"
+            f"{count} resource{'s' if count != 1 else ''} this directory made could"
             " not be handed to this audit; they stay yours, and `dagnam audit delete` and"
             " `dagnam audit cancel` handle them directly"
         )
 
 
-def claim_created(client: ClaimClient, state: AuditState) -> None:
+def claim_created(client: ClaimClient, state: AuditState, audit_dir: Path) -> None:
     """Hand a published audit what was just made; nothing for an unpublished one.
 
-    Pending until answered: a failure raises :class:`ClaimError` with ``claim_pending`` set, which
-    the run saves and asks again at its next start.
+    The id and ``claim_pending`` are on disk BEFORE the request, so an interrupt during it loses
+    neither: a failure raises :class:`ClaimError` and the next start asks again.
     """
     if state.audit_id is None:
         return
     state.claim_pending = True
+    save_state(audit_dir, state)
     claim_recorded(client, state)
 
 

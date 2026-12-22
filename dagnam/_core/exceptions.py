@@ -10,6 +10,9 @@ from dagnam._types import JsonObject
 class DagnamError(Exception):
     """Base exception for all dagnam errors."""
 
+    audit_id: str | None = None
+    """Set on a failed audit scan upload: the audit that was reserved for it."""
+
 
 class AuthError(DagnamError):
     """Authentication failed (401) or the request was refused by an access control (403).

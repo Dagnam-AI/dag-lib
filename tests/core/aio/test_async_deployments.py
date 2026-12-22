@@ -10,6 +10,7 @@ import pytest
 
 from dagnam._core.aio import AsyncDagnamClient
 from dagnam._core.exceptions import APIError, DeploymentNotFoundError
+from dagnam._core.exceptions_platform import DeploymentKeyError
 
 if TYPE_CHECKING:
     from tests.typing_helpers import RespxMockRouter
@@ -95,3 +96,22 @@ async def test_async_get_deployment_404(client: AsyncDagnamClient, mock: RespxMo
     mock.get(f"{BASE}/missing").mock(return_value=httpx.Response(404))
     with pytest.raises(DeploymentNotFoundError):
         await client.get_deployment("missing")
+
+
+async def test_async_a_rotation_that_fails_names_the_deployment_that_exists(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    replay = {"id": "d1", "api_key": None, "secret_redacted": True}
+    mock.post(f"{BASE}/from-model-version").mock(return_value=httpx.Response(202, json=replay))
+    mock.post(f"{BASE}/d1/rotate-key").mock(return_value=httpx.Response(503, json={}))
+    with pytest.raises(DeploymentKeyError) as exc:
+        await client.deploy_model_version("mv", name="n", project_id="p")
+    assert exc.value.deployment_id == "d1"
+
+
+async def test_async_a_create_with_no_answer_names_the_key_that_replays_it(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    mock.post(f"{BASE}/from-model-version").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError, match="idempotency key k-1"):
+        await client.deploy_model_version("mv", name="n", project_id="p", idempotency_key="k-1")

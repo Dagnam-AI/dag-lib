@@ -8,12 +8,13 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 from dagnam_contracts.audit import DELETED_SCHEMA
 import pytest
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.exceptions import ModelError, VersionKeptError
+from dagnam._core.exceptions import APIError, ModelError, VersionKeptError
 from dagnam.audit.candidates import CandidateKind
 from dagnam.audit.claims import ClaimError, claim_recorded
 from dagnam.audit.cleanup import (
@@ -23,6 +24,7 @@ from dagnam.audit.cleanup import (
     receipt_rows,
     wait_receipt,
 )
+from dagnam.audit.cleanup_local import unanswered
 from dagnam.audit.receipt_rows import exit_status
 from dagnam.audit.state import DELETED_STATE, AuditState, StepState, load_state, save_state
 
@@ -180,19 +182,36 @@ def test_an_unknown_receipt_code_is_kept_verbatim(requests_mock: RequestsMocker)
     assert receipt_rows(receipt) == [row]
 
 
-def test_the_wait_honours_retry_after(requests_mock: RequestsMocker) -> None:
-    requests_mock.get(
-        f"{AUDITS}/a1/receipt",
-        [
-            {"status_code": 429, "headers": {**PROBLEM, "Retry-After": "9"}, "json": {}},
-            {"json": DONE},
-        ],
-    )
+def test_the_wait_honours_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
     client = _client()
-    client._sleep = lambda _s: None
+    refused = APIError(429, "slow down", retry_after_header="9")
+    monkeypatch.setattr(client, "get_audit_receipt", Mock(side_effect=[refused, DONE]))
     slept: list[float] = []
 
     assert wait_receipt(client, "a1", schema=DELETED_SCHEMA, sleep=slept.append) == DONE
+    assert slept == [9]
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_an_accepted_delete_with_no_receipt_does_not_say_nothing_was_touched(
+    requests_mock: RequestsMocker, status: int
+) -> None:
+    """404 runs out the ten minutes; 500 is a read that fails."""
+    requests_mock.get(
+        f"{AUDITS}/a1/receipt",
+        [{"status_code": 404, "json": {}}, {"status_code": status, "json": {}}],
+    )
+    requests_mock.delete(f"{AUDITS}/a1", status_code=202, json={"job_id": "j1"})
+    client = _client()
+
+    answer = ask_platform(
+        client.delete_audit, "a1", client=client, schema=DELETED_SCHEMA, sleep=lambda _s: None
+    )
+    row = unanswered("a1", "delete", answer.failure or "", answer.accepted)["entries"][0]
+
+    assert answer.accepted is True
+    assert "accepted the delete" in row["reason"]
+    assert "nothing was touched" not in row["reason"]
 
 
 def test_the_platforms_idempotency_in_progress_409_is_waited_out_by_a_create(

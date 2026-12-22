@@ -29,6 +29,7 @@ from dagnam._core.client.dataset_upload import FileSource
 from dagnam._core.client.projects import no_parts
 from dagnam._core.exceptions import (
     APIError,
+    DagnamError,
     EndpointsServingError,
     ResponseError,
     TeardownInProgressError,
@@ -225,7 +226,8 @@ class AuditClientMixin(BaseDagnamClient):
         """Upload a trace export for the platform to scan: reserve, PUT to storage, complete.
 
         ``consent_version`` is the consent text the caller has agreed to, sent as given. Returns
-        ``{"audit_id", "status": "scanning"}``; read the audit to follow the scan.
+        ``{"audit_id", "status": "scanning"}``; read the audit to follow the scan. An error after
+        the reservation carries its ``audit_id`` (and says how to recover in a note).
         """
         path = Path(file_path)
         if not path.is_file():
@@ -247,7 +249,20 @@ class AuditClientMixin(BaseDagnamClient):
         audit_id = reserved.get("audit_id")
         if not isinstance(upload, dict) or not isinstance(audit_id, str):
             raise ResponseError(201, "the scan reservation had no audit or upload")
-        send(parse_ticket(upload), data, api_url=self.api_url, request_parts=no_parts)
+        try:
+            send(parse_ticket(upload), data, api_url=self.api_url, request_parts=no_parts)
+            return self.complete_audit_scan(audit_id)
+        except BaseException as exc:
+            exc.add_note(
+                f"audit {audit_id} was reserved for this scan: if the file was uploaded, call"
+                f" complete_audit_scan('{audit_id}'); otherwise delete_audit('{audit_id}')"
+            )
+            if isinstance(exc, DagnamError):
+                exc.audit_id = audit_id
+            raise
+
+    def complete_audit_scan(self, audit_id: str) -> JsonObject:
+        """``POST /v2/audits/{id}/scan/complete``: say the export is uploaded. Safe to repeat."""
         return self._audit_request("POST", v2("/audits/{a}/scan/complete", a=audit_id))
 
     def claim_audit_resources(self, audit_id: str, entries: JsonArray) -> JsonObject:

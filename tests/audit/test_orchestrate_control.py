@@ -373,3 +373,26 @@ def test_a_deployment_a_cancel_deleted_does_not_halt_the_next_run_on_its_404(
     assert again.halted is None
     skipped = again.workloads["w1"][HEAD]
     assert (skipped.deploy_status, skipped.error) == ("deleted", CANCELLED_ERROR)
+
+
+def test_a_cancel_that_finished_during_the_create_pauses_the_endpoint(
+    run: Callable[..., AuditState],
+    platform: FakePlatform,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cancel's walk could not see it: the publish that follows meets the halt."""
+    real_deploy = platform.deploy_model_version
+
+    def deploy(model_version_id: str, **kwargs: Any) -> JsonObject:
+        made = real_deploy(model_version_id, **kwargs)
+        platform.audit_halted = True
+        return made
+
+    monkeypatch.setattr(platform, "deploy_model_version", deploy)
+
+    state = run(publisher=Publisher(platform, AuditState()))
+
+    assert state.halted is not None
+    assert state.halted["reason"] == "cancelled"
+    assert platform.paused == [state.workloads["w1"][HEAD].deployment_id]
+    assert str(platform.paused[0]) in str(state.halted["detail"])

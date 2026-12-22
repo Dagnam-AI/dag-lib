@@ -70,6 +70,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
   it, and `pause`, `resume`, `delete` and `set_warm` return operations. `create`, `validate` and
   `stream_events` are removed.
 - **Audit:** runs on API v2; `cancel` and `delete` wait for the platform's receipt.
+  An endpoint made while the audit was being cancelled is paused and named in the halt, a
+  failed scan upload carries the reserved `audit_id` (`complete_audit_scan` repeats the last
+  step), and a cancel or delete the platform accepted is never reported as "nothing was touched".
 
 ### Added
 

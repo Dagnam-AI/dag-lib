@@ -68,3 +68,13 @@ def test_codex_names_the_catalog_where_it_is_written(
     text = (tmp_path / "config.toml").read_text(encoding="utf-8")
     assert str(tmp_path.resolve() / "model_catalog.json") in text
     assert "CODEX_HOME=" in capsys.readouterr().out
+
+
+def test_the_revision_being_served_is_read_not_the_newest(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    newest = {"capabilities": {"tools": False}}
+    served = {"is_active": True, "capabilities": {"tools": True}}
+    with mock.patch("dagnam.deployments.revisions", return_value={"items": [newest, served]}):
+        assert run_cli(ARGS) == 0
+    assert "ANTHROPIC_BASE_URL" in capsys.readouterr().out
