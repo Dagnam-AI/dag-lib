@@ -43,7 +43,7 @@ from dagnam.audit.never_served import (
 from dagnam.audit.publish import CANCELLED, DELETED, Publisher
 from dagnam.audit.receipt_rows import NOT_CREATED_HERE, Verdict, decide
 from dagnam.audit.state import AuditState, StepState, save_state
-from dagnam.audit.steps import PlatformClient
+from dagnam.audit.steps import PlatformClient, required
 from dagnam.audit.steps_serve import DEPLOY_REQUESTED
 
 NOT_FOUND_HALT = "audit_not_found"
@@ -155,6 +155,8 @@ def stop_cancelled(
     error: Exception | None = None,
 ) -> None:
     """Stop what the platform's cancel does not cover, and record the halt with ``error``'s text."""
+    # Only a published audit can be ended by the account, so there is always an id here.
+    audit_id = required(state.audit_id, "audit_id")
     said: list[str] = [] if error is None else [f"the run also failed: {error}"]
     receipt: Mapping[str, Any] | None = None
     if reason == DELETED:
@@ -164,15 +166,14 @@ def stop_cancelled(
             " key belongs to another account"
         )
         # The owner of a deleted audit still reads its receipt; any other key gets a 404.
-        if state.audit_id is not None:
-            try:
-                receipt = client.get_audit_receipt(state.audit_id)
-            except DagnamError as exc:
-                said.append(f"its receipt could not be read ({exc})")
-    elif state.audit_id is not None:
+        try:
+            receipt = client.get_audit_receipt(audit_id)
+        except DagnamError as exc:
+            said.append(f"its receipt could not be read ({exc})")
+    else:
         answer = ask_platform(
             client.cancel_audit,
-            state.audit_id,
+            audit_id,
             client=client,
             schema=CANCELLED_SCHEMA,
             sleep=sleep,
