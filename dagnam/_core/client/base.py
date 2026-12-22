@@ -188,13 +188,16 @@ class BaseDagnamClient(StreamMixin):
                     resp.status_code == 401
                     and not refreshed
                     and isinstance(original, signin.AccessToken)
+                    # A consumed stream cannot be sent a second time.
+                    and (data is None or isinstance(data, (bytes, str, dict, list, tuple)))
                     and sent.get("Authorization") == f"Bearer {original}"
                     and url.startswith(self.api_url + "/")
                 ):
-                    refreshed = True
                     resp.close()
                     self.api_key = signin.AccessToken.of(signin.refresh(original))
-                    sent["Authorization"] = f"Bearer {self.api_key}"
+                    refreshed = True
+                    # Later sends of this call (a replay, a 409 wait) use the new bearer too.
+                    req_headers["Authorization"] = sent["Authorization"] = f"Bearer {self.api_key}"
                     resp = _send()
                 replayed = resp.headers.get("Idempotency-Replayed") == "true"
                 in_progress = idempotency_in_progress(resp)

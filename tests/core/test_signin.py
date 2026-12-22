@@ -13,7 +13,7 @@ import requests
 from tests.typing_helpers import RequestsMocker
 
 from dagnam._core import credential_store as store, dpop, signin
-from dagnam._core.exceptions import AuthError
+from dagnam._core.exceptions import APIError, AuthError
 
 API = "https://api.test"
 TOKEN = API + "/v2/oauth/token"
@@ -41,13 +41,15 @@ def test_the_listener_binds_loopback_only_before_the_url_is_built() -> None:
         assert pending.verifier not in pending.authorize_url
 
 
-def callback(pending: signin.Pending, **changes: str) -> None:
-    fields = {"code": "private-code", "iss": API, "state": pending.state, **changes}
+def get(pending: signin.Pending, target: str) -> bytes:
     with socket.create_connection(pending.listener.getsockname(), timeout=2) as conn:
-        conn.sendall(
-            f"GET /callback?{urlencode(fields)} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()
-        )
-        conn.recv(4096)
+        conn.sendall(f"GET {target} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
+        return conn.recv(4096)
+
+
+def callback(pending: signin.Pending, **changes: str) -> bytes:
+    fields = {"code": "private-code", "iss": API, "state": pending.state, **changes}
+    return get(pending, f"/callback?{urlencode(fields)}")
 
 
 def finish(pending: signin.Pending, **changes: str) -> signin.Session:
@@ -60,14 +62,56 @@ def finish(pending: signin.Pending, **changes: str) -> signin.Session:
 
 
 def test_a_wrong_state_spends_nothing(requests_mock: RequestsMocker) -> None:
-    with pytest.raises(AuthError):
-        finish(begin(), state="wrong")
+    pending = begin()
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(callback, pending, state="wrong")
+        with pytest.raises(AuthError, match="missing"):
+            signin.finish(pending, timeout=1)
+        assert b"400" in future.result(timeout=3)
     assert requests_mock.call_count == 0
 
 
-def test_a_wrong_issuer_spends_nothing(requests_mock: RequestsMocker) -> None:
-    with pytest.raises(AuthError):
-        finish(begin(), iss="https://other.test")
+def test_a_stray_and_a_silent_connection_do_not_end_the_attempt(
+    requests_mock: RequestsMocker,
+) -> None:
+    requests_mock.post(TOKEN, json=ANSWER)
+    pending = begin()
+
+    def visit() -> list[bytes]:
+        answers = [get(pending, "/favicon.ico"), get(pending, "/callback?state=%C3%A9")]
+        answers.append(callback(pending))
+        return answers
+
+    with (
+        patch.object(signin, "_CONNECTION_SECONDS", 0.05),
+        socket.create_connection(pending.listener.getsockname(), timeout=2),
+        ThreadPoolExecutor(1) as pool,
+    ):
+        future = pool.submit(visit)
+        assert signin.finish(pending, timeout=2).access_token == "dat_new"
+        assert [b"200" in a for a in future.result(timeout=3)] == [False, False, True]
+
+
+def test_cancel_is_answered_and_ends_the_attempt(requests_mock: RequestsMocker) -> None:
+    pending = begin()
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(get, pending, f"/callback?error=access_denied&state={pending.state}")
+        with pytest.raises(AuthError, match="cancelled"):
+            signin.finish(pending, timeout=2)
+        assert b"200" in future.result(timeout=3)
+    assert requests_mock.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"iss": "https://other.test"}, {"code": ""}, {"error": "server_error"}],
+    ids=["issuer", "no code", "error"],
+)
+def test_a_bad_answer_with_the_right_state_spends_nothing(
+    requests_mock: RequestsMocker, changes: dict[str, str]
+) -> None:
+    with pytest.raises(AuthError, match="rejected"):
+        finish(begin(), **changes)
     assert requests_mock.call_count == 0
 
 
@@ -123,7 +167,7 @@ def test_no_token_or_key_reaches_a_log_or_an_exception(
     requests_mock: RequestsMocker, caplog: pytest.LogCaptureFixture
 ) -> None:
     requests_mock.post(TOKEN, exc=requests.ConnectionError("private-code"))
-    with pytest.raises(AuthError) as exc:
+    with pytest.raises(APIError) as exc:
         finish(begin())
     assert "private-code" not in str(exc.value) + caplog.text
 
@@ -195,7 +239,7 @@ def test_closed_connection_spends_nothing(requests_mock: RequestsMocker) -> None
     with socket.create_connection(pending.listener.getsockname(), timeout=2) as conn:
         conn.shutdown(socket.SHUT_WR)
         with pytest.raises(AuthError):
-            signin.finish(pending, timeout=2)
+            signin.finish(pending, timeout=0.5)
     assert requests_mock.call_count == 0
 
 
@@ -208,12 +252,24 @@ def test_malformed_token_response_is_private(requests_mock: RequestsMocker) -> N
         signin.Session.load("bad")
 
 
-def test_session_token_repr_and_rollover() -> None:
+def test_session_token_repr_and_rollover(requests_mock: RequestsMocker) -> None:
     old = session()
     token = signin.AccessToken.of(old)
     assert "dat_old" not in repr(token)
-    store.save("session", signin.Session("dat_new", "drt_new", 1, old.key, API).dump())
-    assert signin.refresh(token).access_token == "dat_new"
+    fresh = signin.Session("dat_fresh", "drt_fresh", time.time() + 900, old.key, API)
+    store.save("session", fresh.dump())
+    assert signin.refresh(token).access_token == "dat_fresh"
+    assert requests_mock.call_count == 0
+
+
+def test_a_stored_but_expired_token_is_rotated_never_returned(
+    requests_mock: RequestsMocker,
+) -> None:
+    old = session()
+    store.save("session", signin.Session("dat_dead", "drt_next", 1, old.key, API).dump())
+    requests_mock.post(TOKEN, json=ANSWER)
+    assert signin.refresh(signin.AccessToken.of(old)).access_token == "dat_new"
+    assert parse_qs(requests_mock.last_request.text or "")["refresh_token"] == ["drt_next"]
 
 
 def test_access_token_survives_copy_and_pickling_protocols() -> None:
@@ -240,7 +296,13 @@ def test_an_unavailable_service_does_not_ask_for_a_new_login(
     requests_mock: RequestsMocker, status: int
 ) -> None:
     requests_mock.post(TOKEN, status_code=status)
-    with pytest.raises(AuthError, match="Try again"):
+    with pytest.raises(APIError, match="Try again"):
+        finish(begin())
+
+
+def test_a_refused_proof_says_to_check_the_clock(requests_mock: RequestsMocker) -> None:
+    requests_mock.post(TOKEN, status_code=400, json={"error": "invalid_dpop_proof"})
+    with pytest.raises(AuthError, match="clock"):
         finish(begin())
 
 

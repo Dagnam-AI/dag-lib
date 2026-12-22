@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
 from dagnam.cli.common import (
@@ -17,10 +16,10 @@ from dagnam.cli.common import (
     write_json_file,
 )
 from dagnam.cli.presentation import Column, emit_result, render_table
-from dagnam.cli.project_versions import add_page_args, register_project_versions
+from dagnam.cli.project_versions import add_page_args, read_pages, register_project_versions
 
 if TYPE_CHECKING:
-    from dagnam._types import JsonObject, JsonValue
+    from dagnam._types import JsonObject
     from dagnam.cli.common import SubParsersAction
 
 
@@ -96,16 +95,6 @@ def _cursor_footer(result: object) -> str:
     return f"{line}. Next page: --cursor {cursor}" if cursor else line
 
 
-def _read_pages(fetch: Callable[[str | None], JsonObject], args: argparse.Namespace) -> JsonObject:
-    """The one page asked for, or every page under ``--all``."""
-    import dagnam
-
-    if not args.all:
-        return fetch(args.cursor)
-    items: list[JsonValue] = [*dagnam.iter_items(fetch)]
-    return {"items": items, "total": len(items), "next_cursor": None}
-
-
 def cmd_projects_list(args: argparse.Namespace) -> None:
     import dagnam
 
@@ -117,7 +106,7 @@ def cmd_projects_list(args: argparse.Namespace) -> None:
             cursor=cursor,
         )
 
-    result = _read_pages(fetch, args)
+    result = read_pages(fetch, args)
     emit_result(
         result,
         output=args.output,
@@ -197,7 +186,7 @@ def cmd_projects_deleted(args: argparse.Namespace) -> None:
         return dagnam.projects.list_deleted(limit=args.limit, cursor=cursor)
 
     emit_result(
-        _read_pages(fetch, args),
+        read_pages(fetch, args),
         output=args.output,
         json_stdout=args.json or args.verbose,
         render_human=_render_deleted,

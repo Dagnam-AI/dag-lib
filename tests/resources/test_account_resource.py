@@ -114,3 +114,18 @@ def test_identity_only_tolerates_key_specific_refusal() -> None:
     c.get_me.side_effect = PermissionDeniedError("Paused", reason="api_key_paused")
     with pytest.raises(PermissionDeniedError):
         account.identity(client=c)
+
+
+def test_identity_of_a_narrow_key_prints_what_it_can() -> None:
+    c = MagicMock(spec=DagnamClient)
+    c.api_key = "sk_example"
+    refused = PermissionDeniedError("No.", reason="insufficient_scope")
+    c.get_me.side_effect = PermissionDeniedError("No.", reason="api_key_not_allowed")
+    c.get_entitlements.side_effect = refused
+    c.list_workspaces.return_value = {"items": [{"name": "a"}, {"name": "b"}]}
+    assert account.identity(client=c) == {
+        "email": None,
+        "plan": None,
+        "workspace": None,
+        "credential": "key",
+    }

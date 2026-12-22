@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from importlib import import_module
 import json
 import os
+from pathlib import Path
 from types import ModuleType
 
 from dagnam._core import config
@@ -20,7 +21,8 @@ def backend() -> ModuleType | None:
         keyring = import_module("keyring")
     except ImportError:
         return None
-    return keyring if keyring.get_keyring().priority > 0 else None
+    # Below 1 is not a recommended backend: some of those keep the secret in clear text.
+    return keyring if keyring.get_keyring().priority >= 1 else None
 
 
 @contextmanager
@@ -31,19 +33,40 @@ def _keychain() -> Generator[ModuleType | None, None, None]:
         raise AuthError("Cannot access the system keychain.") from None
 
 
-def save(kind: str, secret_blob: str) -> None:
+def _path() -> Path:
+    return config.CONFIG_DIR / "credentials.json"
+
+
+def save(kind: str, secret_blob: str) -> bool:
+    """Store a new login. True when the keychain refused it and the file holds it instead."""
     payload = json.dumps([kind, secret_blob])
-    path = config.CONFIG_DIR / "credentials.json"
+    refused = False
+    try:
+        with _keychain() as ring:
+            if ring is not None:
+                ring.set_password(_SERVICE, _ACCOUNT, payload)
+                _path().unlink(missing_ok=True)
+                return False
+    except AuthError:
+        refused = True
+    config.atomic_write(_path(), payload)
+    return refused
+
+
+def update(kind: str, secret_blob: str) -> None:
+    """Rewrite the login where :func:`load` found it: only a new login moves it."""
+    payload = json.dumps([kind, secret_blob])
+    if _path().exists():
+        config.atomic_write(_path(), payload)
+        return
     with _keychain() as ring:
-        if ring is not None:
-            ring.set_password(_SERVICE, _ACCOUNT, payload)
-            path.unlink(missing_ok=True)
-            return
-    config.atomic_write(path, payload)
+        if ring is None:
+            raise AuthError("Cannot access the system keychain.")
+        ring.set_password(_SERVICE, _ACCOUNT, payload)
 
 
 def load() -> tuple[str, str] | None:
-    path = config.CONFIG_DIR / "credentials.json"
+    path = _path()
     try:
         if path.exists():
             # Refuse a foreign or symlinked directory before trusting what is in it.
@@ -65,10 +88,11 @@ def load() -> tuple[str, str] | None:
 
 
 def clear() -> None:
+    # The file first: a keychain that cannot be reached must not keep the file alive.
+    _path().unlink(missing_ok=True)
     with _keychain() as ring:
         if ring is not None and ring.get_password(_SERVICE, _ACCOUNT) is not None:
             ring.delete_password(_SERVICE, _ACCOUNT)
-    (config.CONFIG_DIR / "credentials.json").unlink(missing_ok=True)
 
 
 @contextmanager

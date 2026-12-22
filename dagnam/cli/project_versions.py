@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from dagnam.cli.common import print_json
 
 if TYPE_CHECKING:
-    from dagnam._types import JsonObject
+    from dagnam._types import JsonObject, JsonValue
     from dagnam.cli.common import SubParsersAction
+
+
+def read_pages(fetch: Callable[[str | None], JsonObject], args: argparse.Namespace) -> JsonObject:
+    """The one page asked for, or every page under ``--all``."""
+    import dagnam
+
+    if not args.all:
+        return fetch(args.cursor)
+    items: list[JsonValue] = [*dagnam.iter_items(fetch)]
+    return {"items": items, "total": len(items), "next_cursor": None}
 
 
 def add_page_args(command: argparse.ArgumentParser) -> None:

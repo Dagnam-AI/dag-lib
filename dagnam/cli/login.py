@@ -12,7 +12,7 @@ import webbrowser
 
 from dagnam._core import auth, config, credential_store as store, signin
 from dagnam._core.client import DagnamClient
-from dagnam._core.exceptions import PermissionDeniedError
+from dagnam._core.exceptions import AuthError, DagnamError
 from dagnam.cli.common import error, print_next_step
 
 if TYPE_CHECKING:
@@ -23,15 +23,55 @@ DEFAULT_TRAINING_METRICS_PATH = (
 )
 
 
-def _verify_key(api_url: str, key: str) -> None:
-    client = DagnamClient(api_url, key)
+def _previous_session() -> signin.Session | None:
     try:
-        client.get_me()
-    except PermissionDeniedError as exc:
-        # Session-only identity endpoints reject even valid keys.
-        if exc.reason != "api_key_not_allowed":
-            raise
-        client.get_entitlements()
+        saved = store.load()
+        return signin.Session.load(saved[1]) if saved and saved[0] == "session" else None
+    except AuthError:
+        return None  # An unreadable login cannot be revoked; the new one replaces it.
+
+
+def _end(session: signin.Session, what: str) -> None:
+    try:
+        signin.revoke(session)
+    except DagnamError:
+        print(f"Note: {what} could not be ended. End it in Settings.", file=sys.stderr)
+
+
+def _signed_in_as(api_url: str, session: signin.Session) -> str:
+    """Name the account, so a sign-in approved by someone else is noticed."""
+    try:
+        email = DagnamClient(api_url, signin.AccessToken.of(session)).get_me().get("email")
+    except DagnamError:
+        email = None
+    return f"Signed in as {email}." if email else "Signed in."
+
+
+def _key_from_prompt(api_url: str, getpass_func: Callable[[str], str] | None) -> str:
+    print("Manage API keys in Settings > Security.")
+    previous = config.load_config()
+    legacy = previous.get("api_key")
+    saved_url = str(previous.get("api_url", "https://api.dagnam.ai")).rstrip("/")
+    if not isinstance(legacy, str) or saved_url != api_url:
+        legacy = ""
+    prompt = "API key (press Enter to move your saved key): " if legacy else "API key: "
+    secret = (getpass_func or getpass.getpass)(prompt).strip() or legacy
+    if not secret:
+        error("API key cannot be empty.")
+    # This route takes a key of any scope, so a narrow key can be stored too.
+    DagnamClient(api_url, secret).get_account_standing()
+    return secret
+
+
+def _browser_session(api_url: str, *, no_browser: bool) -> signin.Session:
+    web_url = auth.get_web_url(api_url)
+    if not web_url:
+        error("No website is known for this API URL. Set DAGNAM_WEB_URL.")
+    pending = signin.begin(api_url, web_url, device_name="Dagnam CLI")
+    with pending.listener:
+        if no_browser or not webbrowser.open(pending.authorize_url):
+            print(pending.authorize_url, flush=True)
+        return signin.finish(pending)
 
 
 def cmd_login(
@@ -40,44 +80,45 @@ def cmd_login(
     input_func: Callable[[str], str] | None = None,
 ) -> None:
     api_url = auth.get_api_url(override=args.api_url).rstrip("/")
-    if args.key:
-        print("Manage API keys in Settings > Security.")
-        previous = config.load_config()
-        legacy = previous.get("api_key")
-        if (
-            not isinstance(legacy, str)
-            or previous.get("api_url", "https://api.dagnam.ai") != api_url
-        ):
-            legacy = ""
-        prompt = "API key (press Enter to move your saved key): " if legacy else "API key: "
-        secret = (getpass_func or getpass.getpass)(prompt).strip() or legacy
-        if not secret:
-            error("API key cannot be empty.")
-        _verify_key(api_url, secret)
-        kind = "key"
-    else:
-        pending = signin.begin(api_url, auth.get_web_url(), device_name="Dagnam CLI")
-        with pending.listener:
-            if args.no_browser or not webbrowser.open(pending.authorize_url):
-                print(pending.authorize_url, flush=True)
-            session = signin.finish(pending)
-        kind, secret = "session", session.dump()
-
+    # Asked before signing in: an interrupted prompt must not leave a session nobody holds.
     metrics = args.training_metrics_path
     if not metrics and sys.stdin is not None and sys.stdin.isatty():
         metrics = (input_func or input)(
             f"Training metrics path [{DEFAULT_TRAINING_METRICS_PATH}]: "
         ).strip()
-    with store.lock():
-        settings = config.load_config()
-        settings.pop("api_key", None)
-        settings["api_url"] = api_url
-        settings["training_metrics_path"] = (
-            metrics or settings.get("training_metrics_path") or str(DEFAULT_TRAINING_METRICS_PATH)
-        )
-        store.save(kind, secret)
-        config.save_config(settings)
-    print("Signed in.")
+    session = None
+    if args.key:
+        kind, secret = "key", _key_from_prompt(api_url, getpass_func)
+    else:
+        session = _browser_session(api_url, no_browser=args.no_browser)
+        kind, secret = "session", session.dump()
+
+    stored = False
+    try:
+        with store.lock():
+            settings = config.load_config()
+            settings.pop("api_key", None)
+            settings["api_url"] = api_url
+            settings["training_metrics_path"] = (
+                metrics
+                or settings.get("training_metrics_path")
+                or str(DEFAULT_TRAINING_METRICS_PATH)
+            )
+            replaced = _previous_session()
+            if store.save(kind, secret):
+                print(
+                    "Note: the system keychain refused the login; it is saved in "
+                    f"{config.CONFIG_DIR / 'credentials.json'} instead.",
+                    file=sys.stderr,
+                )
+            stored = True
+            if replaced is not None:
+                _end(replaced, "the session this replaced")
+            config.save_config(settings)
+    finally:
+        if session is not None and not stored:
+            _end(session, "the new session, which was not saved,")
+    print(_signed_in_as(api_url, session) if session else "Signed in.")
     print_next_step("dagnam projects list")
 
 

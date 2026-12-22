@@ -158,11 +158,11 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
                 and req_headers.get("Authorization") == f"Bearer {original}"
                 and url.startswith(self.api_url + "/")
             ):
-                refreshed = True
                 await resp.aclose()
                 self.api_key = signin.AccessToken.of(
                     await asyncio.to_thread(signin.refresh, original)
                 )
+                refreshed = True
                 req_headers["Authorization"] = f"Bearer {self.api_key}"
                 resp = await _send()
             if raise_for is not None:

@@ -50,10 +50,10 @@ def test_storage_quota_is_read_from_entitlements(
         json={
             "plan": "pro",
             "storage": {"datasets": 10},
-            "limits": [{"key": "storage.bytes", "limit": 100}],
+            "limits": [{"key": "storage.bytes", "limit": 100, "current": 40}],
         },
     )
-    assert client.get_storage_quota()["limit_bytes"] == 100
+    assert client.get_storage_quota() == {"used_bytes": 40, "limit_bytes": 100}
 
 
 def test_get_api_key_usage(client: DagnamClient, rmock: RequestsMocker) -> None:
@@ -163,3 +163,39 @@ def test_missing_storage_limit(client: DagnamClient, rmock: RequestsMocker, limi
     rmock.get(ENTITLEMENTS, json={"storage": {"datasets": 5}, "limits": limits})
     with pytest.raises(ValueError, match="Missing storage"):
         client.get_storage_quota()
+
+
+def test_history_and_usage_reach_the_next_page(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(f"{API}/v2/entitlements/credits/history", json={"items": []})
+    rmock.get(f"{API}/v2/entitlements/usage", json={"items": []})
+    client.get_credit_history(cursor="c1", limit=100)
+    assert rmock.last_request.qs == {"cursor": ["c1"], "limit": ["100"]}
+    client.get_usage(cursor="c2")
+    assert rmock.last_request.qs == {"cursor": ["c2"]}
+
+
+def test_standing(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(f"{API}/v2/entitlements/standing", json={"is_publisher": False})
+    assert client.get_account_standing() == {"is_publisher": False}
+
+
+def test_a_renamed_handle_is_followed_once(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(
+        f"{API}/v2/users/old/profile",
+        status_code=308,
+        headers={"Location": "/v2/users/new/profile"},
+    )
+    rmock.get(f"{API}/v2/users/new/profile", json={"username": "new"})
+    assert client.get_public_profile("old") == {"username": "new"}
+
+
+@pytest.mark.parametrize(
+    "location", ["https://other.test/v2/users/x/profile", "//other.test/v2", ""]
+)
+def test_a_redirect_off_the_platform_is_refused(
+    client: DagnamClient, rmock: RequestsMocker, location: str
+) -> None:
+    rmock.get(f"{API}/v2/users/old/profile", status_code=308, headers={"Location": location})
+    with pytest.raises(APIError, match="unexpected address"):
+        client.get_public_profile("old")
+    assert rmock.call_count == 1

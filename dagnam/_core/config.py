@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import secrets
 import sys
+import time
 
 from dagnam._core.exceptions import DagnamError
 from dagnam._types import JsonObject, JsonValue, ensure_json_object
@@ -130,7 +131,15 @@ def atomic_write(path: Path, text: str) -> None:
         if sys.platform != "win32":
             with suppress(OSError):
                 os.chmod(temp, 0o600)
-        os.replace(temp, path)
+        for attempt in range(5):
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError:
+                # Windows refuses while another process has the file open, for a moment.
+                if attempt == 4:
+                    raise
+                time.sleep(0.1)
     finally:
         temp.unlink(missing_ok=True)
 

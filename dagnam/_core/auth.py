@@ -86,8 +86,11 @@ def configure(
     _api_url = api_url
 
 
-def get_web_url() -> str:
-    return (_web_url or os.environ.get("DAGNAM_WEB_URL") or "https://dagnam.ai").rstrip("/")
+def get_web_url(api_url: str | None = None) -> str:
+    """The website to sign in on; "" when ``api_url`` names a platform with no known one."""
+    explicit = _web_url or os.environ.get("DAGNAM_WEB_URL")
+    guessed = "https://dagnam.ai" if api_url is None else web_url_from_api_url(api_url)
+    return (explicit or guessed).rstrip("/")
 
 
 def get_api_key(override: Optional[str] = None) -> str:
@@ -105,7 +108,14 @@ def get_api_key(override: Optional[str] = None) -> str:
     if env_key is not None:
         return env_key
 
-    saved = credential_store.load()
+    try:
+        saved = credential_store.load()
+    except AuthError:
+        # A locked or unreachable keychain must not cost a key saved by an earlier release.
+        legacy = get_config_value("api_key")
+        if isinstance(legacy, str):
+            return legacy
+        raise
     if saved is not None:
         kind, blob = saved
         if kind == "session":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass
 import hashlib
 import json
@@ -16,9 +17,13 @@ from urllib.parse import parse_qs, urlencode
 import requests
 
 from dagnam._core import credential_store, dpop
-from dagnam._core.exceptions import AuthError
+from dagnam._core.exceptions import APIError, AuthError
 
 CLIENT_ID = "dagnam-lib"
+# How long one connection to the loopback port may take before the next one is heard.
+_CONNECTION_SECONDS = 5.0
+# A token this close to its end is rotated instead of sent.
+_EXPIRY_MARGIN = 60
 
 
 @dataclass(frozen=True, repr=False)
@@ -113,7 +118,7 @@ def begin(api_url: str, web_url: str, *, device_name: str) -> Pending:
     key = dpop.new_key()
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
-    listener = socket.create_server(("127.0.0.1", 0), backlog=1)
+    listener = socket.create_server(("127.0.0.1", 0), backlog=8)
     try:
         redirect = f"http://127.0.0.1:{listener.getsockname()[1]}/callback"
         query = urlencode(
@@ -142,42 +147,68 @@ def begin(api_url: str, web_url: str, *, device_name: str) -> Pending:
         raise
 
 
-def _callback(pending: Pending, timeout: float) -> str:
-    deadline = time.monotonic() + timeout
-    with pending.listener as listener:
-        listener.settimeout(timeout)
-        conn, _ = listener.accept()
-    with conn:
-        request = bytearray()
+def _read_query(conn: socket.socket, seconds: float) -> dict[str, list[str]] | None:
+    """The query of one ``GET /callback``; None for a stray, silent or broken connection."""
+    end = time.monotonic() + seconds
+    request = bytearray()
+    try:
         while b"\r\n\r\n" not in request:
-            conn.settimeout(max(0, deadline - time.monotonic()))
+            conn.settimeout(max(0, end - time.monotonic()))
             chunk = conn.recv(4096)
             if not chunk or len(request) + len(chunk) > 16384:
-                raise AuthError("Invalid sign-in callback.")
+                return None
             request.extend(chunk)
         method, target, version = request.split(b"\r\n", 1)[0].decode("ascii").split(" ")
         path, _, query = target.partition("?")
-        fields = parse_qs(query, keep_blank_values=True, strict_parsing=True)
-        valid = (
-            method == "GET"
-            and path == "/callback"
-            and version in ("HTTP/1.0", "HTTP/1.1")
-            and len(fields["state"]) == 1
-            and secrets.compare_digest(fields["state"][0].encode(), pending.state.encode())
-            and fields["iss"] == [pending.api_url]
-            and len(fields["code"]) == 1
-            and bool(fields["code"][0])
-            and "error" not in fields
-        )
-        status = b"200 OK" if valid else b"400 Bad Request"
+        if method != "GET" or path != "/callback" or version not in ("HTTP/1.0", "HTTP/1.1"):
+            return None
+        return parse_qs(query, keep_blank_values=True, strict_parsing=True)
+    except (OSError, ValueError):
+        return None
+
+
+def _reply(conn: socket.socket, *, ok: bool) -> None:
+    status = b"200 OK" if ok else b"400 Bad Request"
+    # A browser that already left must not cost the code it delivered.
+    with suppress(OSError):
         conn.sendall(
             b"HTTP/1.1 "
             + status
-            + b"\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nReturn to your terminal."
+            + b"\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n"
+            + b"Connection: close\r\n\r\nReturn to your terminal."
         )
-        if not valid:
-            raise AuthError("Sign-in callback rejected.")
-        return fields["code"][0]
+
+
+def _callback(pending: Pending, timeout: float) -> str:
+    """Listen until a callback carries this attempt's ``state``; anything else is turned away."""
+    deadline = time.monotonic() + timeout
+    with pending.listener as listener:
+        while (left := deadline - time.monotonic()) > 0:
+            listener.settimeout(left)
+            conn, _ = listener.accept()
+            with conn:
+                fields = _read_query(conn, min(_CONNECTION_SECONDS, left)) or {}
+                state = fields.get("state", [])
+                if len(state) != 1 or not secrets.compare_digest(
+                    state[0].encode(), pending.state.encode()
+                ):
+                    _reply(conn, ok=False)
+                    continue
+                cancelled = fields.get("error") == ["access_denied"]
+                code = fields.get("code", [""])
+                valid = (
+                    "error" not in fields
+                    and fields.get("iss") == [pending.api_url]
+                    and len(code) == 1
+                    and bool(code[0])
+                )
+                _reply(conn, ok=valid or cancelled)
+                if cancelled:
+                    raise AuthError("Sign-in was cancelled.")
+                if not valid:
+                    raise AuthError("Sign-in callback rejected.")
+                return code[0]
+    raise AuthError("Sign-in callback missing or invalid.")
 
 
 def _no_netrc(request: requests.PreparedRequest) -> requests.PreparedRequest:
@@ -197,12 +228,18 @@ def _post(url: str, form: dict[str, str], headers: dict[str, str]) -> requests.R
                 timeout=30,
             )
     except requests.RequestException:
-        raise AuthError("Could not reach the sign-in service.") from None
+        raise APIError(0, "Could not reach the sign-in service.") from None
     if response.status_code == 429 or response.status_code >= 500:
-        raise AuthError(
-            f"The sign-in service is unavailable (HTTP {response.status_code}). Try again."
+        raise APIError(
+            response.status_code,
+            f"The sign-in service is unavailable (HTTP {response.status_code}). Try again.",
         )
     if response.status_code != 200:
+        # Only the fixed code is matched; the server's own text is never repeated.
+        if "invalid_dpop_proof" in response.text:
+            raise AuthError(
+                "The sign-in proof was refused. Check this computer's clock, then try again."
+            )
         raise AuthError("Authorization refused. Run dagnam login again.")
     return response
 
@@ -231,7 +268,7 @@ def _token(api_url: str, key: dpop.PrivateKey, form: dict[str, str]) -> Session:
 def finish(pending: Pending, *, timeout: float = 300) -> Session:
     try:
         code = _callback(pending, timeout)
-    except (OSError, ValueError, KeyError):
+    except OSError:
         raise AuthError("Sign-in callback missing or invalid.") from None
     return _token(
         pending.api_url,
@@ -261,20 +298,20 @@ def refresh(session: Session | AccessToken, store: ModuleType = credential_store
             rotated = session.refresh_token != current.refresh_token
         else:
             rotated = token != current.access_token
-        if rotated:
+        if rotated and current.expires_at > time.time() + _EXPIRY_MARGIN:
             return current
         new = _token(
             current.api_url,
             current.key,
             {"grant_type": "refresh_token", "refresh_token": current.refresh_token},
         )
-        store.save("session", new.dump())
+        store.update("session", new.dump())
         return new
 
 
 def current(token: str) -> str:
     """The bearer to send now: a stored session is rotated just before it expires."""
-    if isinstance(token, AccessToken) and time.time() > token.expires_at - 60:
+    if isinstance(token, AccessToken) and time.time() > token.expires_at - _EXPIRY_MARGIN:
         return AccessToken.of(refresh(token))
     return token
 

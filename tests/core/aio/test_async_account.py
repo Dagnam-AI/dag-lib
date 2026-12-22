@@ -31,14 +31,14 @@ async def test_async_account_full_surface(client: AsyncDagnamClient, mock: Respx
             json={
                 "plan": "pro",
                 "storage": {"datasets": 10},
-                "limits": [{"key": "storage.bytes", "limit": 100}],
+                "limits": [{"key": "storage.bytes", "limit": 100, "current": 40}],
             },
         )
     )
     mock.get(USAGE).mock(return_value=httpx.Response(200, json={"calls": 5}))
 
     assert (await client.get_entitlements())["plan"] == "pro"
-    assert (await client.get_storage_quota())["limit_bytes"] == 100
+    assert await client.get_storage_quota() == {"used_bytes": 40, "limit_bytes": 100}
     assert await client.get_api_key_usage("key1") == {"calls": 5}
 
 
@@ -161,3 +161,22 @@ async def test_async_key_management_methods_are_gone(name: str) -> None:
 )
 async def test_async_session_only_methods_are_gone(name: str) -> None:
     assert not hasattr(AsyncDagnamClient, name)
+
+
+async def test_async_pages_standing_and_renamed_handle(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    history = mock.get("/v2/entitlements/credits/history").mock(
+        return_value=httpx.Response(200, json={"items": []})
+    )
+    mock.get("/v2/entitlements/standing").mock(return_value=httpx.Response(200, json={}))
+    mock.get("/v2/users/old/profile").mock(
+        return_value=httpx.Response(308, headers={"Location": "/v2/users/new/profile"})
+    )
+    mock.get("/v2/users/new/profile").mock(
+        return_value=httpx.Response(200, json={"username": "new"})
+    )
+    await client.get_credit_history(cursor="c1")
+    assert dict(history.calls[0].request.url.params) == {"cursor": "c1"}
+    assert await client.get_account_standing() == {}
+    assert await client.get_public_profile("old") == {"username": "new"}

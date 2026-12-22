@@ -15,9 +15,11 @@ from dagnam._core import config as _cfg, credential_store as store, signin
 from dagnam._core.exceptions import AuthError
 from dagnam.cli.common import error, mask_key, resolve_version
 from dagnam.cli.presentation import Column, emit_result, render_table
+from dagnam.cli.project_versions import add_page_args, read_pages
 from dagnam.cli.workspace import register_workspace
 
 if TYPE_CHECKING:
+    from dagnam._types import JsonObject
     from dagnam.cli.common import SubParsersAction
 
 _MUTABLE_CONFIG_KEYS = {"training_metrics_path"}
@@ -106,7 +108,12 @@ def cmd_logout(args: argparse.Namespace) -> None:
             if saved is None and "api_key" not in config:
                 print("Not logged in.")
                 return
-        if session is not None:
+        if session is not None and args.local:
+            print(
+                "Note: the session was not revoked and stays live until you end it in Settings.",
+                file=sys.stderr,
+            )
+        elif session is not None:
             signin.revoke(session)
         if "api_key" in config:
             del config["api_key"]
@@ -317,8 +324,12 @@ def _render_usage(snapshot: object) -> str:
 def cmd_usage(args: argparse.Namespace) -> None:
     """Print the caller's plan and real-time usage against plan limits."""
     if args.history:
+
+        def fetch(cursor: str | None) -> JsonObject:
+            return dagnam.account.credit_history(cursor=cursor, limit=args.limit)
+
         emit_result(
-            dagnam.account.credit_history(),
+            read_pages(fetch, args),
             output=args.output,
             json_stdout=args.json,
             render_human=lambda value: json.dumps(value, indent=2),
@@ -361,12 +372,18 @@ def register_account(subparsers: SubParsersAction) -> None:
     usage.add_argument("--json", action="store_true", help="Print the full entitlement snapshot.")
     usage.add_argument("--output", help="Write the full entitlement snapshot to this path.")
     usage.add_argument("--history", action="store_true", help="Show credit history.")
+    add_page_args(usage)
     usage.set_defaults(func=cmd_usage)
 
     logout = subparsers.add_parser(
         "logout",
         help="Remove stored credentials.",
         description="Revoke the signed-in session and clear saved credentials.",
+    )
+    logout.add_argument(
+        "--local",
+        action="store_true",
+        help="Only forget the login on this machine (offline); the session stays live.",
     )
     logout.set_defaults(func=cmd_logout)
 

@@ -1,3 +1,4 @@
+import time
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
@@ -9,20 +10,26 @@ from dagnam._core import config, credential_store as store, dpop, signin
 API = "https://api.test"
 
 
-@pytest.mark.parametrize("allowed", [True, False])
-def test_login_key_verifies_against_auth_me(
-    run_cli: CliRunner, requests_mock: RequestsMocker, allowed: bool
+STANDING = API + "/v2/entitlements/standing"
+
+
+@pytest.fixture(autouse=True, name="website")
+def website_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DAGNAM_WEB_URL", "https://web.test")
+
+
+def live_session(name: str = "example") -> signin.Session:
+    return signin.Session(f"dat_{name}", f"drt_{name}", time.time() + 900, dpop.new_key(), API)
+
+
+def test_login_key_of_any_scope_is_verified_and_stored(
+    run_cli: CliRunner, requests_mock: RequestsMocker
 ) -> None:
     config.save_config({"api_key": "legacy", "training_metrics_path": "custom"})
-    requests_mock.get(
-        API + "/v2/auth/me",
-        status_code=200 if allowed else 403,
-        json={"code": "api_key_not_allowed", "detail": "Browser only"},
-    )
-    requests_mock.get(API + "/v2/entitlements/me", json={})
+    requests_mock.get(STANDING, json={})
     with patch("getpass.getpass", return_value="sk_example"):
         assert run_cli(["login", "--key", "--api-url", API]) == 0
-    assert requests_mock.call_count == (1 if allowed else 2)
+    assert requests_mock.call_count == 1
     assert store.load() == ("key", "sk_example")
     assert config.load_config() == {"api_url": API, "training_metrics_path": "custom"}
 
@@ -31,9 +38,7 @@ def test_login_key_verifies_against_auth_me(
 def test_invalid_key_never_saved(
     run_cli: CliRunner, requests_mock: RequestsMocker, key: str, capsys: StrCapture
 ) -> None:
-    requests_mock.get(
-        API + "/v2/auth/me", status_code=403, json={"code": "api_key_paused", "detail": "Paused"}
-    )
+    requests_mock.get(STANDING, status_code=403, json={"code": "api_key_paused"})
     with patch("getpass.getpass", return_value=key):
         assert run_cli(["login", "--key", "--api-url", API]) == 1
     assert store.load() is None
@@ -41,8 +46,11 @@ def test_invalid_key_never_saved(
 
 
 @pytest.mark.parametrize("flags", [[], ["--no-browser"]])
-def test_browser_login(run_cli: CliRunner, flags: list[str], capsys: StrCapture) -> None:
-    current = signin.Session("dat_example", "drt_example", 42, dpop.new_key(), API)
+def test_browser_login(
+    run_cli: CliRunner, requests_mock: RequestsMocker, flags: list[str], capsys: StrCapture
+) -> None:
+    current = live_session()
+    requests_mock.get(API + "/v2/auth/me", json={"email": "user@example.org"})
     with (
         patch("webbrowser.open", return_value=True) as browser,
         patch.object(signin, "finish", return_value=current),
@@ -52,9 +60,65 @@ def test_browser_login(run_cli: CliRunner, flags: list[str], capsys: StrCapture)
             == 0
         )
     assert browser.called == bool(not flags)
-    assert ("oauth/authorize" in capsys.readouterr().out) == bool(flags)
+    out = capsys.readouterr().out
+    assert ("oauth/authorize" in out) == bool(flags)
+    assert "Signed in as user@example.org." in out
     assert store.load() == ("session", current.dump())
     assert config.load_config()["training_metrics_path"] == "somewhere"
+
+
+def test_a_second_login_revokes_the_session_it_replaces(
+    run_cli: CliRunner, requests_mock: RequestsMocker, capsys: StrCapture
+) -> None:
+    store.save("session", live_session("old").dump())
+    requests_mock.post(API + "/v2/oauth/revoke", status_code=503)
+    requests_mock.get(STANDING, json={})
+    with patch("getpass.getpass", return_value="sk_example"):
+        assert run_cli(["login", "--key", "--api-url", API]) == 0
+    assert parse_qs(requests_mock.last_request.text or "") == {"token": ["drt_old"]}
+    assert store.load() == ("key", "sk_example")
+    assert "Settings" in capsys.readouterr().err
+
+
+def test_a_session_that_could_not_be_saved_is_revoked(
+    run_cli: CliRunner, requests_mock: RequestsMocker
+) -> None:
+    requests_mock.post(API + "/v2/oauth/revoke", status_code=200)
+    with (
+        patch.object(signin, "finish", return_value=live_session()),
+        patch.object(store, "save", side_effect=OSError("disk full")),
+    ):
+        assert run_cli(["login", "--no-browser", "--api-url", API]) != 0
+    assert parse_qs(requests_mock.last_request.text or "") == {"token": ["drt_example"]}
+
+
+def test_an_interrupted_prompt_starts_no_sign_in(run_cli: CliRunner) -> None:
+    with (
+        patch("sys.stdin.isatty", return_value=True),
+        patch("builtins.input", side_effect=KeyboardInterrupt),
+        patch.object(signin, "begin") as begin,
+    ):
+        run_cli(["login", "--api-url", API])
+    begin.assert_not_called()
+
+
+def test_a_platform_with_no_known_website_is_refused_before_the_browser(
+    run_cli: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DAGNAM_WEB_URL")
+    with patch("webbrowser.open") as browser:
+        assert run_cli(["login", "--api-url", API]) == 1
+    browser.assert_not_called()
+
+
+def test_local_logout_clears_without_revoking(
+    run_cli: CliRunner, requests_mock: RequestsMocker, capsys: StrCapture
+) -> None:
+    store.save("session", live_session().dump())
+    assert run_cli(["logout", "--local"]) == 0
+    assert requests_mock.call_count == 0
+    assert store.load() is None
+    assert "stays live" in capsys.readouterr().err
 
 
 def test_logout_revokes_then_clears(run_cli: CliRunner, requests_mock: RequestsMocker) -> None:
@@ -68,8 +132,8 @@ def test_logout_revokes_then_clears(run_cli: CliRunner, requests_mock: RequestsM
 
 
 def test_login_key_can_move_a_legacy_key(run_cli: CliRunner, requests_mock: RequestsMocker) -> None:
-    config.save_config({"api_key": "legacy", "api_url": API})
-    requests_mock.get(API + "/v2/auth/me", json={"email": "user@example.org"})
+    config.save_config({"api_key": "legacy", "api_url": API + "/"})
+    requests_mock.get(STANDING, json={})
     with (
         patch("getpass.getpass", return_value=""),
         patch("sys.stdin.isatty", return_value=True),

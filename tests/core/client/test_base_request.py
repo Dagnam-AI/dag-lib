@@ -335,3 +335,20 @@ def test_transport_error_does_not_echo_credential(
     with pytest.raises(APIError) as exc:
         client._request("GET", "/v2/auth/me", raise_for=raise_for_generic, retry=False)
     assert "sk_private" not in str(exc.value) + caplog.text
+
+
+def test_later_sends_of_one_call_use_the_refreshed_bearer(requests_mock) -> None:
+    url = "https://api.test"
+    old = signin.Session("dat_old", "drt_old", time.time() + 900, dpop.new_key(), url)
+    store.save("session", old.dump())
+    client = BaseDagnamClient(url, auth.get_api_key())
+    client._sleep = lambda _s: None
+    requests_mock.get(
+        url + "/v2/x", [{"status_code": 401}, {"status_code": 503}, {"status_code": 200}]
+    )
+    requests_mock.post(
+        url + "/v2/oauth/token",
+        json={"access_token": "dat_new", "refresh_token": "drt_new", "expires_in": 900},
+    )
+    client._request("GET", "/v2/x", raise_for=raise_for_generic)
+    assert requests_mock.last_request.headers["Authorization"] == "Bearer dat_new"

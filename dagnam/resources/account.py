@@ -3,7 +3,7 @@
 Read-only views of the caller's plan and consumption:
 
 * :func:`entitlements` - plan, period usage, limit statuses, feature flags
-* :func:`storage_quota` - dataset storage usage vs. allowance
+* :func:`storage_quota` - storage usage vs. allowance
 * :func:`api_key_usage` - per-API-key request counters
 
 Exposed as ``dagnam.account.*`` to match the namespace style used by
@@ -12,6 +12,7 @@ Exposed as ``dagnam.account.*`` to match the namespace style used by
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Optional
 from uuid import UUID
 
@@ -50,7 +51,7 @@ def storage_quota(
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Return dataset storage usage and remaining allowance."""
+    """Return ``used_bytes`` (everything the storage limit counts) and ``limit_bytes``."""
     resolved = resolve_client(client, api_key, api_url)
     return resolved.get_storage_quota()
 
@@ -87,23 +88,32 @@ def credits(
 
 
 def usage(
-    from_: str,
-    to: str,
-    meter: str,
+    from_: str | None = None,
+    to: str | None = None,
+    meter: str | None = None,
     *,
+    cursor: str | None = None,
+    limit: int | None = None,
     client: DagnamClient | None = None,
     api_key: str | None = None,
     api_url: str | None = None,
 ) -> JsonObject:
+    """One page of usage records, newest first: ``{items, next_cursor}``."""
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.get_usage(from_, to, meter)
+    return resolved.get_usage(from_, to, meter, cursor=cursor, limit=limit)
 
 
 def credit_history(
-    *, client: DagnamClient | None = None, api_key: str | None = None, api_url: str | None = None
+    *,
+    cursor: str | None = None,
+    limit: int | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
 ) -> JsonObject:
+    """One page of credit ledger entries, newest first: ``{items, next_cursor}``."""
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.get_credit_history()
+    return resolved.get_credit_history(cursor=cursor, limit=limit)
 
 
 def workspaces(
@@ -120,26 +130,29 @@ def plans(
     return resolved.list_plans()
 
 
+def _allowed(read: Callable[[], JsonObject]) -> JsonObject:
+    """What ``read`` answers, or nothing when this API key may not ask."""
+    try:
+        return read()
+    except PermissionDeniedError as exc:
+        if exc.reason not in ("api_key_not_allowed", "insufficient_scope"):
+            raise
+        return {}
+
+
 def identity(
     *, client: DagnamClient | None = None, api_key: str | None = None, api_url: str | None = None
 ) -> JsonObject:
+    """Email, plan, workspace and credential kind; None for what cannot be known."""
     resolved = resolve_client(client, api_key, api_url)
-    try:
-        email = resolved.get_me()["email"]
-    except PermissionDeniedError as exc:
-        if exc.reason != "api_key_not_allowed":
-            raise
-        email = None
-    plan = ensure_json_object(resolved.get_entitlements()["plan"])
-    rows = [
-        ensure_json_object(item) for item in ensure_json_array(resolved.list_workspaces()["items"])
-    ]
-    current = next(
-        (row for row in rows if row.get("kind") == "personal"), rows[0] if len(rows) == 1 else {}
-    )
+    email = _allowed(resolved.get_me).get("email")
+    plan = _allowed(resolved.get_entitlements).get("plan")
+    rows = ensure_json_array(_allowed(resolved.list_workspaces).get("items", []))
+    # With more than one workspace, which one the credential acts in is not knowable here.
+    current = ensure_json_object(rows[0]) if len(rows) == 1 else {}
     return {
         "email": email,
-        "plan": plan["display_name"],
+        "plan": None if plan is None else ensure_json_object(plan)["display_name"],
         "workspace": current.get("name"),
         "credential": "session" if resolved.api_key.startswith("dat_") else "key",
     }

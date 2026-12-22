@@ -34,8 +34,8 @@ Use only trusted API and website URLs. Run `dagnam logout` to revoke the session
 removing it locally. If revocation fails, retry or end the session from Settings.
 Revoke leaked API keys separately in Settings.
 
-When the optional `keyring` package has a working backend, the login lives in the
-system keychain. Otherwise protect `~/.dagnam/credentials.json` like a password.
+When the optional `keyring` package has a recommended backend, the login lives in the
+system keychain. Otherwise, or when the keychain refuses it, protect `~/.dagnam/credentials.json` like a password.
 The SDK creates it with mode 0600 on POSIX. Windows relies on your profile ACLs.
 Older installations may have a key in `~/.dagnam/config.json` until the next login.
 Keep both files out of version control and logs.

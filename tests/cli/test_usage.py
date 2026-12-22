@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest import mock
+from unittest.mock import patch
 
 from dagnam.cli import account as account_mod
 
@@ -149,3 +150,11 @@ def test_usage_no_limits_returns_message(run_cli: CliRunner, capsys: StrCapture)
     with mock.patch("dagnam.account", fake):
         run_cli(["usage"])
     assert "No limit information returned." in capsys.readouterr().out
+
+
+def test_history_reads_every_page(run_cli: CliRunner, capsys: StrCapture) -> None:
+    pages = [{"items": [{"id": "e1"}], "next_cursor": "n"}, {"items": [{"id": "e2"}]}]
+    with patch("dagnam.account.credit_history", side_effect=pages) as history:
+        assert run_cli(["usage", "--history", "--all", "--json"]) == 0
+    assert [i["id"] for i in json.loads(capsys.readouterr().out)["items"]] == ["e1", "e2"]
+    assert history.call_args.kwargs["cursor"] == "n"

@@ -10,8 +10,8 @@ Identity, plan, usage, quota, and local config.
 - `dagnam plans [--json]` lists public plans without credentials.
 - `dagnam profile show HANDLE` reads a profile. Change handles and manage keys in Settings.
 - `dagnam version [--json]` — dagnam version, Python version, platform.
-- `dagnam usage [--history] [--json] [--output PATH]` — plan and real-time usage against limits.
-- `dagnam logout` — revoke a session and clear the saved login.
+- `dagnam usage [--history [--limit N] [--cursor C | --all]] [--json] [--output PATH]` — plan and real-time usage against limits, or the credit history.
+- `dagnam logout [--local]` — revoke a session and clear the saved login; `--local` only forgets it.
 - `dagnam config list` — print all config values (api_key masked).
 - `dagnam config get <key>` — print one config value.
 - `dagnam config set <key> <value>` — set a supported config value (e.g. `training_metrics_path`).
@@ -19,7 +19,7 @@ Identity, plan, usage, quota, and local config.
 
 ## SDK (`import dagnam`)
 - `dagnam.account.entitlements() -> dict` — plan (`plan.display_name` / `plan.code`) and `limits` (a list of `{key, current, limit}`). Use this to surface cost/quota impact in the guardrail.
-- `dagnam.account.credits()` returns available, balance, held, included and purchased credits. Use `credit_history()` for the ledger and `usage(from_, to, meter)` for metered use.
+- `dagnam.account.credits()` returns available, balance, held, included and purchased credits. Use `credit_history(cursor=None, limit=None)` for the ledger and `usage(from_=None, to=None, meter=None, cursor=None, limit=None)` for metered use; both return `{items, next_cursor}`.
 - `dagnam.account.workspaces()` and `dagnam.account.plans()` return pages.
 - `dagnam.account.storage_quota() -> dict` — storage usage vs. limit.
 - `dagnam.account.api_key_usage(key_id) -> dict` — per-key usage.

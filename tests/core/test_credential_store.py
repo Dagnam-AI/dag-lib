@@ -35,7 +35,50 @@ def test_keychain_round_trip_and_failure() -> None:
         backend.delete_password.assert_called_once()
         backend.set_password.side_effect = RuntimeError("private")
         with pytest.raises(AuthError, match="keychain"):
-            store.save("key", "secret")
+            store.update("key", "secret")
+        assert store.save("key", "secret") is True  # the 0600 file takes it
+        backend.get_password.side_effect = RuntimeError("private")
+        assert store.load() == ("key", "secret")
+        with pytest.raises(AuthError, match="keychain"):
+            store.clear()
+        assert not (config.CONFIG_DIR / "credentials.json").exists()
+
+
+def test_a_rewrite_stays_in_the_file_it_was_read_from() -> None:
+    store.save("session", "old")
+    ring = Mock()
+    with patch.object(store, "backend", return_value=ring):
+        store.update("session", "new")
+    ring.set_password.assert_not_called()
+    assert store.load() == ("session", "new")
+
+
+def test_a_rewrite_stays_in_the_keychain_it_was_read_from() -> None:
+    ring = Mock()
+    with patch.object(store, "backend", return_value=ring):
+        store.update("session", "new")
+    ring.set_password.assert_called_once()
+    assert not (config.CONFIG_DIR / "credentials.json").exists()
+    with patch.object(store, "backend", return_value=None), pytest.raises(AuthError):
+        store.update("session", "new")
+
+
+def test_a_file_held_open_for_a_moment_is_replaced_on_retry() -> None:
+    real = os.replace
+    attempts: list[str] = []
+
+    def replace(src: str, dst: str) -> None:
+        attempts.append(src)
+        if len(attempts) == 1:
+            raise PermissionError
+        real(src, dst)
+
+    with patch("os.replace", replace), patch("time.sleep"):
+        store.save("key", "value")
+    assert store.load() == ("key", "value")
+    with patch("os.replace", side_effect=PermissionError), patch("time.sleep"):
+        with pytest.raises(PermissionError):
+            store.save("key", "other")
 
 
 @pytest.mark.parametrize("text", ["{}", "null", "bad", '["unknown","x"]', '["key",null]'])
@@ -61,7 +104,7 @@ def test_backend_detection_does_not_require_keyring() -> None:
     with patch.object(store, "import_module", side_effect=ImportError):
         assert detect_backend() is None
     with patch.object(store, "import_module") as load:
-        load.return_value.get_keyring.return_value.priority = 0
+        load.return_value.get_keyring.return_value.priority = 0.5
         assert detect_backend() is None
         load.return_value.get_keyring.return_value.priority = 1
         assert detect_backend() is load.return_value

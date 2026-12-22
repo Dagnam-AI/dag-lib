@@ -22,6 +22,13 @@ and this project follows [Semantic Versioning](https://semver.org/).
   redirect is an error. Uploads go straight to storage through the presigned URLs the platform
   reserves, in one `PUT` or in parts, and a signed URL never appears in an error or a log. Event streams are opened with the credential in
   an `Authorization` header (and `Last-Event-ID` to resume), never in the URL.
+- **Sign-in:** `dagnam login` signs in through the browser (`--key` stores an API key instead), a new
+  login ends the session it replaces, and `dagnam logout --local` forgets a login offline.
+  `register` creates the account only and mints no key; the calls that create or change API keys are
+  removed (use Settings). `storage_quota` counts everything the storage limit does, and credit
+  history and usage are cursor pages.
+- **Where the login lives:** in the system keychain where the optional `keyring` package has one,
+  else `~/.dagnam/credentials.json` (mode 0600), no longer in `config.json`.
 - **Projects:** lists are cursor pages (`limit`, `cursor`; `page` and the `status` filter are gone);
   the CLI lists gain `--cursor` and `--all` and lose `--page`. `update` sends only what you give;
   `clear_description=True` (`--clear-description`) removes the description. `bulk_delete` returns

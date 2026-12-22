@@ -350,9 +350,7 @@ def test_get_entitlements(client: DagnamClient, rmock: RequestsMocker) -> None:
 
 def test_get_storage_quota(client: DagnamClient, rmock: RequestsMocker) -> None:
     url = f"{API}/v2/entitlements/me"
-    rmock.get(
-        url, json={"storage": {"datasets": 1}, "limits": [{"key": "storage.bytes", "limit": 100}]}
-    )
+    rmock.get(url, json={"limits": [{"key": "storage.bytes", "limit": 100, "current": 1}]})
 
     assert client.get_storage_quota() == {"used_bytes": 1, "limit_bytes": 100}
 

@@ -2,19 +2,38 @@
 
 from dagnam._core.client.base import DEFAULT_TIMEOUT, APIError, requests
 from dagnam._core.client.base_download import ALLOW_REDIRECTS
-from dagnam._core.client.common import quote_path_segment, raise_for_generic, response_json_object
+from dagnam._core.client.common import raise_for_generic, response_json_object
 from dagnam._core.client.workspaces import WorkspacesMixin
-from dagnam._types import JsonObject, ensure_json_object
+from dagnam._core.wire import v2
+from dagnam._types import JsonObject, ResponseLike
 
 
 def storage_quota(snapshot: JsonObject) -> JsonObject:
-    storage = ensure_json_object(snapshot.get("storage"))
+    """``used_bytes`` is all the limit counts: datasets, checkpoints, models and the rest."""
     limits = snapshot.get("limits")
     if isinstance(limits, list):
         for row in limits:
             if isinstance(row, dict) and row.get("key") == "storage.bytes":
-                return {"used_bytes": storage["datasets"], "limit_bytes": row["limit"]}
+                return {"used_bytes": row["current"], "limit_bytes": row["limit"]}
     raise ValueError("Missing storage.bytes limit")
+
+
+def query_params(**values: str | int | None) -> dict[str, str]:
+    """The query parameters that were given."""
+    return {name.rstrip("_"): str(value) for name, value in values.items() if value is not None}
+
+
+def redirected_path(location: str, api_url: str) -> str:
+    """The path of a renamed handle's profile, on this platform only."""
+    path = location.removeprefix(api_url)
+    if not path.startswith("/v2/users/"):
+        raise APIError(308, "The profile moved to an unexpected address.")
+    return path
+
+
+def raise_for_profile(resp: ResponseLike) -> None:
+    if resp.status_code != 308:
+        raise_for_generic(resp)
 
 
 class AccountClientMixin(WorkspacesMixin):
@@ -44,9 +63,18 @@ class AccountClientMixin(WorkspacesMixin):
             )
         )
 
-    def get_usage(self, from_: str, to: str, meter: str) -> JsonObject:
+    def get_usage(
+        self,
+        from_: str | None = None,
+        to: str | None = None,
+        meter: str | None = None,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> JsonObject:
         return self._account_get(
-            "/v2/entitlements/usage", {"from": from_, "to": to, "meter": meter}
+            "/v2/entitlements/usage",
+            query_params(from_=from_, to=to, meter=meter, cursor=cursor, limit=limit),
         )
 
     def get_storage_quota(self) -> JsonObject:
@@ -66,14 +94,32 @@ class AccountClientMixin(WorkspacesMixin):
     def get_credits(self) -> JsonObject:
         return self._account_get("/v2/entitlements/credits")
 
-    def get_credit_history(self) -> JsonObject:
-        return self._account_get("/v2/entitlements/credits/history")
+    def get_credit_history(
+        self, *, cursor: str | None = None, limit: int | None = None
+    ) -> JsonObject:
+        return self._account_get(
+            "/v2/entitlements/credits/history", query_params(cursor=cursor, limit=limit)
+        )
 
     def get_entitlements(self) -> JsonObject:
         return self._account_get("/v2/entitlements/me")
 
+    def get_account_standing(self) -> JsonObject:
+        """Answers any valid credential, whatever its scopes."""
+        return self._account_get("/v2/entitlements/standing")
+
     def get_api_key_usage(self, key_id: str) -> JsonObject:
-        return self._account_get(f"/v2/users/me/api-keys/{quote_path_segment(key_id)}/usage")
+        return self._account_get(v2("/users/me/api-keys/{key_id}/usage", key_id=key_id))
 
     def get_public_profile(self, username: str) -> JsonObject:
-        return self._account_get(f"/v2/users/{quote_path_segment(username)}/profile")
+        resp = self._request(
+            "GET",
+            v2("/users/{username}/profile", username=username),
+            raise_for=raise_for_profile,
+            allow_redirects=False,
+        )
+        if resp.status_code == 308:
+            return self._account_get(
+                redirected_path(resp.headers.get("Location", ""), self.api_url)
+            )
+        return response_json_object(resp)

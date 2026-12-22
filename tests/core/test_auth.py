@@ -222,3 +222,30 @@ def test_web_url(monkeypatch: PytestMonkeyPatch) -> None:
     assert auth_mod.get_web_url() == "https://web.test"
     auth_mod.configure(web_url="https://other.test")
     assert auth_mod.get_web_url() == "https://other.test"
+
+
+def test_an_unreadable_keychain_falls_back_to_the_saved_key() -> None:
+    from unittest.mock import patch
+
+    from dagnam._core import auth, credential_store
+    from dagnam._core.config import save_config
+    from dagnam._core.exceptions import AuthError
+
+    error = AuthError("Cannot access the system keychain.")
+    with patch.object(credential_store, "load", side_effect=error):
+        with pytest.raises(AuthError, match="keychain"):
+            auth.get_api_key()
+        save_config({"api_key": "sk_legacy"})
+        assert auth.get_api_key() == "sk_legacy"
+
+
+def test_web_url_follows_the_api_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dagnam._core import auth
+
+    monkeypatch.delenv("DAGNAM_WEB_URL", raising=False)
+    auth.configure()
+    assert auth.get_web_url("https://api.dagnam.ai") == "https://dagnam.ai"
+    assert auth.get_web_url("http://localhost:8000") == "http://localhost:5173"
+    assert auth.get_web_url("https://api.example.org") == ""
+    monkeypatch.setenv("DAGNAM_WEB_URL", "https://web.test/")
+    assert auth.get_web_url("https://api.example.org") == "https://web.test"
