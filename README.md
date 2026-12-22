@@ -11,8 +11,9 @@ The official Python SDK for Dagnam.AI.
 streams, deployments, projects, code generation, and the Model Hub from scripts,
 notebooks, services, and generated training code.
 
-The API is usable today and stays backwards-compatible within a minor release
-line where practical, but the SDK is still marked alpha while the platform API
+dagnam 0.26 speaks API v2 only; coming from 0.25 or older, read
+[MIGRATING.md](MIGRATING.md). The API is usable today and stays backwards-compatible within a minor
+release line where practical, but the SDK is still marked alpha while the platform API
 continues to mature.
 
 ## Installation
@@ -47,7 +48,9 @@ The SDK resolves credentials in this order:
 
 1. Explicit arguments such as `api_key=...` or `dagnam.configure(api_key=...)`
 2. `DAGNAM_API_KEY`
-3. `~/.dagnam/config.json`
+3. The saved login: the system keychain where the optional `keyring` package finds one, else
+   `~/.dagnam/credentials.json` (mode 0600). A key an older release saved in
+   `~/.dagnam/config.json` works until your next login.
 
 ```python
 import dagnam
@@ -55,10 +58,12 @@ import dagnam
 dagnam.configure(api_key="sk_...")
 ```
 
-You can also save credentials with the CLI:
+You can also sign in with the CLI, which needs no API key:
 
 ```bash
-dagnam login
+dagnam login               # in the browser; --no-browser prints the URL instead
+dagnam login --key         # store an API key
+dagnam logout              # revoke the session; --local only forgets it
 ```
 
 By default the SDK talks to `https://api.dagnam.ai`. Override it with
@@ -144,8 +149,8 @@ Stream training events:
 
 ```python
 for event in dagnam.stream_training("job_xyz789"):
-    if event.event == "metric":
-        print(event.data)
+    if event.event == "metrics":
+        print(event.data)  # a list of rows
 ```
 
 ## Datasets
@@ -435,6 +440,7 @@ dagnam cache clear
 DAGNAM_API_KEY=<deployment key> dagnam inference run <deployment-id> --input '{"text":"hello"}'
 dagnam checkpoint list <job-id>
 dagnam checkpoint download <job-id>
+dagnam training options <project-id>
 dagnam stream <job-id>
 
 dagnam deployments list
@@ -774,9 +780,11 @@ force full checksum re-verification on every load.
 
 The config file lives at `~/.dagnam/config.json`.
 
+It holds settings; the login itself is stored as described under
+[Authentication](#authentication).
+
 ```json
 {
-  "api_key": "sk_...",
   "api_url": "https://api.dagnam.ai",
   "max_cache_size": 10737418240,
   "max_checkpoint_cache_size": 10737418240
@@ -789,6 +797,7 @@ Environment variables:
 | --- | --- |
 | `DAGNAM_API_KEY` | API key used by client and CLI calls |
 | `DAGNAM_API_URL` | API base URL override |
+| `DAGNAM_WEB_URL` | Website that `dagnam login` opens |
 | `DAGNAM_DEBUG` | Any non-empty value re-raises the real traceback instead of the rendered error block (same as `--debug`) |
 | `DAGNAM_CACHE_LOCK_TIMEOUT` | Dataset cache-lock acquisition timeout in seconds; an unparseable value falls back to the default |
 | `DAGNAM_DATASET_ID` | Training dataset id recorded when `dagnam.training.init` registers a local run |
@@ -809,7 +818,9 @@ Set by the platform inside training jobs — not intended for manual use:
 ## Compatibility
 
 The SDK talks to the hosted Dagnam API (`https://api.dagnam.ai`), which always
-runs its current version. Use the latest SDK release with it.
+runs its current version. Use the latest SDK release with it. dagnam 0.26 needs a platform that
+serves API v2 and raises `PlatformTooOldError` against one that does not; stay on `dagnam<0.26`
+there.
 
 **The platform is upgraded first, then the SDK is released.** The workload audit
 redacts your rows with the `dagnam-contracts` version this SDK installs, and the

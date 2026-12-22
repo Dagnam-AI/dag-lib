@@ -26,7 +26,8 @@ class DeploymentKeyError(APIError):
         super().__init__(
             cause.status_code if isinstance(cause, APIError) else 0,
             f"Deployment {deployment_id} was created, but its key could not be re-issued ({cause})."
-            f" Do not deploy again; run `dagnam deployments rotate-key {deployment_id}`.",
+            f" Do not deploy again; rotate its key (in the web app, or with "
+            "`DagnamClient.rotate_deployment_key`).",
             code=cause.code if isinstance(cause, APIError) else None,
         )
 

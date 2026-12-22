@@ -49,6 +49,34 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `codegen.status`, `download`'s `show_progress` and `--no-progress` are removed. The directory or
   ZIP, with `dag.json`, is written on your machine; a file name that would land outside the
   destination is refused. `codegen.validate` answers `is_valid`.
+- **A training job's code** is read from the same kind of answer: `download_code` and `download_dag`
+  write the ZIP and `dag.json` on your machine. The client methods `download_training_code` and
+  `download_dag` are replaced by `get_training_code`.
+- **Datasets:** `list` and `list_versions` are cursor pages, `upload` returns an operation to wait
+  on, files go straight to and from storage, and `list_system` and the task polling are removed. A
+  dataset without a checksum downloads with a warning. New: `split_by_ratio` and
+  `list_version_reports`, `dataset upload --no-wait`, `dataset scan-pii`, `split-explicit`,
+  `split-by-ratio` and `reports`.
+- **Hub:** cursor pages (`--cursor`, `--all`, no `--page`), uploads to storage, `drafts`, `report`
+  and `add-from-training`. `fork` and the "download all" archive are removed.
+- **Model registry and base models:** uploads go to storage and are verified before a version is
+  finalized, pickle and HDF5 files are refused, and lists are pages.
+  `foundation.compute_options` prices a fine-tune before `submit`.
+- **Training:** a run takes a compute choice and rate from `dagnam training options`; settings left
+  out come from the saved design. `pause` is new and finishes later; `resume`, `restart` and
+  `restore_checkpoint` return a new job. `estimate_resources` takes the project id. Lists, logs and
+  metrics are cursor pages. Stream events are `job`, `metrics`, `logs` and `end`.
+- **Deployments and inference:** `deploy_model_version` takes the compute, `compute_options` prices
+  it, and `pause`, `resume`, `delete` and `set_warm` return operations. `create`, `validate` and
+  `stream_events` are removed.
+- **Audit:** runs on API v2; `cancel` and `delete` wait for the platform's receipt.
+
+### Added
+
+- `dagnam deployments harness-config <id> --tool claude-code|codex` writes the settings that point
+  a coding tool at a deployed model. The deployment key is never written.
+- `dagnam workspace list`, `dagnam plans`, and `account.credits`, `usage`, `credit_history`,
+  `workspaces` and `plans`.
 
 ## [0.25.0] - 2026-12-05
 

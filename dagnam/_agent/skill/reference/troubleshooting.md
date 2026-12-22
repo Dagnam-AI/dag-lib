@@ -6,13 +6,18 @@ All inherit from `DagnamError`:
 - `APIError` — a non-2xx API response (`.status_code`, `.message`).
 - `*NotFoundError` — `DatasetNotFoundError`, `ProjectNotFoundError`, `TrainingJobNotFoundError`,
   `DeploymentNotFoundError`, `CheckpointNotFoundError`, `HubModelNotFoundError`,
-  `ArchitectureVersionNotFoundError`, `TaskNotFoundError` (404 on that resource).
+  `ArchitectureVersionNotFoundError`, `ModelNotFoundError`, `FoundationRunNotFoundError` (404 on that
+  resource).
 - `QuotaExceededError` — over a plan/storage limit (check `dagnam.account.entitlements()`).
   `InsufficientCreditsError` (a subclass) means the credits do not cover the work: `.message` is
   the platform's sentence, `.required_credits`, `.available_credits` (`None` when the platform
   does not disclose the balance) and `.next_steps` say what to do.
 - `DeploymentValidationError` / `DeploymentStateError`, `CodegenError` / `CodegenValidationError`,
   `HubError`, `UploadError`, `CheckpointError`, `ChecksumError`, `StreamError`.
+- `ComputeNotSelectableError` (`.suggestion`: show it, do not change the compute yourself) and
+  `PriceChangedError` (price again and ask the user again).
+- `PlatformTooOldError` (the platform does not serve API v2) and `ClientTooOldError`
+  (`pip install -U dagnam`).
 - `LROTimeoutError` / `LROFailedError` — a long-running op timed out or reached a failure state
   (`.state`, `.detail`). Catch these around `op.wait()` / `op.result()`.
 - `EmailNotVerifiedError` (`.verification_url`), `AccountSuspendedError`,
@@ -31,7 +36,8 @@ except DagnamError as exc:
 ```
 
 ## Config & files
-- Credentials/config: `~/.dagnam/config.json` (key is masked in `dagnam whoami` / `config list`).
+- Settings: `~/.dagnam/config.json`. The login is in the system keychain or
+  `~/.dagnam/credentials.json`. Never read either.
 - Cache root: `~/.dagnam`; relocate a download with `cache_dir=` (see `reference/cache.md`).
 
 ## Security config keys (`~/.dagnam/config.json`)
