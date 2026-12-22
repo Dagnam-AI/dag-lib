@@ -144,6 +144,6 @@ def test_a_name_windows_would_change_is_refused(tmp_path: Path, name: str) -> No
 
 
 def test_two_names_that_differ_in_case_are_refused(tmp_path: Path) -> None:
-    files = [{"name": "A.py", "content": "x"}, {"name": "a.py", "content": "y"}]
+    files: list[JsonValue] = [{"name": "A.py", "content": "x"}, {"name": "a.py", "content": "y"}]
     with pytest.raises(ResponseError):
         codegen.write_package({"files": files, "ir": {}}, tmp_path, as_zip=False)
