@@ -88,13 +88,13 @@ streaming = ["sseclient-py>=1.7"]
 audit = ["keyring>=25"]
 # torchvision supplies ImageFolder + transforms for the PyTorch image loaders
 # (dagnam.data.loaders.image_folder); it is a real runtime dep of this extra.
-# torch>=2.13.0 is the validated security floor shared with the audio/all extras
-# (2.12.1 and below carry GHSA-rrmf-rvhw-rf47); torchvision>=0.19 pairs with it.
-pytorch = ["torch>=2.13.0", "torchvision>=0.19"]
+# torch>=2.15.0 is the validated security floor shared with the audio/all extras
+# (2.14 reads local files through a weights-only load, GHSA-v32g-mr63-3j83); torchvision>=0.19 pairs with it.
+pytorch = ["torch>=2.15.0", "torchvision>=0.19"]
 # SoundFile decodes uploaded WAV/FLAC/MP3 files without a machine-global FFmpeg
 # shared-library install. Torchaudio remains the framework transform dependency
 # for generated MFCC/Mel nodes; TorchCodec is deliberately not a loader dep.
-audio = ["torch>=2.13.0", "torchaudio>=2.0", "soundfile>=0.13"]
+audio = ["torch>=2.15.0", "torchaudio>=2.0", "soundfile>=0.13"]
 # TensorFlow added Python 3.12 support in 2.16 (2.12 tops out at 3.11), so the
 # floor must be >=2.16 to be installable on the supported interpreters.
 # keras is TensorFlow's own dependency (tensorflow declares only keras>=3.12.0),
@@ -111,8 +111,7 @@ flax = [
     "flax>=0.7",
 ]
 aio = ["httpx>=0.27", "httpx-sse>=0.4"]
-# `dagnam convert-to-safetensors` loads an untrusted file, so its torch floor is higher than
-# the one above: 2.15.0 is past every known weights-only loader flaw (2.14 can read local
+# `dagnam convert-to-safetensors` loads an untrusted file: 2.15.0 is past every known weights-only loader flaw (2.14 can read local
 # files, GHSA-v32g-mr63-3j83). `resources/convert.py` checks the same floor at run time.
 convert = ["safetensors>=0.4", "torch>=2.15.0"]
 all = [
