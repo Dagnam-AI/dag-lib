@@ -111,11 +111,12 @@ flax = [
     "flax>=0.7",
 ]
 aio = ["httpx>=0.27", "httpx-sse>=0.4"]
-# `dagnam convert-to-safetensors`. The torch floor is the one shared above: it is well past
-# the releases whose weights-only loader could be made to run code.
-convert = ["safetensors>=0.4", "torch>=2.13.0"]
+# `dagnam convert-to-safetensors` loads an untrusted file, so its torch floor is higher than
+# the one above: 2.15.0 is past every known weights-only loader flaw (2.14 can read local
+# files, GHSA-v32g-mr63-3j83). `resources/convert.py` checks the same floor at run time.
+convert = ["safetensors>=0.4", "torch>=2.15.0"]
 all = [
-    "torch>=2.13.0",
+    "torch>=2.15.0",
     "torchvision>=0.19",
     "torchaudio>=2.0",
     "soundfile>=0.13",

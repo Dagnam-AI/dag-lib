@@ -91,7 +91,7 @@ def test_ml_extras_have_installable_floors() -> None:
     optional_dependencies = pyproject["project"]["optional-dependencies"]
 
     # torchvision backs the PyTorch image loaders (ImageFolder/transforms).
-    # torch>=2.13.0 is the validated security floor shared with audio/all
+    # torch>=2.13.0 is the validated security floor shared with audio
     # (2.12.1 and below carry GHSA-rrmf-rvhw-rf47); keep this in step with
     # pyproject.
     assert optional_dependencies["pytorch"] == ["torch>=2.13.0", "torchvision>=0.19"]

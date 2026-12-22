@@ -6,22 +6,40 @@ from dataclasses import dataclass
 from pathlib import Path
 import pickle
 import sys
-from types import ModuleType
+import tomllib
+from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from dagnam.resources.convert import convert_checkpoint, convert_to_safetensors
+from dagnam.resources.convert import (
+    TORCH_FLOOR,
+    convert_checkpoint,
+    convert_to_safetensors,
+)
 
 if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch
 
 
 class FakeTensor:
-    def contiguous(self) -> FakeTensor:
-        return self
+    layout = "strided"
+    is_nested = False
+    is_quantized = False
+    device = SimpleNamespace(type="cpu")
+    dtype = "float32"
 
-    def clone(self) -> FakeTensor:
+    def __init__(self, size: int = 4) -> None:
+        self.size = size
+
+    def numel(self) -> int:
+        return self.size
+
+    def element_size(self) -> int:
+        return 1
+
+    def clone(self, *, memory_format: str) -> FakeTensor:
+        assert memory_format == "contiguous"
         return self
 
 
@@ -49,7 +67,14 @@ def frameworks(monkeypatch: PytestMonkeyPatch) -> FakeFrameworks:
         Path(path).write_bytes(b"safe")
 
     torch = ModuleType("torch")
-    torch.__dict__.update(load=load, Tensor=FakeTensor)
+    torch.__dict__.update(
+        load=load,
+        Tensor=FakeTensor,
+        __version__="2.15.0+cpu",
+        strided="strided",
+        complex128="complex128",
+        contiguous_format="contiguous",
+    )
     safetensors = ModuleType("safetensors")
     safetensors_torch = ModuleType("safetensors.torch")
     safetensors_torch.__dict__.update(save_file=save_file)
@@ -80,12 +105,16 @@ def test_converts_a_state_dict_loading_weights_only(
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([name, destination.name])
 
 
-def test_unwraps_a_checkpoint_dict_with_state_dict(
-    tmp_path: Path, frameworks: FakeFrameworks
+@pytest.mark.parametrize("wrapper", ["model_state_dict", "state_dict", "model"])
+def test_unwraps_a_training_checkpoint_and_names_what_it_drops(
+    tmp_path: Path, frameworks: FakeFrameworks, wrapper: str
 ) -> None:
-    frameworks.loaded = {"epoch": 3, "state_dict": {"a": FakeTensor(), "b": FakeTensor()}}
+    frameworks.loaded = {"epoch": 3, wrapper: {"a": FakeTensor(), "b": FakeTensor()}}
 
-    destination, tensors = convert_checkpoint(_checkpoint(tmp_path), tmp_path / "out.safetensors")
+    with pytest.warns(UserWarning, match="epoch"):
+        destination, tensors = convert_checkpoint(
+            _checkpoint(tmp_path), tmp_path / "out.safetensors"
+        )
 
     assert (destination, tensors) == (tmp_path / "out.safetensors", 2)
     assert list(frameworks.saved[0]) == ["a", "b"]
@@ -112,7 +141,8 @@ def test_a_file_the_weights_only_loader_refuses_is_refused(
         [FakeTensor()],
         {},
         {"epoch": 3},
-        {"model": {"weight": FakeTensor()}},
+        {"model": 3},
+        {"weights": {"weight": FakeTensor()}},
         {1: FakeTensor()},
     ],
 )
@@ -186,3 +216,76 @@ def test_makes_no_request(
     monkeypatch.setattr("socket.getaddrinfo", refuse)
 
     assert convert_to_safetensors(_checkpoint(tmp_path)).is_file()
+
+
+@pytest.mark.parametrize("version", ["2.14.1", "2.9.0+cu121", "unknown"])
+def test_an_old_torch_is_refused_before_it_loads_anything(
+    tmp_path: Path, frameworks: FakeFrameworks, version: str
+) -> None:
+    sys.modules["torch"].__dict__["__version__"] = version
+
+    with pytest.raises(ImportError, match=r"pip install -U 'dagnam\[convert\]'"):
+        convert_to_safetensors(_checkpoint(tmp_path))
+
+    assert frameworks.loads == []
+
+
+def test_the_floor_is_the_one_the_extras_pin() -> None:
+    pyproject = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text())
+    extras = pyproject["project"]["optional-dependencies"]
+    floor = "torch>=" + ".".join(map(str, TORCH_FLOOR)) + ".0"
+    assert floor in extras["convert"]
+    assert floor in extras["all"]
+
+
+def test_tensors_far_larger_than_the_file_are_refused_before_any_copy(
+    tmp_path: Path, frameworks: FakeFrameworks
+) -> None:
+    frameworks.loaded = {"a": FakeTensor(40 * 1024 * 1024), "b": FakeTensor(40 * 1024 * 1024)}
+
+    with pytest.raises(ValueError, match="far more"):
+        convert_to_safetensors(_checkpoint(tmp_path))
+
+    assert frameworks.saved == []
+
+
+@pytest.mark.parametrize(
+    ("attribute", "value"),
+    [
+        ("layout", "sparse"),
+        ("is_nested", True),
+        ("is_quantized", True),
+        ("device", SimpleNamespace(type="meta")),
+        ("dtype", "complex128"),
+    ],
+)
+def test_a_tensor_safetensors_cannot_hold_is_named(
+    tmp_path: Path, frameworks: FakeFrameworks, attribute: str, value: object
+) -> None:
+    tensor = FakeTensor()
+    setattr(tensor, attribute, value)
+    frameworks.loaded = {"odd": tensor}
+
+    with pytest.raises(ValueError, match="odd"):
+        convert_to_safetensors(_checkpoint(tmp_path))
+
+
+def test_running_out_of_memory_is_not_reported_as_damage(
+    tmp_path: Path, frameworks: FakeFrameworks
+) -> None:
+    frameworks.loaded = RuntimeError("can't allocate memory: you tried to allocate 9 bytes")
+
+    with pytest.raises(MemoryError):
+        convert_to_safetensors(_checkpoint(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("out", "error"), [("absent/w.safetensors", FileNotFoundError), (".", IsADirectoryError)]
+)
+def test_an_unusable_destination_is_refused_before_the_load(
+    tmp_path: Path, frameworks: FakeFrameworks, out: str, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        convert_to_safetensors(_checkpoint(tmp_path), tmp_path / out, overwrite=True)
+
+    assert frameworks.loads == []
