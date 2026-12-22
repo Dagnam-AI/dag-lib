@@ -555,23 +555,23 @@ Delete on the audit page stops a live run at its next step: the platform stops t
 endpoints it knows about at once, the run's next publish meets the halt (or the missing
 audit), and the run halts as `cancelled` (or `deleted`) and starts nothing more.
 `dagnam audit run ./audit --local-only` publishes nothing to your account (the rows are
-still uploaded to the platform and trained there). A published run creates its audit first
-and sends the audit's id with every dataset, training run and endpoint it creates, so the
-platform tags each one at creation; if the audit cannot be created the run stops, before it
-uploads anything, and says to run it again. (A `--local-only` run has no audit to tag with, so each
-dataset's description carries a `[<directory key>/<workload>/<candidate>]` marker that only this
-machine's rerun reads, to find its own upload after an interrupted one; a published run's datasets
-are found by the audit's tag instead and carry no marker.)
+still uploaded to the platform and trained there). A published run creates its audit first;
+a training run is created under the audit's id, and each dataset and endpoint is claimed for the
+audit right after it is made, so the audit's own cancel and delete find it. A claim that fails
+halts the run, and the next `dagnam audit run` asks it again. If the audit cannot be created the
+run stops, before it uploads anything, and says to run it again. Each dataset's description carries
+a `[<directory key>/<workload>/<candidate>]` marker that only this machine's rerun reads, to find
+its own upload after an interrupted one.
 
 **Cancel and delete.** For a published audit the platform's own cancel and delete are the only
 things that touch its resources. `dagnam audit cancel ./audit` and `dagnam audit delete ./audit`
-ask the platform once, print its receipt, record what it decided, write `cancelled.json` /
+ask the platform once, wait for its receipt (the platform
+accepts the request and finishes it later; the wait is bounded at ten minutes), print it, record what it decided, write `cancelled.json` /
 `deleted.json`, and (for a delete the platform completed) remove the local `workloads/` rows and
 the deployment keys. They never finish the job with calls of their own: if the platform does not
 answer, refuses (other than for a serving endpoint, below), or times out, the receipt has one `audit blocked [not_answered]` row, nothing
 remote or local is touched, and the exit status is 1 -- run it again. If another cancel or delete
-of the same audit is still walking it (`409 teardown_in_progress`), or the platform cannot take its
-lock just now (`503 teardown_unavailable`), the command waits (the platform's `Retry-After`, whatever
+of the same audit is still running (`409 teardown_in_progress`), the command waits (the platform's `Retry-After`, whatever
 its length up to two minutes in all; five seconds when it sends none) and asks again. A 404 decides nothing: it says
 only that THIS key cannot see the audit (another account's key after `dagnam login`, another
 host, or a deleted audit). The command prints the host and masked key it asked, keeps every local
@@ -601,7 +601,7 @@ its next step. A deleted audit's directory refuses `run` and `cancel`.
 An audit that was never published (`--local-only`, or a run that never reached `create_audit`) has
 no platform record, so `state.json`'s own ids -- only what this directory created -- are stopped
 and deleted from here, each re-read to confirm it is gone; a registry version is purged through its
-own route (`DELETE /api/v1/model-versions/{id}`), never by deleting its registry entry, and one the
+own route (`DELETE /v2/registry/versions/{id}`), never by deleting its registry entry, and one the
 platform cannot purge is reported `blocked [platform_only]`; one a live endpoint serves is refused
 by the platform and shown as `kept [weights_served]` (the delete finishes around it). A dataset a
 project this directory did not create has linked is `kept [in_use_elsewhere]`, never deleted, and

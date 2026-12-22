@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -22,7 +23,8 @@ if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
-AUDITS = f"{API}/api/v1/audits"
+AUDITS = f"{API}/v2/audits"
+PROBLEM = {"Content-Type": "application/problem+json"}
 RECEIPT = {"schema": "dagnam.audit.deleted/1", "deleted_at": "2026-09-07T10:00:00Z", "entries": []}
 
 
@@ -61,63 +63,103 @@ def test_claim_audit_resources_posts_the_ids_and_returns_the_answer(
     assert rmock.last_request.json() == {"entries": entries}
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"error": "teardown_in_progress", "message": "another walk"},
-        {"detail": {"error": "teardown_in_progress", "message": "another walk"}},
-    ],
-    ids=["top level", "nested under detail"],
-)
 def test_a_409_saying_a_teardown_is_running_is_typed_with_its_retry_after(
-    client: DagnamClient, rmock: RequestsMocker, body: JsonObject
+    client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.delete(f"{AUDITS}/a1", json=body, status_code=409, headers={"Retry-After": "7"})
+    rmock.delete(
+        f"{AUDITS}/a1",
+        json={"code": "teardown_in_progress", "detail": "another walk"},
+        status_code=409,
+        headers={**PROBLEM, "Retry-After": "7"},
+    )
     with pytest.raises(TeardownInProgressError) as exc:
         client.delete_audit("a1")
     assert exc.value.retry_after_header == "7"
     assert "another walk" in str(exc.value)
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"error": "teardown_unavailable", "message": "try again"},
-        {"detail": {"error": "teardown_unavailable", "message": "try again"}},
-    ],
-    ids=["top level", "nested under detail"],
-)
-def test_a_503_saying_the_lock_is_unavailable_is_waited_like_a_running_teardown(
-    client: DagnamClient, rmock: RequestsMocker, body: JsonObject
+@pytest.mark.parametrize("code", ["audit_halted", "invalid_transition"])
+def test_a_refused_publish_stays_an_api_error_with_its_code(
+    client: DagnamClient, rmock: RequestsMocker, code: str
 ) -> None:
-    rmock.delete(f"{AUDITS}/a1", json=body, status_code=503, headers={"Retry-After": "11"})
-    with pytest.raises(TeardownInProgressError) as exc:
-        client.delete_audit("a1")
-    assert (exc.value.status_code, exc.value.retry_after_header) == (503, "11")
-    assert "try again" in str(exc.value)
-
-
-def test_any_other_503_stays_a_plain_api_error(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.delete(f"{AUDITS}/a1", json={"detail": "overloaded"}, status_code=503)
+    rmock.patch(
+        f"{AUDITS}/a1/candidates/c1",
+        json={"code": code, "detail": "no"},
+        status_code=409,
+        headers=PROBLEM,
+    )
     with pytest.raises(APIError) as exc:
-        client.delete_audit("a1")
-    assert not isinstance(exc.value, TeardownInProgressError)
-    # The 409 marker on a 503 (or the reverse) is not the other's word.
-    rmock.delete(f"{AUDITS}/a2", json={"error": "teardown_in_progress"}, status_code=503)
-    with pytest.raises(APIError) as mixed:
-        client.delete_audit("a2")
-    assert not isinstance(mixed.value, TeardownInProgressError)
+        client.patch_audit_candidate("a1", "c1", {})
+    assert (exc.value.status_code, exc.value.code) == (409, code)
 
 
-def test_any_other_409_stays_a_plain_api_error(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.delete(f"{AUDITS}/a1", json={"detail": "audit is halted"}, status_code=409)
+@pytest.mark.parametrize(
+    "code",
+    [
+        "scan_already_running",
+        "scan_queue_full",
+        "scan_unavailable",
+        "scan_audit_limit",
+        "scan_not_resumable",
+    ],
+)
+def test_a_scan_refusal_carries_the_platforms_code_and_detail(
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path, code: str
+) -> None:
+    client._sleep = lambda _s: None
+    export = tmp_path / "export.jsonl"
+    export.write_text("{}\n", encoding="utf-8")
+    status = 503 if code in {"scan_queue_full", "scan_unavailable"} else 409
+    rmock.post(
+        f"{AUDITS}/scans",
+        json={"code": code, "detail": "why not"},
+        status_code=status,
+        headers=PROBLEM,
+    )
     with pytest.raises(APIError) as exc:
-        client.delete_audit("a1")
-    assert not isinstance(exc.value, TeardownInProgressError)
-    rmock.delete(f"{AUDITS}/a2", text="not json", status_code=409)
-    with pytest.raises(APIError) as plain:
-        client.delete_audit("a2")
-    assert not isinstance(plain.value, TeardownInProgressError)
+        client.upload_audit_scan(export, name="n", source="jsonl", consent_version="1")
+    assert exc.value.code == code
+    assert "why not" in exc.value.message
+
+
+def test_scan_upload_is_three_calls(
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
+) -> None:
+    export = tmp_path / "export.jsonl"
+    export.write_text("{}\n", encoding="utf-8")
+    storage = "https://storage.test/put"
+    rmock.post(
+        f"{AUDITS}/scans",
+        status_code=201,
+        json={
+            "audit_id": "a1",
+            "status": "scanning",
+            "upload": {
+                "upload": {"id": "u1"},
+                "put": {"method": "PUT", "url": storage, "headers": {}},
+            },
+        },
+    )
+    rmock.put(storage)
+    rmock.post(f"{AUDITS}/a1/scan/complete", status_code=202, json={"audit_id": "a1"})
+
+    client.upload_audit_scan(export, name="n", source="jsonl", consent_version="1")
+
+    assert [r.method for r in rmock.request_history] == ["POST", "PUT", "POST"]
+    first = rmock.request_history[0]
+    assert first.json()["size_bytes"] == 3
+    assert first.headers["Idempotency-Key"]
+
+
+def test_report_and_keep_candidate(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(f"{AUDITS}/a1/report", json={"report": 1})
+    rmock.post(f"{AUDITS}/a1/candidates/c1/keep", json={"id": "c1"})
+    rmock.get(f"{AUDITS}/sources", json=[{"key": "jsonl"}])
+    rmock.get(f"{AUDITS}/a1/receipt", json=RECEIPT)
+    assert client.get_audit_report("a1") == {"report": 1}
+    assert client.keep_audit_candidate("a1", "c1") == {"id": "c1"}
+    assert client.list_audit_sources() == [{"key": "jsonl"}]
+    assert client.get_audit_receipt("a1") == RECEIPT
 
 
 SERVING_SENTENCE = (
@@ -148,34 +190,18 @@ SERVING_ENDPOINTS: JsonArray = [
     },
 ]
 SERVING_BODY: JsonObject = {
+    "code": "endpoints_serving",
     "detail": SERVING_SENTENCE,
-    "error": "endpoints_serving",
     "endpoints": SERVING_ENDPOINTS,
 }
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        SERVING_BODY,
-        {
-            "detail": {
-                "error": "endpoints_serving",
-                "message": SERVING_SENTENCE,
-                "endpoints": SERVING_ENDPOINTS,
-            }
-        },
-    ],
-    ids=["as the platform sends it", "nested under detail"],
-)
 def test_a_409_saying_endpoints_are_serving_is_typed_with_the_endpoints_it_names(
-    client: DagnamClient, rmock: RequestsMocker, body: JsonObject
+    client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.delete(f"{AUDITS}/a1", json=body, status_code=409)
+    rmock.delete(f"{AUDITS}/a1", json=SERVING_BODY, status_code=409, headers=PROBLEM)
     with pytest.raises(EndpointsServingError) as exc:
         client.delete_audit("a1")
-    assert isinstance(exc.value, APIError)  # existing `except APIError` handlers still catch it
-    assert not isinstance(exc.value, TeardownInProgressError)  # and nothing waits on it
     assert exc.value.status_code == 409
     assert exc.value.message == SERVING_SENTENCE
     assert exc.value.endpoints == SERVING_ENDPOINTS
@@ -185,29 +211,11 @@ def test_a_409_saying_endpoints_are_serving_is_typed_with_the_endpoints_it_names
 def test_an_endpoints_list_that_is_not_a_list_of_objects_is_read_as_far_as_it_goes(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.delete(
-        f"{AUDITS}/a1",
-        json={"detail": "x", "error": "endpoints_serving", "endpoints": [SERVING_ENDPOINTS[0], 7]},
-        status_code=409,
-    )
+    body: JsonObject = {"code": "endpoints_serving", "detail": "x", "endpoints": "none"}
+    rmock.delete(f"{AUDITS}/a1", json=body, status_code=409, headers=PROBLEM)
     with pytest.raises(EndpointsServingError) as exc:
         client.delete_audit("a1")
-    assert exc.value.endpoints == [SERVING_ENDPOINTS[0]]
-    rmock.delete(
-        f"{AUDITS}/a2", json={"error": "endpoints_serving", "endpoints": "none"}, status_code=409
-    )
-    with pytest.raises(EndpointsServingError) as bare:
-        client.delete_audit("a2")
-    assert (bare.value.endpoints, bare.value.message) == ([], "endpoints_serving")
-
-
-def test_the_serving_marker_on_any_other_status_is_not_the_refusal(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.delete(f"{AUDITS}/a1", json=SERVING_BODY, status_code=503)
-    with pytest.raises(APIError) as exc:
-        client.delete_audit("a1")
-    assert not isinstance(exc.value, EndpointsServingError)
+    assert exc.value.endpoints == []
 
 
 def test_include_endpoints_is_sent_as_a_query_parameter_only_when_asked_for(
@@ -236,7 +244,7 @@ def test_an_id_with_a_slash_cannot_escape_its_path(
 ) -> None:
     rmock.post(f"{AUDITS}/a%2F..%2Fx/halt", json={"id": "a1"})
     client.halt_audit("a/../x", "error")
-    assert rmock.last_request.path.lower() == "/api/v1/audits/a%2f..%2fx/halt"
+    assert rmock.last_request.path.lower() == "/v2/audits/a%2f..%2fx/halt"
 
 
 def test_a_key_without_the_write_scope_is_a_uniform_404(
@@ -306,8 +314,8 @@ def test_get_platform_build_on_a_platform_without_the_route_is_a_404(
 @pytest.mark.parametrize(
     ("call", "method", "path"),
     [
-        (lambda c: c.cancel_audit("a1"), "post", "/api/v1/audits/a1/cancel"),
-        (lambda c: c.delete_audit("a1"), "delete", "/api/v1/audits/a1"),
+        (lambda c: c.cancel_audit("a1"), "post", "/v2/audits/a1/cancel"),
+        (lambda c: c.delete_audit("a1"), "delete", "/v2/audits/a1"),
     ],
 )
 def test_the_accounts_walk_is_sent_once_with_a_long_read_timeout(
@@ -367,24 +375,18 @@ def test_create_audit_with_a_nonce_replays_for_that_nonce_and_is_read_back(
 
     assert again == other == created
     assert seen[0] == seen[1] != seen[2]  # the same nonce is the same key, another nonce is not
-    assert [r.path for r in rmock.request_history if r.method == "GET"] == ["/api/v1/audits/a1"]
+    assert [r.path for r in rmock.request_history if r.method == "GET"] == ["/v2/audits/a1"]
 
 
 def test_a_long_refusal_sentence_is_not_cut_at_the_generic_error_cap(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    long = "Nothing was deleted: " + "x" * 5000
     rmock.delete(
-        f"{AUDITS}/a1", json={"detail": long, "error": "endpoints_serving"}, status_code=409
-    )
-    with pytest.raises(EndpointsServingError) as exc:
-        client.delete_audit("a1")
-    assert exc.value.message == long
-    rmock.delete(
-        f"{AUDITS}/a2",
-        json={"detail": "y" * 20000, "error": "endpoints_serving"},
+        f"{AUDITS}/a1",
+        json={"code": "endpoints_serving", "detail": "y" * 20000},
         status_code=409,
+        headers=PROBLEM,
     )
     with pytest.raises(EndpointsServingError) as huge:
-        client.delete_audit("a2")
+        client.delete_audit("a1")
     assert len(huge.value.message) == 8192

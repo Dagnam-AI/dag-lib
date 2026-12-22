@@ -21,7 +21,7 @@ blip on the last one, a Ctrl+C mid-send -- goes out on the next run.
 
 A run resumes its audit once, before anything else (:meth:`Publisher.resume`),
 and every publish after that says ``resume: false``: a cancel on the website at
-any later point is the 409 "audit is halted" the next publish gets, and a
+any later point is the 409 ``audit_halted`` the next publish gets, and a
 delete is the uniform 404 -- either one ends the run. A platform without the
 resume route gets the older behaviour: the first publish resumes.
 """
@@ -62,7 +62,7 @@ _LOGGER = logging.getLogger("dagnam.audit.publish")
 UNKNOWN_VERSION = "0+unknown"
 """What a source checkout with no installed distribution reports as its version."""
 
-AUDIT_HALTED = "audit is halted"
+AUDIT_HALTED = "audit_halted"
 """The 409 a publish that does not resume gets from an audit the account halted."""
 CANCELLED = "cancelled"
 DELETED = "deleted"
@@ -385,13 +385,13 @@ class Publisher:
         """One request, told whether to resume the audit; ``None`` once the account ended it.
 
         The resume is spent by :meth:`resume` or, on an older platform, by the
-        first request the account applies; after that a 409 "audit is halted"
+        first request the account applies; after that a 409 ``audit_halted``
         is a cancel, and a 404 that :meth:`gone` settles is a delete.
         """
         try:
             result = call(self._resume)
         except APIError as exc:
-            if exc.status_code == CONFLICT_STATUS and exc.message == AUDIT_HALTED:
+            if exc.code == AUDIT_HALTED:
                 _LOGGER.warning("audit publish: the audit was cancelled in your account; stopping")
                 self.stopped = CANCELLED
                 return None

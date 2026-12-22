@@ -20,6 +20,7 @@ from dagnam._core.exceptions import (
     ModelNotFoundError,
     ProjectNotFoundError,
     TrainingJobNotFoundError,
+    TrainingStateError,
 )
 from dagnam._types import JsonArray, JsonObject
 from dagnam.audit.cleanup_kinds import CleanupClient
@@ -145,12 +146,16 @@ class FakeCleanup:
         ]
         return {"results": results}
 
+    def get_audit_receipt(self, audit_id: str) -> JsonObject:
+        """No walk is pending: the cancel and delete above answer their receipt directly."""
+        raise APIError(404, "no receipt yet")
+
     def cancel_training_job(self, job_id: str) -> JsonObject:
         self.call_log.append(("cancel_training_job", job_id))
         if job_id not in self.present["job"]:
             raise TrainingJobNotFoundError(job_id)
         if job_id in self.finished:
-            raise APIError(400, "Cannot cancel job with status completed")
+            raise TrainingStateError("The job has ended.", reason="job_not_cancellable")
         self.running.discard(job_id)
         self.finished.add(job_id)
         return {"id": job_id, "status": "cancelled"}
@@ -203,19 +208,19 @@ class FakeCleanup:
         return {**found, "status": self.statuses.get(job_id, ended)}
 
     def bulk_delete_training_jobs(self, job_ids: list[str]) -> JsonObject:
-        """The real route answers 200 with a per-id ``errors`` list, never a 404."""
+        """The real route answers 200 with a per-id ``refused`` list, never a 404."""
         self.call_log.append(("bulk_delete_training_jobs", ",".join(job_ids)))
         deleted = 0
-        errors: JsonArray = []
+        refused: JsonArray = []
         for job_id in job_ids:
             if job_id not in self.present["job"]:
-                errors.append({"job_id": job_id, "error": "Not found or not authorized"})
+                refused.append({"id": job_id, "code": "not_found"})
             elif job_id in self.running:
-                errors.append({"job_id": job_id, "error": "Cannot delete job with status running"})
+                refused.append({"id": job_id, "code": "job_not_deletable"})
             else:
                 self._take("job", job_id, TrainingJobNotFoundError)
                 deleted += 1
-        return {"deleted": deleted, "errors": errors}
+        return {"deleted": deleted, "refused": refused}
 
     def get_dataset_meta(self, dataset_id: str, version: str | None = None) -> JsonObject:
         self.call_log.append(("get_dataset_meta", dataset_id))

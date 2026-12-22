@@ -1,7 +1,8 @@
 """``audit cancel`` and ``audit delete``: what each does to a published or an unpublished audit.
 
 **A published audit** (``state.json`` holds an ``audit_id``): the platform's cancel and delete
-routes are the only paths that touch its resources. This module only RECORDS what the
+routes are the only paths that touch its resources. Both are accepted and finish later, so this
+module waits for the receipt (:func:`wait_receipt`). It only RECORDS what the
 platform's receipt says (:func:`settle_cancel`, :func:`settle_delete`) and removes this
 machine's own files, so it cannot disagree with the platform about what is the audit's. When the
 platform does not answer, or answers 404 (it cannot see the audit with this key: another account,
@@ -24,6 +25,8 @@ from pathlib import Path
 import time
 from typing import Any
 
+from dagnam_contracts.audit import CANCELLED_SCHEMA, DELETED_SCHEMA
+
 from dagnam._core._retry import parse_retry_after
 from dagnam._core.exceptions import (
     APIError,
@@ -31,6 +34,7 @@ from dagnam._core.exceptions import (
     EndpointsServingError,
     TeardownInProgressError,
 )
+from dagnam._types import JsonObject
 from dagnam.audit.cleanup_kinds import CleanupClient
 from dagnam.audit.cleanup_local import (
     CANCELLED_ERROR,
@@ -71,6 +75,8 @@ TEARDOWN_WAIT = 120.0
 """How long a cancel or delete waits for another walk of the same audit before it gives up."""
 TEARDOWN_POLL = 5.0
 """The pause between two asks when the platform sends no usable ``Retry-After``."""
+RECEIPT_WAIT = 600.0
+"""How long an accepted cancel or delete is waited on for its receipt."""
 NOT_A_RECEIPT = "the answer was not a receipt"
 NO_SUCH_AUDIT = "the platform has no audit with this id for this key"
 SERVING_NOW = (
@@ -95,13 +101,67 @@ def _pause(exc: TeardownInProgressError) -> float:
     return asked if asked is not None and asked > 0 else TEARDOWN_POLL
 
 
+def _latest_receipt(client: CleanupClient, audit_id: str) -> JsonObject | None:
+    """The receipt the audit holds now, or ``None`` when it has none (404)."""
+    try:
+        return client.get_audit_receipt(audit_id)
+    except APIError as exc:
+        if exc.status_code != NOT_FOUND:
+            raise
+        return None
+
+
+def wait_receipt(
+    client: CleanupClient,
+    audit_id: str,
+    *,
+    schema: str,
+    before: JsonObject | None = None,
+    timeout: float = RECEIPT_WAIT,
+    sleep: Callable[[float], None] = time.sleep,
+) -> JsonObject:
+    """The receipt of the walk just accepted: one of ``schema`` that is not the one held ``before``.
+
+    A 404 means "not written yet"; a refusal with ``Retry-After`` is waited out for as long as it
+    says. Bounded by ``timeout`` of waiting.
+
+    Raises:
+        DagnamError: no such receipt within ``timeout``, or the platform failed to answer.
+    """
+    waited = 0.0
+    while True:
+        pause = TEARDOWN_POLL
+        try:
+            found = _latest_receipt(client, audit_id)
+        except APIError as exc:
+            asked = parse_retry_after(exc.retry_after_header, cap=timeout)
+            if asked is None:
+                raise
+            pause = asked or TEARDOWN_POLL
+        else:
+            if found is not None and found.get("schema") == schema and found != before:
+                return found
+        if waited + pause > timeout:
+            raise DagnamError(
+                f"the platform accepted the request and had written no receipt after {timeout:.0f}s;"
+                " it may still be working: run the command again"
+            )
+        sleep(pause)
+        waited += pause
+
+
 def ask_platform(
     call: Callable[[str], dict[str, Any]],
     audit_id: str,
     *,
+    client: CleanupClient,
+    schema: str,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Answer:
-    """The platform's own cancel or delete of a published audit, asked once.
+    """The platform's own cancel or delete of a published audit, asked once, and its receipt.
+
+    An accepted request (``job_id``) is followed by :func:`wait_receipt` for a new receipt of
+    ``schema``; a stored receipt answered directly is taken as it is.
 
     A 404 is :attr:`Answer.missing`, not a decision. A 409 saying another walk holds the audit
     (or a 503 saying its lock is unavailable, which also carries a ``Retry-After``) is waited
@@ -115,7 +175,10 @@ def ask_platform(
     waited = 0.0
     while True:
         try:
+            before = _latest_receipt(client, audit_id)
             receipt = call(audit_id)
+            if "job_id" in receipt:
+                receipt = wait_receipt(client, audit_id, schema=schema, before=before, sleep=sleep)
             break
         except TeardownInProgressError as exc:
             pause = _pause(exc)
@@ -233,7 +296,13 @@ def cancel_audit(
     if state.audit_id is None:
         receipt = cancel_unpublished(state, client)
     else:
-        answer = ask_platform(client.cancel_audit, state.audit_id, sleep=sleep)
+        answer = ask_platform(
+            client.cancel_audit,
+            state.audit_id,
+            client=client,
+            schema=CANCELLED_SCHEMA,
+            sleep=sleep,
+        )
         if answer.receipt is None:
             if answer.missing:
                 on_missing()
@@ -300,7 +369,7 @@ def delete_audit(
     def ask(audit_id: str) -> dict[str, Any]:
         return client.delete_audit(audit_id, include_endpoints=include_endpoints)
 
-    answer = ask_platform(ask, state.audit_id, sleep=sleep)
+    answer = ask_platform(ask, state.audit_id, client=client, schema=DELETED_SCHEMA, sleep=sleep)
     if answer.receipt is not None:
         return settle_delete(
             audit_dir, state, answer.receipt, client, include_endpoints=include_endpoints
@@ -326,6 +395,7 @@ __all__ = [
     "LOCAL_KEYS",
     "LOCAL_WORKLOADS",
     "NO_SUCH_AUDIT",
+    "RECEIPT_WAIT",
     "SCHEMA",
     "TEARDOWN_POLL",
     "TEARDOWN_WAIT",
@@ -346,5 +416,6 @@ __all__ = [
     "settle_delete",
     "unanswered",
     "unclaimed",
+    "wait_receipt",
     "write_receipt",
 ]

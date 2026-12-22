@@ -1,8 +1,7 @@
 """The teardown's reading of the platform's answers, through the real client over HTTP.
 
-Every body here is the one the backend sends, byte for byte in shape. A test that hands the walk a
-hand-built exception proves nothing about what the client turns a response into: the client has
-already reduced a 409 to its message by the time anything else sees it.
+Every body here is the platform's problem document in shape. A test that hands the walk a
+hand-built exception proves nothing about what the client turns a response into.
 """
 
 from __future__ import annotations
@@ -10,13 +9,20 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from dagnam_contracts.audit import DELETED_SCHEMA
 import pytest
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.exceptions import ModelError, TeardownInProgressError, VersionKeptError
+from dagnam._core.exceptions import ModelError, VersionKeptError
 from dagnam.audit.candidates import CandidateKind
 from dagnam.audit.claims import ClaimError, claim_recorded
-from dagnam.audit.cleanup import ask_platform, delete_unpublished, receipt_rows
+from dagnam.audit.cleanup import (
+    Answer,
+    ask_platform,
+    delete_unpublished,
+    receipt_rows,
+    wait_receipt,
+)
 from dagnam.audit.receipt_rows import exit_status
 from dagnam.audit.state import DELETED_STATE, AuditState, StepState, load_state, save_state
 
@@ -24,19 +30,14 @@ if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
-VERSION = f"{API}/api/v1/model-versions/mv-1"
-AUDITS = f"{API}/api/v1/audits"
+VERSION = f"{API}/v2/registry/versions/mv-1"
+AUDITS = f"{API}/v2/audits"
+PROBLEM = {"Content-Type": "application/problem+json"}
 SERVED = {
-    "detail": {
-        "error": "weights_served",
-        "message": "A live deployment serves this version; delete it first.",
-        "kind": "model_version",
-        "id": "mv-1",
-        "status": "kept",
-        "code": "weights_served",
-    }
+    "code": "weights_served",
+    "detail": "A live deployment serves this version; delete it first.",
 }
-"""The 409 of ``DELETE /model-versions/{id}`` for a version a live deployment serves."""
+"""The 409 of ``DELETE /v2/registry/versions/{id}`` for a version a live deployment serves."""
 
 
 def _state(audit_dir: Path) -> AuditState:
@@ -52,13 +53,13 @@ def _client() -> DagnamClient:
     return client
 
 
-def test_the_real_client_keeps_the_409s_body_on_the_error(requests_mock: RequestsMocker) -> None:
-    requests_mock.delete(VERSION, json=SERVED, status_code=409)
+def test_the_real_client_reads_weights_served_as_a_kept_row(requests_mock: RequestsMocker) -> None:
+    requests_mock.delete(VERSION, json=SERVED, status_code=409, headers=PROBLEM)
 
     with pytest.raises(VersionKeptError) as exc:
         _client().purge_model_version("mv-1")
 
-    assert exc.value.row == SERVED["detail"]
+    assert (exc.value.row["status"], exc.value.row["code"]) == ("kept", "weights_served")
     assert "serves this version" in str(exc.value)
 
 
@@ -66,7 +67,7 @@ def test_a_version_a_live_endpoint_serves_is_kept_and_the_unpublished_delete_fin
     audit_dir: Path, requests_mock: RequestsMocker
 ) -> None:
     state = _state(audit_dir)
-    requests_mock.delete(VERSION, json=SERVED, status_code=409)
+    requests_mock.delete(VERSION, json=SERVED, status_code=409, headers=PROBLEM)
 
     receipt = delete_unpublished(audit_dir, _client(), state)
 
@@ -83,13 +84,11 @@ def test_a_version_a_live_endpoint_serves_is_kept_and_the_unpublished_delete_fin
 @pytest.mark.parametrize(
     "answer",
     [
-        {"json": {"detail": {**SERVED["detail"], "status": "blocked"}}},
-        {"json": {"detail": "a string"}},
+        {"json": {"code": "conflict", "detail": "no"}, "headers": PROBLEM},
         {"json": ["not", "an", "object"]},
         {"text": "not json at all"},
-        {"json": {"error": "weights_served", "status": "kept"}},  # no ``detail`` wrapper
     ],
-    ids=["other status", "string detail", "not an object", "not json", "no detail wrapper"],
+    ids=["other code", "not an object", "not json"],
 )
 def test_any_other_409_leaves_the_version_and_every_local_file_in_place(
     audit_dir: Path, requests_mock: RequestsMocker, answer: dict[str, Any]
@@ -111,82 +110,100 @@ def test_any_other_409_leaves_the_version_and_every_local_file_in_place(
     assert not isinstance(exc.value, VersionKeptError)
 
 
-BACKEND_WALKS = {
-    409: {
-        "detail": "A delete or cancel of this audit is already running; try again.",
-        "error": "teardown_in_progress",
-    },
-    503: {"detail": "Try again in a moment.", "error": "teardown_unavailable"},
-}
-"""The 409 and 503 the teardown lock answers, exactly (``TeardownRefusedError.response``), with
-``Retry-After: 5``."""
+BUSY = {"code": "teardown_in_progress", "detail": "A delete of this audit is already running."}
+ACCEPTED = {"audit_id": "a1", "audit_status": "halted", "job_id": "j1"}
+DONE = {"schema": DELETED_SCHEMA, "deleted_at": "2026-10-07T14:03:11Z", "entries": []}
+NOT_YET = {"status_code": 404, "json": {"code": "not_found"}, "headers": PROBLEM}
 
 
-@pytest.mark.parametrize("code", [409, 503])
-def test_the_backends_own_walk_in_progress_answers_are_waited_out(
-    requests_mock: RequestsMocker, code: int
-) -> None:
-    requests_mock.delete(
-        f"{AUDITS}/a1",
-        [
-            {"json": BACKEND_WALKS[code], "status_code": code, "headers": {"Retry-After": "5"}},
-            {"json": {"schema": "x", "entries": []}},
-        ],
+def _delete(slept: list[float]) -> Answer:
+    client = _client()
+    return ask_platform(
+        client.delete_audit, "a1", client=client, schema=DELETED_SCHEMA, sleep=slept.append
     )
+
+
+def test_delete_waits_for_the_receipt_and_returns_it(requests_mock: RequestsMocker) -> None:
+    requests_mock.get(f"{AUDITS}/a1/receipt", [NOT_YET, NOT_YET, {"json": DONE}])
+    requests_mock.delete(f"{AUDITS}/a1", json=ACCEPTED, status_code=202)
     slept: list[float] = []
 
-    answer = ask_platform(_client().delete_audit, "a1", sleep=slept.append)
-
-    assert answer.receipt == {"schema": "x", "entries": []}
+    assert _delete(slept).receipt == DONE
     assert slept == [5.0]
 
 
-@pytest.mark.parametrize("code", [409, 503])
-def test_the_backends_walk_answer_carries_its_words_on_the_typed_error(
-    requests_mock: RequestsMocker, code: int
+def test_a_receipt_held_before_the_request_is_not_taken_for_the_new_one(
+    requests_mock: RequestsMocker,
 ) -> None:
-    requests_mock.delete(
-        f"{AUDITS}/a1",
-        json=BACKEND_WALKS[code],
-        status_code=code,
-        headers={"Retry-After": "5"},
-    )
+    old = {**DONE, "deleted_at": "2026-10-06T00:00:00Z"}
+    requests_mock.get(f"{AUDITS}/a1/receipt", [{"json": old}, {"json": old}, {"json": DONE}])
+    requests_mock.delete(f"{AUDITS}/a1", json=ACCEPTED, status_code=202)
 
-    with pytest.raises(TeardownInProgressError) as exc:
-        _client().delete_audit("a1")
-
-    assert str(BACKEND_WALKS[code]["detail"]) in str(exc.value)
-    assert (exc.value.status_code, exc.value.retry_after_header) == (code, "5")
+    assert _delete([]).receipt == DONE
 
 
-@pytest.mark.parametrize("code", [409, 503])
-def test_a_platform_that_nests_the_marker_under_detail_is_waited_out_too(
-    requests_mock: RequestsMocker, code: int
-) -> None:
-    body = {"detail": {"error": BACKEND_WALKS[code]["error"], "message": "wait"}}
+def test_a_teardown_in_progress_joins_the_running_one(requests_mock: RequestsMocker) -> None:
+    requests_mock.get(f"{AUDITS}/a1/receipt", [NOT_YET, NOT_YET, {"json": DONE}])
     requests_mock.delete(
         f"{AUDITS}/a1",
         [
-            {"json": body, "status_code": code, "headers": {"Retry-After": "7"}},
-            {"json": {"schema": "x", "entries": []}},
+            {"json": BUSY, "status_code": 409, "headers": {**PROBLEM, "Retry-After": "7"}},
+            {"json": ACCEPTED, "status_code": 202},
         ],
     )
     slept: list[float] = []
 
-    assert ask_platform(_client().delete_audit, "a1", sleep=slept.append).receipt is not None
-    assert slept == [7.0]
+    assert _delete(slept).receipt == DONE
+    assert slept[0] == 7.0
 
 
-def test_the_backends_idempotency_in_progress_409_is_waited_out_by_a_create(
+def test_delete_times_out_with_a_clear_message_and_no_receipt(
     requests_mock: RequestsMocker,
 ) -> None:
-    in_progress = {
-        "detail": "A request with this Idempotency-Key is in progress",
-        "error": "idempotency_in_progress",
-    }
+    requests_mock.get(f"{AUDITS}/a1/receipt", **NOT_YET)
+    requests_mock.delete(f"{AUDITS}/a1", json=ACCEPTED, status_code=202)
+
+    answer = _delete([])
+
+    assert answer.receipt is None
+    assert "no receipt after 600s" in str(answer.failure)
+
+
+def test_an_unknown_receipt_code_is_kept_verbatim(requests_mock: RequestsMocker) -> None:
+    row = {"kind": "dataset", "id": "ds-1", "status": "kept", "code": "brand_new", "reason": "r"}
+    requests_mock.get(f"{AUDITS}/a1/receipt", [NOT_YET, {"json": {**DONE, "entries": [row]}}])
+    requests_mock.delete(f"{AUDITS}/a1", json=ACCEPTED, status_code=202)
+
+    receipt = _delete([]).receipt
+
+    assert receipt is not None
+    assert receipt_rows(receipt) == [row]
+
+
+def test_the_wait_honours_retry_after(requests_mock: RequestsMocker) -> None:
+    requests_mock.get(
+        f"{AUDITS}/a1/receipt",
+        [
+            {"status_code": 429, "headers": {**PROBLEM, "Retry-After": "9"}, "json": {}},
+            {"json": DONE},
+        ],
+    )
+    client = _client()
+    client._sleep = lambda _s: None
+    slept: list[float] = []
+
+    assert wait_receipt(client, "a1", schema=DELETED_SCHEMA, sleep=slept.append) == DONE
+
+
+def test_the_platforms_idempotency_in_progress_409_is_waited_out_by_a_create(
+    requests_mock: RequestsMocker,
+) -> None:
     requests_mock.post(
         AUDITS,
-        [{"json": in_progress, "status_code": 409}, {"json": {"id": "a1"}, "status_code": 201}],
+        [
+            {"json": {"code": "idempotency_in_progress"}, "status_code": 409, "headers": PROBLEM},
+            {"json": {"id": "a1"}, "status_code": 201},
+        ],
     )
     client = _client()
     client.resume_creates = True

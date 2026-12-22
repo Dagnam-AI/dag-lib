@@ -15,6 +15,7 @@ from pathlib import Path
 
 from dagnam._core._retry import parse_retry_after
 from dagnam._core.exceptions import APIError, LROFailedError, QuotaExceededError
+from dagnam._core.pagination import iter_items
 from dagnam._types import JsonMapping, JsonObject
 from dagnam.audit.candidates import CANDIDATES, CandidateKind
 from dagnam.audit.state import AuditState, StepState
@@ -55,8 +56,9 @@ def _parameter_count(base: JsonObject) -> int | None:
 def pick_base(ctx: StepContext) -> JsonObject | None:
     """The smallest ungated catalog base of the candidate's family within ``max_params``."""
     candidates: list[tuple[int, JsonObject]] = []
-    for entry in ctx.client.list_foundation_catalog(limit=50):
-        if not isinstance(entry, dict) or entry.get("family") != ctx.spec.base_family:
+    listed = iter_items(lambda cursor: ctx.client.list_foundation_catalog(cursor=cursor, limit=100))
+    for entry in listed:
+        if entry.get("family") != ctx.spec.base_family:
             continue
         params = _parameter_count(entry)
         if entry.get("gated") or params is None:

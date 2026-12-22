@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-AUDITS = "/api/v1/audits"
+AUDITS = "/v2/audits"
 
 
 async def test_create_audit(client: AsyncDagnamClient, mock: respx.MockRouter) -> None:
@@ -74,7 +74,7 @@ async def test_an_id_with_a_slash_cannot_escape_its_path(
         return_value=httpx.Response(200, json={"id": "a1"})
     )
     await client.halt_audit("a/../x", "error")
-    assert route.calls.last.request.url.raw_path.endswith(b"/api/v1/audits/a%2F..%2Fx/halt")
+    assert route.calls.last.request.url.raw_path.endswith(b"/v2/audits/a%2F..%2Fx/halt")
 
 
 async def test_a_key_without_the_write_scope_is_a_uniform_404(
@@ -110,3 +110,14 @@ async def test_resume_and_read_an_audit(client: AsyncDagnamClient, mock: respx.M
     mock.get(f"{AUDITS}/a1").mock(return_value=httpx.Response(200, json={"status": "halted"}))
     assert (await client.resume_audit("a1"))["status"] == "running"
     assert (await client.get_audit("a1"))["status"] == "halted"
+
+
+async def test_report_sources_and_keep(client: AsyncDagnamClient, mock: respx.MockRouter) -> None:
+    mock.get(f"{AUDITS}/a1/report").mock(return_value=httpx.Response(200, json={"r": 1}))
+    mock.get(f"{AUDITS}/sources").mock(return_value=httpx.Response(200, json=[{"key": "jsonl"}]))
+    mock.post(f"{AUDITS}/a1/candidates/c1/keep").mock(
+        return_value=httpx.Response(200, json={"id": "c1"})
+    )
+    assert await client.get_audit_report("a1") == {"r": 1}
+    assert await client.list_audit_sources() == [{"key": "jsonl"}]
+    assert await client.keep_audit_candidate("a1", "c1") == {"id": "c1"}

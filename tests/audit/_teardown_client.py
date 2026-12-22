@@ -19,6 +19,7 @@ from dagnam._core.exceptions import (
     ModelNotFoundError,
     ProjectNotFoundError,
     TrainingJobNotFoundError,
+    TrainingStateError,
 )
 from dagnam._types import JsonArray, JsonObject
 from dagnam.audit.cleanup_kinds import CleanupClient
@@ -100,13 +101,17 @@ class WorldClient:
         found = self.world.get(rid)
         return found is not None and found.kind == kind
 
+    def get_audit_receipt(self, audit_id: str) -> JsonObject:
+        """No walk is pending: the cancel and delete above answer their receipt directly."""
+        raise APIError(404, "no receipt yet")
+
     def cancel_training_job(self, job_id: str) -> JsonObject:
         self.calls.append(f"cancel_training_job:{job_id}")
         if not self._owned("training_job", job_id):
             raise TrainingJobNotFoundError(job_id)
         job = self.world.res[job_id]
         if job.status != "running":
-            raise APIError(400, "Cannot cancel job with status completed")
+            raise TrainingStateError("The job has ended.", reason="job_not_cancellable")
         job.status = "cancelled"
         self.world.destroyed.append((SDK, "stop", job_id))
         return {"id": job_id, "status": "cancelled"}
@@ -176,17 +181,17 @@ class WorldClient:
 
     def bulk_delete_training_jobs(self, job_ids: list[str]) -> JsonObject:
         self.calls.append("bulk_delete_training_jobs:" + ",".join(job_ids))
-        errors: JsonArray = []
+        refused: JsonArray = []
         deleted = 0
         for job_id in job_ids:
             if not self._owned("training_job", job_id):
-                errors.append({"job_id": job_id, "error": "Not found or not authorized"})
+                refused.append({"id": job_id, "code": "not_found"})
             elif self.world.res[job_id].status == "running":
-                errors.append({"job_id": job_id, "error": "Cannot delete job with status running"})
+                refused.append({"id": job_id, "code": "job_not_deletable"})
             else:
                 self.world.destroy(SDK, job_id)
                 deleted += 1
-        return {"deleted": deleted, "errors": errors}
+        return {"deleted": deleted, "refused": refused}
 
     def get_dataset_meta(self, dataset_id: str, version: str | None = None) -> JsonObject:
         if not self._owned("dataset", dataset_id):

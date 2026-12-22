@@ -6,6 +6,10 @@ records (``POST /audits/{id}/claims``, kinds ``dataset``, ``training_job``, ``de
 ``project``, at most :data:`BATCH` per request; versions inherit from their run and are never
 sent). The platform answers one ``claimed`` or ``refused`` per entry, in order.
 
+The same request serves what a published run creates through a route that takes no audit id (a
+dataset upload, a deployment): :func:`claim_created` asks right after the create, so the audit's
+own cancel and delete find it.
+
 A refusal is not a verdict that the resource is not ours: this directory created it. It is
 recorded as unclaimed (:attr:`~dagnam.audit.state.AuditState.unclaimed_ids`, with the version its
 run pushed) and ``audit delete`` and ``audit cancel`` handle it themselves, as they would for an
@@ -39,7 +43,7 @@ class ClaimClient(Protocol):
     """The one client method a claim needs."""
 
     def claim_audit_resources(self, audit_id: str, entries: JsonArray) -> JsonObject:
-        """``POST /api/v1/audits/{id}/claims``."""
+        """``POST /v2/audits/{id}/claims``."""
         ...
 
 
@@ -50,8 +54,8 @@ class ClaimError(DagnamError):
 def claim_halt_detail(exc: ClaimError) -> str:
     """The halt's text for a claim that failed: what is, and is not, still in the account."""
     return (
-        f"the claim for the earlier local-only run's resources failed: {exc}. Nothing new was"
-        " uploaded, but what that run made (datasets, runs, endpoints) still exists and an"
+        f"the claim for resources this directory made failed: {exc}. Nothing new was"
+        " uploaded after it, but what was made (datasets, runs, endpoints) still exists and an"
         " endpoint may be serving: run `dagnam audit run` again to hand it over, or"
         " `dagnam audit cancel` to stop it"
     )
@@ -121,6 +125,18 @@ def claim_recorded(
         )
 
 
+def claim_created(client: ClaimClient, state: AuditState) -> None:
+    """Hand a published audit what was just made; nothing for an unpublished one.
+
+    Pending until answered: a failure raises :class:`ClaimError` with ``claim_pending`` set, which
+    the run saves and asks again at its next start.
+    """
+    if state.audit_id is None:
+        return
+    state.claim_pending = True
+    claim_recorded(client, state)
+
+
 __all__ = [
     "BATCH",
     "CLAIMABLE",
@@ -128,5 +144,7 @@ __all__ = [
     "IN_USE_ELSEWHERE",
     "ClaimClient",
     "ClaimError",
+    "claim_created",
+    "claim_halt_detail",
     "claim_recorded",
 ]

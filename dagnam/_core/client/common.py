@@ -376,19 +376,20 @@ def raise_for_model(resp: ResponseLike, model_id: str | None = None) -> None:
 
 
 def raise_for_purge(resp: JsonResponseLike, model_id: str | None = None) -> None:
-    """``raise_for_model``, except a 409 whose ``detail`` says ``status: kept`` keeps its body.
+    """``raise_for_model``, except that a 409 ``weights_served`` is a decision to keep.
 
-    The platform's refusal of a version a live endpoint serves is a decision, not a failure: the
-    parsed ``detail`` rides on :class:`VersionKeptError` instead of being flattened to its message.
+    The platform's refusal of a version a live endpoint serves is not a failure: it rides on
+    :class:`VersionKeptError` as a ``kept`` row, with the platform's words.
     """
     if _status_code(resp) == 409:
         try:
             body = resp.json()
         except UNPARSEABLE_BODY:
             body = None
-        detail = body.get("detail") if isinstance(body, dict) else None
-        if isinstance(detail, dict) and detail.get("status") == "kept":
-            raise VersionKeptError(detail)
+        if isinstance(body, dict) and body.get("code") == "weights_served":
+            raise VersionKeptError(
+                {"status": "kept", "code": "weights_served", "message": body.get("detail")}
+            )
     raise_for_model(resp, model_id)
 
 

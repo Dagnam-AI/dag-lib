@@ -11,7 +11,9 @@ import pytest
 from tests.audit._chat import Clock
 from tests.audit._platform import FakePlatform
 
+from dagnam._core.exceptions import APIError
 from dagnam.audit.candidates import SFT_SMALL, CandidateKind
+from dagnam.audit.claims import ClaimError
 from dagnam.audit.secrets import SECRETS_FILE
 from dagnam.audit.state import AuditState, StepState
 from dagnam.audit.steps import StepContext
@@ -91,6 +93,30 @@ def test_create_deployment_deploys_the_pushed_version_once_and_stores_the_key(
     assert "dk-secret" not in json.dumps(state.to_json())
     create_deployment(state, ctx)
     assert platform.call_log == ["deploy_model_version"]
+
+
+def test_a_published_audits_endpoint_is_claimed_right_after_the_create(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform
+) -> None:
+    ctx = make_ctx()
+    state = _trained()
+    state.audit_id = "audit-1"
+    create_deployment(state, ctx)
+    assert platform.call_log == ["deploy_model_version", "claim_audit_resources"]
+    assert {"kind": "deployment", "id": "dep-1"} in platform.claims[-1][1]
+    assert state.claim_pending is False
+
+
+def test_a_claim_that_fails_stays_pending_with_the_deployment_recorded(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform
+) -> None:
+    platform.publish_errors["claim_audit_resources"] = [APIError(500, "boom")]
+    ctx = make_ctx()
+    state = _trained()
+    state.audit_id = "audit-1"
+    with pytest.raises(ClaimError):
+        create_deployment(state, ctx)
+    assert (ctx.step(state).deployment_id, state.claim_pending) == ("dep-1", True)
 
 
 def test_create_deployment_without_a_key_leaves_no_key_ref(

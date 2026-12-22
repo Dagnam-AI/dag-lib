@@ -96,23 +96,20 @@ def test_wait_for_raises_on_failure_and_timeout(make_ctx: Callable[..., StepCont
         )
 
 
-def test_wait_task_returns_the_result_object_or_nothing(
+def test_wait_task_returns_the_operation_and_names_the_code_of_a_failed_one(
     make_ctx: Callable[..., StepContext], platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ctx = make_ctx()
     platform.memberships = {"train": [0]}
-    assert wait_task(ctx, "split:ds-1-1")["status"] == "completed"
+    assert wait_task(ctx, "ds-1", "split:ds-1-1")["status"] == "succeeded"
 
     monkeypatch.setattr(
-        platform, "get_dataset_task_status", lambda task_id: {"status": "SUCCESS", "result": "x"}
-    )
-    assert wait_task(ctx, "t") == {}
-
-    monkeypatch.setattr(
-        platform, "get_dataset_task_status", lambda task_id: {"status": "FAILURE", "error": "disk"}
+        platform,
+        "get_dataset_operation",
+        lambda _d, _o: {"status": "failed", "error_code": "disk"},
     )
     with pytest.raises(LROFailedError) as failed:
-        wait_task(ctx, "t")
+        wait_task(ctx, "ds-1", "op")
     assert failed.value.detail == "disk"
 
 

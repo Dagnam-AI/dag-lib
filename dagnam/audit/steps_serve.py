@@ -28,6 +28,7 @@ from dagnam._core.exceptions import (
     LROTimeoutError,
 )
 from dagnam._types import JsonObject
+from dagnam.audit.claims import claim_created
 from dagnam.audit.frontier import Endpoint, latency_of, replay_holdout
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
 from dagnam.audit.state import AuditState
@@ -80,7 +81,8 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
 
     Done once ``deployment_id`` is set. The idempotency key names the project,
     candidate and version, so a run that lost the answer replays it instead of
-    deploying twice.
+    deploying twice. The route takes no audit id, so a published audit claims the
+    deployment right away (:func:`~dagnam.audit.claims.claim_created`).
     """
     step = ctx.step(state)
     if step.deployment_id is not None:
@@ -98,6 +100,7 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
     if key is not None:
         ctx.secrets.store(ctx.label, key)
         step.key_ref = ctx.label
+    claim_created(ctx.client, state)
     return state
 
 

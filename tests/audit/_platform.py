@@ -66,14 +66,11 @@ class FakePlatform:
         self.dataset_rows: dict[str, tuple[str, str]] = {}
         """Dataset id -> (name, description) it was uploaded with, for ``list_datasets`` to search."""
         self.dataset_tags: dict[str, str | None] = {}
-        """Dataset id -> the audit id the platform tagged it with at creation (``None``: untagged)."""
+        """Dataset id -> the audit id a claim tagged it with."""
         self.owner_id = "owner-1"
         """The account the audit and every upload belong to."""
         self.omit_provenance = False
-        """The platform's rows carry no ``audit_id`` and the audit no ``owner_id`` (production's)."""
-        self.ignores_audit_filter = False
-        """``list_datasets(audit_id=...)`` lists everything the caller can see, as a platform that
-        does not know the parameter does."""
+        """The platform's rows and projects carry no ``owner_id``."""
         self.other_datasets: list[JsonObject] = []
         """Rows the listing always holds beside this run's: another audit's, another account's public."""
         self.dataset_sizes: dict[str, int] = {}
@@ -177,32 +174,21 @@ class FakePlatform:
             raise self.build_error
         return {"contracts": self.contracts}
 
-    def list_datasets(
-        self, type: str = "all", search: str | None = None, audit_id: str | None = None
-    ) -> list[JsonObject]:
+    def list_datasets(self, *, search: str | None = None, cursor: str | None = None) -> JsonObject:
         self._log("list_datasets")
-        own: list[JsonObject] = [
+        own: list[JsonValue] = [
             {
                 "id": dataset_id,
                 "name": name,
                 "description": description,
                 "size_bytes": self.dataset_sizes.get(dataset_id, 0),
                 "num_samples": 0,
-                **(
-                    {}
-                    if self.omit_provenance
-                    else {"audit_id": self.dataset_tags.get(dataset_id), "owner_id": self.owner_id}
-                ),
+                **({} if self.omit_provenance else {"owner_id": self.owner_id}),
             }
             for dataset_id, (name, description) in reversed(self.dataset_rows.items())
-            if (search is None or search in description)
-            and (
-                audit_id is None
-                or self.ignores_audit_filter
-                or self.dataset_tags.get(dataset_id) == audit_id
-            )
+            if search is None or search in description
         ]
-        return [*own, *self.other_datasets]
+        return {"items": [*own, *self.other_datasets], "next_cursor": None}
 
     def get_project(self, project_id: str) -> JsonObject:
         self._log("get_project")
@@ -224,14 +210,12 @@ class FakePlatform:
         visibility: str = "private",
         license: str | None = None,
         progress_cb: object = None,
-        audit_id: str | None = None,
     ) -> JsonObject:
         self._log("upload_dataset")
         first = json.loads(Path(file_path).read_text(encoding="utf-8").splitlines()[0])
         dataset_id = self._next("ds")
         self.uploads[dataset_id] = "labeled-example" if "label" in first else "chat-messages"
         self.dataset_rows[dataset_id] = (name, description or "")
-        self.dataset_tags[dataset_id] = audit_id
         self.dataset_sizes[dataset_id] = Path(file_path).stat().st_size
         if self.lost_uploads:
             self.lost_uploads -= 1
@@ -242,53 +226,58 @@ class FakePlatform:
         self._log("get_dataset")
         return {"id": dataset_id, **self.analysis}
 
-    def list_dataset_versions(self, dataset_id: str) -> list[JsonObject]:
+    def list_dataset_versions(self, dataset_id: str) -> JsonObject:
         self._log("list_dataset_versions")
         self._polls[dataset_id] += 1
         if self._polls[dataset_id] < self.version_polls:
-            return [{"id": f"{dataset_id}-v1", "version_number": 1}]
-        return [
-            {"id": f"{dataset_id}-v0", "version_number": 0, "num_samples": 1, "data_format": "x"},
-            {
-                "id": f"{dataset_id}-v1",
-                "version_number": 1,
-                "num_samples": 20,
-                "data_format": self.uploads[dataset_id],
-            },
-        ]
+            return {"items": [{"id": f"{dataset_id}-v1", "version_number": 1}]}
+        return {
+            "items": [
+                {
+                    "id": f"{dataset_id}-v0",
+                    "version_number": 0,
+                    "num_samples": 1,
+                    "data_format": "x",
+                },
+                {
+                    "id": f"{dataset_id}-v1",
+                    "version_number": 1,
+                    "num_samples": 20,
+                    "data_format": self.uploads[dataset_id],
+                },
+            ]
+        }
 
     def create_explicit_splits(
         self, dataset_id: str, version_id: str, memberships: Mapping[str, Sequence[int]]
     ) -> JsonObject:
         self._log("create_explicit_splits")
         self.memberships = {name: list(rows) for name, rows in memberships.items()}
-        return {"task_id": self._next(f"split:{dataset_id}")}
+        return {"id": self._next(f"split:{dataset_id}"), "status": "queued"}
 
     def scan_pii(
         self, dataset_id: str, version_id: str, policy: Mapping[str, str] | None = None
     ) -> JsonObject:
         self._log("scan_pii")
         self.pii_version = version_id
-        return {"task_id": self._next(f"pii:{dataset_id}")}
+        return {"id": self._next(f"pii:{dataset_id}"), "status": "queued"}
 
-    def get_dataset_task_status(self, task_id: str) -> JsonObject:
-        self._log("get_dataset_task_status")
-        self._polls[task_id] += 1
-        if self._polls[task_id] < 2:
-            return {"status": "PENDING", "state": "pending"}
-        if task_id.startswith("split:"):
-            dataset_id = task_id.split(":")[1].rsplit("-", 1)[0]
-            result: JsonObject = self.split_result or {
-                "status": "completed",
-                "new_version_id": f"{dataset_id}-v2",
-                "splits": {name: len(rows) for name, rows in self.memberships.items()},
+    def get_dataset_operation(self, dataset_id: str, operation_id: str) -> JsonObject:
+        self._log("get_dataset_operation")
+        self._polls[operation_id] += 1
+        if self._polls[operation_id] < 2:
+            return {"id": operation_id, "status": "running"}
+        if operation_id.startswith("split:"):
+            done: JsonObject = self.split_result or {
+                "status": "succeeded",
+                "derived_version_id": f"{dataset_id}-v2",
+                "result": {"splits": {n: len(r) for n, r in self.memberships.items()}},
             }
-            return {"status": "SUCCESS", "state": "completed", "result": result}
-        dataset_id = task_id.split(":")[1].rsplit("-", 1)[0]
+            return {"id": operation_id, **done}
         return {
-            "status": "SUCCESS",
+            "id": operation_id,
+            "status": "succeeded",
             "result": {
-                "status": "completed",
                 "counts_by_code": dict(self.pii_counts.get(dataset_id, {})),
                 "pass_list": list(self.pii_pass_list),
             },
@@ -296,9 +285,11 @@ class FakePlatform:
 
     # -- foundation runs ------------------------------------------------------
 
-    def list_foundation_catalog(self, *, page: int = 1, limit: int = 20) -> JsonArray:
+    def list_foundation_catalog(
+        self, *, cursor: str | None = None, limit: int | None = None
+    ) -> JsonObject:
         self._log("list_foundation_catalog")
-        return list(self.bases)
+        return {"items": list(self.bases), "next_cursor": None}
 
     def create_foundation_run(self, payload: JsonObject) -> JsonObject:
         self._log("create_foundation_run")
@@ -394,7 +385,7 @@ class FakePlatform:
         resume = bool(payload.pop("resume"))
         self.resumes.append((name, resume))
         if self.audit_halted and not resume:
-            raise APIError(409, "audit is halted")
+            raise APIError(409, "The audit is halted.", code="audit_halted")
         self.audit_halted = False
 
     def _gone(self) -> None:
@@ -448,6 +439,10 @@ class FakePlatform:
         self._publish("claim_audit_resources")
         rows = [entry for entry in entries if isinstance(entry, dict)]
         self.claims.append((audit_id, rows))
+        if self.claim_answer is None:
+            self.dataset_tags.update(
+                {str(r["id"]): audit_id for r in rows if r["kind"] == "dataset"}
+            )
         if self.claim_answer is not None:
             return dict(self.claim_answer)
         return {"results": [{**row, "result": "claimed", "code": "claimed"} for row in rows]}

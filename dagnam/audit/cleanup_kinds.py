@@ -26,13 +26,15 @@ from dagnam._core.exceptions import (
     ModelNotFoundError,
     ProjectNotFoundError,
     TrainingJobNotFoundError,
+    TrainingStateError,
     VersionKeptError,
 )
 from dagnam._types import JsonObject
 from dagnam.audit.receipt_rows import ALREADY_STOPPED, NOT_ANSWERED, PLATFORM_ONLY, blocked
 from dagnam.audit.steps import CONFLICT_STATUS
 
-FINISHED_STATUS = 400
+JOB_ENDED = "job_not_cancellable"
+"""The refusal of a cancel for a job that already ended."""
 METHOD_NOT_ALLOWED = 405
 """The platform's answer to cancelling a run that already ended: a refusal, not a failure."""
 PAUSED_STATUSES = frozenset({"paused", "stopped"})
@@ -61,54 +63,58 @@ class CleanupClient(Protocol):
         ...
 
     def cancel_audit(self, audit_id: str) -> JsonObject:
-        """``POST /api/v1/audits/{id}/cancel``: the platform's own walk, one receipt."""
+        """``POST /v2/audits/{id}/cancel``: accepted; the platform's own walk writes a receipt."""
         ...
 
     def delete_audit(self, audit_id: str, *, include_endpoints: bool = False) -> JsonObject:
-        """``DELETE /api/v1/audits/{id}``: the platform's own walk, one receipt."""
+        """``DELETE /v2/audits/{id}``: accepted like a cancel, or the stored receipt."""
+        ...
+
+    def get_audit_receipt(self, audit_id: str) -> JsonObject:
+        """``GET /v2/audits/{id}/receipt``: the latest receipt; a 404 until one exists."""
         ...
 
     def cancel_training_job(self, job_id: str) -> JsonObject:
-        """``POST /api/v1/training/jobs/{id}/cancel``; a job that already ended is a 400."""
+        """``POST /v2/training/jobs/{id}/cancel``; an ended job is ``job_not_cancellable``."""
         ...
 
     def pause_deployment(self, deployment_id: str) -> JsonObject:
-        """``POST /api/v1/deployments/{id}/pause``; raises ``DeploymentStateError`` when it cannot."""
+        """``POST /v2/deployments/{id}/pause``; raises ``DeploymentStateError`` when it cannot."""
         ...
 
     def get_deployment(self, deployment_id: str) -> JsonObject:
-        """``GET /api/v1/deployments/{id}``; raises ``DeploymentNotFoundError``."""
+        """``GET /v2/deployments/{id}``; raises ``DeploymentNotFoundError``."""
         ...
 
     def delete_deployment(self, deployment_id: str) -> JsonObject | None:
-        """``DELETE /api/v1/deployments/{id}``; a refusal is a ``DeploymentStateError``."""
+        """``DELETE /v2/deployments/{id}``; a refusal is a ``DeploymentStateError``."""
         ...
 
     def get_model_version(self, version_id: str) -> JsonObject:
-        """``GET /api/v1/model-versions/{id}``; raises ``ModelNotFoundError``."""
+        """``GET /v2/registry/versions/{id}``; raises ``ModelNotFoundError``."""
         ...
 
     def purge_model_version(self, version_id: str) -> JsonObject | None:
-        """``DELETE /api/v1/model-versions/{id}``: this one version's weights, never its entry.
+        """``DELETE /v2/registry/versions/{id}``: this one version's weights, never its entry.
 
         Idempotent; answers one receipt row, refuses (409) a version a deployment serves.
         """
         ...
 
     def get_training_job(self, job_id: str) -> JsonObject:
-        """``GET /api/v1/training/jobs/{id}``; raises ``TrainingJobNotFoundError``."""
+        """``GET /v2/training/jobs/{id}``; raises ``TrainingJobNotFoundError``."""
         ...
 
     def bulk_delete_training_jobs(self, job_ids: list[str]) -> JsonObject:
-        """``POST /api/v1/training/jobs/bulk-delete``; ``{"deleted": n, "errors": [...]}``."""
+        """``POST /v2/training/jobs/delete``; ``{"deleted": [id], "refused": [{"id", "code"}]}``."""
         ...
 
     def get_dataset_meta(self, dataset_id: str, version: str | None = None) -> JsonObject:
-        """``GET /api/v1/datasets/{id}/meta``; raises ``DatasetNotFoundError``."""
+        """``GET /v2/datasets/{id}/meta``; raises ``DatasetNotFoundError``."""
         ...
 
     def delete_dataset(self, dataset_id: str) -> None:
-        """``DELETE /api/v1/datasets/{id}``."""
+        """``DELETE /v2/datasets/{id}``."""
         ...
 
     def get_project(self, project_id: str) -> JsonObject:
@@ -178,23 +184,23 @@ def _read_version(client: CleanupClient, version_id: str) -> JsonObject:
 def _delete_training_job(client: CleanupClient, job_id: str) -> None:
     """A job is deleted through the bulk route (the platform has no per-job ``DELETE``).
 
-    This is what frees the dataset: the run specification the audit submitted
-    (``PostTrainingRun``) points at the job with ``ON DELETE CASCADE`` and at
-    the dataset version with ``NO ACTION``, so while the job stands the
-    dataset delete answers 409 "referenced by a training run". The route
-    answers 200 with a per-id ``errors`` list rather than a status code, so a
-    refusal -- the platform deletes terminal jobs only -- surfaces here as
-    :class:`CleanupBlockedError` carrying the server's own wording.
+    This is what frees the dataset: the run specification the audit submitted points at the job
+    and at the dataset version, so while the job stands the dataset delete is refused. The route
+    answers 200 with a per-id ``refused`` list rather than a status code, so a refusal surfaces
+    here as :class:`CleanupBlockedError` carrying the server's own codes; ``not_found`` is left to
+    the re-read.
 
-    So a run still going is cancelled first: refused, it would go on training
-    -- and billing -- until its recipe's time bound. A run that already ended
-    answers the cancel with a 400, which is nothing to stop.
+    So a run still going is cancelled first: refused, it would go on training -- and billing --
+    until its time bound. A run that already ended refuses the cancel, which is nothing to stop.
     """
     with suppress(APIError):
         client.cancel_training_job(job_id)
-    errors = client.bulk_delete_training_jobs([job_id]).get("errors")
-    if isinstance(errors, list) and errors:
-        raise CleanupBlockedError(f"the platform refused the delete: {json.dumps(errors)}")
+    refused = client.bulk_delete_training_jobs([job_id]).get("refused")
+    if not isinstance(refused, list):
+        raise TypeError("the job delete answered no `refused` list")
+    stayed = [r for r in refused if not (isinstance(r, dict) and r.get("code") == "not_found")]
+    if stayed:
+        raise CleanupBlockedError(f"the platform refused the delete: {json.dumps(stayed)}")
 
 
 type Delete = Callable[[CleanupClient, str], object]
@@ -417,7 +423,7 @@ def can_read(client: CleanupClient, kind: str, item_id: str) -> bool:
 def _stop_job(client: CleanupClient, job_id: str) -> dict[str, Any]:
     """Cancel one run: ``stopped``, ``stopped [already_stopped]``, ``already_absent`` or ``blocked``.
 
-    A run that already ended answers 400: it is ``already_stopped``, which marks nothing, so a
+    A run that already ended refuses with ``job_not_cancellable``: it is ``already_stopped``, which marks nothing, so a
     finished run stays resumable. Any other failure (a 5xx, a dead connection) is a ``blocked``
     row, so one run that cannot be stopped never keeps the next one running.
     """
@@ -426,9 +432,11 @@ def _stop_job(client: CleanupClient, job_id: str) -> dict[str, Any]:
         client.cancel_training_job(job_id)
     except TrainingJobNotFoundError:
         return {**row, "status": "already_absent"}
-    except APIError as exc:
-        if exc.status_code == FINISHED_STATUS:
+    except TrainingStateError as exc:
+        if exc.reason == JOB_ENDED:
             return {**row, "status": STOPPED, "code": ALREADY_STOPPED}
+        return blocked("training_job", job_id, _say(exc))
+    except APIError as exc:
         return blocked("training_job", job_id, _say(exc))
     except _ANSWERS as exc:
         return blocked("training_job", job_id, _say(exc))
@@ -465,8 +473,8 @@ STOPS: dict[str, Stop] = {"training_job": _stop_job, "deployment": _stop_deploym
 
 __all__ = [
     "BY_KIND",
-    "FINISHED_STATUS",
     "IN_USE_ELSEWHERE",
+    "JOB_ENDED",
     "KINDS",
     "STILL_THERE",
     "STOPPED",
