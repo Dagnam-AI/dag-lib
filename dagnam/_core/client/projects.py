@@ -204,6 +204,7 @@ class ProjectsClientMixin(BaseDagnamClient):
                 v2("/projects/{id}/duplicate", id=project_id),
                 project_id=project_id,
                 json_body=body,
+                idempotent=True,
             )
         )
 
@@ -220,7 +221,9 @@ class ProjectsClientMixin(BaseDagnamClient):
 
     def import_dag(self, payload: JsonObject) -> JsonObject:
         return self._expect_object(
-            self._project_request("POST", v2("/projects/import-dag"), json_body=payload)
+            self._project_request(
+                "POST", v2("/projects/import-dag"), json_body=payload, idempotent=True
+            )
         )
 
     def import_dag_existing(self, project_id: str, payload: JsonObject) -> JsonObject:
@@ -230,6 +233,7 @@ class ProjectsClientMixin(BaseDagnamClient):
                 v2("/projects/{id}/import-dag", id=project_id),
                 project_id=project_id,
                 json_body=payload,
+                idempotent=True,
             )
         )
 

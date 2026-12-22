@@ -11,6 +11,8 @@ from dagnam._core.aio import AsyncDagnamClient
 from dagnam._core.exceptions import ProjectNotFoundError
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from tests.typing_helpers import PytestMonkeyPatch, RespxMockRouter
 
 pytestmark = pytest.mark.anyio
@@ -103,6 +105,35 @@ async def test_async_create_project_retries_a_blip_into_the_same_idempotency_key
         side_effect=[httpx.Response(502, json={}), httpx.Response(201, json={"id": "p1"})]
     )
     assert await client.create_project({"title": "t"}) == {"id": "p1"}
+    keys = [call.request.headers.get("Idempotency-Key") for call in route.calls]
+    assert len(keys) == 2
+    assert keys[0] is not None
+    assert keys[0] == keys[1]
+
+
+@pytest.mark.parametrize(
+    ("path", "create"),
+    [
+        ("/v2/projects/p1/duplicate", lambda c: c.duplicate_project("p1")),
+        ("/v2/projects/import-dag", lambda c: c.import_dag({})),
+        ("/v2/projects/p1/import-dag", lambda c: c.import_dag_existing("p1", {})),
+    ],
+    ids=["duplicate", "import new", "import into"],
+)
+async def test_a_retried_copy_or_import_keeps_its_idempotency_key(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    monkeypatch: PytestMonkeyPatch,
+    path: str,
+    create: Callable[[AsyncDagnamClient], Awaitable[object]],
+) -> None:
+    async def _no_sleep(_d: float) -> None: ...
+
+    monkeypatch.setattr(client, "_async_sleep", _no_sleep)
+    route = mock.post(path).mock(
+        side_effect=[httpx.Response(502, json={}), httpx.Response(201, json={"id": "p2"})]
+    )
+    assert await create(client) == {"id": "p2"}
     keys = [call.request.headers.get("Idempotency-Key") for call in route.calls]
     assert len(keys) == 2
     assert keys[0] is not None

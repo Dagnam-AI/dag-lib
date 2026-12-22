@@ -115,6 +115,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   which nothing raised, is removed.
 - A local audit's `cancel` or `delete` keeps a dataset that a deleted project, still restorable,
   links.
+- Duplicating a project and importing a `dag.json` send an `Idempotency-Key`, so a transient
+  failure is retried without making a second copy.
 
 ## [0.25.0] - 2026-12-05
 

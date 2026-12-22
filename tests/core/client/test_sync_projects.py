@@ -13,6 +13,8 @@ from dagnam._core.exceptions import APIError, ProjectNotFoundError
 from dagnam._types import JsonObject, ensure_json_array
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
@@ -179,3 +181,31 @@ def test_a_bulk_delete_that_fails_late_names_what_is_gone(client: DagnamClient) 
         pytest.raises(APIError),
     ):
         client.bulk_delete_projects([f"p{i}" for i in range(101)])
+
+
+@pytest.mark.parametrize(
+    ("path", "create"),
+    [
+        ("/p1/duplicate", lambda c: c.duplicate_project("p1")),
+        ("/import-dag", lambda c: c.import_dag({"ir": {}})),
+        ("/p1/import-dag", lambda c: c.import_dag_existing("p1", {"ir": {}})),
+    ],
+    ids=["duplicate", "import new", "import into"],
+)
+def test_a_retried_copy_or_import_keeps_its_idempotency_key(
+    client: DagnamClient,
+    rmock: RequestsMocker,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    create: Callable[[DagnamClient], object],
+) -> None:
+    """The platform deduplicates on the key, so a transient failure cannot make a second one."""
+    monkeypatch.setattr(client, "_sleep", lambda _d: None)
+    rmock.post(
+        f"{P}{path}",
+        [{"status_code": 502, "json": {}}, {"status_code": 201, "json": {"id": "p2"}}],
+    )
+    assert create(client) == {"id": "p2"}
+    keys = [r.headers["Idempotency-Key"] for r in rmock.request_history]
+    assert len(keys) == 2
+    assert keys[0] == keys[1]

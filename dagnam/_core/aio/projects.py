@@ -136,6 +136,7 @@ class AsyncProjectsMixin(BaseAsyncDagnamClient):
                 v2("/projects/{id}/duplicate", id=project_id),
                 project_id=project_id,
                 json_body=body,
+                idempotent=True,
             )
         )
 
@@ -152,7 +153,9 @@ class AsyncProjectsMixin(BaseAsyncDagnamClient):
 
     async def import_dag(self, payload: JsonObject) -> JsonObject:
         return ensure_json_object(
-            await self._project_req("POST", v2("/projects/import-dag"), json_body=payload)
+            await self._project_req(
+                "POST", v2("/projects/import-dag"), json_body=payload, idempotent=True
+            )
         )
 
     async def import_dag_existing(self, project_id: str, payload: JsonObject) -> JsonObject:
@@ -162,6 +165,7 @@ class AsyncProjectsMixin(BaseAsyncDagnamClient):
                 v2("/projects/{id}/import-dag", id=project_id),
                 project_id=project_id,
                 json_body=payload,
+                idempotent=True,
             )
         )
 
