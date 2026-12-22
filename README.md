@@ -833,6 +833,14 @@ runs its current version. Use the latest SDK release with it. dagnam 0.26 needs 
 serves API v2 and raises `PlatformTooOldError` against one that does not; stay on `dagnam<0.26`
 there.
 
+| dagnam | Platform it needs |
+| --- | --- |
+| `0.26.x` | serves API v2 |
+| `0.25.x` and older | serves API v1 |
+
+Until the hosted platform serves API v2, 0.26 is published only as a release candidate, which
+`pip install dagnam` does not pick up.
+
 **The platform is upgraded first, then the SDK is released.** The workload audit
 redacts your rows with the `dagnam-contracts` version this SDK installs, and the
 platform re-scans them with its own, so the platform must run at least the contract

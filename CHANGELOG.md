@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.26.0rc1] - 2026-12-22
+
 ### Added
 
 - Some models ask you to accept their license before the platform gives them out. A refused call
@@ -33,6 +35,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
   account name. Needs `pip install 'dagnam[convert]'`
   (torch 2.15 or newer). Of a training checkpoint, the tensors under `model_state_dict`,
   `state_dict` or `model` are written.
+- `dagnam deployments harness-config <id> --tool claude-code|codex` writes the settings that point
+  a coding tool at a deployed model. The deployment key is never written.
+- `dagnam workspace list`, `dagnam plans`, and `account.credits`, `usage`, `credit_history`,
+  `workspaces` and `plans`.
 
 ### Changed
 
@@ -99,13 +105,6 @@ and this project follows [Semantic Versioning](https://semver.org/).
   what the platform keeps is left alone) and names them in the halt, a failed scan upload carries the reserved
   `audit_id` (`complete_audit_scan` repeats the last step), and a cancel or delete whose outcome
   is not known is not reported as "nothing was touched".
-
-### Added
-
-- `dagnam deployments harness-config <id> --tool claude-code|codex` writes the settings that point
-  a coding tool at a deployed model. The deployment key is never written.
-- `dagnam workspace list`, `dagnam plans`, and `account.credits`, `usage`, `credit_history`,
-  `workspaces` and `plans`.
 
 ## [0.25.0] - 2026-12-05
 
