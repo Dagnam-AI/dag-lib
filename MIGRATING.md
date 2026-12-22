@@ -222,6 +222,7 @@ paused = dagnam.deployments.pause("deployment-id").wait(timeout=300).result()
 
   A checkpoint saved before torch 1.6 (not zip-format) is refused: if you trust where it came
   from, re-save it with a current torch version first.
+  The checkpoint is read in a separate Python process, so a frozen application cannot convert.
 
 - `hub.fork` is gone: use `hub.use_in_studio`. The "download all" archive is gone:
   `hub.download` saves each file.
