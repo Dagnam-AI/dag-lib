@@ -1,5 +1,5 @@
 import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs
 
 import pytest
@@ -159,3 +159,18 @@ def test_logout_clears_an_unreadable_login(run_cli: CliRunner, capsys: StrCaptur
     assert run_cli(["logout"]) == 0
     assert store.load() is None
     assert "Settings" in capsys.readouterr().err
+
+
+def test_a_login_says_when_the_previous_one_could_not_be_read(
+    run_cli: CliRunner, requests_mock: RequestsMocker, capsys: StrCapture
+) -> None:
+    requests_mock.get(STANDING, json={})
+    ring = Mock()
+    ring.get_password.side_effect = RuntimeError("locked")
+    ring.set_password.side_effect = RuntimeError("locked")
+    with (
+        patch.object(store, "backend", return_value=ring),
+        patch("getpass.getpass", return_value="sk_example"),
+    ):
+        assert run_cli(["login", "--key", "--api-url", API]) == 0
+    assert "previous login could not be read" in capsys.readouterr().err

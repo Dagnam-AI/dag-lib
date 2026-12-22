@@ -1,11 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import copy
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
 import socket
 import time
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
@@ -316,3 +317,27 @@ def test_netrc_adds_no_authorization_header(
     requests_mock.post(TOKEN, json=ANSWER)
     finish(begin())
     assert "Authorization" not in requests_mock.last_request.headers
+
+
+@pytest.mark.parametrize("left", [30, -1], ids=["still-valid", "expired"])
+def test_an_outage_keeps_only_an_unexpired_token(requests_mock: RequestsMocker, left: int) -> None:
+    old = session()
+    store.save("session", signin.Session("dat_old", "drt_old", 1, old.key, API).dump())
+    requests_mock.post(TOKEN, status_code=503)
+    token = signin.AccessToken("dat_old", API, dpop.thumbprint(old.key), time.time() + left)
+    if left > 0:
+        assert signin.current(token) is token
+    else:
+        with pytest.raises(APIError):
+            signin.current(token)
+
+
+def test_a_failed_accept_does_not_end_the_attempt() -> None:
+    pending = begin()
+    listener = MagicMock()
+    listener.__enter__.return_value = listener
+    listener.accept.side_effect = ConnectionAbortedError
+    with pytest.raises(AuthError):
+        signin.finish(replace(pending, listener=listener), timeout=0.2)
+    pending.listener.close()
+    assert listener.accept.call_count > 1

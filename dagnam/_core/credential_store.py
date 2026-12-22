@@ -4,6 +4,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from importlib import import_module
 import json
+import logging
 import os
 from pathlib import Path
 from types import ModuleType
@@ -11,6 +12,7 @@ from types import ModuleType
 from dagnam._core import config
 from dagnam._core.exceptions import AuthError
 
+_logger = logging.getLogger(__name__)
 _SERVICE = "dagnam"
 _ACCOUNT = "login"
 windows = os.name == "nt"
@@ -54,15 +56,22 @@ def save(kind: str, secret_blob: str) -> bool:
 
 
 def update(kind: str, secret_blob: str) -> None:
-    """Rewrite the login where :func:`load` found it: only a new login moves it."""
+    """Rewrite the login where :func:`load` found it.
+
+    A keychain that refuses the write leaves it in the file, which :func:`load` reads
+    first: losing a rotated refresh token would end the session.
+    """
     payload = json.dumps([kind, secret_blob])
-    if _path().exists():
-        config.atomic_write(_path(), payload)
-        return
-    with _keychain() as ring:
-        if ring is None:
-            raise AuthError("Cannot access the system keychain.")
-        ring.set_password(_SERVICE, _ACCOUNT, payload)
+    if not _path().exists():
+        try:
+            with _keychain() as ring:
+                if ring is not None:
+                    ring.set_password(_SERVICE, _ACCOUNT, payload)
+                    return
+        except AuthError:
+            pass
+        _logger.warning("The system keychain refused the login; it is saved in %s", _path())
+    config.atomic_write(_path(), payload)
 
 
 def load() -> tuple[str, str] | None:

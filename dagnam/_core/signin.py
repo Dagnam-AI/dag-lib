@@ -185,7 +185,11 @@ def _callback(pending: Pending, timeout: float) -> str:
     with pending.listener as listener:
         while (left := deadline - time.monotonic()) > 0:
             listener.settimeout(left)
-            conn, _ = listener.accept()
+            try:
+                conn, _ = listener.accept()
+            except OSError:  # a probe that reset, or the deadline: only the deadline ends this
+                time.sleep(0.05)
+                continue
             with conn:
                 fields = _read_query(conn, min(_CONNECTION_SECONDS, left)) or {}
                 state = fields.get("state", [])
@@ -266,10 +270,7 @@ def _token(api_url: str, key: dpop.PrivateKey, form: dict[str, str]) -> Session:
 
 
 def finish(pending: Pending, *, timeout: float = 300) -> Session:
-    try:
-        code = _callback(pending, timeout)
-    except OSError:
-        raise AuthError("Sign-in callback missing or invalid.") from None
+    code = _callback(pending, timeout)
     return _token(
         pending.api_url,
         pending.key,
@@ -312,7 +313,12 @@ def refresh(session: Session | AccessToken, store: ModuleType = credential_store
 def current(token: str) -> str:
     """The bearer to send now: a stored session is rotated just before it expires."""
     if isinstance(token, AccessToken) and time.time() > token.expires_at - _EXPIRY_MARGIN:
-        return AccessToken.of(refresh(token))
+        try:
+            return AccessToken.of(refresh(token))
+        except APIError:
+            # A short outage must not fail a call whose stored token is still good.
+            if time.time() >= token.expires_at:
+                raise
     return token
 
 

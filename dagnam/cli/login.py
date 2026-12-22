@@ -28,7 +28,13 @@ def _previous_session() -> signin.Session | None:
         saved = store.load()
         return signin.Session.load(saved[1]) if saved and saved[0] == "session" else None
     except AuthError:
-        return None  # An unreadable login cannot be revoked; the new one replaces it.
+        # It may still be live, and stays so: say it, as logout does.
+        print(
+            "Note: the previous login could not be read, so it was not ended. "
+            "Check your sessions in Settings.",
+            file=sys.stderr,
+        )
+        return None
 
 
 def _end(session: signin.Session, what: str) -> None:
@@ -112,9 +118,10 @@ def cmd_login(
                     file=sys.stderr,
                 )
             stored = True
+            # Saved first: an interrupted revoke must not leave the new login half set up.
+            config.save_config(settings)
             if replaced is not None:
                 _end(replaced, "the session this replaced")
-            config.save_config(settings)
     finally:
         if session is not None and not stored:
             _end(session, "the new session, which was not saved,")

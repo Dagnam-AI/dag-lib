@@ -338,17 +338,31 @@ def test_transport_error_does_not_echo_credential(
 
 
 def test_later_sends_of_one_call_use_the_refreshed_bearer(requests_mock) -> None:
+    """A second send of the same call (here the next idempotency key) carries the new token."""
     url = "https://api.test"
     old = signin.Session("dat_old", "drt_old", time.time() + 900, dpop.new_key(), url)
     store.save("session", old.dump())
     client = BaseDagnamClient(url, auth.get_api_key())
+    client.resume_creates = True
     client._sleep = lambda _s: None
-    requests_mock.get(
-        url + "/v2/x", [{"status_code": 401}, {"status_code": 503}, {"status_code": 200}]
+    requests_mock.post(
+        url + "/v2/x",
+        [
+            {"status_code": 401},
+            {"status_code": 201, "headers": {"Idempotency-Replayed": "true"}},
+            {"status_code": 201},
+        ],
     )
     requests_mock.post(
         url + "/v2/oauth/token",
         json={"access_token": "dat_new", "refresh_token": "drt_new", "expires_in": 900},
     )
-    client._request("GET", "/v2/x", raise_for=raise_for_generic)
+    client._request(
+        "POST",
+        "/v2/x",
+        json={"a": 1},
+        raise_for=raise_for_generic,
+        resumable=True,
+        confirm=lambda r: r.headers.get("Idempotency-Replayed") != "true",
+    )
     assert requests_mock.last_request.headers["Authorization"] == "Bearer dat_new"

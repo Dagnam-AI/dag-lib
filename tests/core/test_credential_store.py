@@ -34,8 +34,6 @@ def test_keychain_round_trip_and_failure() -> None:
         store.clear()
         backend.delete_password.assert_called_once()
         backend.set_password.side_effect = RuntimeError("private")
-        with pytest.raises(AuthError, match="keychain"):
-            store.update("key", "secret")
         assert store.save("key", "secret") is True  # the 0600 file takes it
         backend.get_password.side_effect = RuntimeError("private")
         assert store.load() == ("key", "secret")
@@ -59,8 +57,15 @@ def test_a_rewrite_stays_in_the_keychain_it_was_read_from() -> None:
         store.update("session", "new")
     ring.set_password.assert_called_once()
     assert not (config.CONFIG_DIR / "credentials.json").exists()
-    with patch.object(store, "backend", return_value=None), pytest.raises(AuthError):
-        store.update("session", "new")
+
+
+@pytest.mark.parametrize("refusal", ["set", "no-backend"])
+def test_a_rewrite_the_keychain_refuses_is_kept_in_the_file(refusal: str) -> None:
+    ring = Mock()
+    ring.set_password.side_effect = RuntimeError("private")
+    with patch.object(store, "backend", return_value=ring if refusal == "set" else None):
+        store.update("session", "rotated")
+        assert store.load() == ("session", "rotated")
 
 
 def test_a_file_held_open_for_a_moment_is_replaced_on_retry() -> None:
