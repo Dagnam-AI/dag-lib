@@ -84,6 +84,14 @@ class AsyncDatasetsMixin(AsyncDatasetOperationsMixin, AsyncDatasetUploadMixin):
             params={"version": version} if version else None,
         )
 
+    async def get_dataset_projects(self, dataset_id: str) -> JsonObject:
+        """The projects that link a dataset of your workspace. ``GET /v2/datasets/{id}/projects``.
+
+        ``{"items": [{"project_id"}], "next_cursor": None}``, deleted projects that are not yet
+        purged included; at most 1000 in the one page.
+        """
+        return await self._dataset("GET", v2("/datasets/{d}/projects", d=dataset_id), dataset_id)
+
     async def list_dataset_versions(self, dataset_id: str) -> JsonObject:
         return await self._dataset("GET", v2("/datasets/{d}/versions", d=dataset_id), dataset_id)
 

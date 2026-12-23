@@ -26,6 +26,7 @@
 /v2/datasets/{dataset_id}/meta
 /v2/datasets/{dataset_id}/operations/{operation_id}
 /v2/datasets/{dataset_id}/preview
+/v2/datasets/{dataset_id}/projects
 /v2/datasets/{dataset_id}/roles
 /v2/datasets/{dataset_id}/runs
 /v2/datasets/{dataset_id}/versions
@@ -140,6 +141,7 @@
 /v2/training/jobs/{job_id}/logs
 /v2/training/jobs/{job_id}/metrics
 /v2/training/jobs/{job_id}/metrics/summary
+/v2/training/jobs/{job_id}/model
 /v2/training/jobs/{job_id}/pause
 /v2/training/jobs/{job_id}/restart
 /v2/training/jobs/{job_id}/resume

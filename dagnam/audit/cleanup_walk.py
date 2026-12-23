@@ -11,10 +11,9 @@ another account is told, and a walk that also lost an id to a 5xx cannot tell th
 what the owner's account alone can produce is proof: this very key's earlier confirmation of a
 deletion (same host and key), a deletion or a stop it just got a positive answer to, a version the
 platform's own purge answered as kept, or a read of a recorded deployment or training run. A
-project, dataset or model version may be public, and a dataset may be linked into another
-account's project, so reading those, or finding a dataset in use elsewhere, proves nothing. The
-caller's word that it is gone (``--already-deleted``) stands in for the proof. An unproven walk
-changes nothing local and marks nothing.
+project, dataset or model version may be public, so reading those, or finding a dataset in use
+elsewhere, proves nothing. The caller's word that it is gone (``--already-deleted``) stands in
+for the proof. An unproven walk changes nothing local and marks nothing.
 """
 
 from __future__ import annotations
@@ -45,7 +44,6 @@ from dagnam.audit.cleanup_local import (
     unanswered,
     write_receipt,
 )
-from dagnam.audit.cleanup_project_walk import datasets_in_other_projects
 from dagnam.audit.receipt_rows import (
     ALREADY_ABSENT,
     DELETED,
@@ -102,7 +100,7 @@ def _answered_positively(row: dict[str, Any]) -> bool:
 
     A keep from the platform's own purge (a version a live endpoint serves) is the owner's alone.
     The two keeps this client writes itself prove nothing: ``project_held`` and ``in_use_elsewhere``
-    (the latter is read from the caller's own projects, which another account may have made).
+    (the latter is read from links another account may have made).
     """
     status = row.get("status")
     own_keep = row.get("code") in (PROJECT_HELD, IN_USE_ELSEWHERE)
@@ -160,18 +158,24 @@ def cancel_unpublished(
     return {"schema": CANCELLED_SCHEMA, "deleted_at": now_iso(), "entries": entries}
 
 
-class _Links:
-    """Where the owner's datasets are linked, read once and only when a walk reaches a dataset."""
+def _used_elsewhere(client: CleanupClient, dataset_id: str, own_project: str | None) -> bool:
+    """Whether a project other than ``own_project`` links ``dataset_id``; a bad answer raises.
 
-    def __init__(self, client: CleanupClient, own_project: str | None) -> None:
-        self._client, self._own = client, own_project
-        self._found: set[str] | None = None
-
-    def elsewhere(self, dataset_id: str) -> bool:
-        """Whether a project this directory did not create uses ``dataset_id`` (raises if unread)."""
-        if self._found is None:
-            self._found = datasets_in_other_projects(self._client, self._own)
-        return dataset_id in self._found
+    Whether a dataset is somebody's work is not a guess: anything but one whole list of project
+    ids raises, and the caller keeps the dataset. A deleted project counts until it is purged:
+    restoring it brings its links back.
+    """
+    listing = client.get_dataset_projects(dataset_id)
+    items = listing.get("items")
+    if not isinstance(items, list) or listing.get("next_cursor", "") is not None:
+        raise TypeError("the dataset's projects were not one whole list")
+    found: list[str] = []
+    for item in items:
+        project = item.get("project_id") if isinstance(item, dict) else None
+        if not isinstance(project, str):
+            raise TypeError("a project of the dataset had no project_id")
+        found.append(project)
+    return any(project != own_project for project in found)
 
 
 def _kept(kind: str, item_id: str, code: str, reason: str) -> dict[str, Any]:
@@ -188,13 +192,15 @@ def walk(
     endpoint of the owner's still serves were kept.
     """
     rows: list[dict[str, Any]] = []
-    links = _Links(client, own_project)
     for kind, delete, get, absent in KINDS:
         for item_id in ids[kind]:
             if kind == "project" and any(_holds_project(r) for r in rows):
                 reason = "left in place: something in it was not removed or is still in use"
                 rows.append(_kept(kind, item_id, PROJECT_HELD, reason))
-            elif kind == "dataset" and (row := _dataset_guard(client, links, item_id)) is not None:
+            elif (
+                kind == "dataset"
+                and (row := _dataset_guard(client, item_id, own_project)) is not None
+            ):
                 rows.append(row)
             else:
                 rows.append(delete_one(client, kind, delete, get, absent, item_id))
@@ -205,7 +211,9 @@ def _holds_project(row: dict[str, Any]) -> bool:
     return decide(row).verdict is Verdict.LEFT or row.get("code") == WEIGHTS_SERVED
 
 
-def _dataset_guard(client: CleanupClient, links: _Links, item_id: str) -> dict[str, Any] | None:
+def _dataset_guard(
+    client: CleanupClient, item_id: str, own_project: str | None
+) -> dict[str, Any] | None:
     """The row that keeps a dataset another project uses, or says its links could not be read.
 
     A dataset that is not there needs no link check: when the links cannot be read the dataset
@@ -213,7 +221,7 @@ def _dataset_guard(client: CleanupClient, links: _Links, item_id: str) -> dict[s
     host that answers not-found to everything, is told too), never a reason to guess.
     """
     try:
-        if not links.elsewhere(item_id):
+        if not _used_elsewhere(client, item_id, own_project):
             return None
     except (DagnamError, KeyError, TypeError) as exc:
         try:

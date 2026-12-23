@@ -7,6 +7,26 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `dagnam.save_model(job_id, *, wait=True, timeout=300)` and `dagnam training save-model <job>`
+  save the model of a completed PyTorch platform run of your own design as a registry version
+  (also `save_model` on `DagnamClient` and `AsyncDagnamClient`). It is safe to repeat, and waits
+  until the platform has checked the files.
+- `create_training_job(..., init_from_version_id=...)` and `dagnam training create --init-from
+  <version>` start a run from a saved version's weights.
+- `get_dataset_projects` on both clients lists the projects that link a dataset.
+- `dagnam dataset list --scope workspace` lists every member's datasets in your workspace.
+
+### Changed
+
+- The agent guard no longer asks before a single prediction (`dagnam inference run`,
+  `dagnam.inference`, `predict`). Batch and streaming inference still ask.
+- Cleaning up an unpublished audit asks each dataset which projects link it, instead of reading
+  every project of the account. A dataset another project uses is kept, as before.
+- The evaluation row limit (`max_examples`, `dagnam evaluate --max-examples`) takes a fixed-seed
+  random sample of the split, not its first rows; the help and docstrings now say so.
+
 ## [0.26.0rc1] - 2026-12-22
 
 ### Added

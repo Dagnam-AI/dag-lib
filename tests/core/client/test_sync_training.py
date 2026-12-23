@@ -11,6 +11,7 @@ from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import (
     APIError,
     CheckpointNotFoundError,
+    LROTimeoutError,
     ResponseError,
     TrainingJobNotFoundError,
     TrainingStateError,
@@ -355,3 +356,41 @@ def test_create_job_409_retries_into_replay(client: DagnamClient, rmock: Request
     client._rng = lambda: 1.0
     client.create_training_job({"project_id": "p1"})
     assert rmock.call_count == 2
+
+
+# ---------------------------------------------------------------- save_model
+
+
+def test_save_model_repeats_the_post_until_ready(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.post(
+        f"{API}/v2/training/jobs/j1/model",
+        [
+            {"json": {"version_id": "v1", "status": "verifying"}},
+            {"json": {"version_id": "v1", "status": "ready"}},
+        ],
+    )
+    client._sleep = lambda _s: None
+    assert client.save_model("j1") == {"version_id": "v1", "status": "ready"}
+    assert rmock.call_count == 2
+
+
+def test_save_model_without_waiting_posts_once(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(f"{API}/v2/training/jobs/j1/model", json={"version_id": "v1", "status": "verifying"})
+    assert client.save_model("j1", wait=False)["status"] == "verifying"
+    assert rmock.call_count == 1
+
+
+def test_save_model_times_out_while_verifying(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(f"{API}/v2/training/jobs/j1/model", json={"version_id": "v1", "status": "verifying"})
+    with pytest.raises(LROTimeoutError):
+        client.save_model("j1", timeout=0)
+
+
+def test_save_model_refusal_names_its_reason(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(
+        f"{API}/v2/training/jobs/j1/model", status_code=409, json={"error": "run_not_completed"}
+    )
+    with pytest.raises(TrainingStateError):
+        client.save_model("j1")

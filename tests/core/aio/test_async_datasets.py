@@ -322,3 +322,11 @@ async def test_a_full_answer_past_the_byte_limit_leaves_nothing(
         await client.download_dataset("d", tmp_path, filename="x")
     assert not (tmp_path / "x").exists()
     assert not (tmp_path / "x.part").exists()
+
+
+async def test_async_get_dataset_projects_reads_the_linking_projects(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    listing = {"items": [{"project_id": "p1"}], "next_cursor": None}
+    mock.get("/v2/datasets/ds1/projects").mock(return_value=httpx.Response(200, json=listing))
+    assert await client.get_dataset_projects("ds1") == listing

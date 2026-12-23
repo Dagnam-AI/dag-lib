@@ -69,10 +69,10 @@ def _other_key_sees_public(kind: str) -> FakeCleanup:
 
 
 def _other_key_links_public_dataset() -> FakeCleanup:
-    """Another account's key whose own project has the owner's public dataset linked into it."""
+    """A key that proves nothing and is answered that another project uses the owner's dataset."""
     other = FakeCleanup()
     other.identity = "key-b"
-    other.other_projects = {"proj-b": ["ds-1"]}
+    other.dataset_projects = {"ds-1": {"items": [{"project_id": "proj-b"}], "next_cursor": None}}
     return other
 
 

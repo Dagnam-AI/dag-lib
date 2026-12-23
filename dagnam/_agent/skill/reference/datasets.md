@@ -1,7 +1,7 @@
 # Datasets reference
 
 ## CLI (`dagnam dataset ...`)
-- `dagnam dataset list [--scope mine|all] [--type TYPE] [--cursor TOKEN | --all] [--search TEXT]` (+ `--json/--verbose/--output`) — list available datasets.
+- `dagnam dataset list [--scope mine|workspace|all] [--type TYPE] [--cursor TOKEN | --all] [--search TEXT]` (+ `--json/--verbose/--output`) — list available datasets.
 - `dagnam dataset info <dataset_id> [--show-download-url] [--json] [--output]` — metadata for one dataset.
 - `dagnam dataset download <dataset_id> [--output-dir .] [--no-progress]` — download a dataset locally.
 

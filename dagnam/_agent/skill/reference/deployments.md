@@ -1,8 +1,9 @@
 # Deployments reference
 
 Serve a model version from the registry (**My models** in the web app) as an inference
-endpoint. Fine-tuned models and curated base models can be deployed; a checkpoint trained in
-the Studio cannot be deployed yet. Deploying a version spends money and `delete` is
+endpoint. Fine-tuned models and curated base models can be deployed. A design you trained is
+first saved as a version (`dagnam training save-model <job_id>`); it is served on CPU, and only
+if it takes one input. Deploying a version spends money and `delete` is
 irreversible; `update` only renames.
 
 ## CLI (`dagnam deployments ...`)

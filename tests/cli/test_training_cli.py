@@ -467,3 +467,21 @@ OPTIONS = {
         }
     ],
 }
+
+
+def test_training_save_model_prints_the_version(run_cli: CliRunner, capsys: StrCapture) -> None:
+    save = mock.Mock(return_value={"version_id": "v1", "status": "ready"})
+    with mock.patch("dagnam.save_model", save):
+        run_cli(["training", "save-model", "j1"])
+    save.assert_called_once_with("j1")
+    assert '"version_id": "v1"' in capsys.readouterr().out
+
+
+def test_training_create_init_from_names_the_version(run_cli: CliRunner) -> None:
+    create = mock.Mock(return_value={"id": "j1"})
+    with (
+        mock.patch("dagnam.create_training_job", create),
+        mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS),
+    ):
+        run_cli(["training", "create", "p1", "--init-from", "v1"])
+    assert create.call_args.kwargs["init_from_version_id"] == "v1"

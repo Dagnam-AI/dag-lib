@@ -24,6 +24,7 @@ from dagnam._core.client.common import (
 )
 from dagnam._core.client.compute import ComputeClientMixin
 from dagnam._core.exceptions import ResponseError, TrainingJobNotFoundError
+from dagnam._core.lro import LongRunningOperation
 from dagnam._types import JsonObject, JsonValue, QueryParams, QueryValue
 
 
@@ -160,6 +161,22 @@ class TrainingClientMixin(ComputeClientMixin):
             allow_redirects=ALLOW_REDIRECTS,
         )
         return response_json_object(response)
+
+    def save_model(self, job_id: str, *, wait: bool = True, timeout: float = 300) -> JsonObject:
+        """Save a design run's model. ``POST /v2/training/jobs/{id}/model``.
+
+        Answers ``{"version_id", "status": "verifying" | "ready"}`` and is idempotent by job, so
+        ``wait`` repeats the POST until ``ready`` (:class:`LROTimeoutError` after ``timeout``).
+        """
+        operation = LongRunningOperation(
+            poll=lambda: self._job_action(job_id, "model", {}),
+            success_states={"ready"},
+            failure_states=(),
+            name=f"saving the model of job {job_id}",
+        )
+        if not wait:
+            return dict(operation.status())
+        return dict(operation.wait(timeout, sleep=self._sleep).result())
 
     def estimate_training_resources(self, config: JsonObject) -> JsonObject:
         """Estimate compute cost for a training config.

@@ -3,6 +3,7 @@
 ## CLI (`dagnam training ...`, add `--json` where supported)
 - `dagnam training options <project_id>` lists compute choices and prices. Pass the same settings to `training create <project_id>`. Use `--gpu CLASS[:COUNT]` to select a row. Check the rate and estimated credits with the user before paid creation. Add `--rate-id <rate_id>` (from `training options --json`) to create only at the price the user agreed to. If prices change, run options again.
 - Settings such as `--epochs`, `--batch-size`, `--learning-rate`, `--optimizer`, `--loss-function` and `--config @overrides.json` are optional. Repeat `--dataset-id ID[:ROLE]`, pin with `--dataset-version ID=VERSION`, or specify `--seed`, `--train-split`, `--val-split` and `--test-split`. Omitted values come from the saved design.
+- `dagnam training save-model <job_id>` saves the model of a completed PyTorch platform run of your design as a registry version and waits until its files are checked. Free and safe to repeat. `training create <project_id> --init-from <version_id>` starts a run from a saved version's weights.
 - `dagnam training pause <job_id>` requests a pause. Wait for paused status before resuming.
 - `dagnam training list [--status s] [--project-id id] [--cursor CURSOR] [--limit 20]` (+ `--json/--verbose/--output`) — list jobs.
 - `dagnam training get <job_id>` (+ `--json/--verbose/--output`) — job detail.
@@ -18,6 +19,7 @@
 ## SDK (`import dagnam`)
 - Use `dagnam.resources.training.compute_options(project_id, framework, config)` and pass `compute={"class": row["class"], "gpu_count": row["gpu_count"]}` and `rate_id=row["rate_id"]` to `dagnam.create_training_job`. Confirm resource warnings only with user approval.
 - `dagnam.stream_training(job_id)` receives job updates, metric and log batches and an end event. A reconnect sends the last event ID. Checkpoint downloads follow one redirect without credentials and check SHA-256 when supplied. Set `require_checkpoint_checksum=true` to refuse missing checksums.
+- `dagnam.save_model(job_id, *, wait=True, timeout=300) -> {version_id, status}` — save a design run's model; `status` is `verifying` until the files are checked. `dagnam.create_training_job(..., init_from_version_id=version_id)` continues from it.
 - `dagnam.resume(job_id) -> dict` — continue a paused job (raises `InsufficientCreditsError`, or `TrainingStateError` with `.reason` a `resume_*` code or `checkpoint_gone`). **[guardrail: costly]**
 - `dagnam.get_training_job(job_id)`, `dagnam.list_training_jobs(cursor=None, limit=20, status=None, project_id=None)`, `dagnam.cancel_training_job(job_id)`, `dagnam.delete_training_jobs(job_ids)`, `dagnam.training_logs(job_id, ...)`, `dagnam.training_metrics(job_id, ...)`, `dagnam.training_metrics_summary(job_id)`.
 - `dagnam.download_checkpoint(job_id, checkpoint_id=None, *, cache_dir=None, prefer_best=False) -> Path`: the latest checkpoint by default; `prefer_best=True` picks the best one (falling back to the latest).

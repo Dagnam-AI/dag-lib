@@ -28,6 +28,7 @@ from dagnam.cli.training import (
     cmd_training_restart,
     cmd_training_restore,
     cmd_training_resume,
+    cmd_training_save_model,
 )
 
 if TYPE_CHECKING:
@@ -82,6 +83,11 @@ def register_training(subparsers: SubParsersAction) -> None:
         if name == "create":
             parser.add_argument("--execution-mode", choices=("local", "platform"))
             parser.add_argument("--audit-id")
+            parser.add_argument(
+                "--init-from",
+                metavar="VERSION",
+                help="Start from the weights of this registry version (platform PyTorch runs).",
+            )
             parser.add_argument("--gpu", metavar="CLASS[:COUNT]")
             parser.add_argument(
                 "--rate-id",
@@ -105,6 +111,17 @@ def register_training(subparsers: SubParsersAction) -> None:
     pause = training_sub.add_parser("pause", help="Request a pause.")
     pause.add_argument("job_id")
     pause.set_defaults(func=cmd_training_pause)
+
+    save = training_sub.add_parser(
+        "save-model",
+        help="Save the model of a completed design run.",
+        description=(
+            "Save the model a completed run of your design made as a registry version, and wait "
+            "until its files are checked. Safe to repeat."
+        ),
+    )
+    save.add_argument("job_id", help="ID of the completed training job.")
+    save.set_defaults(func=cmd_training_save_model)
 
     training_list = training_sub.add_parser(
         "list", help="List training jobs.", description="List your training jobs."

@@ -20,8 +20,9 @@ from dagnam._core.sse import (
     SSEEvent,
     iter_with_reconnect,
 )
-from dagnam._types import JsonObject, JsonValue, QueryValue
+from dagnam._types import JsonObject, QueryValue
 from dagnam.resources.codegen import write_job_dag, write_job_zip
+from dagnam.resources.training_config import build_training_config
 
 TrainingEvent = SSEEvent
 
@@ -59,59 +60,6 @@ def stream_training(
 
 def _stringify_id(value: object) -> str:
     return str(value)
-
-
-def build_training_config(
-    *,
-    epochs: int | None = None,
-    batch_size: int | None = None,
-    learning_rate: float | None = None,
-    optimizer: str | None = None,
-    loss_function: str | None = None,
-    training_dataset_id: str | UUID | None = None,
-    validation_dataset_id: Optional[str | UUID] = None,
-    test_dataset_id: Optional[str | UUID] = None,
-    train_split: float | None = None,
-    val_split: float | None = None,
-    test_split: float | None = None,
-    data: JsonObject | None = None,
-    config_overrides: Optional[JsonObject] = None,
-) -> JsonObject:
-    config: JsonObject = {}
-    settings: JsonObject = {
-        "epochs": epochs,
-        "batch_size": batch_size,
-        "learning_rate": learning_rate,
-        "optimizer": optimizer,
-        "loss_function": loss_function,
-    }
-    config.update({k: v for k, v in settings.items() if v is not None})
-    inputs: JsonObject = dict(data or {})
-    splits = {
-        k: v
-        for k, v in (("train", train_split), ("val", val_split), ("test", test_split))
-        if v is not None
-    }
-    if splits:
-        inputs["splits"] = dict[str, JsonValue](splits)
-    separate = validation_dataset_id is not None or test_dataset_id is not None
-    sources: list[JsonValue] = []
-    for role, dataset in (
-        ("training", training_dataset_id),
-        ("validation", validation_dataset_id),
-        ("testing", test_dataset_id),
-    ):
-        if dataset is not None:
-            source: JsonObject = {"dataset_id": str(dataset)}
-            if separate:
-                source["roles"] = [role]
-            sources.append(source)
-    if sources:
-        inputs["sources"] = sources
-    if inputs:
-        config["data"] = inputs
-    config.update(config_overrides or {})
-    return config
 
 
 def compute_options(
@@ -155,11 +103,16 @@ def create_training_job(
     rate_id: str | None = None,
     execution_mode: str | None = None,
     audit_id: str | None = None,
+    init_from_version_id: str | UUID | None = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Start a run, leaving omitted settings to the saved design."""
+    """Start a run, leaving omitted settings to the saved design.
+
+    ``init_from_version_id`` starts a platform PyTorch run from the weights of a registry version
+    whose design has the same parameters (see :func:`save_model`).
+    """
     resolved = resolve_client(client, api_key, api_url)
 
     config = build_training_config(
@@ -190,6 +143,8 @@ def create_training_job(
     }
     if max_duration_seconds is not None:
         payload["max_duration_seconds"] = max_duration_seconds
+    if init_from_version_id is not None:
+        payload["init_from_version_id"] = str(init_from_version_id)
 
     return resolved.create_training_job({k: v for k, v in payload.items() if v is not None})
 
@@ -380,6 +335,26 @@ def restore_checkpoint(
     return resolved.restore_from_checkpoint(_stringify_id(job_id), _stringify_id(checkpoint_id))
 
 
+def save_model(
+    job_id: str | UUID,
+    *,
+    wait: bool = True,
+    timeout: float = 300,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Save the model a completed platform run of your design made, as a registry version.
+
+    Returns ``{"version_id", "status"}``. The platform checks the files first
+    (``status: verifying``); ``wait`` asks again until it is ``ready`` and raises
+    :class:`~dagnam.LROTimeoutError` after ``timeout`` seconds. Calling it again is safe: one run
+    makes one version. Saving costs no credits; the copy counts toward your storage.
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.save_model(str(job_id), wait=wait, timeout=timeout)
+
+
 def estimate_resources(
     project_id: str | UUID,
     *,
@@ -481,6 +456,7 @@ __all__ = [
     "restart",
     "restore_checkpoint",
     "resume",
+    "save_model",
     "stream_training",
     "training_logs",
     "training_metrics",

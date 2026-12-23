@@ -8,11 +8,10 @@ import json
 import sys
 
 from dagnam._core.exceptions_platform import ComputeNotSelectableError, PriceChangedError
-from dagnam._types import JsonObject, JsonValue, ensure_json_array, ensure_json_object
+from dagnam._types import JsonObject, ensure_json_array, ensure_json_object
 from dagnam.cli.common import (
     error,
     format_local,
-    load_json_arg,
     print_json,
     print_next_step,
     write_json_file,
@@ -23,6 +22,7 @@ from dagnam.cli.presentation import (
     render_table,
     sanitize_terminal_text,
 )
+from dagnam.cli.training_config import config_from_args
 from dagnam.resources import foundation, training
 from dagnam.resources.compute import format_option, pick
 
@@ -59,79 +59,6 @@ def cmd_training_attach(args: argparse.Namespace) -> None:
     except FileNotFoundError as exc:
         error(str(exc), hint="Check the path and retry.")
     sys.exit(code)
-
-
-def _job_overrides(args: argparse.Namespace) -> JsonObject | None:
-    if not args.config:
-        return None
-    try:
-        overrides = load_json_arg(args.config)
-    except (json.JSONDecodeError, OSError) as exc:
-        error(f"Could not read --config JSON: {exc}")
-    if not isinstance(overrides, dict):
-        error("--config must be a JSON object of TrainingConfig overrides.")
-    return overrides
-
-
-# The server's words for what a source is used for; the short forms are accepted too.
-_ROLES = {
-    "train": "training",
-    "val": "validation",
-    "test": "testing",
-    "training": "training",
-    "validation": "validation",
-    "testing": "testing",
-}
-
-
-def _data(args: argparse.Namespace) -> JsonObject | None:
-    sources: dict[str, JsonObject] = {}
-    ids: list[str] = list(args.dataset_id or [])
-    if args.val_dataset_id or args.test_dataset_id:
-        ids = [item if ":" in item else item + ":training" for item in ids]
-        for role, dataset in (
-            ("validation", args.val_dataset_id),
-            ("testing", args.test_dataset_id),
-        ):
-            if dataset:
-                ids.append(f"{dataset}:{role}")
-    for item in ids:
-        key, _, role = item.partition(":")
-        source = sources.setdefault(key, {"dataset_id": key})
-        if role:
-            if role not in _ROLES:
-                error(f"Unknown dataset role '{role}': use training, validation or testing.")
-            source["roles"] = [*ensure_json_array(source.get("roles", [])), _ROLES[role]]
-    for pair in args.dataset_version or []:
-        key, _, version = pair.partition("=")
-        if key not in sources or not version:
-            error("Use --dataset-version ID=VERSION with a matching --dataset-id.")
-        sources[key]["version"] = version
-    data: JsonObject = {}
-    if sources:
-        data["sources"] = list[JsonValue](sources.values())
-    if args.seed is not None:
-        data["seed"] = args.seed
-    splits: JsonObject = {
-        key: getattr(args, key + "_split")
-        for key in ("train", "val", "test")
-        if getattr(args, key + "_split") is not None
-    }
-    if splits:
-        data["splits"] = splits
-    return data or None
-
-
-def _config(args: argparse.Namespace) -> JsonObject:
-    return training.build_training_config(
-        epochs=args.epochs,
-        batch_size=args.batch_size,
-        learning_rate=args.learning_rate,
-        optimizer=args.optimizer,
-        loss_function=args.loss_function,
-        data=_data(args),
-        config_overrides=_job_overrides(args),
-    )
 
 
 def cmd_training_pause(args: argparse.Namespace) -> None:
@@ -182,7 +109,7 @@ def cmd_training_options(args: argparse.Namespace) -> None:
         else training.compute_options(
             args.project_id,
             args.framework,
-            _config(args),
+            config_from_args(args),
             max_duration_seconds=args.max_duration_seconds,
         )
     )
@@ -200,7 +127,7 @@ def cmd_training_options(args: argparse.Namespace) -> None:
 def cmd_training_create(args: argparse.Namespace) -> None:
     import dagnam
 
-    config = _config(args)
+    config = config_from_args(args)
     compute: JsonObject | None = None
     rate = None
     try:
@@ -232,6 +159,7 @@ def cmd_training_create(args: argparse.Namespace) -> None:
             rate_id=rate,
             execution_mode=args.execution_mode,
             audit_id=args.audit_id,
+            init_from_version_id=args.init_from,
             max_duration_seconds=args.max_duration_seconds,
             confirm_resource_warning=args.confirm_resource_warning,
         )
@@ -245,6 +173,12 @@ def cmd_training_create(args: argparse.Namespace) -> None:
     print_json(result)
     job_id = result.get("id")
     print_next_step(f"dagnam stream {job_id or '<job-id>'}")
+
+
+def cmd_training_save_model(args: argparse.Namespace) -> None:
+    import dagnam
+
+    print_json(dagnam.save_model(args.job_id))
 
 
 def cmd_training_get(args: argparse.Namespace) -> None:
@@ -429,7 +363,7 @@ def cmd_training_estimate(args: argparse.Namespace) -> None:
     import dagnam
 
     result = dagnam.estimate_resources(
-        args.project_id, framework=args.framework, config_overrides=_config(args)
+        args.project_id, framework=args.framework, config_overrides=config_from_args(args)
     )
     emit_result(
         result,

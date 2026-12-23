@@ -21,6 +21,7 @@ def _parse(*argv: str) -> argparse.Namespace:
     [
         (("stream", "j1"), training.cmd_stream),
         (("training", "get", "j1"), training.cmd_training_get),
+        (("training", "save-model", "j1"), training.cmd_training_save_model),
         (("training", "list"), training.cmd_training_list),
         (("training", "cancel", "j1"), training.cmd_training_cancel),
         (("training", "restart", "j1"), training.cmd_training_restart),

@@ -113,18 +113,8 @@ class CleanupClient(EndpointClient, Protocol):
         """``GET /v2/projects/{id}``; raises ``ProjectNotFoundError``."""
         ...
 
-    def list_projects(self, **filter_params: str | int) -> JsonObject | str | None:
-        """``GET /v2/projects``: ``{"items", "total", "next_cursor"}``, ``limit`` and ``cursor``."""
-        ...
-
-    def list_deleted_projects(
-        self, *, limit: int | None = None, cursor: str | None = None
-    ) -> JsonObject:
-        """``GET /v2/projects/deleted``: the same shape, the deleted projects this key may restore."""
-        ...
-
-    def get_project_datasets(self, project_id: str) -> JsonObject:
-        """``GET /v2/projects/{id}/datasets``: the project's datasets grouped by role."""
+    def get_dataset_projects(self, dataset_id: str) -> JsonObject:
+        """``GET /v2/datasets/{id}/projects``: ``{"items": [{"project_id"}], "next_cursor"}``."""
         ...
 
     def delete_project(self, project_id: str) -> None:

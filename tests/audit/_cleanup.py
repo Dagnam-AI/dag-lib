@@ -66,12 +66,10 @@ class FakeCleanup:
         """Another project of the owner's -> the dataset ids linked into it."""
         self.deleted_projects: dict[str, list[str]] = {}
         """A deleted project the owner may restore -> the dataset ids it still links."""
-        self.project_pages: dict[int, Any] = {}
-        """Page number (the cursor) -> the listing answered for it (else every project of ``other_projects``)."""
-        self.project_datasets: dict[str, Any] = {}
-        """Project id -> the grouped datasets answered for it (else from ``other_projects``)."""
+        self.dataset_projects: dict[str, Any] = {}
+        """Dataset id -> the listing answered for it (else from ``other_projects``)."""
         self.project_reads_fail: Exception | None = None
-        """Raised by every read of the owner's projects (the links cannot be checked)."""
+        """Raised by every read of a dataset's projects (the links cannot be checked)."""
         self.dataset_error: DagnamError | None = None
         """Raised by ``delete_dataset`` whatever else is true (a server failure)."""
         self.undeletable: set[str] = set()
@@ -252,30 +250,18 @@ class FakeCleanup:
         self.call_log.append(("get_project", project_id))
         return self._need("project", project_id, ProjectNotFoundError)
 
-    def list_projects(self, **filter_params: str | int) -> JsonObject | str | None:
-        page = int(str(filter_params.get("cursor", 1)))  # the cursor is the next page's number
-        self.call_log.append(("list_projects", str(page)))
+    def get_dataset_projects(self, dataset_id: str) -> JsonObject:
+        """The projects linking a dataset; like the platform, not found for one it does not hold."""
+        self.call_log.append(("get_dataset_projects", dataset_id))
         if self.project_reads_fail is not None:
             raise self.project_reads_fail
-        if self.project_pages:
-            return self.project_pages[page]
-        items: JsonArray = [{"id": pid} for pid in self.other_projects]
-        return {"items": items, "next_cursor": None, "total": len(items)}
-
-    def list_deleted_projects(
-        self, *, limit: int | None = None, cursor: str | None = None
-    ) -> JsonObject:
-        self.call_log.append(("list_deleted_projects", cursor or "1"))
-        items: JsonArray = [{"id": pid} for pid in self.deleted_projects]
-        return {"items": items, "next_cursor": None, "total": len(items)}
-
-    def get_project_datasets(self, project_id: str) -> JsonObject:
-        self.call_log.append(("get_project_datasets", project_id))
-        if project_id in self.project_datasets:
-            return self.project_datasets[project_id]
-        ids = self.other_projects.get(project_id, self.deleted_projects.get(project_id, []))
-        linked: JsonArray = [{"id": i} for i in ids]
-        return {"training": linked, "validation": []}
+        if dataset_id in self.dataset_projects:
+            return self.dataset_projects[dataset_id]
+        if dataset_id not in self.present["dataset"]:
+            raise DatasetNotFoundError(dataset_id)
+        links = {**self.other_projects, **self.deleted_projects}
+        items: JsonArray = [{"project_id": p} for p, ids in links.items() if dataset_id in ids]
+        return {"items": items, "next_cursor": None}
 
     def delete_project(self, project_id: str) -> None:
         self.call_log.append(("delete_project", project_id))

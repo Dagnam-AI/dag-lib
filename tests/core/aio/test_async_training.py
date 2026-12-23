@@ -13,7 +13,12 @@ import httpx
 import pytest
 
 from dagnam._core.aio import AsyncDagnamClient
-from dagnam._core.exceptions import APIError, AuthError, TrainingJobNotFoundError
+from dagnam._core.exceptions import (
+    APIError,
+    AuthError,
+    LROTimeoutError,
+    TrainingJobNotFoundError,
+)
 
 if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch, RespxMockRouter
@@ -393,3 +398,35 @@ async def test_async_create_job_409_retries_into_replay(
 async def test_async_pause(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
     mock.post("/v2/training/jobs/j/pause").mock(return_value=httpx.Response(202, json={"id": "j"}))
     assert await client.pause_training_job("j") == {"id": "j"}
+
+
+# ---------------------------------------------------------------- save_model
+
+
+async def test_async_save_model_repeats_the_post_until_ready(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    route = mock.post("/v2/training/jobs/j1/model").mock(
+        side_effect=[
+            httpx.Response(200, json={"version_id": "v1", "status": "verifying"}),
+            httpx.Response(200, json={"version_id": "v1", "status": "ready"}),
+        ]
+    )
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    client._async_sleep = no_sleep
+    assert (await client.save_model("j1"))["status"] == "ready"
+    assert route.call_count == 2
+
+
+async def test_async_save_model_times_out_while_verifying(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    mock.post("/v2/training/jobs/j1/model").mock(
+        return_value=httpx.Response(200, json={"version_id": "v1", "status": "verifying"})
+    )
+    assert (await client.save_model("j1", wait=False))["status"] == "verifying"
+    with pytest.raises(LROTimeoutError):
+        await client.save_model("j1", timeout=0)

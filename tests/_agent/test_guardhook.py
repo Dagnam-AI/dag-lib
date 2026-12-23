@@ -354,3 +354,20 @@ def test_starting_a_fine_tune_needs_confirmation(command: str) -> None:
 def test_reading_a_fine_tune_is_free() -> None:
     command = "python -c \"import dagnam; dagnam.foundation.get_run('r1')\""
     assert not guardhook._COSTLY.search(command)
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("dagnam inference run d1 --input '{}'", False),
+        ('python -c "import dagnam; dagnam.inference(d, x)"', False),
+        ('python -c "import dagnam; dagnam.DagnamClient(u, k).predict(d, x)"', False),
+        ("dagnam inference batch d1 --inputs '[]'", True),
+        ("dagnam inference stream d1 --input '{}'", True),
+        ('python -c "import dagnam; dagnam.inference_batch(d, x)"', True),
+        ('python -c "import dagnam; dagnam.inference_stream(d, x)"', True),
+        ('python -c "import dagnam; c.predict_batch(d, x)"', True),
+    ],
+)
+def test_only_a_single_prediction_runs_without_approval(command: str, asks: bool) -> None:
+    assert bool(guardhook._COSTLY.search(command)) is asks

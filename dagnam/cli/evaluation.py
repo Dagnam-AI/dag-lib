@@ -176,7 +176,9 @@ def register_evaluation(subparsers: SubParsersAction) -> None:
         metavar="ID",
         help="A second model version to compare with.",
     )
-    evaluate.add_argument("--max-examples", type=int, help="Score the first N rows only.")
+    evaluate.add_argument(
+        "--max-examples", type=int, help="Score a random sample of N rows (fixed seed)."
+    )
     evaluate.add_argument("--confirm-resource-warning", action="store_true")
     evaluate.add_argument("--yes", action="store_true", help="Start without asking.")
     add_collection_output_args(evaluate)

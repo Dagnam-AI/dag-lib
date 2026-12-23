@@ -214,26 +214,16 @@ class WorldClient:
             raise ProjectNotFoundError(project_id)
         return {"id": project_id}
 
-    def list_projects(self, **filter_params: str | int) -> JsonObject | str | None:
-        """Every project of the owner's, on one page."""
-        self.calls.append("list_projects")
-        items: JsonArray = [{"id": r.id} for r in self.world.alive("project")]
-        return {"items": items, "next_cursor": None, "total": len(items)}
-
-    def list_deleted_projects(
-        self, *, limit: int | None = None, cursor: str | None = None
-    ) -> JsonObject:
-        """The world deletes a project for good."""
-        self.calls.append("list_deleted_projects")
-        return {"items": [], "next_cursor": None, "total": 0}
-
-    def get_project_datasets(self, project_id: str) -> JsonObject:
-        """The datasets linked into one project, grouped by role."""
-        self.calls.append(f"get_project_datasets:{project_id}")
-        linked: JsonArray = [
-            {"id": r.id} for r in self.world.alive("dataset") if project_id in r.links
+    def get_dataset_projects(self, dataset_id: str) -> JsonObject:
+        """The live projects a dataset is linked into (the world deletes a project for good)."""
+        self.calls.append(f"get_dataset_projects:{dataset_id}")
+        if not self._owned("dataset", dataset_id):
+            raise DatasetNotFoundError(dataset_id)
+        links = self.world.res[dataset_id].links
+        items: JsonArray = [
+            {"project_id": r.id} for r in self.world.alive("project") if r.id in links
         ]
-        return {"training": linked}
+        return {"items": items, "next_cursor": None}
 
     def delete_project(self, project_id: str) -> None:
         self.calls.append(f"delete_project:{project_id}")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+import time
 
 import httpx
 from httpx_sse import EventSource
@@ -17,7 +18,11 @@ from dagnam._core.client.common import (
     response_json_object,
     response_json_value,
 )
-from dagnam._core.exceptions import ResponseError, TrainingJobNotFoundError
+from dagnam._core.exceptions import (
+    LROTimeoutError,
+    ResponseError,
+    TrainingJobNotFoundError,
+)
 from dagnam._core.sse import (
     TERMINAL_TRAINING_EVENTS,
     SSEEvent,
@@ -152,6 +157,24 @@ class AsyncTrainingMixin(AsyncComputeMixin):
             ),
         )
         return response_json_object(response)
+
+    async def save_model(
+        self, job_id: str, *, wait: bool = True, timeout: float = 300
+    ) -> JsonObject:
+        """Save a design run's model; ``wait`` repeats until ``ready`` (see the sync client)."""
+        deadline = time.monotonic() + timeout
+        delay = 2.0
+        while True:
+            saved = await self._job_action(job_id, "model", {})
+            if not wait or saved.get("status") == "ready":
+                return saved
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise LROTimeoutError(
+                    f"saving the model of job {job_id} was not ready within {timeout:.1f}s"
+                )
+            await self._async_sleep(min(delay, remaining))
+            delay = min(10.0, delay * 2)
 
     async def estimate_training_resources(self, config: JsonObject) -> JsonObject:
         """Estimate compute cost for a training config.

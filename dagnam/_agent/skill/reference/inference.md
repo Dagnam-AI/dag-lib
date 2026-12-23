@@ -1,7 +1,7 @@
 # Inference reference
 
-Send inputs to a running deployment. Inference is a read action (no guardrail), but it does
-consume the deployment's compute.
+Send inputs to a running deployment. A single prediction needs no approval; batch and streaming
+inference do (**[guardrail: costly]**). All of them consume the deployment's compute.
 
 ## Credentials
 Every call to a deployment (`run`, `batch`, `schema`, `stream`, and the SDK's `inference`,

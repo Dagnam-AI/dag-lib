@@ -202,10 +202,10 @@ def evaluate(
     ``baseline`` scores a second model in the same run, to compare. Ask
     :func:`list_scorers` which ``scorer_keys`` apply. ``scorer_params`` maps a
     scorer key, or ``"runner"`` (``batch_size``, ``max_new_tokens``,
-    ``max_length``), to its params. ``max_examples`` scores the first rows of the
-    split only. ``max_duration_seconds`` caps the run (60 to 86,400; an hour when
-    omitted). ``compute`` and ``rate_id`` come from a row of
-    :func:`evaluation_compute_options`.
+    ``max_length``), to its params. ``max_examples`` scores a random sample of that
+    many rows of the split, drawn with a fixed seed (not the first rows).
+    ``max_duration_seconds`` caps the run (60 to 86,400; an hour when omitted).
+    ``compute`` and ``rate_id`` come from a row of :func:`evaluation_compute_options`.
 
     Returns the created run: ``run_id``, ``training_job_id`` (follow the job
     with the training APIs), and the ``resolved_params`` it was frozen with.

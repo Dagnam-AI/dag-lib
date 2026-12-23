@@ -311,8 +311,9 @@ verification when the backend provides a checksum.
 ## Deployments
 
 Deploy a model version from the model registry (**My models** in the web app) in
-one call. Fine-tuned models and curated base models can be deployed; models
-trained in the Studio cannot be deployed yet.
+one call. Fine-tuned models and curated base models can be deployed. A design you
+trained in the Studio is first saved as a version with
+`dagnam.save_model(job_id)`; it is served on CPU, and only if it takes one input.
 
 ```python
 deployment = dagnam.deployments.deploy_model_version(

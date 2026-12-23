@@ -289,3 +289,19 @@ def test_resume_sends_range_to_the_storage_url(
     assert result.read_bytes() == b"abc"
     assert "Range" not in rmock.request_history[0].headers
     assert rmock.request_history[1].headers["Range"] == "bytes=1-"
+
+
+def test_get_dataset_projects_reads_the_linking_projects(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    listing = {"items": [{"project_id": "p1"}], "next_cursor": None}
+    rmock.get(f"{API}/v2/datasets/ds1/projects", json=listing)
+    assert client.get_dataset_projects("ds1") == listing
+
+
+def test_get_dataset_projects_404_is_dataset_not_found(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.get(f"{API}/v2/datasets/ds1/projects", status_code=404, json={"detail": "Not Found"})
+    with pytest.raises(DatasetNotFoundError):
+        client.get_dataset_projects("ds1")

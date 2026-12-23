@@ -367,7 +367,7 @@ def register_dataset(subparsers: SubParsersAction) -> None:
         help="Filter by dataset type: image, text, audio, video, tabular, or custom.",
     )
     dataset_list.add_argument("--search", help="Filter by name/description substring.")
-    dataset_list.add_argument("--scope", choices=["mine", "all"], default="all")
+    dataset_list.add_argument("--scope", choices=["mine", "workspace", "all"], default="all")
     dataset_list.add_argument("--limit", type=int)
     for flag in ("source-type", "format", "analysis-status", "sort-by", "order"):
         dataset_list.add_argument("--" + flag)

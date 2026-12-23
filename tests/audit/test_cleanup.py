@@ -188,6 +188,7 @@ def test_the_training_run_holding_a_dataset_is_deleted_before_it(
         ("cancel_training_job", "job-1"),
         ("bulk_delete_training_jobs", "job-1"),
         ("get_training_job", "job-1"),
+        ("get_dataset_projects", "ds-1"),
         ("delete_dataset", "ds-1"),
         ("get_dataset_meta", "ds-1"),
     ]

@@ -2,8 +2,8 @@
 
 Reads the harness hook event (JSON on stdin) and, if the Bash command runs a Dagnam
 action that charges credits or starts paid compute (training, fine-tuning,
-evaluation, deploying, resuming, keeping warm, inference, a workload audit),
-destroys something (delete, cancel, key rotation), acts in the user's name (license,
+evaluation, deploying, resuming, keeping warm, batch or streaming inference, a workload
+audit), destroys something (delete, cancel, key rotation), acts in the user's name (license,
 review, report) or makes something public or shared, WITHOUT an explicit
 ``DAGNAM_CONFIRM=1`` prefix, emits a deny decision. Both the CLI verb shape
 (``dagnam deployments deploy-version``) and the Python SDK shape
@@ -40,7 +40,7 @@ _CLI_VERBS = {
     "dataset": "delete",
     "hub": rf"publish|version{_GAP}create|accept-license|delete|delete-file|link-design|review|report",
     "audit": "run|cancel|delete",
-    "inference": "run|batch|stream",
+    "inference": "batch|stream",  # a single ``run`` is free
     "agent": "uninstall",  # removes this guard with the skill
 }
 _CLI_FLAGS = (
@@ -63,8 +63,8 @@ _SDK_NAMES = (
     "create_evaluation|restart_training_job|resume_training_job|restore_from_checkpoint",
     "resume_deployment|set_deployment_warm|set_warm|run_audit|replay_holdout",
     r"(?:resume|restart|restore_checkpoint)\s*\(",
-    r"predict\w*\s*\(|stream_predict|open_inference_stream",
-    r"inference(?:_batch|_stream)?\s*\(",
+    r"predict_(?:batch|stream)\s*\(|stream_predict|open_inference_stream",
+    r"inference_(?:batch|stream)\s*\(",
     # destroys
     "delete_dataset|delete_deployment|delete_hub_model|delete_model_entry|delete_project",
     "delete_training_jobs|delete_audit|bulk_delete|purge_model_version|rotate_deployment_key",

@@ -27,6 +27,7 @@ from dagnam.resources.training import (
     restart,
     restore_checkpoint,
     resume,
+    save_model,
 )
 
 
@@ -147,3 +148,17 @@ def test_download_code_defaults_to_cwd(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.chdir(tmp_path)
     assert download_code("j1", client=_code_client()) == Path("j1-code.zip")
     assert download_dag("j1", client=_code_client()) == Path("j1-dag.json")
+
+
+def test_save_model_delegates_with_the_wait_settings() -> None:
+    c = MagicMock(spec=DagnamClient, save_model=MagicMock(return_value={"status": "ready"}))
+    assert save_model("j1", wait=False, timeout=5, client=c) == {"status": "ready"}
+    c.save_model.assert_called_once_with("j1", wait=False, timeout=5)
+
+
+def test_create_training_job_sends_the_version_to_start_from() -> None:
+    c = MagicMock(spec=DagnamClient, create_training_job=MagicMock(return_value={"id": "j1"}))
+    create_training_job("p1", init_from_version_id="v1", client=c)
+    assert c.create_training_job.call_args.args[0]["init_from_version_id"] == "v1"
+    create_training_job("p1", client=c)
+    assert "init_from_version_id" not in c.create_training_job.call_args.args[0]

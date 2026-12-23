@@ -128,6 +128,7 @@ EXPECTED_ALL = sorted(
         "resume",
         "save_checksum",
         "save_metadata",
+        "save_model",
         "set_warm",
         "stream_training",
         "studio",

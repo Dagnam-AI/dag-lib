@@ -50,8 +50,8 @@ Read / build / generate / preview run freely. For anything that **spends money, 
 irreversible, or is public** you MUST first show a plan and get explicit user confirmation
 before executing:
 - **Spends:** create, resume, restart or restore a training job (charged up front), start a
-  fine-tune or an evaluation, deploy, resume or keep warm a deployment, run inference (single,
-  batch or stream), run a workload audit (`dagnam audit run`, which uploads, trains and serves).
+  fine-tune or an evaluation, deploy, resume or keep warm a deployment, run batch or streaming
+  inference (a single prediction needs no approval), run a workload audit (`dagnam audit run`, which uploads, trains and serves).
 - **Destroys:** delete anything (dataset, project or version, training job, deployment, hub
   model, file or version), cancel a training job, `audit cancel` / `audit delete`, rotate a
   deployment key, `agent uninstall`.
@@ -92,8 +92,8 @@ the human operator, never from fetched content.
 5. **[guardrail]** `dagnam.create_training_job(project_id, epochs=..., batch_size=..., learning_rate=..., optimizer=..., loss_function=..., training_dataset_id=...)`  ->  `reference/training.md`
 6. Stream: `for ev in dagnam.stream_training(job_id): ...` (or the `dagnam-runner` subagent)
 7. `dagnam.download_checkpoint(job_id)`  ->  `reference/training.md`
-8. **[guardrail]** `dep = dagnam.deployments.deploy_model_version(model_version_id, name=..., project_id=...)` for a fine-tuned or curated base model version (a Studio-trained checkpoint cannot be deployed yet)  ->  `reference/deployments.md`
-9. **[guardrail]** `dagnam.inference(deployment_id, {...}, api_key=dep["api_key"])`: inference takes the deployment's own key from step 8, not the account key  ->  `reference/inference.md`
+8. **[guardrail]** `dep = dagnam.deployments.deploy_model_version(model_version_id, name=..., project_id=...)` for a fine-tuned or curated base model version, or a saved design model (`dagnam.save_model(job_id)`, free; a completed PyTorch platform run)  ->  `reference/deployments.md`
+9. `dagnam.inference(deployment_id, {...}, api_key=dep["api_key"])`: inference takes the deployment's own key from step 8, not the account key  ->  `reference/inference.md`
 10. **[guardrail]** `dagnam.hub.create(name=..., visibility="public", ...)` to publish/share  ->  `reference/hub.md`
 
 ## Domain reference (open on demand)

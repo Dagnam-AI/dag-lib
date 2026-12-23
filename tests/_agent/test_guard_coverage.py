@@ -42,7 +42,6 @@ GUARDED_CLI = {
     "hub review": "",
     "hub version create": "",
     "inference batch": "",
-    "inference run": "",
     "inference stream": "",
     "projects bulk-delete": "",
     "projects delete": "",
@@ -74,9 +73,9 @@ FREE_CLI = """
     projects duplicate; projects get; projects link-dataset; projects list; projects thumbnail;
     projects unlink-dataset; projects update; projects versions compare; projects versions get;
     projects versions latest; projects versions list; projects versions restore; register;
-    stream; training allowed-strategies; training attach; training dag; training download-code;
+    inference run; stream; training allowed-strategies; training attach; training dag; training download-code;
     training estimate; training get; training list; training logs; training metrics;
-    training metrics-summary; training options; training pause; usage; version; whoami;
+    training metrics-summary; training options; training pause; training save-model; usage; version; whoami;
     workspace list
 """
 
@@ -91,13 +90,13 @@ GUARDED_SDK = """
     client.delete_hub_model_file client.delete_hub_model_version client.delete_model_entry
     client.delete_project client.delete_project_version client.deploy_model_version
     client.finalize_hub_model client.finalize_hub_model_version client.halt_audit
-    client.link_hub_model_design client.open_inference_stream client.predict client.predict_batch
+    client.link_hub_model_design client.open_inference_stream client.predict_batch
     client.purge_model_version client.report_hub_model client.restart_training_job
     client.restore_from_checkpoint client.resume_deployment client.resume_training_job
     client.rotate_deployment_key client.set_deployment_warm client.stream_predict
 
     dagnam.cancel_training_job dagnam.create_training_job dagnam.delete_dataset
-    dagnam.delete_training_jobs dagnam.inference dagnam.inference_batch dagnam.inference_stream
+    dagnam.delete_training_jobs dagnam.inference_batch dagnam.inference_stream
     dagnam.restart dagnam.restore_checkpoint dagnam.resume dagnam.set_warm
 
     audit.delete_audit audit.replay_holdout audit.run_audit
@@ -109,7 +108,7 @@ GUARDED_SDK = """
     hub.accept_license hub.accept_recorded_license hub.add_review hub.create hub.create_version
     hub.delete hub.delete_file hub.delete_version hub.finalize hub.finalize_version
     hub.link_design hub.publish hub.publish_version hub.report
-    inference.inference inference.inference_batch inference.inference_stream
+    inference.inference_batch inference.inference_stream
     projects.bulk_delete projects.delete projects.delete_version
     training.cancel_training_job training.create_training_job training.delete_training_jobs
     training.restart training.restore_checkpoint training.resume
@@ -125,10 +124,10 @@ FREE_SDK = """
     client.import_dag_existing client.inference_rate client.initiate_run_artifacts
     client.keep_audit_candidate client.link_dataset client.mint_run_token
     client.open_training_stream client.patch_audit_candidate client.pause_deployment
-    client.pause_training_job client.post_evaluation_results client.preview_code
+    client.pause_training_job client.post_evaluation_results client.predict client.preview_code
     client.preview_dataset client.push_checkpoint client.recorded_license_terms client.register
     client.register_local_run client.restore_project client.restore_project_version
-    client.resume_audit client.run_headers client.save_architecture client.scan_pii
+    client.resume_audit client.run_headers client.save_architecture client.save_model client.scan_pii
     client.schema client.serving_compute_options client.split_by_ratio client.star_hub_model
     client.start_dataset_operation client.stream_training_events client.training_compute_options
     client.unlink_dataset client.unstar_hub_model client.update_dataset
@@ -140,11 +139,11 @@ FREE_SDK = """
     client.validate_code
 
     dagnam.allowed_strategies dagnam.compute_file_checksum dagnam.configure
-    dagnam.deployment_health dagnam.enable_debug_logging dagnam.estimate_resources
+    dagnam.inference dagnam.deployment_health dagnam.enable_debug_logging dagnam.estimate_resources
     dagnam.evict_lru dagnam.inference_schema dagnam.init dagnam.is_cached dagnam.iter_items
     dagnam.load_dataset dagnam.load_metadata dagnam.load_sources dagnam.preview_dataset
     dagnam.report_error dagnam.report_log dagnam.report_metric dagnam.report_progress
-    dagnam.report_system dagnam.save_checksum dagnam.save_metadata dagnam.stream_training
+    dagnam.report_system dagnam.save_checksum dagnam.save_metadata dagnam.save_model dagnam.stream_training
     dagnam.touch_cache dagnam.training_logs dagnam.training_metrics
     dagnam.training_metrics_summary dagnam.update_dataset dagnam.update_dataset_roles
     dagnam.upload_project_thumbnail dagnam.write_training_state
@@ -174,7 +173,7 @@ FREE_SDK = """
     hub.featured hub.get hub.licenses hub.search hub.star hub.starred hub.trending hub.unstar
     hub.update hub.upload_file hub.use_in_studio hub.wait_for_inspection
     inference.deployment_health inference.inference_schema inference.openai_base_url
-    inference.rate
+    inference.rate inference.inference
     models.continue_push models.download models.push models.push_run_artifacts models.resolve
     projects.compare_versions projects.create projects.duplicate projects.get
     projects.import_dag projects.list
@@ -182,7 +181,8 @@ FREE_SDK = """
     projects.restore projects.restore_version projects.save_architecture
     projects.unlink_dataset projects.update projects.upload_project_thumbnail
     studio.build_diagram_state
-    training.allowed_strategies training.estimate_resources training.stream_training
+    training.allowed_strategies training.estimate_resources training.save_model
+    training.stream_training
     training.training_logs training.training_metrics training.training_metrics_summary
 """
 
