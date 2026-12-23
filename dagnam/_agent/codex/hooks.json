@@ -1,7 +1,0 @@
-{
-  "hooks": {
-    "PreToolUse": [
-      { "command": ["python", "-m", "dagnam._agent.guardhook"] }
-    ]
-  }
-}

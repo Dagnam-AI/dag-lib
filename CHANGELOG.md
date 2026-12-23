@@ -7,6 +7,29 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **The agent guard did not block in releases up to 0.25.0.** Claude Code ignores the answer the
+  hook printed, `dagnam agent install` did not add the hook to any file Claude Code loads, and
+  the entry it wrote for Codex was in a form Codex does not run. So an agent could start paid
+  compute or delete things without `DAGNAM_CONFIRM=1`; only the skill's written rule applied.
+  The hook now blocks with exit code 2, and `dagnam agent install` adds it to
+  `~/.claude/settings.json` and `~/.codex/hooks.json`. **You must run `dagnam agent install`
+  again**, and in Codex approve the new hook when asked: it does not run until you trust it.
+- The guard checks a fixed list of commands, not every paid or destructive one (`audit run`,
+  `deployments resume`, `dataset delete`, `projects bulk-delete` and `hub delete` are not on it),
+  and it reads the command line only, not a script the command runs. In Claude Code on Windows it
+  covers only the Bash tool, with Git Bash installed; commands run through PowerShell are not
+  checked.
+- `--visibility public` written with a space, and a command split with a trailing backslash,
+  are now caught.
+- The guard now runs with the project directory off the Python import path, so a file in a
+  project cannot run in its place.
+- `dagnam agent install` and `uninstall` no longer replace or skip a hook file they cannot
+  read or write; they leave it as it is and say so. The file is replaced in one step, so a
+  failure cannot empty it.
+- Both commands honour `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
+
 ### Changed
 
 - dagnam 0.26 speaks API v2 only; see MIGRATING.md. A platform that does not serve API v2 raises

@@ -27,14 +27,26 @@ def cmd_agent_install(args: argparse.Namespace) -> None:
         error("No supported agent harness detected (looked for ~/.claude and ~/.codex/~/.agents).")
     print(f"Will install the Dagnam skill for: {', '.join(targets)}")
     for h in targets:
-        print(f"  {h}: {_install.plan_for(h).skill_dest}")
+        plan = _install.plan_for(h)
+        for dest in (plan.skill_dest, *plan.extra_dests):
+            print(f"  {h}: {dest}")
     if not args.yes and input("Proceed? [y/N] ").strip().lower() not in ("y", "yes"):
         print("Aborted. Nothing was installed.")
         return
     method = "symlink" if args.symlink else "copy"
-    for h in targets:
-        _install.install_harness(h, method=method)
+    done: list[str] = []
+    try:
+        for h in targets:
+            _install.install_harness(h, method=method)
+            done.append(h)
+    except (OSError, ValueError) as exc:
+        error(f"{exc}" + (f" Already installed for: {', '.join(done)}." if done else ""))
     print(f"Installed the Dagnam skill for: {', '.join(targets)}")
+    if "codex" in targets:
+        print(
+            "Codex does not run a new hook until you trust it: start Codex and approve the "
+            "Dagnam hook when it asks. Until then the guard is off."
+        )
 
 
 def cmd_agent_uninstall(args: argparse.Namespace) -> None:
@@ -47,8 +59,11 @@ def cmd_agent_uninstall(args: argparse.Namespace) -> None:
     ).strip().lower() not in ("y", "yes"):
         print("Aborted. Nothing was removed.")
         return
-    for h in targets:
-        _install.uninstall_harness(h)
+    try:
+        for h in targets:
+            _install.uninstall_harness(h)
+    except (OSError, ValueError) as exc:
+        error(str(exc))
     print(f"Removed the Dagnam skill from: {', '.join(targets)}")
 
 
