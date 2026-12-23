@@ -165,6 +165,10 @@ def _fields(p: dict[str, Any]) -> dict[str, Any]:
     return _first(p)["binding"]["fields"]
 
 
+def _params(p: dict[str, Any]) -> dict[str, Any]:
+    return _fields(p)["text"]["transform"]["params"]
+
+
 def test_named_inputs_parse_in_the_plans_order() -> None:
     only = parse_plan(plan(port_source(0, A)))[0]
     assert [field.name for field in only.inputs] == ["numbers", "text"]
@@ -223,8 +227,19 @@ PORTS_NEWER: list[tuple[str, Mutation]] = [
         "a transform this release does not know",
         lambda p: _fields(p)["text"].update(transform={"kind": "one_hot", "params": {}}),
     ),
-    ("no transform", lambda p: _fields(p)["text"].pop("transform")),
     ("an unknown input member", lambda p: _fields(p)["text"].update(window=1)),
+    (
+        "an unknown transform member",
+        lambda p: _fields(p)["text"]["transform"].update(lowercase=True),
+    ),
+    (
+        "an unknown tokenize setting",
+        lambda p: _fields(p)["text"]["transform"]["params"].update(stride=1),
+    ),
+    (
+        "a setting on number columns",
+        lambda p: _fields(p)["numbers"]["transform"]["params"].update(scale=1),
+    ),
     (
         "a self-supervised target",
         lambda p: _first(p)["binding"].update(
@@ -263,6 +278,18 @@ PORTS_MALFORMED: list[tuple[str, Mutation]] = [
         lambda p: _fields(p)["numbers"].update(columns=["price", "label"]),
     ),
     ("a target with no column", lambda p: _fields(p)["target"].update(column=None)),
+    ("no transform", lambda p: _fields(p)["text"].pop("transform")),
+    ("a transform that is not an object", lambda p: _fields(p)["text"].update(transform=1)),
+    ("no kind", lambda p: _fields(p)["text"]["transform"].pop("kind")),
+    ("a kind that is a list", lambda p: _fields(p)["text"]["transform"].update(kind=["tokenize"])),
+    ("no params to tokenize with", lambda p: _fields(p)["text"]["transform"].pop("params")),
+    ("params a list", lambda p: _fields(p)["text"]["transform"].update(params=[])),
+    ("vocab_size true", lambda p: _params(p).update(vocab_size=True)),
+    ("vocab_size as text", lambda p: _params(p).update(vocab_size="50")),
+    ("vocab_size null", lambda p: _params(p).update(vocab_size=None)),
+    ("vocab_size of one", lambda p: _params(p).update(vocab_size=1)),
+    ("sequence_length of zero", lambda p: _params(p).update(sequence_length=0)),
+    ("sequence_length below zero", lambda p: _params(p).update(sequence_length=-4)),
 ]
 
 
@@ -282,6 +309,9 @@ def test_pooled_sources_give_the_same_inputs_and_number_columns() -> None:
         parse_plan(plan(port_source(0, A), port_source(1, B, inputs=swapped)))
     with pytest.raises(DataPlanError, match="same inputs"):
         parse_plan(plan(port_source(0, A), source(1, B)))
+    otherwise_named = {"figures": NUMBERS, "text": TEXT}
+    with pytest.raises(DataPlanError, match="same inputs"):
+        parse_plan(plan(port_source(0, A), port_source(1, B, inputs=otherwise_named)))
     reordered = {"text": TEXT, "numbers": NUMBERS}
     with pytest.raises(DataPlanError, match="same inputs"):
         parse_plan(plan(port_source(0, A), port_source(1, B, inputs=reordered)))
@@ -304,3 +334,16 @@ def test_a_transform_without_params_is_the_one_with_none_in_it() -> None:
     parsed = parse_plan(plan(port_source(0, A), port_source(1, B, inputs=bare)))
     # Each source keeps its transform as it was written.
     assert parsed[1].inputs[0].transform == {"kind": "identity"}
+
+
+def test_a_name_of_32_letters_and_the_least_text_settings_are_accepted() -> None:
+    least: dict[str, Any] = copy.deepcopy(dict(TEXT))
+    least["transform"]["params"] = {"vocab_size": 2, "sequence_length": 1}
+    inputs = {"numbers": NUMBERS, "a" * 32: least}
+    assert parse_plan(plan(port_source(0, A, inputs=inputs)))[0].inputs[1].name == "a" * 32
+
+
+def test_too_many_inputs_are_counted_in_the_message() -> None:
+    nine = {f"text_{i}": {**TEXT, "column": f"caption_{i}"} for i in range(9)}
+    with pytest.raises(DataPlanError, match="9 inputs"):
+        parse_plan(plan(port_source(0, A, inputs=nine)))

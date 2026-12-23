@@ -26,8 +26,12 @@ _SOURCE_KEYS = ("position", "stream", "dataset_id", "version", "roles", "split",
 #: The most named inputs one design has.
 MAX_INPUTS = 8
 _INPUT_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
-#: What an input of a table can be in this release: text to tokenize, or number columns as they are.
-_INPUT_KINDS = ("tokenize", "identity")
+#: What an input of a table can be in this release (text to tokenize, or number columns as they are):
+#: per kind, the settings it needs and the least each may be.
+_INPUT_PARAMS: dict[str, dict[str, int]] = {
+    "tokenize": {"vocab_size": 2, "sequence_length": 1},
+    "identity": {},
+}
 _ONE_INPUT = "a field set other than input and target"
 
 
@@ -213,13 +217,10 @@ def _binding(
 def _inputs(members: Mapping[str, object], fields: Mapping[str, object]) -> tuple[PlanInput, ...]:
     """The named inputs of a binding with several, in the plan's order."""
     names = [name for name in fields if name != "target"]
-    if (
-        "target" not in fields
-        or "input" in names
-        or not 2 <= len(names) <= MAX_INPUTS
-        or not all(_INPUT_NAME.fullmatch(name) for name in names)
-    ):
+    if "target" not in fields or "input" in names or len(names) < 2:
         raise _newer(_ONE_INPUT)
+    if len(names) > MAX_INPUTS or not all(_INPUT_NAME.fullmatch(name) for name in names):
+        raise _newer(f"{len(names)} inputs, or an input name this release does not read")
     if members.get("self_supervised") is not None:
         raise _newer("a self-supervised target with several inputs")
     return tuple(_input(name, fields[name]) for name in names)
@@ -227,11 +228,18 @@ def _inputs(members: Mapping[str, object], fields: Mapping[str, object]) -> tupl
 
 def _input(name: str, value: object) -> PlanInput:
     field = _object(value, f"{name} field", ("column", "columns", "transform"))
-    raw = field.get("transform")
-    transform = dict(cast("Mapping[str, object]", raw)) if isinstance(raw, Mapping) else {}
+    transform = _object(field.get("transform"), f"{name} transform", ("kind", "params"))
     kind = transform.get("kind")
-    if kind not in _INPUT_KINDS:
-        raise _newer(f"an input transform {kind!r}")
+    if not isinstance(kind, str):
+        raise DataPlanError(f"Data plan: the {name} transform must name its kind.")
+    if kind not in _INPUT_PARAMS:
+        raise _newer(f"the transform {kind!r} for input {name}")
+    # The loader would put its own default in place of a bad setting, so refuse it here.
+    least = _INPUT_PARAMS[kind]
+    params = _object(transform.get("params", {}), f"{name} params", tuple(least))
+    for member, low in least.items():
+        if _integer(params.get(member), f"{name} {member}") < low:
+            raise DataPlanError(f"Data plan: {name} {member} must be at least {low}.")
     column, columns = field.get("column"), field.get("columns")
     if kind == "tokenize" and isinstance(column, str) and columns is None:
         return PlanInput(name, column, None, transform)
