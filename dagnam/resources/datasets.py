@@ -211,10 +211,10 @@ def upload_from_url(
     """Start a server-side dataset import from a URL and return an LRO.
 
     >>> op = dagnam.datasets.upload_from_url(
-    ...     "https://example.com/data.parquet",
+    ...     "https://example.com/data.csv",
     ...     name="remote-ds",
     ...     dataset_type="tabular",
-    ...     format="parquet",
+    ...     format="csv",
     ... )
     >>> ds = op.wait(timeout=600).result()
     """
