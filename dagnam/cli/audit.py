@@ -353,7 +353,8 @@ def register_audit(subparsers: SubParsersAction) -> None:
         help=(
             "You dealt with every create that got no answer (the delete names them): go on with"
             " the rest. Nothing is deleted while such an endpoint is still listed. A training run"
-            " without this audit's id is left as it is, never cancelled or deleted. Check"
+            " without this audit's id is left as it is, never cancelled or deleted, with the"
+            " dataset it reads; a published audit then stays until you delete that run. Check"
             " `dagnam whoami` first."
         ),
     )

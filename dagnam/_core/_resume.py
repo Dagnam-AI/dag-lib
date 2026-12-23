@@ -201,7 +201,7 @@ def resume_create[T](
     while attempt < RESUME_ATTEMPTS:
         try:
             result = send(content_key(method, url, body, attempt))
-        except DagnamError:
+        except DagnamError as exc:
             replayed, in_progress = seen()
             if replayed:
                 attempt += 1
@@ -209,6 +209,8 @@ def resume_create[T](
                 sleep(IN_PROGRESS_POLL)
                 waited += IN_PROGRESS_POLL
             else:
+                # "In progress" was a send that may be carried out, whatever refuses this one.
+                exc.after_unanswered = exc.after_unanswered or waited > 0
                 raise
             continue
         if confirm is not None and seen()[0] and not confirm(result):

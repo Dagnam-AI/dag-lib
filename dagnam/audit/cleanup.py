@@ -70,7 +70,7 @@ from dagnam.audit.cleanup_walk import (
     walk,
 )
 from dagnam.audit.lost_run import adopt_lost_runs
-from dagnam.audit.receipt_rows import Verdict, blocked, decide
+from dagnam.audit.receipt_rows import KEPT, Verdict, blocked, decide
 from dagnam.audit.serving import refuse_if_serving, serving_here
 from dagnam.audit.state import DELETED_STATE, AuditDeletedError, AuditState, load_state, save_state
 
@@ -381,7 +381,8 @@ def delete_audit(
 
     A run whose create was never answered is first looked up as a job; only one carrying this
     audit's id is deleted with the rest. A run of that dataset version without it is a ``blocked``
-    row and nothing is deleted, unless ``dealt_with``, which leaves that run as it is.
+    row and nothing is deleted, unless ``dealt_with``, which leaves that run as it is, with the
+    dataset and project it reads.
 
     Nothing is deleted either while an endpoint's create was never answered: it may be billing and
     no delete can name it, so each is a ``blocked`` row. ``dealt_with`` is the caller's word that
@@ -399,7 +400,9 @@ def delete_audit(
         receipt = {**deleted_elsewhere("delete"), "entries": forget_locally(audit_dir, state)}
         write_receipt(audit_dir, receipt)
         return receipt
-    rows = [] if assume_gone else adopt_lost_runs(client, state, dealt_with=dealt_with)
+    lost = [] if assume_gone else adopt_lost_runs(client, state, dealt_with=dealt_with)
+    spared = [r for r in lost if r["status"] == KEPT]  # said in the receipt, never a reason to stop
+    rows = [r for r in lost if r not in spared]
     rows += (
         still_listed_rows(state, client, audit_dir)
         if dealt_with
@@ -411,9 +414,13 @@ def delete_audit(
         write_receipt(audit_dir, receipt)
         return receipt
     if state.audit_id is None:
-        return delete_unpublished(
+        done = delete_unpublished(
             audit_dir, client, state, assume_gone=assume_gone, include_endpoints=include_endpoints
         )
+        if spared:
+            done["entries"] = [*done["entries"], *spared]
+            write_receipt(audit_dir, done)
+        return done
     # Before the platform's walk: it must not delete, and then find this client refusing.
     mine = unclaimed(state)
     refuse_if_serving(

@@ -381,3 +381,13 @@ def test_a_pause_still_running_is_not_recorded_as_paused(
     assert _step(state).deploy_status != "paused"
     assert "may be billing" in said
     assert "dagnam deployments delete dep-1" in said
+
+
+@pytest.mark.parametrize("reason", [CANCELLED, DELETED])
+def test_a_run_whose_create_got_no_answer_is_named_by_the_live_runs_stop(
+    audit_dir: Path, platform: FakePlatform, reason: str
+) -> None:
+    state = _state()
+    _step(state).run_status = "requested"
+
+    assert "create got no answer" in _stop(audit_dir, state, platform, reason)

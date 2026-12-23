@@ -15,7 +15,7 @@ from typing import Any, Protocol
 from dagnam._core.exceptions import DagnamError
 from dagnam._core.pagination import iter_items
 from dagnam._types import JsonObject, JsonValue, QueryValue
-from dagnam.audit.receipt_rows import NOT_ANSWERED, blocked
+from dagnam.audit.receipt_rows import KEPT, NOT_ANSWERED, blocked
 from dagnam.audit.state import AuditState, StepState
 
 RUN_REQUESTED = "requested"
@@ -46,7 +46,8 @@ def lost_jobs(
 
     ``own`` carry this audit's ``audit_id``, the one thing a run started by hand does not have;
     a local-only audit has none. A tagged job the published audit names on another candidate is
-    the website's Retrain run, and is in neither list.
+    the website's Retrain run, and is in neither list. When the create carried the audit's id
+    (``step.run_tagged``) a job without it cannot be the lost one, and ``others`` is empty.
     """
     taken = {other.training_job_id for other in state.all_steps()}
     listed = iter_items(
@@ -60,7 +61,10 @@ def lost_jobs(
         if job.get("id") in taken or not _reads(job, str(step.version_id)):
             continue
         tagged = state.audit_id is not None and job.get("audit_id") == state.audit_id
-        (own if tagged else others).append(job)
+        if tagged:
+            own.append(job)
+        elif not step.run_tagged:
+            others.append(job)
     if own:
         elsewhere = _named_elsewhere(client.get_audit(str(state.audit_id)), step)
         own = [job for job in own if job.get("id") not in elsewhere]
@@ -120,8 +124,8 @@ def not_this_audits(jobs: list[JsonObject]) -> str:
         f" version that does not carry this audit's id ({_ids(jobs)}). It may be one you started"
         " yourself, so dagnam does not take, cancel or delete it, and buys no second run while it"
         " is listed. If you do not want it, run `dagnam training cancel <id>` and `dagnam training"
-        " delete <id>`. To keep it, `dagnam audit delete` with `--unanswered-dealt-with` deletes"
-        " the rest of the audit"
+        " delete <id>`. To keep it, `dagnam audit delete` with `--unanswered-dealt-with` leaves it,"
+        " with the dataset it reads; a published audit then stays until that run is deleted"
     )
 
 
@@ -131,8 +135,34 @@ def _ids(jobs: list[JsonObject]) -> str:
 
 NOT_LISTED_YET = (
     "the create of a training run got no answer and no run of it is listed yet, so it may still"
-    " appear and bill: run `dagnam audit cancel` again in a minute"
+    " appear and bill: run `dagnam audit cancel` again in a minute; if none is listed after a few"
+    " minutes, nothing was started"
 )
+
+READ_BY_OTHER_RUN = "read_by_other_run"
+"""The ``code`` of a dataset or project left in place for a run that is not this audit's."""
+
+
+def _keep_for_other_run(state: AuditState, step: StepState) -> list[dict[str, Any]]:
+    """Keep what a run the caller is leaving reads: deleting either would end it."""
+    held = [("dataset", step.dataset_id), ("project", state.project_id)]
+    rows: list[dict[str, Any]] = []
+    for kind, item_id in held:
+        if item_id is None:
+            continue
+        if item_id not in state.kept_ids:
+            state.kept_ids.append(item_id)
+        reason = "a training run that does not carry this audit's id reads it, and is left as it is"
+        rows.append(
+            {
+                "kind": kind,
+                "id": item_id,
+                "status": KEPT,
+                "code": READ_BY_OTHER_RUN,
+                "reason": reason,
+            }
+        )
+    return rows
 
 
 def adopt_lost_runs(
@@ -142,8 +172,10 @@ def adopt_lost_runs(
 
     Returns the ``blocked`` rows of what it cannot name as its own. ``cancelling`` also reports a
     run that is not listed yet; ``dealt_with`` is the caller's word about the runs without this
-    audit's id, which are then left alone and not reported. Several runs that all carry the id
-    need no row: the platform's own cancel and delete take each.
+    audit's id, which are then left alone: their dataset and project join ``kept_ids``, with a
+    ``kept`` row each when the audit is local-only (a published one's are the platform's to
+    refuse). Several runs that all carry the id need no row: the platform's own cancel and delete
+    take each.
     """
     rows: list[dict[str, Any]] = []
     for step in state.all_steps():
@@ -162,11 +194,14 @@ def adopt_lost_runs(
             adopt_job(step, own[0])
         elif own:
             continue
+        elif others and dealt_with:
+            kept = _keep_for_other_run(state, step)
+            if state.audit_id is None:
+                rows += [row for row in kept if row not in rows]
         elif others:
-            if not dealt_with:
-                rows += [
-                    blocked("training_job", job.get("id"), not_this_audits([job])) for job in others
-                ]
+            rows += [
+                blocked("training_job", job.get("id"), not_this_audits([job])) for job in others
+            ]
         elif cancelling:
             rows.append(blocked("training_job", None, NOT_LISTED_YET, NOT_ANSWERED))
     return rows
@@ -174,6 +209,7 @@ def adopt_lost_runs(
 
 __all__ = [
     "NOT_LISTED_YET",
+    "READ_BY_OTHER_RUN",
     "RUN_REQUESTED",
     "JobListClient",
     "adopt_job",

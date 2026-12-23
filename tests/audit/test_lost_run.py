@@ -221,6 +221,63 @@ def test_a_run_started_by_hand_on_the_same_version_is_never_cancelled_or_deleted
     assert client.present["model"] == {"mv-hand"}
 
 
+def test_a_local_only_delete_keeps_what_the_run_it_leaves_reads(tmp_path: Path) -> None:
+    save_state(tmp_path, _lost(None))
+    client = _platform_with(_by_hand(status="queued"))
+
+    receipt = delete_audit(tmp_path, client, dealt_with=True)
+
+    assert (client.present["dataset"], client.present["project"]) == ({"ds-1"}, {"proj-1"})
+    assert _rows(receipt) == [("dataset", "ds-1", "kept"), ("project", "proj-1", "kept")]
+    assert receipt["audit_status"] == "deleted"
+
+
+def test_an_untagged_run_cannot_be_one_whose_create_carried_the_audit_id(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform
+) -> None:
+    platform.jobs = [_by_hand()]
+    state = _lost()
+    _step(state).run_tagged = True
+    assert submit(state, make_ctx()) is state
+    assert platform.submits == 1
+
+
+@pytest.mark.parametrize("stop", ["budget", "no_base", "catalog"])
+def test_a_rerun_that_stops_before_asking_again_keeps_the_mark(
+    make_ctx: Callable[..., StepContext],
+    platform: FakePlatform,
+    monkeypatch: pytest.MonkeyPatch,
+    stop: str,
+) -> None:
+    ctx = make_ctx(max_credits=1) if stop == "budget" else make_ctx()
+    if stop == "no_base":
+        platform.bases = []
+    if stop == "catalog":
+        monkeypatch.setattr(platform, "list_foundation_catalog", _interrupt)
+    state = _lost()
+    with suppress(KeyboardInterrupt):
+        submit(state, ctx)
+    assert platform.submits == 0
+    assert is_lost(_step(state))
+
+
+def _interrupt(*, cursor: str | None = None, limit: int | None = None) -> JsonObject:
+    raise KeyboardInterrupt
+
+
+@pytest.mark.parametrize("error", [APIError(422, "no"), AuthError("expired")])
+def test_a_refusal_after_a_capacity_wait_keeps_the_mark(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, error: DagnamError
+) -> None:
+    platform.submit_errors = [APIError(503, "at capacity", retry_after_header="1"), error]
+    ctx = make_ctx()
+    state = AuditState(project_id="proj-1")
+    state.workloads["w1"] = {CandidateKind.HEAD_TUNE: StepState(version_id="ds-1-v2")}
+    with pytest.raises(DagnamError):
+        submit(state, ctx)
+    assert is_lost(_step(state))
+
+
 def test_a_delete_of_a_published_audit_leaves_tagged_runs_to_the_platform(tmp_path: Path) -> None:
     save_state(tmp_path, _lost())
     client = _platform_with(_job("job-8"), _job("job-9"), _by_hand())

@@ -273,6 +273,7 @@ def test_a_state_whose_retired_steps_were_written_without_their_candidate_still_
         "run_id": "run-old",
         "training_job_id": "job-old",
         "run_status": "running",
+        "run_tagged": None,
         "model_version_id": None,
         "deployment_id": None,
         "key_ref": None,

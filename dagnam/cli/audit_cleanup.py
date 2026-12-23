@@ -56,6 +56,8 @@ def _cancel_under_live_run(
     from dagnam_contracts.audit import CANCELLED_SCHEMA
 
     from dagnam.audit.cleanup import ask_platform, with_unconfirmed
+    from dagnam.audit.lost_run import NOT_LISTED_YET, is_lost
+    from dagnam.audit.receipt_rows import NOT_ANSWERED, blocked
     from dagnam.audit.state import load_state
 
     state = load_state(audit_dir)
@@ -70,7 +72,14 @@ def _cancel_under_live_run(
             why += " and may have carried it out"
         fail(args, f"{busy}: {why}; stop that `dagnam audit run` (Ctrl+C), then cancel again")
     # Read again: the run may have sent a create while the platform was asked.
-    return with_unconfirmed(answer.receipt, load_state(audit_dir), audit_dir)
+    state = load_state(audit_dir)
+    # Named, never looked up here: one listed only after the platform's walk is still running.
+    lost = [
+        blocked("training_job", None, NOT_LISTED_YET, NOT_ANSWERED)
+        for step in state.all_steps()
+        if is_lost(step)
+    ]
+    return with_unconfirmed(answer.receipt, state, audit_dir, lost)
 
 
 def cmd_audit_cancel(args: argparse.Namespace) -> None:

@@ -101,6 +101,16 @@ def _stoppable(state: AuditState) -> list[str]:
     ]
 
 
+def _lost_runs(state: AuditState) -> list[str]:
+    """Each run whose create got no answer: it has no id here to stop it by."""
+    return [
+        "a training run whose create got no answer, if it reached the platform (`dagnam audit"
+        " cancel` stops it if it carries this audit's id, and names any other)"
+        for step in state.all_steps()
+        if is_lost(step)
+    ]
+
+
 def _by_hand(state: AuditState) -> list[str]:
     """What may be billing under no id: a run with no job, an endpoint whose create got no answer."""
     # A run whose create named no job cannot be cancelled by id: it is named by its run.
@@ -109,13 +119,7 @@ def _by_hand(state: AuditState) -> list[str]:
         for step in state.all_steps()
         if step.run_id and step.training_job_id is None and step.run_status not in TERMINAL_RUN
     ]
-    runs += [
-        "a training run whose create got no answer, if it reached the platform (`dagnam audit"
-        " cancel` stops it if it carries this audit's id, and names any other)"
-        for step in state.all_steps()
-        if is_lost(step)
-    ]
-    return runs + _unconfirmed(state)
+    return runs + _lost_runs(state) + _unconfirmed(state)
 
 
 def still_live(state: AuditState) -> list[str]:
@@ -229,7 +233,8 @@ def stop_cancelled(
                 (stopped if outcome == "stopped" else gone).add(made)
             if sentence is not None:
                 said.append(sentence)
-    said += [f"not checked, and it may be billing: {one}" for one in _unconfirmed(state)]
+    unnamed = [*_lost_runs(state), *_unconfirmed(state)]
+    said += [f"not checked, and it may be billing: {one}" for one in unnamed]
     if stopped or gone:
         mark_cancelled(state, stopped, gone)
     state.halted = {"reason": reason, **({"detail": "; ".join(said)} if said else {})}

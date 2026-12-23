@@ -654,9 +654,11 @@ A run of that version **without this audit's id** may be one you started yoursel
 takes, cancels or deletes it; it only names it. `audit run` then stops there, `audit cancel` shows
 it as `blocked`, and `audit delete` deletes nothing until you either delete the run yourself
 (`dagnam training cancel <id>`, `dagnam training delete <id>`) or pass `--unanswered-dealt-with`,
-which deletes the rest and leaves the run as it is. A `--local-only` audit's runs carry no id, so
-all of them are only named. If `audit cancel` finds no run listed yet, it says so and exits 1: run
-it again in a minute.
+which deletes the rest and leaves the run as it is, with the dataset it reads (and, for a
+`--local-only` audit, the project); a published audit then stays, with that dataset, until you
+delete the run. A `--local-only` audit's runs carry no id, so all of them are only named. If
+`audit cancel` finds no run listed yet, it says so and exits 1: run it again in a minute; if none
+is listed after a few minutes, nothing was started.
 
 If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
 made), the endpoint may exist and be billing although no id of it reached this machine. The next

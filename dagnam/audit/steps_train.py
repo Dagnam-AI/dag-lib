@@ -28,6 +28,7 @@ from dagnam.audit.candidates import CANDIDATES, CandidateKind
 from dagnam.audit.lost_run import (
     RUN_REQUESTED,
     adopt_job,
+    is_lost,
     lost_jobs,
     not_this_audits,
     several_runs,
@@ -145,12 +146,18 @@ def _create_run(ctx: StepContext, payload: JsonObject) -> JsonObject:
     this loop is the long horizon a single-GPU queue needs.
     """
     deadline = ctx.now() + ctx.run_timeout
+    asked_before = False
     while True:
         try:
             return ctx.client.create_foundation_run(payload)
-        except APIError as exc:
-            if exc.status_code != CAPACITY_STATUS or ctx.now() >= deadline:
+        except DagnamError as exc:
+            # The client counts one call's sends: an earlier pass may have made the run.
+            exc.after_unanswered = exc.after_unanswered or asked_before
+            if not (isinstance(exc, APIError) and exc.status_code == CAPACITY_STATUS):
                 raise
+            if ctx.now() >= deadline:
+                raise
+            asked_before = True
             delay = parse_retry_after(exc.retry_after_header, cap=ctx.run_timeout)
             ctx.sleep(delay if delay is not None else CAPACITY_RETRY_DEFAULT_SECONDS)
 
@@ -181,7 +188,8 @@ def submit(state: AuditState, ctx: StepContext) -> AuditState:
     step = ctx.step(state)
     if step.run_id is not None or step.training_job_id is not None:
         return state
-    if step.run_status == RUN_REQUESTED:
+    lost = is_lost(step)
+    if lost:
         own, others = lost_jobs(ctx.client, state, step)
         if len(own) == 1:
             step.base = _base_name(ctx, own[0])
@@ -189,8 +197,8 @@ def submit(state: AuditState, ctx: StepContext) -> AuditState:
             return state
         if own or others:
             raise DagnamError(several_runs(own) if own else not_this_audits(others))
-        step.run_status = None  # the platform lists no run for that ask: ask again
-    ceiling = _TRAINING_CEILING[ctx.spec.kind]
+    # A marked candidate's ceiling is in what was spent already, and only an answer clears the mark.
+    ceiling = 0 if lost else _TRAINING_CEILING[ctx.spec.kind]
     if over_budget(state, ctx, ceiling + projected_replay(ctx.holdout_rows()), ctx.label):
         return state
     base = pick_base(ctx)
@@ -211,8 +219,9 @@ def submit(state: AuditState, ctx: StepContext) -> AuditState:
     if state.audit_id is not None:
         # Written on the run by the platform at creation, so the audit's delete finds it.
         payload["audit_id"] = state.audit_id
-    step.run_status = RUN_REQUESTED
-    save_state(ctx.audit_dir, state)
+    if not lost:  # an earlier ask that may stand keeps its own record
+        step.run_status, step.run_tagged = RUN_REQUESTED, state.audit_id is not None
+        save_state(ctx.audit_dir, state)
     try:
         run = _create_run(ctx, payload)
     except QuotaExceededError as exc:

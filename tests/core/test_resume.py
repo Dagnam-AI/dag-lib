@@ -147,6 +147,18 @@ def test_an_in_progress_answer_that_never_clears_is_raised_after_the_markers_lif
     assert sum(sleeps) == IN_PROGRESS_SECONDS
 
 
+def test_a_refusal_after_an_in_progress_wait_may_follow_a_send_that_landed() -> None:
+    answers = [APIError(409, "in progress"), APIError(422, "refused")]
+
+    def send(_key: str) -> str:
+        raise answers.pop(0)
+
+    seen = [(False, True), (False, False)]
+    with pytest.raises(APIError, match="refused") as raised:
+        resume_create(send, lambda: seen.pop(0), "POST", URL, BODY, sleep=lambda _s: None)
+    assert raised.value.after_unanswered
+
+
 def test_any_other_first_hand_failure_is_raised_at_once() -> None:
     def send(_key: str) -> str:
         raise APIError(500, "boom")

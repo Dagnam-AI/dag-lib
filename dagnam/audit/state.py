@@ -64,6 +64,8 @@ class StepState:
     run_id: str | None = None
     training_job_id: str | None = None
     run_status: str | None = None
+    run_tagged: bool | None = None
+    """Whether the create of a run still marked as unanswered carried the audit's id."""
     model_version_id: str | None = None
     deployment_id: str | None = None
     key_ref: str | None = None
