@@ -829,26 +829,27 @@ The hook asks before these, as CLI commands and as SDK calls:
 It does not ask before pausing, uploads and model pushes that are not made public, or edits to
 names and descriptions.
 
-The hook is a safety net with limits:
+The hook guards against an agent's honest mistakes, not a hostile author. It reads the text of
+the command line with quotes and backslashes removed, and counts the guarded actions named in it:
 
-- It matches the text of the command line. It does not see what a script runs, a request sent
-  straight to the API (only the license acceptance route is checked), a resource module
-  imported under another name (`from dagnam.resources import training as t`), or a quoted or
-  variable word (`dagnam training "create"`, `--visibility $V`).
-- `DAGNAM_CONFIRM=1` confirms the one command it is written in front of. Each further guarded
-  command (after `&&`, `;` or `|`, on a new line, or inside `$(...)`) needs its own. A string
-  given to `bash -c`, `sh -c`, `eval` or `ssh` is read as commands: put the prefix in front of
-  each command inside it, or in front of the whole for a single one.
-- A guarded line the hook cannot read for certain is refused: an unclosed quote, a `case` or
-  nested backticks inside a substitution, strings nested very deeply.
-- One program runs under one confirmation, however much it does: a script with two calls
-  (`python -c`, a here-document), a loop, `xargs`, `find -exec`, or a shell function that is
-  defined once and called many times.
-- A shell the hook does not recognise by name (`"bash" -c`, `| $SHELL`, `trap`, `parallel`,
-  `source /dev/stdin`) has its string read as one command.
-- It can ask where nothing would run: a comment or a second command that only names a guarded
-  action (`grep 'visibility: public'` after a confirmed command) needs a prefix or has to be
-  dropped, and so does a commit message passed through `$(cat <<'EOF' ... )`.
+- **One guarded command per call.** Two or more are refused, even with `DAGNAM_CONFIRM=1` on
+  each, and so is one program that names two (`python -c`, a here-document, a `bash -c` or `ssh`
+  string).
+- **One needs `DAGNAM_CONFIRM=1`** where a command starts: at the start of the line, after `;`,
+  `&&`, `|`, `(` or `{`, on a new line, or first inside a quoted string
+  (`ssh box 'DAGNAM_CONFIRM=1 ...'`).
+
+Its limits:
+
+- **Loops count once.** A loop, `xargs`, `find -exec` or a function that runs one named command
+  many times runs under one confirmation.
+- **Scripts are not seen.** It does not see what a script file runs, a request sent straight to
+  the API (only the license acceptance route is checked), a resource module imported under
+  another name (`from dagnam.resources import training as t`), or a command or value held in a
+  variable (`--visibility $V`).
+- It does not read the shell, so text that only names a guarded action counts too: a comment, a
+  `grep delete_project` beside the command, a commit message, or an import by name next to its
+  call (write `dagnam.delete_dataset(...)`). Run the guarded command alone.
 - In Claude Code on Windows it covers only the Bash tool, with Git Bash installed. Without Git
   Bash, and for the PowerShell tool, nothing is blocked. Codex on Windows has not been tested.
 - A project whose `.claude/settings.json` sets `disableAllHooks` turns it off.

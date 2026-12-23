@@ -260,6 +260,7 @@ def test_every_cli_command_is_classified() -> None:
 def test_a_costly_command_is_denied(path: str) -> None:
     flags = GUARDED_CLI[path]
     assert _denied(f"dagnam {path} x {flags}")
+    assert not _denied(f"DAGNAM_CONFIRM=1 dagnam {path} x {flags}")  # one action, not two
     assert _denied("dagnam " + " \\\n  ".join(path.split()) + f" x {flags}")
     if flags:
         assert not _denied(f"dagnam {path} x")
@@ -319,6 +320,7 @@ def test_every_sdk_call_is_classified() -> None:
 @pytest.mark.parametrize("qualified", GUARDED_SDK.split())
 def test_a_costly_call_is_denied(qualified: str) -> None:
     assert _denied(_call(qualified))
+    assert not _denied(f"DAGNAM_CONFIRM=1 {_call(qualified)}")  # one action, not two
 
 
 @pytest.mark.parametrize("qualified", FREE_SDK.split())

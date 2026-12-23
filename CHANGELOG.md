@@ -24,12 +24,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Security
 
-- **One `DAGNAM_CONFIRM=1` no longer lets a whole command line through the agent guard.** It
-  confirms the one command it is written in front of, so each further guarded command (after
-  `&&`, `;` or `|`, on a new line, inside `$(...)`, or a second one in a `bash -c` string) needs
-  its own. A guarded line the hook cannot read for certain, such as one with an unclosed quote,
-  is refused. One program still runs under one confirmation: a script with two calls, a loop,
-  `xargs`, `find -exec` or a shell function called many times.
+- **One `DAGNAM_CONFIRM=1` no longer lets a whole command line through the agent guard.** The
+  guard counts the guarded actions a call names, with quotes and backslashes removed: two or more
+  are refused, even with the prefix, so run one guarded command per call. One needs the prefix
+  where a command starts. A quoted command word (`dagnam training "delete"`) is now caught. A
+  loop counts once, and what a script runs is still not seen.
 
 ## [0.26.0rc2] - 2026-12-22
 
