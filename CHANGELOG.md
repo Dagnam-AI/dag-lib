@@ -12,6 +12,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - A CSV or TSV column that starts with 100 whole numbers and holds a word or a decimal further down
   loads; it stopped the load before. In a JSON table such a column keeps its decimals; they were cut
   off without an error.
+- A blank line in a CSV or TSV file is no longer a row of empty values: it is skipped, as the
+  platform skips it. A table with blank lines so has fewer rows than before, and another train,
+  validation and test split. A line of separators alone is still a row.
 
 ### Added
 
