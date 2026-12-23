@@ -23,6 +23,7 @@ from dagnam._core.exceptions import (
     ProjectNotFoundError,
     TrainingJobNotFoundError,
     TrainingStateError,
+    VersionKeptError,
 )
 from dagnam._types import JsonArray, JsonObject
 from dagnam.audit.cleanup_kinds import CleanupClient
@@ -174,6 +175,8 @@ class WorldClient(ListsDeployments):
         found = self.world.res.get(version_id)
         if found is None or found.kind != "model_version" or not found.alive:
             raise ModelNotFoundError(version_id)
+        if found.served_by:  # the platform refuses a version an endpoint serves
+            raise VersionKeptError({"status": "kept", "code": "weights_served"})
         found.revoked = True
         if found.bytes:
             found.bytes = False

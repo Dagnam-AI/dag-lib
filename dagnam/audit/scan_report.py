@@ -23,7 +23,7 @@ from dagnam.audit.economics import Verdict, customer_verdict, price_workload, re
 from dagnam.audit.prices import PriceTable
 from dagnam.audit.readers.messages import TOOL_CALL_NOTE
 from dagnam.audit.redact import PII_POLICY
-from dagnam.audit.state import DELETE_WAITING_STATE, AuditState, load_state, save_state
+from dagnam.audit.state import AuditState, load_state, refuse_waiting_scan, save_state
 from dagnam.audit.steps_train import credits_spent
 from dagnam.audit.thresholds import (
     MAX_UNSTRUCTURED_SHARE,
@@ -334,7 +334,8 @@ def write_scan(
     workloads unless ``force``; forced, the answers a rewritten holdout's replay
     had already kept are stale and are removed. Old candidates are retired for
     cleanup; the next run starts fresh. Published runs require a new ``--out``
-    even with ``force``. The caller holds ``out_dir``'s lock.
+    even with ``force``, and so does a directory whose delete is still waiting
+    (:class:`~dagnam.audit.state.AuditDeletedError`). The caller holds ``out_dir``'s lock.
 
     A rescan removes only a workload folder that this directory's previous
     scan report lists and the new scan no longer derives, and then only the
@@ -373,6 +374,7 @@ def write_scan(
     check_writable(out_dir / SCAN_JSON)
     changed = superseded_workloads(out_dir, datasets)
     state = load_state(out_dir)
+    refuse_waiting_scan(state.halted, out_dir)  # the next delete would remove the new rows
     if changed and (not force or state.audit_id is not None):
         raise SupersededRunError(out_dir, changed, published=state.audit_id is not None)
     if changed:
@@ -383,8 +385,7 @@ def write_scan(
         state.retired_cost_credits += credits_spent(superseded, out_dir)
         for workload_id in changed:
             state.retired.extend(state.workloads.pop(workload_id).values())
-        if state.halted != DELETE_WAITING_STATE:  # only a delete ends that wait
-            state.halted = None
+        state.halted = None
         state.pending_audit = None  # a create body of the old rows: the next run builds its own
         save_state(out_dir, state)
     for workload_id in dropped:

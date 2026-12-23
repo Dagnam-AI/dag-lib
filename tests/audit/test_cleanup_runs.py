@@ -196,5 +196,5 @@ def test_a_directory_waiting_on_your_run_is_not_cancelled_or_run_again(
     delete_audit(tmp_path, client)
 
     assert load_state(tmp_path).halted == DELETE_WAITING_STATE
-    with pytest.raises(AuditDeletedError, match="delete that run"):
+    with pytest.raises(AuditDeletedError, match="once that run or endpoint is gone"):
         cancel_audit(tmp_path, client)

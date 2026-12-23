@@ -7,7 +7,8 @@ id, reads it back, and records a row. Three rules keep it from destroying what i
 directory's: an id the walk or the platform marked kept (``kept_ids``) is never touched; a dataset
 that a project this directory did not create uses is kept (``in_use_elsewhere``); a dataset or
 project that a run which is not the audit's uses is kept until that run is gone
-(:func:`~dagnam.audit.lost_run.other_run_row`); and a walk in
+(:func:`~dagnam.audit.lost_run.other_run_row`), and a model version a deployment or a run uses
+(the purge refuses it) until nothing uses it (:func:`waits_on`); and a walk in
 which this key is not PROVEN to see the account proves nothing: not-found is what a key from
 another account is told, and a walk that also lost an id to a 5xx cannot tell the two apart. Only
 what the owner's account alone can produce is proof: this very key's earlier confirmation of a
@@ -48,7 +49,7 @@ from dagnam.audit.cleanup_local import (
     unanswered_name,
     write_receipt,
 )
-from dagnam.audit.lost_run import READ_BY_OTHER_RUN, other_run_row
+from dagnam.audit.lost_run import READ_BY_OTHER_RUN, WAITS_FOR_RUNS, other_run_row
 from dagnam.audit.never_served import version_endpoints
 from dagnam.audit.receipt_rows import (
     ALREADY_ABSENT,
@@ -68,6 +69,16 @@ OWNER_ONLY_READS = frozenset({"deployment", "training_job"})
 """The kinds whose read answers only the owner's account (the rest can be public)."""
 PROJECT_HELD = "project_held"
 """The ``code`` of the project row this client writes while something in it was not removed."""
+
+
+def waits_on(keep_served_weights: bool) -> frozenset[str]:
+    """The row codes a later delete asks about again.
+
+    A purge refused because the version is in use may be for some hours (a run) or for good (a
+    deployment the owner keeps), and the refusal does not say which: it is waited for unless the
+    caller says to leave the version (``keep_served_weights``).
+    """
+    return WAITS_FOR_RUNS if keep_served_weights else WAITS_FOR_RUNS | {WEIGHTS_SERVED}
 
 
 def proven(
@@ -104,7 +115,7 @@ def proven(
 def _answered_positively(row: dict[str, Any]) -> bool:
     """A row only the owner's account can have: a delete or stop that succeeded, or a purge's keep.
 
-    So is a keep for a listed run: a run list is the workspace's own. A keep from the platform's own purge (a version a live endpoint serves) is the owner's alone.
+    So is a keep for a listed run: a run list is the workspace's own. A keep from the platform's own purge (a version in use) is the owner's alone.
     The two keeps this client writes itself prove nothing: ``project_held`` and ``in_use_elsewhere``
     (the latter is read from links another account may have made).
     """
@@ -195,8 +206,8 @@ def walk(
 
     A dataset another project uses is kept, not deleted, and so is a dataset or project that a
     run the audit does not record uses; one whose links or runs cannot be read is a ``blocked``
-    row. The project stays while anything in it was not removed, or weights an endpoint of the
-    owner's still serves were kept.
+    row. The project stays while anything in it was not removed, or weights a deployment or a run
+    still uses were kept.
     """
     own_jobs = recorded_ids(state)["training_job"]
     rows: list[dict[str, Any]] = []
@@ -328,6 +339,7 @@ def delete_unpublished(
     *,
     assume_gone: bool = False,
     include_endpoints: bool = False,
+    keep_served_weights: bool = False,
 ) -> dict[str, Any]:
     """Delete every recorded id of an unpublished audit, write ``deleted.json``, then local files.
 
@@ -338,10 +350,10 @@ def delete_unpublished(
     Each id is deleted and re-read expecting not-found; a refusal, a failure, or a delete that
     still reads back is that id's ``blocked`` row, never the end of the walk. A registry version
     goes through its own purge route (``blocked [platform_only]`` when the platform has none; a
-    version the owner serves from another endpoint is kept), never through the registry entry
+    version a deployment or a run uses is kept), never through the registry entry
     around it. The local rows and keys go unless an endpoint is still up; the state is marked
-    deleted only when nothing is left; with something kept for another run it is marked as
-    waiting for that run instead. When no answer proves the key sees the owner's account
+    deleted only when nothing is left; with something kept while another run or a deployment uses
+    it (:func:`waits_on`) it is marked as waiting instead. When no answer proves the key sees the owner's account
     (every id not found, say) the walk changes nothing local (see the module docstring) unless
     ``assume_gone``.
     """
@@ -358,7 +370,7 @@ def delete_unpublished(
     left = [r for r in rows if decide(r).verdict is Verdict.LEFT]
     up = any(r.get("kind") == "deployment" for r in left)
     unanswered_id = any(r.get("code") == NOT_ANSWERED for r in rows)
-    waiting = any(r.get("code") == READ_BY_OTHER_RUN for r in rows)
+    waiting = any(r.get("code") in waits_on(keep_served_weights) for r in rows)
     local = forget_locally(
         audit_dir, state, keep_keys=up or unanswered_id, settled=not left, waiting=waiting
     )
@@ -408,5 +420,6 @@ __all__ = [
     "remember",
     "unclaimed",
     "unclaimed_to_delete",
+    "waits_on",
     "walk",
 ]

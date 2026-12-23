@@ -18,10 +18,10 @@ from tests.cli._audit_dirs import (
     published_dir,
 )
 
-from dagnam._core.exceptions import APIError
+from dagnam._core.exceptions import APIError, VersionKeptError
 from dagnam._types import JsonObject
 from dagnam.audit.cleanup import DELETED_FILE
-from dagnam.audit.state import load_state
+from dagnam.audit.state import DELETED_STATE, load_state
 
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, PytestMonkeyPatch, StrCapture
@@ -104,19 +104,26 @@ def test_what_the_platform_keeps_on_purpose_is_not_deleted_and_is_not_a_failed_d
 ) -> None:
     """A project with the owner's other work, weights another deployment serves: not the audit's."""
     fake = _platform(monkeypatch, r.designed(*r.receipt_rows_of(kept_on_purpose_receipt())))
+    fake.purge_errors = {
+        "mv-2": VersionKeptError(
+            {"status": "kept", "code": "weights_served", "message": r.WEIGHTS_SERVED}
+        )
+    }
 
-    assert run_cli(["audit", "delete", str(published), "--yes"]) == 0
+    assert run_cli(["audit", "delete", str(published), "--yes", "--keep-served-weights"]) == 0
 
-    assert fake.call_log == [("delete_audit", "audit-1")]
+    assert fake.call_log == [("delete_audit", "audit-1"), ("purge_model_version", "mv-2")]
     assert fake.present["project"] == {"proj-1"}
     assert fake.present["model"] == {"mv-2"}
     captured = capsys.readouterr()
     assert f"project proj-1: kept [project_held] ({r.PROJECT_HELD})" in captured.out
     assert f"model_version mv-2: kept [weights_served] ({r.WEIGHTS_SERVED})" in captured.out
     last = " ".join(captured.err.split())
-    assert "Everything the audit created is deleted, except 3 items kept on purpose" in last
+    assert "except 1 model version still in use, left in your account as you asked" in last
+    assert "2 more kept on purpose" in last
     state = load_state(published)
-    assert state.kept_ids == ["proj-1", "entry-2", "mv-2"]
+    assert state.halted == DELETED_STATE
+    assert state.kept_ids == ["proj-1", "entry-2"]
     written = json.loads((published / DELETED_FILE).read_text(encoding="utf-8"))
     assert [
         f"{row['kind']} {row['id']}" for row in written["entries"] if row["status"] == "kept"

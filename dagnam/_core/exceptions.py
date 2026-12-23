@@ -327,7 +327,8 @@ class VersionKeptError(ModelError):
     """A version purge the platform refused and answered as a ``kept`` decision (409).
 
     ``row`` is the receipt row of the decision (``kind``, ``id``, ``status``, ``code``,
-    ``message``): a deployment or the model catalogue uses the weights, so they stay.
+    ``message``): a deployment, a training run or the model catalogue uses the weights, so they
+    stay.
     """
 
     def __init__(self, row: Mapping[str, object]):

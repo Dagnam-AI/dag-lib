@@ -254,10 +254,10 @@ def _offer_claim(args: argparse.Namespace, audit_dir: Path, client: DagnamClient
     """
     from dagnam.audit.claims import CLAIMABLE, ClaimError, claim_recorded
     from dagnam.audit.cleanup import recorded_ids
-    from dagnam.audit.state import DELETED_STATE, load_state, save_state
+    from dagnam.audit.state import DELETE_WAITING_STATE, DELETED_STATE, load_state, save_state
 
     state = load_state(audit_dir)
-    if state.halted == DELETED_STATE:
+    if state.halted in (DELETED_STATE, DELETE_WAITING_STATE):
         return  # a deleted audit has nothing to claim for
     ids = recorded_ids(state)
     named = [
@@ -298,6 +298,7 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
     """
     from dagnam._core.exceptions import EndpointsServingError
     from dagnam.audit.cleanup import DELETED_FILE, delete_audit, receipt_rows
+    from dagnam.audit.cleanup_kinds import WEIGHTS_SERVED
     from dagnam.audit.lost_run import READ_BY_OTHER_RUN
     from dagnam.audit.receipt_rows import DEPLOYMENT_ADOPTED, KEPT
     from dagnam.audit.state import AuditBusyError, lock_audit
@@ -321,6 +322,7 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
                 assume_gone=args.already_deleted,
                 dealt_with=args.unanswered_dealt_with,
                 include_endpoints=args.include_endpoints,
+                keep_served_weights=args.keep_served_weights,
             )
     except EndpointsServingError as exc:
         _refuse_serving(args, audit_dir, exc)
@@ -340,6 +342,8 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
     hint = gone_hint(receipt, audit_dir)
     # Without it, the next delete stops again at a run that is still not listed.
     dealt_with = " --unanswered-dealt-with" if args.unanswered_dealt_with else ""
+    if args.keep_served_weights:
+        dealt_with += " --keep-served-weights"
     if status:
         still = "artifact is" if left == 1 else "artifacts are"
         what = (
@@ -359,18 +363,47 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
         for row in receipt_rows(receipt)
         if row.get("status") == KEPT and row.get("code") == DEPLOYMENT_ADOPTED
     )
+    served = sum(
+        1
+        for row in receipt_rows(receipt)
+        if row.get("kind") == "model_version"
+        and row.get("status") == KEPT
+        and row.get("code") == WEIGHTS_SERVED
+    )
     waiting = sum(1 for row in receipt_rows(receipt) if row.get("code") == READ_BY_OTHER_RUN)
-    others = kept - chosen - waiting  # both are kept rows, so this is never negative
+    if not args.keep_served_weights:
+        waiting += served
+    left_as_asked = served if args.keep_served_weights else 0
+    others = kept - chosen - waiting - left_as_asked  # each is a kept row: never negative
     endpoints = f"{chosen} endpoint{'' if chosen == 1 else 's'} you chose to keep"
+    as_asked = (
+        f"{left_as_asked} model version{'' if left_as_asked == 1 else 's'} still in use, left in"
+        " your account as you asked"
+    )
     if waiting:
+        more = f" {others} more kept on purpose: not the audit's to remove." if others else ""
+        if left_as_asked:
+            more += f" Also {as_asked}."
+        running = f" Also left running: {endpoints}." if chosen else ""
+        finish_now = (
+            " To finish without waiting for a model version and leave it in your account, add"
+            " --keep-served-weights."
+            if served and not args.keep_served_weights
+            else ""
+        )
+        print(
+            f"The audit is deleted, except {waiting} {'item' if waiting == 1 else 'items'} kept"
+            f" while a run or an endpoint uses {'it' if waiting == 1 else 'them'} (kept above):"
+            " once that run or endpoint is gone,"
+            f" `dagnam audit delete {shlex.quote(str(audit_dir))}{dealt_with}` removes"
+            f" {'it' if waiting == 1 else 'them'}.{finish_now}{more}{running}",
+            file=sys.stderr,
+        )
+    elif left_as_asked:
         more = f" {others} more kept on purpose: not the audit's to remove." if others else ""
         running = f" Also left running: {endpoints}." if chosen else ""
         print(
-            f"The audit is deleted, except {waiting} {'item' if waiting == 1 else 'items'} kept"
-            " while a run that is not this audit's uses"
-            f" {'it' if waiting == 1 else 'them'} (kept above): delete that run, then"
-            f" `dagnam audit delete {shlex.quote(str(audit_dir))}{dealt_with}` removes"
-            f" {'it' if waiting == 1 else 'them'}.{more}{running}",
+            f"The audit is deleted, except {as_asked} (kept above).{more}{running}",
             file=sys.stderr,
         )
     elif others and chosen:

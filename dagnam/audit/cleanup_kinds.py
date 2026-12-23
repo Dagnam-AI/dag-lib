@@ -95,7 +95,8 @@ class CleanupClient(EndpointClient, ListClient, RunListClient, Protocol):
     def purge_model_version(self, version_id: str) -> JsonObject | None:
         """``DELETE /v2/registry/versions/{id}``: this one version's weights, never its entry.
 
-        Idempotent; answers one receipt row, refuses (409) a version a deployment serves.
+        Idempotent; answers one receipt row, refuses (409) a version a deployment or a
+        training run uses.
         """
         ...
 
@@ -149,11 +150,11 @@ def _purge_version(client: CleanupClient, version_id: str) -> JsonObject | None:
 
 
 def _kept_row(version_id: str, detail: Mapping[str, object]) -> JsonObject:
-    """The ``kept`` row for a purge the platform refused because a live endpoint serves the version.
+    """The ``kept`` row for a purge the platform refused because the version is in use.
 
     ``detail`` is the platform's own decision (``status: kept``, read from the response by the
     client): the version is not this audit's to remove, so it is ``kept`` -- never ``blocked`` --
-    and an unpublished delete finishes around it.
+    and a delete waits for it (:func:`~dagnam.audit.cleanup_walk.waits_on`).
     """
     reason = _words(str(detail.get("message") or detail.get("reason") or WEIGHTS_SERVED))
     code = short_error_text(str(detail.get("code") or detail.get("error") or WEIGHTS_SERVED))
@@ -203,7 +204,7 @@ GONE_STATUSES = frozenset({"deleted", "already_absent"})
 IN_USE_ELSEWHERE = "in_use_elsewhere"
 """The ``code`` of a dataset left alone because a project this directory did not create uses it."""
 WEIGHTS_SERVED = "weights_served"
-"""The ``code`` of a version a live endpoint serves: the purge refuses (409) and keeps it."""
+"""The ``code`` of a version a deployment or a training run uses: the purge refuses (409) it."""
 type Get = Callable[[CleanupClient, str], JsonObject]
 type Stop = Callable[[CleanupClient, str], dict[str, Any]]
 

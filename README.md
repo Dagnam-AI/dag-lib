@@ -668,9 +668,19 @@ runs that read each dataset and belong to the project. One the audit did not rec
 you started by hand on its data, keeps that dataset or project: the receipt shows it as `kept
 [read_by_other_run]` and the command does not fail for it. The exit status and the receipt's
 `audit_status` do not cover such rows: the item is still there. The directory is not marked deleted
-but waiting (`delete_waiting`): `audit run` and `audit cancel` refuse it, and `audit delete` after
-you delete that run removes what was kept. A run list that
+but waiting (`delete_waiting`): `audit run`, `audit cancel` and `audit scan` refuse it (scan into a
+new `--out`), and `audit delete` after you delete that run removes what was kept. A run list that
 cannot be read is a `blocked` row and nothing it covers is deleted: run the delete again.
+
+**Weights that are in use.** The platform does not remove a model version that a deployment or a
+training run uses: the receipt shows it as `kept [weights_served]`, and the command does not fail for
+it. A run ends and an endpoint can be deleted, so the delete waits for this too, for a published
+audit as for a `--local-only` one: the directory is marked waiting, and each later `audit delete`
+tries the version again and removes it once nothing uses it. If you mean to keep what uses it, run
+`dagnam audit delete ./audit --keep-served-weights` (`keep_served_weights=True` in Python): a version
+that nothing uses is still removed, one in use stays in your account with the project around it, and
+the directory is finished. For a published audit the model entry and the project that the platform
+kept around the version stay; delete them on the website when you no longer need them.
 
 If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
 made), the endpoint may exist and be billing although no id of it reached this machine. The next
@@ -717,8 +727,9 @@ An audit that was never published (`--local-only`, or a run that never reached `
 no platform record, so `state.json`'s own ids -- only what this directory created -- are stopped
 and deleted from here, each re-read to confirm it is gone; a registry version is purged through its
 own route (`DELETE /v2/registry/versions/{id}`), never by deleting its registry entry, and one the
-platform cannot purge is reported `blocked [platform_only]`; one a live endpoint serves is refused
-by the platform and shown as `kept [weights_served]` (the delete finishes around it). A dataset a
+platform cannot purge is reported `blocked [platform_only]`; one a deployment or a training run uses
+is refused by the platform and shown as `kept [weights_served]` (the delete waits for it, see
+above). A dataset a
 project this directory did not create has linked (a deleted project you can still restore counts)
 is `kept [in_use_elsewhere]`, never deleted, and
 recorded in `state.json` so no later walk or cancel touches it; if the owner's projects cannot be

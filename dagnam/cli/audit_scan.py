@@ -158,7 +158,7 @@ def cmd_audit_scan(args: argparse.Namespace) -> None:
     from dagnam.audit import NoTracesError, scan_export
     from dagnam.audit.readers import MAPPABLE_SOURCES, ExportInputError
     from dagnam.audit.scan_report import SupersededRunError, write_scan
-    from dagnam.audit.state import AuditBusyError, load_state, lock_audit
+    from dagnam.audit.state import AuditBusyError, AuditDeletedError, load_state, lock_audit
     from dagnam.audit.workspace import UnsafeWorkloadsError
 
     # An audit directory named through a link (a temp or home directory often is one) is the
@@ -206,7 +206,7 @@ def cmd_audit_scan(args: argparse.Namespace) -> None:
                 price_table=scan.table,
                 force=args.force,
             )
-    except (AuditBusyError, SupersededRunError, UnsafeWorkloadsError) as exc:
+    except (AuditBusyError, AuditDeletedError, SupersededRunError, UnsafeWorkloadsError) as exc:
         fail(args, str(exc))
     emit_result(report.to_json(), output=None, json_stdout=args.json, render_human=_render_scan)
     for line in retired_notice(retired_live(load_state(out)), out):

@@ -367,5 +367,14 @@ def register_audit(subparsers: SubParsersAction) -> None:
             " is serving."
         ),
     )
+    delete.add_argument(
+        "--keep-served-weights",
+        action="store_true",
+        help=(
+            "Do not wait for a model version that a deployment or a training run still uses:"
+            " finish the delete and leave that version in your account. One that nothing uses"
+            " now is still deleted."
+        ),
+    )
     delete.add_argument("--json", action="store_true", help="Print the receipt as JSON.")
     delete.set_defaults(func=cmd_audit_delete)

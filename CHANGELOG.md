@@ -44,6 +44,12 @@ below, and these changes made after 0.26.0rc2.
   named, and a delete after that run is gone removes it; until then `audit run` and `audit cancel`
   refuse the directory. A run list that cannot be read deletes nothing it covers: run the delete
   again.
+- **`dagnam audit delete` now comes back for weights that were in use.** A model version the
+  platform keeps because a deployment or a training run uses it (`kept [weights_served]`) no longer
+  ends the delete for good: the directory waits, and a later `audit delete` removes the version once
+  nothing uses it, for published and `--local-only` audits. `--keep-served-weights`
+  (`keep_served_weights=True`) finishes the delete and leaves a version that is still in use.
+  `audit scan` refuses a directory that waits: scan into a new `--out`.
 - **A training run whose create got no answer is no longer lost to an audit.** `dagnam audit run`
   marks the candidate before it submits, and a marked one takes the job its project lists for that
   dataset version with this audit's id, instead of submitting a second paid run (a rerun more than

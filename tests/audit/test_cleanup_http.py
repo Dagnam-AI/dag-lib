@@ -27,7 +27,7 @@ from dagnam.audit.cleanup import (
 )
 from dagnam.audit.cleanup_local import unanswered
 from dagnam.audit.receipt_rows import exit_status
-from dagnam.audit.state import DELETED_STATE, AuditState, StepState, load_state, save_state
+from dagnam.audit.state import DELETE_WAITING_STATE, AuditState, StepState, load_state, save_state
 
 if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
@@ -66,7 +66,7 @@ def test_the_real_client_reads_weights_served_as_a_kept_row(requests_mock: Reque
     assert "uses this version" in str(exc.value)
 
 
-def test_a_version_a_live_endpoint_serves_is_kept_and_the_unpublished_delete_finishes(
+def test_a_version_a_live_endpoint_serves_is_kept_and_the_unpublished_delete_waits(
     audit_dir: Path, requests_mock: RequestsMocker
 ) -> None:
     state = _state(audit_dir)
@@ -80,7 +80,7 @@ def test_a_version_a_live_endpoint_serves_is_kept_and_the_unpublished_delete_fin
     assert "uses this version" in kept["reason"]
     assert rows[("project", "proj-1")]["code"] == "project_held"
     assert exit_status(receipt_rows(receipt), receipt.get("audit_status"), verb="delete") == 0
-    assert load_state(audit_dir).halted == DELETED_STATE
+    assert load_state(audit_dir).halted == DELETE_WAITING_STATE
     assert [r.method for r in requests_mock.request_history] == ["DELETE"]  # nothing else was asked
 
 

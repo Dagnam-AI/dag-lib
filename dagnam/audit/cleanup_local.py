@@ -348,7 +348,7 @@ def forget_locally(
     ``state.json`` itself stays, with every id it recorded. With ``keep_keys`` -- an endpoint
     is still up, and its key is the only way to call it -- the keys and the rows stay too. The
     state is marked deleted only when ``settled`` (nothing of the audit's is left on the platform)
-    and every local file went; ``waiting`` (something is kept for a run that is not the audit's)
+    and every local file went; ``waiting`` (something is kept while a run or a deployment uses it)
     marks it :data:`~dagnam.audit.state.DELETE_WAITING_STATE` then, so a later delete asks again.
     Returns a ``blocked`` row for each local file that is a link, or
     sits behind one, and so was not removed: the next ``audit delete`` finishes it.

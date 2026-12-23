@@ -49,7 +49,7 @@ DELETED_STATE: dict[str, JsonValue] = {"reason": "deleted"}
 """``halted`` of a deleted audit. Only the platform's own answer writes it (a delete it completed);
 a 404 never does: it says only that this key cannot see the audit."""
 DELETE_WAITING_STATE: dict[str, JsonValue] = {"reason": "delete_waiting"}
-"""``halted`` of a delete that left nothing but what a run which is not the audit's uses."""
+"""``halted`` of a delete that left nothing but what a run or a deployment still uses."""
 
 
 def refuse_deleted(halted: dict[str, JsonValue] | None, audit_dir: Path, verb: str) -> None:
@@ -58,8 +58,19 @@ def refuse_deleted(halted: dict[str, JsonValue] | None, audit_dir: Path, verb: s
         raise AuditDeletedError(f"{audit_dir} is a deleted audit: there is nothing to {verb}")
     if halted == DELETE_WAITING_STATE:
         raise AuditDeletedError(
-            f"{audit_dir} is a deleted audit that keeps something for a run which is not its own,"
-            f" so there is nothing to {verb}: delete that run, then run `dagnam audit delete` again"
+            f"{audit_dir} is a deleted audit that keeps something a run or an endpoint still uses,"
+            f" so there is nothing to {verb}: once that run or endpoint is gone, run"
+            " `dagnam audit delete` again (with `--keep-served-weights` it finishes without"
+            " waiting for a model version). To scan again, scan into a new --out"
+        )
+
+
+def refuse_waiting_scan(halted: dict[str, JsonValue] | None, audit_dir: Path) -> None:
+    """Raise :class:`AuditDeletedError` for a scan into a directory whose delete is still waiting."""
+    if halted == DELETE_WAITING_STATE:
+        raise AuditDeletedError(
+            f"{audit_dir} is a deleted audit that still has something to remove, and the next"
+            " `dagnam audit delete` would remove a new scan's rows too: scan into a new --out"
         )
 
 
