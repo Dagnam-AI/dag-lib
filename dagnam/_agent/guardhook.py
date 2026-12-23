@@ -37,6 +37,7 @@ _COSTLY = re.compile(
     r"|training\s+(?:create|delete|resume|restart|restore)"  # resume/restart/restore charge credits
     r"|evaluate\b.*--scorer"  # without --scorer the command only lists what applies
     r"|foundation\s*\.\s*evaluate\s*\(|create_evaluation"  # SDK: an evaluation charges credits
+    r"|foundation\s*\.\s*submit\s*\(|create_foundation_run"  # SDK: a fine-tune charges credits
     r"|projects?\s+delete"
     r"|deployments?\s*\.\s*(?:create|delete|deploy_model_version)"  # SDK shape of the above
     r"|training\s*\.\s*(?:create|delete)"  # SDK: dagnam.training.create(

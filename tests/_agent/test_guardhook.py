@@ -338,3 +338,19 @@ def test_starting_an_evaluation_needs_confirmation(command: str) -> None:
 )
 def test_reading_evaluations_is_free(command: str) -> None:
     assert not guardhook._COSTLY.search(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python -c \"import dagnam; dagnam.foundation.submit(project_id='p')\"",
+        'python -c "import dagnam; c.create_foundation_run({})  # dagnam"',
+    ],
+)
+def test_starting_a_fine_tune_needs_confirmation(command: str) -> None:
+    assert guardhook._COSTLY.search(command)
+
+
+def test_reading_a_fine_tune_is_free() -> None:
+    command = "python -c \"import dagnam; dagnam.foundation.get_run('r1')\""
+    assert not guardhook._COSTLY.search(command)

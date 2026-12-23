@@ -16,6 +16,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   only (`max_examples`), and takes the compute choice and rate that
   `dagnam.foundation.evaluation_compute_options` prices.
 - `dagnam.foundation.list_scorers` says which scorers apply to a model on a dataset split.
+- The agent guard also asks for confirmation before `dagnam.foundation.submit`, which starts a paid
+  fine-tune.
 - `dagnam evaluate` and `dagnam evaluations show`. The agent guard asks for confirmation before an
   evaluation starts.
 
