@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from dagnam.evaluation import Score, _registry, report, write_report
+from dagnam.evaluation import Score, _registry, report, scorer, write_report
 
 CONTRACT = Path(__file__).with_name("contract_scorers.json")
 
@@ -66,7 +66,31 @@ def test_report_round_trips(tmp_path: Path) -> None:
             },
             {"role": "baseline", "scorer_key": "mae@1", "value": 0.5, "sample_count": 100},
         ],
+        "scorers_absent": [],
     }
+
+
+def test_a_scorer_without_a_value_is_listed_with_its_reason(tmp_path: Path) -> None:
+    path = tmp_path / "evaluation_report.json"
+    built = scorer("r2@1")
+    built.update([1.0, 2.0], [3.0, 3.0])
+    with pytest.raises(ValueError, match="r2@1") as undefined:
+        built.result()
+    absent = {"r2@1": str(undefined.value), "roc-auc@1": "x" * 600}
+    write_report(path, {"subject": []}, 2, absent)
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assert document["results"] == []
+    assert document["scorers_absent"] == [
+        {"key": "r2@1", "reason": str(undefined.value)},
+        {"key": "roc-auc@1", "reason": "x" * report.REASON_MAX},
+    ]
+
+
+def test_too_many_absent_scorers_raise(tmp_path: Path) -> None:
+    absent = {f"scorer-{n}@1": "why" for n in range(41)}
+    with pytest.raises(ValueError, match="at most 40 absent scorers, not 41"):
+        write_report(tmp_path / "evaluation_report.json", {}, 1, absent)
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize(

@@ -8,7 +8,7 @@
   {"key": "dice@1", "output": "mask", "needs": ["mask"], "params": [{"name": "ignore_index", "kind": "int", "default": null, "min": 0, "max": 65535}]},
   {"key": "ece@1", "output": "class_scores", "needs": ["label"], "params": [{"name": "bins", "kind": "int", "default": 15, "min": 2, "max": 100}]},
   {"key": "exact-match@1", "output": "text", "needs": ["reference"], "params": []},
-  {"key": "fid@1", "output": "samples", "needs": ["real_images"], "params": [{"name": "sample_count", "kind": "int", "default": 5000, "min": 1000, "max": 50000}]},
+  {"key": "fid@1", "output": "samples", "needs": ["real_images"], "params": [{"name": "sample_count", "kind": "int", "default": 5000, "min": 2048, "max": 50000}]},
   {"key": "held-out-loss@1", "output": "loss", "needs": [], "params": []},
   {"key": "json-field-f1@1", "output": "text", "needs": ["reference"], "params": []},
   {"key": "kid@1", "output": "samples", "needs": ["real_images"], "params": [{"name": "sample_count", "kind": "int", "default": 5000, "min": 1000, "max": 50000}, {"name": "seed", "kind": "int", "default": 0, "min": 0, "max": 4294967295}]},

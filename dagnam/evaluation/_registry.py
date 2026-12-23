@@ -55,6 +55,8 @@ _IMAGE = ("reconstruction", ("input",))
 _SAMPLES = ("samples", ("real_images",))
 _DATA_RANGE = Param("data_range", "float", 1.0, math.ulp(0.0), math.inf)  # above 0
 _SAMPLE_COUNT = Param("sample_count", "int", 5000, 1000, 50000)
+# fid@1 fits a covariance over 2,048 features, which fewer images than that cannot give.
+_FID_SAMPLE_COUNT = Param("sample_count", "int", 5000, 2048, 50000)
 
 SCORERS: dict[str, Spec] = {
     **_rows(*_LABEL, classification.LABEL_SCORERS),
@@ -79,7 +81,7 @@ SCORERS: dict[str, Spec] = {
     **_rows(*_IMAGE, {"reconstruction-mse@1": vision.reconstruction_mse}),
     **_rows(*_IMAGE, {"psnr@1": vision.psnr, "ssim@1": vision.ssim}, _DATA_RANGE),
     **_rows("loss", (), {"held-out-loss@1": generative.held_out_loss}),
-    **_rows(*_SAMPLES, {"fid@1": generative.frechet_distance}, _SAMPLE_COUNT),
+    **_rows(*_SAMPLES, {"fid@1": generative.frechet_distance}, _FID_SAMPLE_COUNT),
     **_rows(
         *_SAMPLES,
         {"kid@1": generative.kernel_distance},

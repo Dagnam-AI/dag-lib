@@ -17,6 +17,8 @@ ROLES = ("subject", "baseline")
 RESULTS_MAX = 40
 REPORT_MAX = 262_144
 """Most bytes the report file may take."""
+REASON_MAX = 500
+"""Most characters of the reason a scorer has no value; a longer one is cut."""
 
 
 def _row(role: str, score: Score) -> dict[str, Any]:
@@ -43,7 +45,10 @@ def _drop_detail(row: dict[str, Any]) -> None:
 
 
 def write_report(
-    path: str | os.PathLike[str], results: Mapping[str, Sequence[Score]], sample_count: int
+    path: str | os.PathLike[str],
+    results: Mapping[str, Sequence[Score]],
+    sample_count: int,
+    absent: Mapping[str, str] | None = None,
 ) -> None:
     """Write the scores of the ``subject`` and, when compared, the ``baseline``.
 
@@ -56,9 +61,13 @@ def write_report(
         path: The file to write; its folder must exist.
         results: The scores by role, ``"subject"`` or ``"baseline"``.
         sample_count: The examples the run scored.
+        absent: The scorers that have no value, each with the sentence saying why:
+            a metric can be undefined for the data it was fed, and its scorer then
+            raises ``ValueError``. They are listed under ``scorers_absent``.
 
     Raises:
-        ValueError: an unknown role, more than 40 results, or a number that is not finite.
+        ValueError: an unknown role, more than 40 results or absent scorers, or a
+            number that is not finite.
     """
     unknown = sorted(set(results) - set(ROLES))
     if unknown:
@@ -66,7 +75,15 @@ def write_report(
     rows = [_row(role, score) for role in ROLES for score in results.get(role, ())]
     if len(rows) > RESULTS_MAX:
         raise ValueError(f"a report holds at most {RESULTS_MAX} results, not {len(rows)}")
-    document = {"schema": SCHEMA, "sample_count": sample_count, "results": rows}
+    missing = [{"key": key, "reason": why[:REASON_MAX]} for key, why in (absent or {}).items()]
+    if len(missing) > RESULTS_MAX:
+        raise ValueError(f"a report names at most {RESULTS_MAX} absent scorers, not {len(missing)}")
+    document = {
+        "schema": SCHEMA,
+        "sample_count": sample_count,
+        "results": rows,
+        "scorers_absent": missing,
+    }
     # The dump is ASCII, so its length is its size in bytes.
     text = json.dumps(document, allow_nan=False)
     while len(text) > REPORT_MAX:

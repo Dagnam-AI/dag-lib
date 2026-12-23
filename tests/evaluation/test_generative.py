@@ -79,7 +79,11 @@ def test_feature_widths_must_match(key: str) -> None:
 
 @pytest.mark.parametrize(
     ("key", "params"),
-    [("fid@1", {"sample_count": 999}), ("kid@1", {"sample_count": 50001}), ("kid@1", {"seed": -1})],
+    [
+        ("fid@1", {"sample_count": 2047}),
+        ("kid@1", {"sample_count": 50001}),
+        ("kid@1", {"seed": -1}),
+    ],
 )
 def test_sample_params_bounds(key: str, params: dict[str, int]) -> None:
     with pytest.raises(ValueError, match="must be from"):
