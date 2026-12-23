@@ -150,7 +150,8 @@ def test_a_rule_row_selects_its_range(server_mode: Path) -> None:
 )
 def test_rows_are_numbered_once_per_seed(server_mode: Path, seeds: tuple[int, ...]) -> None:
     names = ("train", "validation", "test")
-    ranges = ((0.4, 1.0), (0.2, 0.4), (0.0, 0.2))
+    # Narrow ranges: no row falls in two of them under any of these seed sets.
+    ranges = ((0.95, 1.0), (0.5, 0.55), (0.0, 0.2))
     splits = [
         {"split_name": name, "rule": {"method": "random", "seed": seed, "from": low, "to": high}}
         for name, seed, (low, high) in zip(names, seeds, ranges, strict=True)
