@@ -679,8 +679,19 @@ audit as for a `--local-only` one: the directory is marked waiting, and each lat
 tries the version again and removes it once nothing uses it. If you mean to keep what uses it, run
 `dagnam audit delete ./audit --keep-served-weights` (`keep_served_weights=True` in Python): a version
 that nothing uses is still removed, one in use stays in your account with the project around it, and
-the directory is finished. For a published audit the model entry and the project that the platform
-kept around the version stay; delete them on the website when you no longer need them.
+the directory is finished, so a later `audit delete` does not come back to it. For a published audit
+the model entry and the project that the platform kept around the version stay too. The website has
+no button to delete a model version or a model entry, and `dagnam models` has no delete. Once
+nothing uses the version and you no longer need it, remove it, then its entry, with the library, and
+delete the project on the website:
+
+```python
+import dagnam
+
+client = dagnam.DagnamClient(dagnam.get_api_url(), dagnam.get_api_key())
+client.purge_model_version("<version id>")  # DELETE /v2/registry/versions/{id}
+client.delete_model_entry("<entry id>")  # DELETE /v2/registry/models/{id}
+```
 
 If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
 made), the endpoint may exist and be billing although no id of it reached this machine. The next

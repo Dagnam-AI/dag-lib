@@ -375,13 +375,28 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
         waiting += served
     left_as_asked = served if args.keep_served_weights else 0
     others = kept - chosen - waiting - left_as_asked  # each is a kept row: never negative
+    them = "it" if others == 1 else "them"
+    yours = f"(see the rows above): remove {them} yourself if you no longer need {them}"
+    # The CLI has no delete for these two; a version still in use has its own sentences above.
+    by_hand = (
+        " `dagnam models` has no delete: remove a kept model version with"
+        " `DagnamClient.purge_model_version`, then its model entry with"
+        " `DagnamClient.delete_model_entry`."
+        if any(
+            row.get("kind") in ("model_entry", "model_version")
+            and row.get("status") == KEPT
+            and row.get("code") != WEIGHTS_SERVED
+            for row in receipt_rows(receipt)
+        )
+        else ""
+    )
     endpoints = f"{chosen} endpoint{'' if chosen == 1 else 's'} you chose to keep"
     as_asked = (
         f"{left_as_asked} model version{'' if left_as_asked == 1 else 's'} still in use, left in"
         " your account as you asked"
     )
     if waiting:
-        more = f" {others} more kept on purpose: not the audit's to remove." if others else ""
+        more = f" {others} more kept on purpose {yours}." if others else ""
         if left_as_asked:
             more += f" Also {as_asked}."
         running = f" Also left running: {endpoints}." if chosen else ""
@@ -396,28 +411,27 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
             f" while a run or an endpoint uses {'it' if waiting == 1 else 'them'} (kept above):"
             " once that run or endpoint is gone,"
             f" `dagnam audit delete {shlex.quote(str(audit_dir))}{dealt_with}` removes"
-            f" {'it' if waiting == 1 else 'them'}.{finish_now}{more}{running}",
+            f" {'it' if waiting == 1 else 'them'}.{finish_now}{more}{running}{by_hand}",
             file=sys.stderr,
         )
     elif left_as_asked:
-        more = f" {others} more kept on purpose: not the audit's to remove." if others else ""
+        more = f" {others} more kept on purpose {yours}." if others else ""
         running = f" Also left running: {endpoints}." if chosen else ""
         print(
-            f"The audit is deleted, except {as_asked} (kept above).{more}{running}",
+            f"The audit is deleted, except {as_asked} (kept above).{more}{running}{by_hand}",
             file=sys.stderr,
         )
     elif others and chosen:
         print(
-            f"The audit is deleted. Left in place (kept above): {others}"
-            f" {'item' if others == 1 else 'items'} not the audit's to remove, and {endpoints},"
-            " still running.",
+            f"The audit is deleted. Left in place on purpose: {others}"
+            f" {'item' if others == 1 else 'items'} {yours}, and {endpoints}, still running."
+            f"{by_hand}",
             file=sys.stderr,
         )
     elif others:
         print(
-            f"Everything the audit created is deleted, except {others}"
-            f" {'item' if others == 1 else 'items'} kept on purpose because"
-            f" {'it is' if others == 1 else 'they are'} not the audit's to remove (kept above).",
+            f"The audit is deleted, except {others} {'item' if others == 1 else 'items'} kept on"
+            f" purpose {yours}.{by_hand}",
             file=sys.stderr,
         )
     elif chosen:

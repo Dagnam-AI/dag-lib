@@ -147,7 +147,7 @@ def test_an_endpoint_the_owner_chose_to_keep_is_said_plainly_and_is_not_a_failed
     )
     last = " ".join(captured.err.split())
     assert "1 endpoint you chose to keep was left running" in last
-    assert "not the audit's to remove" not in last  # the other kept-row sentence is not for it
+    assert "yourself if you no longer need" not in last  # the other kept-row sentence is not for it
     assert (
         "The audit is deleted. 1 endpoint you chose to keep was left running (kept above)." in last
     )
@@ -165,8 +165,9 @@ def test_an_endpoint_kept_by_choice_and_one_not_the_audits_each_get_their_own_se
 
     last = " ".join(capsys.readouterr().err.split())
     assert (
-        "The audit is deleted. Left in place (kept above): 1 item not the audit's to remove,"
-        " and 1 endpoint you chose to keep, still running." in last
+        "The audit is deleted. Left in place on purpose: 1 item (see the rows above): remove it"
+        " yourself if you no longer need it, and 1 endpoint you chose to keep, still running."
+        in last
     )
     assert "Everything" not in last  # one sentence, no contradiction
 

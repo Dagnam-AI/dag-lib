@@ -145,7 +145,8 @@ def _purge_version(client: CleanupClient, version_id: str) -> JsonObject | None:
             raise
         _read_version(client, version_id)  # gone: raises its not-found, which says so
         raise PlatformOnlyError(
-            f"this platform has no route to remove version {version_id}: remove it on the website"
+            f"this platform has no route to remove version {version_id}: ask support to remove it"
+            " (https://dagnam.ai/support)"
         ) from None
 
 

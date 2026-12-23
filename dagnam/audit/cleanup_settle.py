@@ -52,8 +52,9 @@ def settle_delete(
     then only endpoints are given up, and the next delete tries the rest again. The platform walks
     a deleted audit once, so a model version it kept because it is in use (``weights_served``) is
     purged from here, by this delete and by every later one, and its row replaces the platform's.
-    The other ids the platform kept are recorded in the state so no listing offers them as the
-    audit's. A
+    ``keep_served_weights`` leaves one that is still in use; a purge that fails is tried again
+    either way. The other ids the platform kept are recorded in the state so no listing offers them
+    as the audit's. A
     deployment it left behind keeps the keys that call it; local files that cannot be removed
     (a link) are rows of their own on the written receipt.
     """
@@ -64,14 +65,15 @@ def settle_delete(
         reported is None and not verdicts & {Verdict.LEFT, Verdict.UNKNOWN}
     )
     write_receipt(audit_dir, receipt)
-    # The audit's own, kept only while in use; one already marked kept here is never touched.
+    # The audit's own, kept only while in use. An older dagnam recorded one as kept even when its
+    # delete had not finished, so that record does not stop the retry.
     served = {
         str(r.get("id"))
         for r in rows
         if r.get("kind") == "model_version"
         and r.get("status") == KEPT
         and r.get("code") == WEIGHTS_SERVED
-    } - set(state.kept_ids)
+    }
     # What the platform kept is on disk BEFORE the client's own network calls (the reads and
     # deletes below can be interrupted) and before any key or file goes: a replay the platform
     # answers with a 404, or `--already-deleted`, must still find it. The ids the audit never
@@ -81,6 +83,7 @@ def settle_delete(
     extra: list[dict[str, Any]] = []
     walked: set[str] = set()
     if deleted:
+        state.kept_ids = [i for i in state.kept_ids if i not in served]  # the walk skips those
         mine = unclaimed_to_delete(state, rows)
         mine["model_version"] += sorted(served)  # what used it may be gone by now
         # The pre-check ran before the platform's walk, which can take minutes: an endpoint the
@@ -101,9 +104,10 @@ def settle_delete(
         save_state(audit_dir, state)
         return dict(receipt)
     waits = waits_on(keep_served_weights)
-    waiting = any(r.get("code") in waits for r in extra) or (
-        not keep_served_weights  # a purge of a served version that failed is tried again too
-        and any(str(r.get("id")) in served and decide(r).verdict is Verdict.LEFT for r in extra)
+    waiting = any(r.get("code") in waits for r in extra) or any(
+        # A purge of a served version that failed is tried again too, under either flag.
+        str(r.get("id")) in served and decide(r).verdict is Verdict.LEFT
+        for r in extra
     )
     # A waiting directory stays open: what is left is tried again, not given up. An endpoint is
     # given up all the same: a later delete would refuse on it, and no cancel reaches it by then.

@@ -48,7 +48,7 @@ def test_weights_in_use_say_how_to_get_them_removed_and_how_to_finish(
     err = " ".join(capsys.readouterr().err.split())
     assert "except 1 item kept while a run or an endpoint uses it" in err
     assert "--keep-served-weights" in err
-    assert "not the audit's to remove" not in err
+    assert "yourself if you no longer need" not in err
     assert load_state(published).halted == DELETE_WAITING_STATE
 
     assert run_cli(["audit", "delete", str(published), "--yes", "--keep-served-weights"]) == 0
@@ -56,6 +56,24 @@ def test_weights_in_use_say_how_to_get_them_removed_and_how_to_finish(
     err = " ".join(capsys.readouterr().err.split())
     assert "except 1 model version still in use, left in your account as you asked" in err
     assert load_state(published).halted == DELETED_STATE
+
+
+def test_a_kept_model_entry_says_how_it_is_removed(
+    run_cli: CliRunner, published: Path, capsys: StrCapture, monkeypatch: PytestMonkeyPatch
+) -> None:
+    fake = platform_with_everything(
+        receipt=r.designed(r.ENTRY_SHARED_ROW, r.row("training_job", "job-1", "deleted"))
+    )
+    monkeypatch.setattr("dagnam.cli.audit_cleanup.client_from_env", lambda: fake)
+
+    assert run_cli(["audit", "delete", str(published), "--yes"]) == 0
+
+    err = " ".join(capsys.readouterr().err.split())
+    assert (
+        "except 1 item kept on purpose (see the rows above): remove it yourself if you no longer"
+        " need it." in err
+    )
+    assert "`DagnamClient.delete_model_entry`" in err
 
 
 def test_a_waiting_audit_an_older_dagnam_published_is_not_offered_the_claim(

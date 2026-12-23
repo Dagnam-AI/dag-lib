@@ -102,20 +102,21 @@ def test_the_flag_still_removes_weights_that_are_free(tmp_path: Path, audit_id: 
     assert load_state(tmp_path).halted == DELETED_STATE
 
 
-def test_a_retried_purge_that_fails_is_not_given_up(tmp_path: Path) -> None:
+@pytest.mark.parametrize("keep", [False, True])
+def test_a_retried_purge_that_fails_is_not_given_up(tmp_path: Path, keep: bool) -> None:
     save_state(tmp_path, _state("audit-1"))
     client = _platform()
     client.purge_errors = {"mv-1": APIError(500, "boom")}
     client.unreadable = {"mv-1": APIError(500, "boom")}
 
-    (row,) = _delete(tmp_path, client)
+    (row,) = _delete(tmp_path, client, keep=keep)
 
     assert row["status"] == "blocked"
     assert load_state(tmp_path).halted is None
     assert load_state(tmp_path).kept_ids == []
 
     client.purge_errors, client.unreadable = {}, {}
-    _delete(tmp_path, client)
+    _delete(tmp_path, client, keep=keep)
 
     assert client.present["model"] == set()
     assert load_state(tmp_path).halted == DELETED_STATE
@@ -132,7 +133,8 @@ def test_nothing_is_purged_while_the_platform_has_not_finished(tmp_path: Path) -
     assert load_state(tmp_path).kept_ids == []
 
 
-def test_a_version_already_marked_kept_is_never_purged(tmp_path: Path) -> None:
+def test_a_version_an_older_dagnam_marked_kept_is_tried_again(tmp_path: Path) -> None:
+    """An older delete recorded it as kept although it had not finished."""
     state = _state("audit-1")
     state.kept_ids = ["mv-1"]
     save_state(tmp_path, state)
@@ -141,7 +143,8 @@ def test_a_version_already_marked_kept_is_never_purged(tmp_path: Path) -> None:
 
     _delete(tmp_path, client)
 
-    assert client.present["model"] == {"mv-1"}
+    assert client.present["model"] == set()
+    assert load_state(tmp_path).kept_ids == []
     assert load_state(tmp_path).halted == DELETED_STATE
 
 
