@@ -80,6 +80,12 @@ def register_training(subparsers: SubParsersAction) -> None:
             if split != "train":
                 parser.add_argument(f"--{split}-dataset-id")
         parser.add_argument("--config", help="JSON overrides or @path")
+        parser.add_argument(
+            "--no-final-evaluation",
+            action="store_true",
+            default=None,
+            help="Skip the pass over the test split at the end of a platform run.",
+        )
         if name == "create":
             parser.add_argument("--execution-mode", choices=("local", "platform"))
             parser.add_argument("--audit-id")

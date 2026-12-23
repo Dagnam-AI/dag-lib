@@ -16,6 +16,7 @@ from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_checkpoint,
     raise_for_generic,
+    raise_for_saved_model,
     raise_for_training_job,
     raise_for_training_state,
     requests_query_params,
@@ -154,7 +155,9 @@ class TrainingClientMixin(ComputeClientMixin):
             json=body,
             idempotent=body is not None,
             raise_for=lambda r: (
-                raise_for_checkpoint(r, checkpoint_id or job_id)
+                raise_for_saved_model(r, job_id)
+                if action == "model"
+                else raise_for_checkpoint(r, checkpoint_id or job_id)
                 if r.status_code == 410
                 else raise_for_training_state(r, job_id)
             ),
@@ -167,6 +170,10 @@ class TrainingClientMixin(ComputeClientMixin):
 
         Answers ``{"version_id", "status": "verifying" | "ready"}`` and is idempotent by job, so
         ``wait`` repeats the POST until ``ready`` (:class:`LROTimeoutError` after ``timeout``).
+        A refusal is a :class:`TrainingStateError` whose ``reason`` is ``not_a_design_run``,
+        ``run_not_completed``, ``not_a_platform_run``, ``design_framework_unsupported``,
+        ``no_final_model``, ``final_model_too_large``, ``design_unavailable``, ``checkpoint_gone``
+        or ``model_check_failed`` (asking again then starts over).
         """
         operation = LongRunningOperation(
             poll=lambda: self._job_action(job_id, "model", {}),

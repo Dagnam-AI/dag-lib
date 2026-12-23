@@ -13,6 +13,7 @@ from dagnam._core.client.foundation import FoundationClientMixin
 from dagnam._core.client.hub import HubClientMixin
 from dagnam._core.client.inference import InferenceClientMixin
 from dagnam._core.client.models import ModelsClientMixin
+from dagnam._core.client.predictions import PredictionsClientMixin
 from dagnam._core.client.projects import ProjectsClientMixin
 from dagnam._core.client.runs import RunsClientMixin
 
@@ -30,6 +31,7 @@ class DagnamClient(
     CodegenClientMixin,
     RunsClientMixin,
     FoundationClientMixin,
+    PredictionsClientMixin,
     BaseDagnamClient,
 ):
     """Thin wrapper around the Dagnam.AI REST API."""

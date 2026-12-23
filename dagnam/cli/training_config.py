@@ -80,4 +80,5 @@ def config_from_args(args: argparse.Namespace) -> JsonObject:
         loss_function=args.loss_function,
         data=_data(args),
         config_overrides=_job_overrides(args),
+        final_evaluation=False if args.no_final_evaluation else None,
     )

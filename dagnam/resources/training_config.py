@@ -23,6 +23,7 @@ def build_training_config(
     test_split: float | None = None,
     data: JsonObject | None = None,
     config_overrides: Optional[JsonObject] = None,
+    final_evaluation: bool | None = None,
 ) -> JsonObject:
     config: JsonObject = {}
     settings: JsonObject = {
@@ -31,6 +32,7 @@ def build_training_config(
         "learning_rate": learning_rate,
         "optimizer": optimizer,
         "loss_function": loss_function,
+        "final_evaluation": final_evaluation,
     }
     config.update({k: v for k, v in settings.items() if v is not None})
     inputs: JsonObject = dict(data or {})

@@ -308,6 +308,13 @@ def raise_for_training_state(resp: ResponseLike, job_id: str) -> None:
     raise_for_training_job(resp, job_id)
 
 
+def raise_for_saved_model(resp: ResponseLike, job_id: str) -> None:
+    """:func:`raise_for_training_state`, with the 410 of a final model no longer stored."""
+    if _status_code(resp) == 410:
+        raise TrainingStateError(_text(resp), reason="checkpoint_gone")
+    raise_for_training_state(resp, job_id)
+
+
 def raise_for_checkpoint(resp: ResponseLike, checkpoint_id: str) -> None:
     raise_for_generic(resp, CheckpointNotFoundError, checkpoint_id)
 

@@ -20,6 +20,7 @@ from dagnam._core.client import DagnamClient
 from dagnam.resources.training import (
     allowed_strategies,
     build_training_config,
+    compute_options,
     create_training_job,
     download_code,
     download_dag,
@@ -162,3 +163,21 @@ def test_create_training_job_sends_the_version_to_start_from() -> None:
     assert c.create_training_job.call_args.args[0]["init_from_version_id"] == "v1"
     create_training_job("p1", client=c)
     assert "init_from_version_id" not in c.create_training_job.call_args.args[0]
+
+
+def test_final_evaluation_off_reaches_the_config_of_create_estimate_and_price() -> None:
+    c = MagicMock(
+        spec=DagnamClient,
+        create_training_job=MagicMock(return_value={}),
+        estimate_training_resources=MagicMock(return_value={}),
+        training_compute_options=MagicMock(return_value={}),
+    )
+    create_training_job("p1", final_evaluation=False, client=c)
+    estimate_resources("p1", final_evaluation=False, client=c)
+    compute_options("p1", final_evaluation=False, client=c)
+    for method in (
+        c.create_training_job,
+        c.estimate_training_resources,
+        c.training_compute_options,
+    ):
+        assert method.call_args.args[0]["config"]["final_evaluation"] is False

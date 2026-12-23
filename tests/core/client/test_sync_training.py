@@ -394,3 +394,14 @@ def test_save_model_refusal_names_its_reason(client: DagnamClient, rmock: Reques
     )
     with pytest.raises(TrainingStateError):
         client.save_model("j1")
+
+
+def test_save_model_gone_final_model_is_a_refusal_with_a_reason(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.post(
+        f"{API}/v2/training/jobs/j1/model", status_code=410, json={"code": "checkpoint_gone"}
+    )
+    with pytest.raises(TrainingStateError) as excinfo:
+        client.save_model("j1")
+    assert excinfo.value.reason == "checkpoint_gone"

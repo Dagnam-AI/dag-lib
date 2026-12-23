@@ -64,7 +64,7 @@ FREE_CLI = """
     dataset split-explicit; dataset update; dataset upload; dataset versions; deployments get;
     deployments harness-config; deployments list; deployments logs; deployments metrics;
     deployments options; deployments pause; deployments revisions; deployments update;
-    evaluations show; hub add-from-training; hub derivatives; hub download; hub drafts;
+    evaluations predictions; evaluations show; hub add-from-training; hub derivatives; hub download; hub drafts;
     hub featured; hub files; hub get; hub search; hub star; hub starred; hub trending;
     hub unstar; hub update; hub upload-file; hub use-in-studio; hub versions; inference health;
     inference schema; login; logout; models artifacts; models download; models get;

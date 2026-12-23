@@ -274,3 +274,13 @@ def test_show_says_when_there_are_no_scores_yet(
     api.get_evaluation.return_value = {"run_id": "e1", "results": []}
     assert run_cli(["evaluations", "show", "e1"]) == 0
     assert "No scores yet." in capsys.readouterr().out
+
+
+def test_evaluations_predictions_prints_the_saved_file(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    download = mock.Mock(return_value="out/r1-predictions.jsonl")
+    with mock.patch("dagnam.resources.foundation.download_predictions", download):
+        run_cli(["evaluations", "predictions", "r1", "--output-dir", "out"])
+    download.assert_called_once_with("r1", "out")
+    assert "r1-predictions.jsonl" in capsys.readouterr().out

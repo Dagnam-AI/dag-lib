@@ -16,6 +16,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `create_training_job(..., init_from_version_id=...)` and `dagnam training create --init-from
   <version>` start a run from a saved version's weights.
 - `get_dataset_projects` on both clients lists the projects that link a dataset.
+- `final_evaluation` on `create_training_job`, `estimate_resources` and `compute_options`, and
+  `--no-final-evaluation` on `dagnam training create`, `estimate` and `options`, turn off the pass
+  over the test split that otherwise ends a platform run of your design.
+- `dagnam.foundation.download_predictions(run_id, out)` and `dagnam evaluations predictions
+  <run_id>` save an evaluation run's predictions, checked against their SHA-256 (also
+  `download_evaluation_predictions` on both clients).
 - `dagnam dataset list --scope workspace` lists every member's datasets in your workspace.
 
 ### Changed

@@ -68,10 +68,13 @@ def compute_options(
     config: JsonObject | None = None,
     *,
     max_duration_seconds: int | None = None,
+    final_evaluation: bool | None = None,
     client: DagnamClient | None = None,
     api_key: str | None = None,
     api_url: str | None = None,
 ) -> JsonObject:
+    if final_evaluation is not None:
+        config = {**(config or {}), "final_evaluation": final_evaluation}
     payload: JsonObject = {"project_id": str(project_id), "framework": framework}
     if config:
         payload["config"] = config
@@ -97,6 +100,7 @@ def create_training_job(
     test_split: float | None = None,
     data: JsonObject | None = None,
     config_overrides: Optional[JsonObject] = None,
+    final_evaluation: bool | None = None,
     max_duration_seconds: Optional[int] = None,
     confirm_resource_warning: bool | None = None,
     compute: JsonObject | None = None,
@@ -112,6 +116,8 @@ def create_training_job(
 
     ``init_from_version_id`` starts a platform PyTorch run from the weights of a registry version
     whose design has the same parameters (see :func:`save_model`).
+    A platform run ends with a priced pass over the test split; ``final_evaluation=False`` turns it
+    off.
     """
     resolved = resolve_client(client, api_key, api_url)
 
@@ -129,6 +135,7 @@ def create_training_job(
         test_split=test_split,
         data=data,
         config_overrides=config_overrides,
+        final_evaluation=final_evaluation,
     )
 
     payload: JsonObject = {
@@ -372,6 +379,7 @@ def estimate_resources(
     test_split: float | None = None,
     data: JsonObject | None = None,
     config_overrides: Optional[JsonObject] = None,
+    final_evaluation: bool | None = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
@@ -392,6 +400,7 @@ def estimate_resources(
         test_split=test_split,
         data=data,
         config_overrides=config_overrides,
+        final_evaluation=final_evaluation,
     )
     payload: JsonObject = {"project_id": str(project_id), "framework": framework}
     if config:

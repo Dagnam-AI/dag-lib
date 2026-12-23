@@ -13,6 +13,7 @@ from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_checkpoint,
     raise_for_generic,
+    raise_for_saved_model,
     raise_for_training_job,
     raise_for_training_state,
     response_json_object,
@@ -151,7 +152,9 @@ class AsyncTrainingMixin(AsyncComputeMixin):
             json=body,
             idempotent=body is not None,
             raise_for=lambda r: (
-                raise_for_checkpoint(r, checkpoint_id or job_id)
+                raise_for_saved_model(r, job_id)
+                if action == "model"
+                else raise_for_checkpoint(r, checkpoint_id or job_id)
                 if r.status_code == 410
                 else raise_for_training_state(r, job_id)
             ),

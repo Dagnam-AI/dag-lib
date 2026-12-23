@@ -142,6 +142,10 @@ def cmd_evaluations_show(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_evaluations_predictions(args: argparse.Namespace) -> None:
+    print(foundation.download_predictions(args.run_id, args.output_dir))
+
+
 def register_evaluation(subparsers: SubParsersAction) -> None:
     """Register the ``evaluate`` and ``evaluations`` commands."""
     evaluate = subparsers.add_parser(
@@ -187,9 +191,16 @@ def register_evaluation(subparsers: SubParsersAction) -> None:
     evaluations = subparsers.add_parser(
         "evaluations", help="Read evaluation runs.", description="Read evaluation runs."
     )
-    show = evaluations.add_subparsers(dest="evaluations_command", required=True).add_parser(
-        "show", help="Show a run and its scores."
+    commands = evaluations.add_subparsers(dest="evaluations_command", required=True)
+    predictions = commands.add_parser(
+        "predictions", help="Download a run's predictions (JSON lines)."
     )
+    predictions.add_argument("run_id", help="ID of the evaluation run.")
+    predictions.add_argument(
+        "--output-dir", default=".", help="Directory to save into (default: current directory)."
+    )
+    predictions.set_defaults(func=cmd_evaluations_predictions)
+    show = commands.add_parser("show", help="Show a run and its scores.")
     show.add_argument("run_id", help="ID of the evaluation run.")
     add_collection_output_args(show)
     show.set_defaults(func=cmd_evaluations_show)

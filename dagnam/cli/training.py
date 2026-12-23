@@ -70,7 +70,7 @@ def cmd_training_pause(args: argparse.Namespace) -> None:
 _DESIGN_RUN_ONLY = (
     "config", "epochs", "batch_size", "learning_rate", "optimizer", "loss_function", "seed",
     "dataset_id", "val_dataset_id", "test_dataset_id", "train_split", "val_split", "test_split",
-    "max_duration_seconds",
+    "max_duration_seconds", "no_final_evaluation",
 )
 # fmt: on
 

@@ -30,8 +30,10 @@ with the same metrics, use :func:`dagnam.evaluation.score`.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from dagnam._core.client import DagnamClient
+from dagnam._core.client.common import quote_path_segment
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject
 
@@ -237,6 +239,27 @@ def evaluate(
     choice: JsonObject = {"compute": compute, "rate_id": rate_id}
     payload.update({key: value for key, value in choice.items() if value is not None})
     return resolved.create_evaluation(payload)
+
+
+def download_predictions(
+    run_id: str,
+    out: str | Path = ".",
+    *,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> Path:
+    """Save an evaluation run's predictions in the directory ``out`` and return the file.
+
+    JSON lines of the subject's first rows (at most 1,000), each ``{"index", "input",
+    "reference", "output"}``, checked against the platform's SHA-256.
+
+    Raises:
+        APIError: ``status_code`` 404 while the run has none, 410 once the file is gone.
+        ChecksumError: the file does not match its digest; nothing is written.
+    """
+    dest = Path(out) / f"{quote_path_segment(run_id)}-predictions.jsonl"
+    return resolve_client(client, api_key, api_url).download_evaluation_predictions(run_id, dest)
 
 
 def get_evaluation(

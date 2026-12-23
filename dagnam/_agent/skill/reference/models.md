@@ -26,3 +26,5 @@ The model is one of `VersionRef(version_id)` (registry), `CatalogueRef(catalogue
 
 - `dagnam.foundation.list_evaluations(version_id)["items"]`: evaluation runs that score a version.
 - To score predictions you already hold, with no account or cost: `dagnam.evaluation.score("accuracy@1", predictions, references)`.
+
+`dagnam.foundation.download_predictions(run_id, out)` (CLI: `dagnam evaluations predictions <run_id> [--output-dir DIR]`) saves a finished run's first predictions as JSON lines, checked against their SHA-256. Free.

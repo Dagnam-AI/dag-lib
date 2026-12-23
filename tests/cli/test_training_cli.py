@@ -485,3 +485,10 @@ def test_training_create_init_from_names_the_version(run_cli: CliRunner) -> None
     ):
         run_cli(["training", "create", "p1", "--init-from", "v1"])
     assert create.call_args.kwargs["init_from_version_id"] == "v1"
+
+
+def test_no_final_evaluation_turns_the_test_pass_off(run_cli: CliRunner) -> None:
+    estimate = mock.Mock(return_value={})
+    with mock.patch("dagnam.estimate_resources", estimate):
+        run_cli(["training", "estimate", "p1", "--no-final-evaluation"])
+    assert estimate.call_args.kwargs["config_overrides"]["final_evaluation"] is False
