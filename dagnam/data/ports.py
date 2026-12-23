@@ -1,9 +1,11 @@
 """Several named inputs of one table row.
 
 A plan with several inputs gives each its own field: one text column to tokenize,
-one column of picture paths, or a list of number columns in order. Nothing is
-chosen here: a column the plan does not list reaches no input, and a listed column
-that is missing or is not numbers is refused, never skipped.
+one column of picture paths, one category column, or a list of number columns in
+order. Nothing is chosen here: a column the plan does not list reaches no input,
+and a listed column that is missing or is not numbers is refused, never skipped.
+A category is numbered by the plan's own class list, and a value that is not in
+that list is refused, never given a number.
 
 Only PyTorch reads them, as ``({name: tensor}, target)``; every other converter refuses.
 """
@@ -39,6 +41,8 @@ TABLE_FORMATS = ("csv", "tsv", "json", "jsonl")
 Named = dict[str, npt.NDArray[np.generic]]
 #: The transform kind of an input that is a picture per row.
 PICTURES = "image_resize"
+#: The transform kind of an input that is one category per row.
+CATEGORIES = "class_index"
 
 
 def picture_inputs(source: PlanSource) -> dict[str, dict[str, object]]:
@@ -73,6 +77,30 @@ def _picture_rows(
     return rows
 
 
+def _category_ids(
+    source: PlanSource, field: PlanInput, cells: Sequence[object]
+) -> npt.NDArray[np.generic]:
+    """One whole number per row: the place of the row's value in the plan's class list.
+
+    The list is the run's own, so a value has the same number wherever it is read. A value
+    that is not in it, or an empty cell, is refused with its row.
+    """
+    params = cast("Mapping[str, object]", field.transform["params"])
+    classes = cast("list[str]", params["classes"])
+    place = {name: at for at, name in enumerate(classes)}
+    ids = np.empty((len(cells), 1), dtype=np.int64)
+    for row, cell in enumerate(cells, start=1):
+        at = None if cell is None else place.get(str(cell))
+        if at is None:
+            found = "an empty cell" if cell is None else f"the value {str(cell)[:80]!r}"
+            raise DataPlanError(
+                f"Source {source.position}: input {field.name!r} has {found} in column "
+                f"{field.column!r}, row {row}, which is not one of its {len(classes)} categories."
+            )
+        ids[row - 1, 0] = at
+    return ids
+
+
 def require_table(source: PlanSource, stored: str, *, native: bool) -> None:
     """Refuse named inputs over anything but a table file.
 
@@ -94,7 +122,8 @@ def input_arrays(source: PlanSource, df: pl.DataFrame, root: Path | None = None)
 
     Raises:
         DataPlanError: a listed column is missing, a number column is not numbers or has a
-            missing or infinite value, or a picture cell does not name a picture under ``root``.
+            missing or infinite value, a picture cell does not name a picture under ``root``, or
+            a category cell is empty or is not in the plan's class list.
     """
     arrays: Named = {}
     for field in source.inputs:
@@ -106,6 +135,9 @@ def input_arrays(source: PlanSource, df: pl.DataFrame, root: Path | None = None)
             )
         if field.transform.get("kind") == PICTURES:
             arrays[field.name] = _picture_rows(source, field, df[wanted[0]].to_list(), root)
+            continue
+        if field.transform.get("kind") == CATEGORIES:
+            arrays[field.name] = _category_ids(source, field, df[wanted[0]].to_list())
             continue
         if field.columns is None:
             arrays[field.name] = materialize_feature_matrix(

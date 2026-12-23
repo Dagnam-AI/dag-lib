@@ -28,11 +28,13 @@ _SOURCE_KEYS = ("position", "stream", "dataset_id", "version", "roles", "split",
 MAX_INPUTS = 8
 _INPUT_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
 #: What an input of a table can be in this release (text to tokenize, number columns as they are,
-#: or a column of picture paths): per kind, the whole-number settings it needs and the least each may be.
+#: a column of picture paths, or a category column): per kind, the whole-number settings it needs
+#: and the least each may be.
 _INPUT_PARAMS: dict[str, dict[str, int]] = {
     "tokenize": {"vocab_size": 2, "sequence_length": 1},
     "identity": {},
     "image_resize": {},
+    "class_index": {},
 }
 _ONE_INPUT = "a field set other than input and target"
 
@@ -41,7 +43,8 @@ _ONE_INPUT = "a field set other than input and target"
 class PlanInput:
     """One named input of a source.
 
-    One column to tokenize, one column of picture paths, or number columns in order.
+    One column to tokenize, one column of picture paths, one category column, or number
+    columns in order.
     """
 
     name: str
@@ -98,6 +101,17 @@ def picture_size(value: object, name: str) -> None:
     sides = cast("list[object]", value) if isinstance(value, list) else []
     if len(sides) != 2 or min(_integer(side, f"{name} size") for side in sides) < 1:
         raise DataPlanError(f"Data plan: {name} size must be [height, width], each at least 1.")
+
+
+def _class_list(value: object, name: str) -> None:
+    """Refuse a class list that is not different names: a value's number is its place in it."""
+    names = cast("list[object]", value) if isinstance(value, list) else []
+    if (
+        not names
+        or not all(isinstance(item, str) for item in names)
+        or len(set(names)) != len(names)
+    ):
+        raise DataPlanError(f"Data plan: {name} classes must be a list of different names.")
 
 
 def parse_plan(plan: object) -> list[PlanSource]:
@@ -249,15 +263,19 @@ def _input(name: str, value: object) -> PlanInput:
     # The loader would put its own default in place of a bad setting, so refuse it here.
     least = _INPUT_PARAMS[kind]
     pictures = kind == "image_resize"
-    known = ("size",) if pictures else tuple(least)
+    categories = kind == "class_index"
+    known = ("size",) if pictures else ("classes",) if categories else tuple(least)
     params = _object(transform.get("params", {}), f"{name} params", known)
     for member, low in least.items():
         if _integer(params.get(member), f"{name} {member}") < low:
             raise DataPlanError(f"Data plan: {name} {member} must be at least {low}.")
     if pictures:
         picture_size(params.get("size"), name)
+    if categories:
+        _class_list(params.get("classes"), name)
     column, columns = field.get("column"), field.get("columns")
-    if (kind == "tokenize" or pictures) and isinstance(column, str) and columns is None:
+    one_column = kind == "tokenize" or pictures or categories
+    if one_column and isinstance(column, str) and columns is None:
         return PlanInput(name, column, None, transform)
     if (
         kind == "identity"
@@ -267,9 +285,9 @@ def _input(name: str, value: object) -> PlanInput:
         and all(isinstance(item, str) for item in cast("list[object]", columns))
     ):
         return PlanInput(name, None, tuple(cast("list[str]", columns)), transform)
+    holds = "a category" if categories else "text to tokenize, or pictures"
     raise DataPlanError(
-        f"Data plan: the {name} field must name one column (text to tokenize, or pictures), "
-        "or list its number columns."
+        f"Data plan: the {name} field must name one column ({holds}), or list its number columns."
     )
 
 

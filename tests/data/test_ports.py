@@ -10,6 +10,7 @@ import numpy as np
 import polars as pl
 import pytest
 from tests.data._plan_helpers import (
+    CATEGORY,
     NUMBERS,
     TEXT,
     A,
@@ -105,6 +106,33 @@ def test_a_missing_or_infinite_number_is_refused_and_names_its_column(
     expected = rf"Source 0: input 'numbers' has missing or infinite .* \['{column}'\]"
     with pytest.raises(DataPlanError, match=expected):
         input_arrays(_ports(), frame)
+
+
+COUNTRIES = FRAME.with_columns(pl.Series("country", ["FR", "DE", "FR"]))
+MIXED: Mapping[str, Mapping[str, object]] = {"numbers": NUMBERS, "country": CATEGORY}
+
+
+def test_a_category_input_is_the_place_of_each_value_in_the_plans_list() -> None:
+    arrays = input_arrays(_ports(MIXED), COUNTRIES)
+    assert list(arrays) == ["numbers", "country"]
+    assert arrays["country"].dtype == np.int64
+    # The list is DE, FR, US: one number a row, in a column of its own.
+    assert arrays["country"].tolist() == [[1], [0], [1]]
+
+
+@pytest.mark.parametrize(
+    ("cell", "said"),
+    [("Mars", "the value 'Mars'"), ("fr", "the value 'fr'"), (None, "an empty cell")],
+    ids=["unknown", "other case", "empty"],
+)
+def test_a_value_outside_the_list_is_refused_with_its_row(cell: str | None, said: str) -> None:
+    frame = COUNTRIES.with_columns(pl.Series("country", ["FR", cell, "DE"], dtype=pl.String))
+    wanted = (
+        f"Source 0: input 'country' has {said} in column 'country', row 2, "
+        "which is not one of its 3 categories"
+    )
+    with pytest.raises(DataPlanError, match=wanted):
+        input_arrays(_ports(MIXED), frame)
 
 
 def test_named_inputs_load_from_a_table_file_only() -> None:
@@ -258,6 +286,36 @@ def test_the_batch_hook_sees_the_dictionary(server_mode: Path) -> None:
     )
     next(iter(loader))
     assert seen == [["numbers", "text"]]
+
+
+def _colours(*classes: str) -> dict[str, Mapping[str, object]]:
+    """The caption column of ``write_products`` read as a category with these classes."""
+    transform = {"kind": "class_index", "params": {"classes": list(classes)}}
+    return {"numbers": NUMBERS, "kind": {"column": "caption", "transform": transform}}
+
+
+def test_a_mixed_table_gives_one_whole_number_a_row_for_its_category(server_mode: Path) -> None:
+    write_products(server_mode, A, 400)
+    pool = load_sources(plan(port_source(0, A, inputs=_colours("blue ball", "red box"))))
+    loader: Any = pool.to_pytorch_loader(split="train", batch_size=4, num_workers=0, shuffle=False)
+    inputs, _ = next(iter(loader))
+    assert list(inputs) == ["numbers", "kind"]
+    assert tuple(inputs["kind"].shape) == (4, 1)
+    assert str(inputs["kind"].dtype) == "torch.int64"
+    seen = 0
+    for split in SPLITS:
+        rows, _ = _rows(pool, split)
+        for (price, _), (place,) in zip(rows["numbers"], rows["kind"], strict=True):
+            # Even rows say "red box", the second name of the list.
+            assert place == (1 if int(price) % 2 == 0 else 0)
+            seen += 1
+    assert seen == 400
+
+
+def test_a_table_with_a_value_outside_the_list_is_refused_at_load(server_mode: Path) -> None:
+    write_products(server_mode, A, 40)
+    with pytest.raises(DataPlanError, match="row 2, which is not one of its 1 categories"):
+        load_sources(plan(port_source(0, A, inputs=_colours("red box"))))
 
 
 def test_tensorflow_and_flax_refuse_several_inputs_before_anything_is_recorded(

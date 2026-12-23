@@ -20,6 +20,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - A named input of a plan can be a picture column of a table stored with its pictures:
   `to_pytorch_loader` gives it as a `[3, H, W]` tensor per row, decoded per batch. A picture that
   cannot be decoded names its row and its column.
+- A named input of a plan can be a category column. `to_pytorch_loader` gives it as one whole
+  number per row, the place of the row's value in the plan's class list, ready for an embedding
+  layer. A value that is not in the list, or an empty cell, is refused with its row.
 
 ## [0.26.0] - unreleased
 

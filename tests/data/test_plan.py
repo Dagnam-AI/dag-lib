@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import copy
 from typing import Any
 
 import pytest
-from tests.data._plan_helpers import NUMBERS, TEXT, A, B, plan, port_source, source
+from tests.data._plan_helpers import CATEGORY, NUMBERS, TEXT, A, B, plan, port_source, source
 
 from dagnam import DataPlanError
 from dagnam.data.plan import MAX_INPUTS, parse_plan
@@ -406,6 +406,60 @@ def test_sources_whose_inputs_differ_are_refused_by_the_input_name(
     theirs = port_source(1, B, inputs=other)
     with pytest.raises(DataPlanError, match=f"input '{named}' differs"):
         parse_plan(plan(mine, theirs))
+
+
+MIXED: Mapping[str, Mapping[str, object]] = {"numbers": NUMBERS, "country": CATEGORY}
+
+
+def _category(**params: object) -> dict[str, Any]:
+    """The category field with these params in place of its own."""
+    field: dict[str, Any] = copy.deepcopy(dict(CATEGORY))
+    field["transform"]["params"] = params
+    return field
+
+
+def test_a_category_input_names_one_column_and_carries_its_class_list() -> None:
+    field = parse_plan(plan(port_source(0, A, inputs=MIXED)))[0].inputs[1]
+    assert (field.name, field.column, field.columns) == ("country", "country", None)
+    assert field.transform == CATEGORY["transform"]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"classes": []},
+        {"classes": "DE"},
+        {"classes": {"DE": 0}},
+        {"classes": ["DE", "DE"]},
+        {"classes": ["DE", 1]},
+        {"classes": ["DE", ["FR"]]},
+    ],
+    ids=["none", "empty", "text", "map", "repeated", "number", "nested"],
+)
+def test_a_category_input_needs_a_list_of_different_names(params: dict[str, object]) -> None:
+    inputs = {"numbers": NUMBERS, "country": _category(**params)}
+    with pytest.raises(DataPlanError, match="country classes must be a list of different names"):
+        parse_plan(plan(port_source(0, A, inputs=inputs)))
+
+
+def test_a_category_input_takes_one_column_and_no_setting_this_release_does_not_know() -> None:
+    listed = {"columns": ["country"], "transform": CATEGORY["transform"]}
+    with pytest.raises(DataPlanError, match=r"must name one column \(a category\)"):
+        parse_plan(plan(port_source(0, A, inputs={"numbers": NUMBERS, "country": listed})))
+    extra = _category(classes=["DE"], other=True)
+    with pytest.raises(DataPlanError, match="newer dagnam"):
+        parse_plan(plan(port_source(0, A, inputs={"numbers": NUMBERS, "country": extra})))
+
+
+def test_pooled_sources_give_a_category_input_the_same_class_list() -> None:
+    shorter = {"numbers": NUMBERS, "country": _category(classes=["DE", "FR"])}
+    with pytest.raises(DataPlanError, match="input 'country' differs"):
+        parse_plan(plan(port_source(0, A, inputs=MIXED), port_source(1, B, inputs=shorter)))
+    # The same list, read from a column with another name in the second table.
+    renamed = {"numbers": NUMBERS, "country": {**CATEGORY, "column": "land"}}
+    pooled = plan(port_source(0, A, inputs=MIXED), port_source(1, B, inputs=renamed))
+    assert len(parse_plan(pooled)) == 2
 
 
 def test_generated_code_tells_this_release_by_the_name_max_inputs() -> None:

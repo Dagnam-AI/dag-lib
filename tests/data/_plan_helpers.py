@@ -111,6 +111,10 @@ TEXT: Mapping[str, object] = {
     "column": "caption",
     "transform": {"kind": "tokenize", "params": {"vocab_size": 50, "sequence_length": 4}},
 }
+CATEGORY: Mapping[str, object] = {
+    "column": "country",
+    "transform": {"kind": "class_index", "params": {"classes": ["DE", "FR", "US"]}},
+}
 
 
 def port_source(
