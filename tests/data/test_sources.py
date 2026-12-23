@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from tests.data._plan_helpers import (
@@ -14,14 +15,17 @@ from tests.data._plan_helpers import (
     B,
     numbered,
     plan,
+    port_source,
     source,
     write_csv,
+    write_pets,
+    write_products,
     write_sidecar,
 )
 
 import dagnam
 from dagnam import DataPlanError, load_sources
-from dagnam.data.assign import in_range, part, unit
+from dagnam.data.assign import in_range, part, unit, units
 from dagnam.data.sources import DataPool
 
 SHARES = {"train": 0.8, "val": 0.1, "test": 0.1}
@@ -136,6 +140,39 @@ def test_a_rule_row_selects_its_range(server_mode: Path) -> None:
         low, high = ranges[name]
         expected = [float(i) for i in range(50) if in_range(unit(9, A, str(i)), low, high)]
         assert _features(pool, split) == expected, split
+
+
+@pytest.mark.parametrize(
+    "seeds",
+    [
+        (9, 9, 9),
+        (9, 10, 9),
+        # A seed of ``true`` is not the seed ``1``, though the two compare equal.
+        (1, True, 1),
+    ],
+)
+def test_rows_are_numbered_once_per_seed(server_mode: Path, seeds: tuple[int, ...]) -> None:
+    names = ("train", "validation", "test")
+    # Narrow ranges: no row falls in two of them under any of these seed sets.
+    ranges = ((0.95, 1.0), (0.5, 0.55), (0.0, 0.2))
+    splits = [
+        {"split_name": name, "rule": {"method": "random", "seed": seed, "from": low, "to": high}}
+        for name, seed, (low, high) in zip(names, seeds, ranges, strict=True)
+    ]
+    write_csv(server_mode, A, numbered(50), splits=splits)
+    with patch("dagnam.data.sources.units", wraps=units) as spy:
+        pool = load_sources(plan(source(0, A, split=DECLARED)))
+    assert spy.call_count == len({str(seed) for seed in seeds})
+    for split, seed, (low, high) in zip(("train", "val", "test"), seeds, ranges, strict=True):
+        expected = [float(i) for i in range(50) if in_range(unit(seed, A, str(i)), low, high)]
+        assert _features(pool, split) == expected, split
+
+
+def test_random_shares_number_the_rows_in_one_pass(server_mode: Path) -> None:
+    write_csv(server_mode, A, numbered(50))
+    with patch("dagnam.data.sources.units", wraps=units) as spy:
+        load_sources(plan(source(0, A)))
+    assert spy.call_count == 1
 
 
 TRAIN_TEST = [
@@ -313,3 +350,42 @@ def test_the_pool_shuffles_with_the_plan_seed_not_a_source_seed(server_mode: Pat
     write_csv(server_mode, A, numbered(4))
     split = {"method": "random", "shares": {"train": 1}, "seed": 3}
     assert load_sources(plan(source(0, A, split=split), seed=7))._seed == 7
+
+
+RESIZE = {"kind": "image_resize", "params": {"size": [8, 8]}}
+
+
+@pytest.mark.parametrize("kind", ["named inputs", "pictures"])
+def test_row_lists_and_rule_rows_name_the_rows_of_every_table_kind(
+    server_mode: Path, kind: str
+) -> None:
+    ruled = [i for i in range(40) if unit(9, A, str(i)) < 0.2]
+    rest = [i for i in range(40) if i not in ruled]
+    named = {"train": rest[::2], "val": rest[1::2], "test": ruled}
+    splits = [
+        {"split_name": "train", "member_row_indices": named["train"]},
+        {"split_name": "val", "member_row_indices": named["val"]},
+        {"split_name": "test", "rule": {"method": "random", "seed": 9, "from": 0, "to": 0.2}},
+    ]
+    if kind == "pictures":
+        write_pets(server_mode, A, 40, splits=splits)
+        entry = source(0, A, split=DECLARED, input_column="image", input_transform=RESIZE)
+    else:
+        write_products(server_mode, A, 40, splits=splits)
+        entry = port_source(0, A, split=DECLARED)
+    pool = load_sources(plan(entry))
+    for split, expected in named.items():
+        loader: Any = pool.to_pytorch_loader(split=split, num_workers=0, shuffle=False)
+        samples = [loader.dataset[at][0] for at in range(len(loader.dataset))]
+        # Row ``i`` has the price ``i``, or a picture of the colour ``(i, 0, 0)``.
+        rows = [x[0, 0, 0] * 255 if kind == "pictures" else x["numbers"][0] for x in samples]
+        assert [round(float(row)) for row in rows] == expected, split
+
+
+def test_a_picture_table_with_its_own_splits_takes_no_shares(server_mode: Path) -> None:
+    write_pets(server_mode, A, 4, splits=TRAIN_TEST)
+    # The shares a built-in train and test pair would accept; a table refuses them.
+    carve = {"method": "declared", "shares": {"train": 0.9, "val": 0.1}}
+    entry = source(0, A, split=carve, input_column="image", input_transform=RESIZE)
+    with pytest.raises(DataPlanError, match="its own splits"):
+        load_sources(plan(entry))

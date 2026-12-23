@@ -157,8 +157,9 @@ def unpack_tar_once(tarball: Path, destination: Path) -> Path:
     return roots[0] if len(roots) == 1 else destination
 
 
-def read_rgb(path: Path) -> npt.NDArray[np.uint8]:
-    with Image.open(path) as image:
+def read_rgb(path: Path, formats: tuple[str, ...] | None = None) -> npt.NDArray[np.uint8]:
+    """Decode an image file as RGB. ``formats`` limits what Pillow may try; ``None`` tries all."""
+    with Image.open(path, formats=formats) as image:
         _check_image_pixels(image)
         return np.asarray(image.convert("RGB"))
 

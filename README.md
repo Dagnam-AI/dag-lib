@@ -243,6 +243,33 @@ the same plan selects the same rows every time. A plan that cannot be honoured e
 - tables pool when they have the same numeric feature columns in the same order, or when every source
   binds its input column.
 
+A plan may give a model several named inputs from one table row (a text column, a list of number
+columns, a column of picture paths, a category column). Each batch of `to_pytorch_loader` is then
+`(inputs, target)` where `inputs` is a dictionary from input name to tensor, so the model is called
+as `model(**inputs)`. Pooled sources must give the same inputs, with the same transforms and the
+same number columns in the same order. A category column gives one whole number per row, the place
+of the row's value in the plan's class list, for an embedding layer; a value that is not in the
+list, or an empty cell, raises `dagnam.DataPlanError` with its row, counted from 1 without the
+header. Values are compared exactly: case and spaces count. This form loads from table files (CSV,
+TSV, JSON, JSONL, or a ZIP of a table and its pictures) and in PyTorch only; anything else raises
+`dagnam.DataPlanError`, as does a missing or infinite value in one of the number columns or in a
+numeric target.
+
+A table may carry pictures: upload one ZIP with a table file (`.csv`, `.tsv` or `.jsonl`) at its top
+level (or in the one folder that holds everything) and the pictures anywhere beside or below it, and
+give each row the picture's path from the table file's folder (`images/cats/1.png`). Declare the
+dataset as `tabular` with format `csv`. `load_sources` then gives each row its picture, resized to
+the model's input and decoded only when a batch needs it. Paths are checked: no `..`, no leading
+`/`, no backslash, and the file must be inside the archive. JPEG, PNG, WebP, BMP and GIF are read.
+`to_pytorch_loader()` on the dataset itself, without a plan, serves no picture: with a picture
+binding it refuses, and without a binding it reads the number columns only. Pooled sources must give
+their pictures the same transform, and a table of pictures does not pool with a built-in dataset.
+A `transform=` given to the pool's `to_pytorch_loader` reaches each picture as with an image folder:
+a PIL image, already resized, and what it returns is the sample, so end it with `ToTensor()`. With
+several picture columns each is transformed on its own, so random flips or crops do not match
+between them. A table's numbers are never transformed.
+Pictures are read as RGB: the model's input needs three channels.
+
 ### Supported Dataset Formats
 
 | Format | polars | PyTorch | TensorFlow | Flax/JAX |
@@ -253,9 +280,11 @@ the same plan selects the same rows every time. A plan that cannot be honoured e
 | JSONL | yes | yes | yes | yes |
 | Image folder | no | yes | yes | yes |
 | Audio folder | no | yes | yes | yes |
+| ZIP of a table and its pictures | yes (the table) | with a plan | with a plan | with a plan |
 
 Image folder datasets support both `root/{split}/{class}/*` and
-`root/{class}/*` layouts. Audio folder datasets support WAV, MP3, and FLAC
+`root/{class}/*` layouts. All three frameworks give their pixels as `float32`
+from 0 to 1. Audio folder datasets support WAV, MP3, and FLAC
 files. Audio TensorFlow/Flax adapters load fixed-length waveforms; the PyTorch
 adapter returns mel spectrogram batches by default.
 

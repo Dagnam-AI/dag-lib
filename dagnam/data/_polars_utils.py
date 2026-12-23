@@ -45,9 +45,11 @@ def tokenize_text(
     vocab = max(2, num_words)
     result = np.zeros((len(texts), maxlen), dtype=np.int32)
     for row_index, text in enumerate(texts):
-        tokens = str(text).split()[:maxlen]
-        for token_index, token in enumerate(tokens):
-            result[row_index, token_index] = zlib.crc32(token.encode("utf-8")) % (vocab - 1) + 1
+        ids = [
+            zlib.crc32(token.encode("utf-8")) % (vocab - 1) + 1
+            for token in str(text).split()[:maxlen]
+        ]
+        result[row_index, : len(ids)] = ids  # one numpy write per row, not one per token
     return result
 
 
@@ -73,7 +75,8 @@ def materialize_feature_matrix(
 
     Text bindings select the declared input column and use the dataset's
     deterministic hash tokenizer. Other tabular inputs retain the legacy
-    numeric-column behavior.
+    numeric-column behavior. A picture binding is refused here unless the bound
+    column holds numbers: a table's pictures are served by ``dagnam.load_sources``.
     """
     raw_transform = binding.get("input_transform") if binding is not None else None
     if isinstance(raw_transform, dict) and raw_transform.get("kind") == "tokenize":
@@ -93,6 +96,15 @@ def materialize_feature_matrix(
             maxlen=sequence_length,
             num_words=vocab_size,
         )
+
+    if (
+        isinstance(raw_transform, dict)
+        and raw_transform.get("kind") == "image_resize"
+        # A number column marked as the picture holds pixels and loads like any other. For
+        # anything else, falling through would train a picture model on the table's numbers.
+        and (binding or {}).get("input_column") not in numeric_columns(df, df.columns)
+    ):
+        raise ValueError("A picture column of a table is read by dagnam.load_sources(plan) only.")
 
     numeric = numeric_columns(df, candidates)
     if not numeric:
@@ -180,3 +192,29 @@ def encode_target_series(
         if isinstance(classes, list) and classes:
             class_names = [str(name) for name in classes]
     return encode_label_series(series, class_names)
+
+
+def pad_sequences(
+    sequences: Sequence[Sequence[int]],
+    maxlen: int = 200,
+    num_words: int = 20000,
+) -> npt.NDArray[np.int32]:
+    """Cut or pad integer sequences to ``maxlen``; an id of ``num_words`` or more becomes 0."""
+    bounds = np.iinfo(np.int32)
+    result = np.zeros((len(sequences), maxlen), dtype=np.int32)
+    for row_index, sequence in enumerate(sequences):
+        # The whole row, not its first ``maxlen`` items: a bad item past them still raises.
+        try:
+            ids = np.asarray(sequence)
+        except (OverflowError, ValueError):  # ragged and the like: the loop below decides
+            ids = np.empty(0, dtype=object)
+        if ids.ndim == 1 and ids.dtype.kind == "i":
+            ids = np.where(ids < num_words, ids, 0)[:maxlen]
+            # An array assignment would wrap an id no int32 holds, where the loop below raises.
+            if bounds.min <= ids.min(initial=0) and ids.max(initial=0) <= bounds.max:
+                result[row_index, : ids.size] = ids
+                continue
+        # Anything but a flat run of int32 ids: floats, huge ints and the like, one at a time.
+        kept = [w if w < num_words else 0 for w in sequence][:maxlen]
+        result[row_index, : len(kept)] = kept
+    return result

@@ -23,7 +23,7 @@ from dagnam_contracts.prompts import render_chat_prompt
 from dagnam.audit.discover import Workload
 from dagnam.audit.readers.messages import effective_response
 from dagnam.audit.record import TraceRecord
-from dagnam.audit.redact import PII_POLICY, RedactStats, redact_records, redact_rows
+from dagnam.audit.redact import PII_POLICY, RedactStats, redact_built_row, redact_records
 from dagnam.audit.split import HOLDOUT_SHARE, cap_train, split_boundary, time_split
 from dagnam.audit.structure import student_tokens
 from dagnam.audit.thresholds import ENUM_MAX_DISTINCT, MAX_TRAIN_ROWS, SFT_MAX_TOKENS
@@ -133,6 +133,28 @@ def _row_tokens(row: Mapping[str, Any]) -> int:
     return default + sum(_MESSAGE_TOKENS + student_tokens(m["content"]) for m in messages)
 
 
+def _byte_bound(text: str) -> int:
+    """At least the UTF-8 bytes of ``text`` in NFC, which :func:`student_tokens` never exceeds.
+
+    NFC grows UTF-8 at most threefold; ASCII is its own NFC.
+    """
+    return len(text) if text.isascii() else 3 * len(text.encode("utf-8", "surrogatepass"))
+
+
+def _over_budget(row: Mapping[str, Any], budget: int) -> bool:
+    """``_row_tokens(row) > budget``, without estimating a row whose bytes already fit.
+
+    The system prompt is estimated (every row of a workload carries the same one, and the
+    estimate is cached); the other messages are first only counted in bytes.
+    """
+    messages: list[dict[str, str]] = row["messages"]
+    has_system = messages[0]["role"] == "system"
+    most = student_tokens(messages[0]["content"]) if has_system else _DEFAULT_SYSTEM_TOKENS
+    most += _MESSAGE_TOKENS * len(messages)
+    most += sum(_byte_bound(m["content"]) for m in messages[int(has_system) :])
+    return most > budget and _row_tokens(row) > budget
+
+
 def _usable(row: dict[str, Any]) -> bool:
     if "label" in row:
         return bool(row["input"]) and bool(row["label"])
@@ -238,7 +260,7 @@ class _Plan:
         """``(the row, or None when unusable; truncated; redaction stats; truth changed)``."""
         (clean,), first = redact_records([record])  # no cut can land inside a raw identifier
         cut, truncated = _BUILDERS[self.format_key](clean, self.max_seq_length)
-        (row,), last = redact_rows([cut])  # the row as uploaded: redacted last, never cut after
+        row, last = redact_built_row(cut)  # the row as uploaded: redacted last, never cut after
         counts = Counter(first.counts)
         counts.update(last.counts)
         stats = RedactStats(
@@ -267,7 +289,7 @@ class _Plan:
         # The cap's stratum is the target, so a router's rare route keeps its share.
         target = hashlib.blake2b(_target(row).encode("utf-8"), digest_size=8).hexdigest()
         budget = TOKEN_BUDGET.get(self.format_key)
-        over = budget is not None and _row_tokens(row) > budget
+        over = budget is not None and _over_budget(row, budget)
         self.examples.append(
             _Example(position, record.ts, record.session_id, digest, target, changed, over)
         )

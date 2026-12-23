@@ -93,3 +93,12 @@ def test_read_mask_rejects_oversized_image(tmp_path: Path, monkeypatch: pytest.M
     _make_image(p, (4, 3))
     with pytest.raises(DecodeError, match="too large to decode"):
         read_mask(p)
+
+
+def test_read_rgb_tries_only_the_formats_it_is_given(tmp_path: Path) -> None:
+    path = tmp_path / "a.png"
+    Image.new("RGB", (2, 2), (5, 6, 7)).save(path)
+    assert read_rgb(path).shape == (2, 2, 3)
+    assert read_rgb(path, formats=("PNG",)).shape == (2, 2, 3)
+    with pytest.raises(OSError, match="cannot identify image file"):
+        read_rgb(path, formats=("JPEG",))

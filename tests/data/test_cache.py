@@ -130,26 +130,26 @@ class TestSaveChecksum:
         assert content == "sha256:abc123"
 
 
+def _sha256_in_8kb_reads(path: Path) -> str:
+    """The long way, an 8 KB loop: sizes are around it and the 256 KiB block of ``file_digest``."""
+    sha256 = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(8192):
+            sha256.update(chunk)
+    return sha256.hexdigest()
+
+
 class TestComputeFileChecksum:
-    def test_sha256_small_file(self, tmp_path: Path) -> None:
-        f = tmp_path / "test.bin"
-        data = b"hello world"
+    @pytest.mark.parametrize("size", [0, 11, 8191, 8192, 8193, 2**18, 2**18 + 1, 3 * 2**20 + 7])
+    def test_is_the_sha256_of_the_whole_file(self, tmp_path: Path, size: int) -> None:
+        f = tmp_path / "data.bin"
+        data = (bytes(range(251)) * (size // 251 + 1))[:size]
         f.write_bytes(data)
-        expected = hashlib.sha256(data).hexdigest()
-        assert compute_file_checksum(f) == expected
+        assert compute_file_checksum(f) == _sha256_in_8kb_reads(f)
 
-    def test_sha256_large_file(self, tmp_path: Path) -> None:
-        f = tmp_path / "large.bin"
-        data = b"x" * 50_000  # larger than 8KB chunk
-        f.write_bytes(data)
-        expected = hashlib.sha256(data).hexdigest()
-        assert compute_file_checksum(f) == expected
-
-    def test_empty_file(self, tmp_path: Path) -> None:
-        f = tmp_path / "empty.bin"
-        f.write_bytes(b"")
-        expected = hashlib.sha256(b"").hexdigest()
-        assert compute_file_checksum(f) == expected
+    def test_a_missing_file_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError):
+            compute_file_checksum(tmp_path / "absent.bin")
 
 
 class TestTouchCache:

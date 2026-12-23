@@ -345,7 +345,8 @@ class TensorflowDatasetMixin(DatasetMixinBase):
                 tabular datasets (``{"x": "feature", "label": "target"}``).
                 Ignored for image/audio formats.
             image_size: Target ``(height, width)`` for user image-folder
-                datasets. Ignored by other dataset formats.
+                datasets. Ignored by other dataset formats. Their pixels are
+                float32 from 0 to 1.
 
         Raises ImportError if tensorflow is not installed.
         Raises ValueError for unsupported formats or invalid split names.

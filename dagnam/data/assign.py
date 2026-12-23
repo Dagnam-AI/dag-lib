@@ -9,14 +9,25 @@ every saved plan trains and tests on.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import hashlib
+
+import numpy as np
+import numpy.typing as npt
 
 
 def unit(seed: int, dataset_id: str, row_identity: str) -> float:
     """Return the row's number: the first 8 bytes of its SHA-256, divided by 2**64."""
     message = f"{seed}\x1f{dataset_id}\x1f{row_identity}".encode()
     return int.from_bytes(hashlib.sha256(message).digest()[:8], "big") / 2**64
+
+
+def units(seed: int, dataset_id: str, identities: Sequence[str]) -> npt.NDArray[np.float64]:
+    """Return :func:`unit` of every identity, in order, as one array."""
+    prefix = f"{seed}\x1f{dataset_id}\x1f"
+    digests = b"".join(hashlib.sha256(f"{prefix}{row}".encode()).digest() for row in identities)
+    # Every fourth big-endian word is the first 8 bytes of a 32-byte digest.
+    return np.frombuffer(digests, dtype=">u8")[::4] / 2.0**64
 
 
 def part(u: float, shares: Mapping[str, float]) -> str:

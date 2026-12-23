@@ -29,6 +29,13 @@ _MAX_ARCHIVE_UNCOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 _MAX_ARCHIVE_MEMBERS = 200_000
 # Written inside ``_extracted/`` once the whole archive is there.
 _COMPLETE = ".dagnam-complete"
+#: The table files a table-with-media archive may hold at its top level.
+TABLE_SUFFIXES = (".csv", ".tsv", ".jsonl")
+#: What the server says of the same archive; the words are the same on purpose.
+TABLE_NOT_FOUND = (
+    "The archive needs exactly one table file (.csv, .tsv or .jsonl), at its top level or in the "
+    "one folder that holds everything."
+)
 # Held by whoever is extracting beside it; the system frees it when a process dies.
 _LOCK = ".dagnam-extract.lock"
 # The folders ``extract_once`` makes for itself, and no others.
@@ -250,6 +257,49 @@ def ensure_extracted(data_dir: Path) -> Path:
         return data_dir
 
     return _extraction_root(extracted_dir)
+
+
+def root_table(data_dir: Path) -> Path | None:
+    """The one table file at the top level of the ZIP in ``data_dir``, extracted once.
+
+    ``None`` when ``data_dir`` holds no ZIP. The top level is the archive's own, or
+    the one folder that holds every file when there is one (hidden files and
+    ``__MACOSX`` do not count): the server's rule. ``ensure_extracted`` steps into
+    a lone folder even when files lie beside it, so its answer is not used here.
+    The table's rows name pictures by their path from the returned file's ``parent``.
+
+    Raises:
+        FileNotFoundError: the top level holds no table file (``.csv``, ``.tsv``
+            or ``.jsonl``, not hidden), or more than one.
+    """
+    if not any(data_dir.glob("*.zip")):
+        return None
+    ensure_extracted(data_dir)
+    top = data_dir / "_extracted"
+    if not top.is_dir():
+        raise FileNotFoundError(TABLE_NOT_FOUND)
+    files = [
+        parts
+        for parts in (path.relative_to(top).parts for path in top.rglob("*") if path.is_file())
+        if parts[0] != "__MACOSX" and not parts[-1].startswith(".")
+    ]
+    if len({parts[0] for parts in files}) == 1 and len(files[0]) > 1:
+        # One folder holds everything: what compressing a folder makes.
+        top = top / files[0][0]
+    tables = [
+        path
+        for path in top.iterdir()
+        if path.is_file()
+        # Extraction writes no links: a table that is one was put there by something else.
+        and not path.is_symlink()
+        and not path.name.startswith(".")
+        # As the server: such a name is a path from a tool that separates folders that way.
+        and "\\" not in path.name
+        and path.suffix.lower() in TABLE_SUFFIXES
+    ]
+    if len(tables) != 1:
+        raise FileNotFoundError(TABLE_NOT_FOUND)
+    return tables[0]
 
 
 def _extract_zip_file(path: Path, destination: Path) -> None:

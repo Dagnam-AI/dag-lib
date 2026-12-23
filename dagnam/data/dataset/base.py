@@ -18,7 +18,12 @@ from dagnam._types import (
     TensorflowDataset,
     ensure_json_object,
 )
-from dagnam.data._polars_utils import encode_label_series, numeric_columns, tokenize_text
+from dagnam.data._polars_utils import (
+    encode_label_series,
+    numeric_columns,
+    pad_sequences,
+    tokenize_text,
+)
 from dagnam.data.dataset.native import require_split
 from dagnam.data.dataset.to_flax import FlaxDatasetMixin
 from dagnam.data.dataset.to_polars import PolarsDatasetMixin
@@ -271,12 +276,7 @@ class DagnamDataset(
         num_words: int = 20000,
     ) -> npt.NDArray[np.int32]:
         """Pad/truncate variable-length integer sequences (e.g. IMDB)."""
-        result = np.zeros((len(sequences), maxlen), dtype=np.int32)
-        for i, seq in enumerate(sequences):
-            filtered = [w if w < num_words else 0 for w in seq]
-            trunc = filtered[:maxlen]
-            result[i, : len(trunc)] = trunc
-        return result
+        return pad_sequences(sequences, maxlen=maxlen, num_words=num_words)
 
     @staticmethod
     @override

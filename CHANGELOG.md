@@ -7,6 +7,68 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `dagnam.load_sources(plan)` reads a plan with several named inputs per row. For a table source,
+  `to_pytorch_loader` then gives `({name: tensor}, target)` batches. Class folders, built-in
+  datasets, TensorFlow and Flax refuse such a plan with `DataPlanError`.
+- A dataset can be one ZIP of a table and the pictures its rows name. `DagnamDataset.to_polars()`
+  reads the table from the archive, and `dagnam.load_sources(plan)` serves a column of picture paths
+  as resized pictures, decoded per batch. A path that leaves the archive, a missing picture and a
+  file that is not a JPEG, PNG, WebP, BMP or GIF are refused. Pooled sources must resize alike, and
+  such a table does not pool with a built-in dataset.
+- A named input of a plan can be a picture column of a table stored with its pictures:
+  `to_pytorch_loader` gives it as a `[3, H, W]` tensor per row, decoded per batch. A picture that
+  cannot be decoded names its row and its column.
+- `transform=` of a pool's `to_pytorch_loader` runs over such a table's pictures as over an image
+  folder's: it gets a PIL image, already resized as the plan says, and its result is the sample. With
+  several picture inputs each is transformed on its own draw; number, text and category inputs never
+  see it.
+- A named input of a plan can be a category column. `to_pytorch_loader` gives it as one whole
+  number per row, the place of the row's value in the plan's class list, ready for an embedding
+  layer. A value that is not in the list, or an empty cell, is refused with its row.
+
+### Changed
+
+- The last redaction pass of an audit scan reads a system prompt that repeats on every row once, not
+  once per row. The output is unchanged.
+- Text hash tokenising writes each row's token ids into the array in one assignment, not one write
+  per token. The ids are unchanged.
+- `load_sources` numbers the rows of a source in one pass per seed and reads the digests with
+  numpy, so no row is hashed twice for the same seed. Each row keeps its number and its part.
+- Padding the integer sequences of a built-in sequence dataset drops the out-of-vocabulary ids with a
+  numpy mask. The padded array and the errors are unchanged.
+- `compute_file_checksum` hashes a file with `hashlib.file_digest` instead of its own 8 KB read loop.
+  The digest is unchanged.
+- An audit scan estimates the tokens of a row's messages other than the system prompt only when
+  their byte count could take the row over the training budget. Which rows are over it is unchanged.
+
+### Fixed
+
+- A CSV or TSV column that starts with 100 whole numbers and holds a word or a decimal further down
+  loads; it stopped the load before. In a JSON table such a column keeps its decimals; they were cut
+  off without an error.
+- A blank line in a CSV or TSV file is no longer a row of empty values: it is skipped, as the
+  platform skips it. A line of separators alone is still a row. A table with blank lines has fewer
+  rows than before and another train, validation and test split. Do not resume a model trained on
+  such a table with an earlier version, or compare its scores: its new test rows can be rows it was
+  trained on. Train it again. Tables without blank lines are read as before.
+- `to_tensorflow_dataset` on an image folder gives pixels from 0 to 1, as PyTorch and Flax do, where
+  it gave 0 to 255: stop dividing by 255 yourself, and multiply by 255 for a model or a
+  `preprocess_input` that expects 0 to 255. A TensorFlow model trained on an image folder before this
+  release sees other numbers when it is scored or trained further.
+- `to_flax_dataset` on an image folder gives pictures of the height and width asked for, where a size
+  that is not square came out with the two swapped. Code that passed them swapped to get round this
+  must stop. A Flax model trained at such a size sees other inputs when it is scored or trained
+  further; pass the two swapped to score it on inputs like those it was trained on.
+- A finite but absurd cost or latency, beyond 1e12 USD or 1e12 milliseconds for one call with
+  either sign, now makes its row malformed. Such values could put `Infinity` in
+  `scan-report.json`, which is not valid JSON.
+- A `--price-table` holding a price that is negative, NaN, infinite or too large for a float is now
+  refused as a bad price table. A negative or non-finite price used to be accepted, and an integer
+  too large for a float ended the scan with an unexplained error. A boolean cached-input price,
+  accepted before as 1 or 0, is refused too.
+
 ## [0.26.0] - unreleased
 
 The first final release that speaks API v2 only. It holds everything in 0.26.0rc1 and 0.26.0rc2
