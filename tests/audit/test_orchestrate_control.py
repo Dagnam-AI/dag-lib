@@ -181,6 +181,25 @@ def test_a_cancel_on_the_website_stops_a_live_run(
     assert resumed.workloads["w2"][SFT].scored is True
 
 
+def test_a_cancel_read_once_is_the_reason_the_run_keeps(
+    run: Callable[..., AuditState],
+    audit_dir: Path,
+    platform: FakePlatform,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The read that saw the cancel may be the only one that succeeds."""
+    answers: list[dict[str, str] | None] = [{"reason": "cancelled", "detail": "on the website"}]
+
+    def ended_once(_client: object, _audit_id: object) -> dict[str, str] | None:
+        return answers.pop() if answers and platform.submits == 1 else None
+
+    monkeypatch.setattr("dagnam.audit.orchestrate.account_ended", ended_once)
+    state = run(publisher=Publisher(platform, AuditState()))
+    assert state.halted == {"reason": "cancelled", "detail": "on the website"}
+    assert load_state(audit_dir).halted == state.halted
+    assert platform.submits == 1
+
+
 def test_a_cancel_between_two_candidates_stops_before_the_second_opens(
     run: Callable[..., AuditState],
     platform: FakePlatform,

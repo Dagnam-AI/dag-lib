@@ -12,7 +12,8 @@ the same winner from the same points.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+import contextlib
 from dataclasses import dataclass
 import math
 import threading
@@ -206,7 +207,7 @@ def replay_holdout(
     so the replay never becomes a load test of a serverless replica.
     ``on_result(index, answer, ms)`` hears each row the moment it lands, so a
     caller can keep what an interrupted replay already paid for; an interrupt
-    cancels the rows not yet sent and propagates. Every call goes through one
+    cancels the rows not yet sent, hears those already sent, and propagates. Every call goes through one
     keep-alive pool of ``concurrency`` connections, so a call's time is
     the model's and the gateway's, not a fresh TCP and TLS handshake.
     """
@@ -223,20 +224,29 @@ def replay_holdout(
 
     results: list[Answer] = [(None, 0.0)] * len(rows)
     with session, ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(call, row): index for index, row in enumerate(rows)}
+        futures: dict[Future[Answer | None], int] = {}
+        heard: set[Future[Answer | None]] = set()
+
+        def hear(future: Future[Answer | None]) -> None:
+            nonlocal refusal
+            try:
+                answer = future.result()
+            except (InsufficientCreditsError, EndpointNotStartedError) as exc:
+                refusal = exc  # keep draining: the calls still in flight were paid for
+                return
+            if answer is None:
+                return
+            index = futures[future]
+            results[index] = answer
+            if on_result is not None:
+                on_result(index, *answer)
+
         try:
+            for index, row in enumerate(rows):
+                futures[pool.submit(call, row)] = index
             for future in as_completed(futures):
-                try:
-                    answer = future.result()
-                except (InsufficientCreditsError, EndpointNotStartedError) as exc:
-                    refusal = exc  # keep draining: the calls still in flight were paid for
-                    continue
-                if answer is None:
-                    continue
-                index = futures[future]
-                results[index] = answer
-                if on_result is not None:
-                    on_result(index, *answer)
+                heard.add(future)  # first: one that raised is not heard a second time
+                hear(future)
         except BaseException as exc:
             stop.set()  # no call waiting out a refusal asks again
             if isinstance(exc, KeyboardInterrupt):
@@ -246,6 +256,13 @@ def replay_holdout(
                     stacklevel=2,
                 )
             pool.shutdown(wait=False, cancel_futures=True)
+            # The calls already sent are paid for: hand each answer over before going on.
+            # Cancelled ones are left out, as ``as_completed`` would wait on them for ever.
+            for future in as_completed(
+                [sent for sent in futures if sent not in heard and not sent.cancelled()]
+            ):
+                with contextlib.suppress(Exception):  # the interrupt is what propagates
+                    hear(future)
             raise
     if refusal is not None:
         raise refusal

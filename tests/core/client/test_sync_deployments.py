@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import requests as requests_lib
 
+from dagnam._core._resume import IN_PROGRESS_TEXT
 from dagnam._core.client import DagnamClient
-from dagnam._core.client.deployments import key_was_redacted
+from dagnam._core.client.deployments import create_may_stand, key_was_redacted
 from dagnam._core.exceptions import (
     APIError,
     DeploymentNotFoundError,
@@ -266,3 +267,18 @@ def test_a_key_is_redacted_when_either_mark_says_so_and_no_key_came(
     created: JsonObject, replayed: str | None, redacted: bool
 ) -> None:
     assert key_was_redacted(created, replayed) is redacted
+
+
+@pytest.mark.parametrize(
+    ("error", "may"),
+    [
+        (APIError(0, "no answer"), True),
+        (APIError(502, "bad gateway"), True),
+        (APIError(409, "busy", code="idempotency_in_progress"), True),
+        (APIError(409, IN_PROGRESS_TEXT), True),
+        (APIError(409, "taken", code="name_taken"), False),
+        (APIError(422, "refused"), False),
+    ],
+)
+def test_only_a_refusal_says_no_deployment_was_made(error: APIError, may: bool) -> None:
+    assert create_may_stand(error) is may

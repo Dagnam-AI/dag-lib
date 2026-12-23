@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 
-from dagnam._core._resume import created_body
+from dagnam._core._resume import IN_PROGRESS_TEXT, created_body
 from dagnam._core.client.base import DEFAULT_TIMEOUT, BaseDagnamClient
 from dagnam._core.client.base_download import ALLOW_REDIRECTS
 from dagnam._core.client.common import (
@@ -67,9 +67,18 @@ def key_was_redacted(created: JsonObject, replayed: str | None) -> bool:
     )
 
 
+def create_may_stand(exc: APIError) -> bool:
+    """Whether a create's error leaves open that the deployment exists.
+
+    Only a refusal closes it, and "a request with this key is in progress" is not one.
+    """
+    in_progress = exc.code == "idempotency_in_progress" or exc.message == IN_PROGRESS_TEXT
+    return in_progress or not 400 <= exc.status_code < 500
+
+
 def unanswered_create(exc: APIError, key: str) -> APIError:
     """``exc`` from a create with no usable answer, naming the key that replays it."""
-    if 0 < exc.status_code < 500:
+    if not create_may_stand(exc):
         return exc  # the platform refused it: nothing was made
     return APIError(
         exc.status_code,

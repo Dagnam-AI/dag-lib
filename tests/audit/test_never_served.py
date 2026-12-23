@@ -52,11 +52,14 @@ def test_a_revision_list_that_cannot_be_read_deletes_nothing(
 @pytest.mark.parametrize(
     "page",
     [
-        {"items": []},
-        {"items": [{"is_active": False}], "next_cursor": "c2"},
-        {"items": ["rev-1"]},
-        {"items": [{"status": "deploying"}]},
-        {"items": [{"is_active": False, "status": "superseded"}]},
+        {"items": [], "next_cursor": None},
+        {"items": [{"is_active": False, "status": "pending"}], "next_cursor": "c2"},
+        {"items": [{"is_active": False, "status": "pending"}]},
+        {"items": ["rev-1"], "next_cursor": None},
+        {"items": [{"status": "pending"}], "next_cursor": None},
+        {"items": [{"is_active": False}], "next_cursor": None},
+        {"items": [{"is_active": False, "status": "ready"}], "next_cursor": None},
+        {"items": [{"is_active": False, "status": "superseded"}], "next_cursor": None},
     ],
 )
 def test_a_list_not_read_whole_and_clear_deletes_nothing(

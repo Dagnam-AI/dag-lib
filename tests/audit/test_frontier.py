@@ -129,7 +129,8 @@ def test_an_interrupted_replay_raises_after_reporting_what_already_landed(
         replay_holdout(
             ENDPOINT, _rows(3), concurrency=1, on_result=lambda i, _a, _ms: landed.append(i)
         )
-    assert landed == [0]
+    assert landed[0] == 0
+    assert 1 not in landed  # the interrupted call itself has no answer to keep
 
 
 def test_latency_is_over_the_answered_calls_only() -> None:
@@ -559,3 +560,31 @@ def test_a_replay_call_gives_up_connecting_long_before_the_hold(
     requests_mock.post(CHAT_URL, **{"json": {"choices": [{"message": {"content": "a"}}]}})
     replay_holdout(ENDPOINT, _rows(1))
     assert requests_mock.request_history[-1].timeout == (30, CHAT_TIMEOUT_SECONDS)
+
+
+def test_an_interrupt_still_hears_the_calls_already_sent(monkeypatch: PytestMonkeyPatch) -> None:
+    """A call in flight at Ctrl+C is billed, so its answer must reach the caller."""
+    second_sent = threading.Event()
+    interrupted = threading.Event()
+
+    def post(_session: requests.Session, _url: str, **kwargs: Any) -> Any:
+        if kwargs["json"]["messages"][-1]["content"] == "q0":
+            assert second_sent.wait(5)
+        else:
+            second_sent.set()
+            assert interrupted.wait(5)
+        body = {"choices": [{"message": {"content": "ok"}}]}
+        return SimpleNamespace(status_code=200, json=lambda: body, raise_for_status=lambda: None)
+
+    landed: list[int] = []
+
+    def on_result(index: int, _answer: str | None, _ms: float) -> None:
+        landed.append(index)
+        if index == 0:
+            interrupted.set()
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(requests.Session, "post", post)
+    with pytest.raises(KeyboardInterrupt):
+        replay_holdout(ENDPOINT, _rows(3), concurrency=2, on_result=on_result)
+    assert landed[:2] == [0, 1]

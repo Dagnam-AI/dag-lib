@@ -21,6 +21,7 @@ from typing import Any
 from dagnam_contracts.audit.verdict import UNRELIABLE_ERROR_SHARE
 from dagnam_contracts.prompts import parse_chat_prompt
 
+from dagnam._core.client.deployments import create_may_stand
 from dagnam._core.exceptions import (
     APIError,
     DagnamError,
@@ -126,8 +127,12 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
             claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep, ctx.notice)
         raise
     except DagnamError as exc:
-        # No answer, or a server error, says nothing about what was made; a refusal does.
-        if not (isinstance(exc, APIError) and (exc.status_code == 0 or exc.status_code >= 500)):
+        # A refusal says nothing was made. No answer, a server error, a request still in
+        # progress and a key another body already used do not.
+        if not (
+            isinstance(exc, APIError)
+            and (create_may_stand(exc) or exc.code == "idempotency_mismatch")
+        ):
             step.deploy_status = None
         raise
     step.deployment_id = answer_field(created, "id", "the deployment create")

@@ -431,9 +431,12 @@ def run_audit_held(
                         return state
                     # A run admitted while a cancel finished is found now, not after its wait:
                     # the publish that would have said so can fail in transit.
-                    cancelled = run_step is submit and publisher is not None
-                    if cancelled and account_ended(client, state.audit_id) is not None:
-                        return state
+                    if run_step is submit and publisher is not None:
+                        ended = account_ended(client, state.audit_id)
+                        if ended is not None:
+                            # Kept: the lookup the stop would make again can fail.
+                            publisher.stopped = ended
+                            return state
                     if step.error:
                         stop_workload = error_code(step) in WORKLOAD_STOPPING
                         break

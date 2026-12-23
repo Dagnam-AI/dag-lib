@@ -16,6 +16,8 @@ from dagnam._core.exceptions import DagnamError, DeploymentNotFoundError
 from dagnam._types import JsonObject
 
 FIRST_ROLLOUT_STATUSES = frozenset({"deploying", "not_provisioned"})
+NEVER_SERVED_REVISIONS = frozenset({"pending", "building", "provisioning", "failed"})
+"""Revision statuses that no revision holds after serving."""
 OFF_STATUSES = frozenset({"paused", "stopped", "failed"})
 """Statuses in which nothing runs."""
 PAUSE_READS = 12
@@ -63,20 +65,20 @@ def delete_never_served(client: EndpointClient, deployment_id: str) -> bool:
     """Delete an endpoint that never served; ``False``, and untouched, for any other.
 
     Never served is a first-rollout status and a whole revision list in which every revision
-    says it is not active and none is ``superseded``. A list that is paged, empty or not of that
-    shape proves nothing, so nothing is deleted. A promotion between the read and the delete is
+    says it is not active and is in one of ``NEVER_SERVED_REVISIONS``. A list that is paged,
+    empty or not of that shape proves nothing, so nothing is deleted. A promotion between the read and the delete is
     not seen: the route takes no condition.
     """
     if client.get_deployment(deployment_id).get("status") not in FIRST_ROLLOUT_STATUSES:
         return False
     page = client.get_deployment_revisions(deployment_id)
     items = page.get("items")
-    if page.get("next_cursor") is not None or not isinstance(items, list) or not items:
+    if page.get("next_cursor", "") is not None or not isinstance(items, list) or not items:
         return False
     if not all(
         isinstance(item, dict)
         and item.get("is_active") is False
-        and item.get("status") != "superseded"
+        and item.get("status") in NEVER_SERVED_REVISIONS
         for item in items
     ):
         return False
@@ -86,6 +88,7 @@ def delete_never_served(client: EndpointClient, deployment_id: str) -> bool:
 
 __all__ = [
     "FIRST_ROLLOUT_STATUSES",
+    "NEVER_SERVED_REVISIONS",
     "OFF_STATUSES",
     "PAUSE_POLL",
     "PAUSE_READS",

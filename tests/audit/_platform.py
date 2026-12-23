@@ -360,13 +360,13 @@ class FakePlatform:
     ) -> JsonObject:
         self._log("get_deployment_revisions")
         self._polls[f"rev:{deployment_id}"] += 1
-        if self._polls[f"rev:{deployment_id}"] < self.revision_polls:
-            return {"items": [{"id": "rev-1", "status": "deploying", "is_active": False}]}
-        if self.revision_final == "active":
+        done = self._polls[f"rev:{deployment_id}"] >= self.revision_polls
+        if done and self.revision_final == "active":
             return {"items": [{"id": "rev-1", "status": "active", "is_active": True}]}
-        if self.revision_final == "failed":
+        if done and self.revision_final == "failed":
             return {"items": [{"id": "rev-1", "status": "failed", "failure_reason": "no gpu"}]}
-        return {"items": [{"id": "rev-1", "status": "deploying", "is_active": False}]}
+        revision: JsonObject = {"id": "rev-1", "status": "provisioning", "is_active": False}
+        return {"items": [revision], "next_cursor": None}
 
     def rolled_out(self, deployment_id: str) -> bool:
         return self._polls[f"rev:{deployment_id}"] >= self.revision_polls

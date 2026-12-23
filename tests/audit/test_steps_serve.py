@@ -335,6 +335,9 @@ def test_a_timeout_that_cannot_shut_the_endpoint_says_it_may_bill_whatever_the_r
         (APIError(0, "no answer"), "requested"),
         (APIError(502, "bad gateway"), "requested"),
         (APIError(422, "refused"), None),
+        (APIError(409, "busy", code="idempotency_in_progress"), "requested"),
+        (APIError(409, "used", code="idempotency_mismatch"), "requested"),
+        (APIError(409, "taken", code="name_taken"), None),
     ],
 )
 def test_a_create_with_no_answer_stays_marked_as_asked_for(

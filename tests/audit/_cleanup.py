@@ -182,7 +182,10 @@ class FakeCleanup:
 
     def get_deployment_revisions(self, deployment_id: str) -> JsonObject:
         self.call_log.append(("get_deployment_revisions", deployment_id))
-        return {"items": [{"id": "rev-1", "is_active": deployment_id in self.served}]}
+        served = deployment_id in self.served
+        status = "ready" if served else "pending"
+        revision: JsonObject = {"id": "rev-1", "is_active": served, "status": status}
+        return {"items": [revision], "next_cursor": None}
 
     def delete_deployment(self, deployment_id: str) -> JsonObject | None:
         self.call_log.append(("delete_deployment", deployment_id))
