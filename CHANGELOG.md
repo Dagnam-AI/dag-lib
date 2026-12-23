@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- An audit scan is faster on chat workloads with a long system prompt: the last redaction pass reads
+  a repeated prompt once. The output is unchanged.
+
 ### Fixed
 
 - An audit export row holding a number too large to use no longer ends the read with a traceback:

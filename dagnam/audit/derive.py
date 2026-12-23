@@ -23,7 +23,7 @@ from dagnam_contracts.prompts import render_chat_prompt
 from dagnam.audit.discover import Workload
 from dagnam.audit.readers.messages import effective_response
 from dagnam.audit.record import TraceRecord
-from dagnam.audit.redact import PII_POLICY, RedactStats, redact_records, redact_rows
+from dagnam.audit.redact import PII_POLICY, RedactStats, redact_built_row, redact_records
 from dagnam.audit.split import HOLDOUT_SHARE, cap_train, split_boundary, time_split
 from dagnam.audit.structure import student_tokens
 from dagnam.audit.thresholds import ENUM_MAX_DISTINCT, MAX_TRAIN_ROWS, SFT_MAX_TOKENS
@@ -238,7 +238,7 @@ class _Plan:
         """``(the row, or None when unusable; truncated; redaction stats; truth changed)``."""
         (clean,), first = redact_records([record])  # no cut can land inside a raw identifier
         cut, truncated = _BUILDERS[self.format_key](clean, self.max_seq_length)
-        (row,), last = redact_rows([cut])  # the row as uploaded: redacted last, never cut after
+        row, last = redact_built_row(cut)  # the row as uploaded: redacted last, never cut after
         counts = Counter(first.counts)
         counts.update(last.counts)
         stats = RedactStats(
