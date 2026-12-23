@@ -13,8 +13,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
   loads; it stopped the load before. In a JSON table such a column keeps its decimals; they were cut
   off without an error.
 - A blank line in a CSV or TSV file is no longer a row of empty values: it is skipped, as the
-  platform skips it. A table with blank lines so has fewer rows than before, and another train,
-  validation and test split. A line of separators alone is still a row.
+  platform skips it. A line of separators alone is still a row. A table with blank lines has fewer
+  rows than before and another train, validation and test split. Do not resume a model trained on
+  such a table with an earlier version, or compare its scores: its new test rows can be rows it was
+  trained on. Train it again. Tables without blank lines are read as before.
 
 ### Added
 

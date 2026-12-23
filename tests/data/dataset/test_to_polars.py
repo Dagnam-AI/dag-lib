@@ -37,6 +37,7 @@ def _read(folder: Path, content: bytes, suffix: str = "csv") -> pl.DataFrame:
         pytest.param(b"a,b\n1,x\n\r\r\n2,y\n\r", id="carriage-returns-only"),
         pytest.param(b"\n\na,b\n1,x\n\n2,y\n", id="before-the-header-too"),
         pytest.param(b'\xef\xbb\xbf"a",b\n1,x\n\n2,y\n', id="byte-order-mark"),
+        pytest.param(b'a,b\r\n1,"x"\r\n\r\n2,"y"', id="quoted-cells-crlf-ends-on-a-quote"),
     ],
 )
 def test_a_blank_line_is_not_a_row(tmp_path: Path, content: bytes) -> None:
@@ -92,6 +93,6 @@ def test_a_file_with_a_quote_out_of_place_is_read_as_it_is(tmp_path: Path) -> No
     assert _read(tmp_path, b'a,b\n5" x",1\n\n3,y\n').height == 3
 
 
-def test_a_file_that_is_not_utf_8_is_read_as_it_is(tmp_path: Path) -> None:
+def test_a_file_that_is_not_utf_8_is_refused(tmp_path: Path) -> None:
     with pytest.raises(pl.exceptions.ComputeError):
         _read(tmp_path, b"a\tb\n1\t\xff\n\n2\ty\n", "tsv")

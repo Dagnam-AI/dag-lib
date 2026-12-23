@@ -27,25 +27,33 @@ def _read_csv_with_detected_separator(data_file: Path) -> pl.DataFrame:
 
 
 def _without_blank_lines(data_file: Path, separator: str) -> Path | bytes:
-    """What to hand polars: the file, or its text with the blank lines taken out.
+    """What to hand polars: the file, or its bytes with the blank lines taken out.
 
     The platform skips a blank line outside quotes, wherever it is; polars makes a row of
-    empty cells of it. A line of separators or of spaces is a row to both. A file the
-    platform refuses (not UTF-8, or a quote out of place) is read as it is.
+    empty cells of it. A line of separators or of spaces is a row to both. A file with a quote
+    out of place, which the platform refuses, is read as it is.
     """
     data = data_file.read_bytes()
     if b"\n\n" not in data and b"\n\r" not in data:
         return data_file
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
+    # Bytes, one match at a time: a text per cell takes many times the file's size. In UTF-8
+    # no byte of a longer character is a quote, a separator or a line end.
+    edge = re.escape(separator).encode() + rb"\r\n"
+    parts = re.compile(
+        rb"(?:(?<![^" + edge + rb'])|(?<=\xef\xbb\xbf))(?:"[^"]*")+(?![^' + edge + rb"])"
+        rb"|(?<=\n)(?P<blank>(?:\r*\n|\r+\Z)+)"
+    )
+    view, kept, start, quotes = memoryview(data), list[memoryview](), 0, 0
+    for found in parts.finditer(data):
+        first, end = found.span()
+        if found["blank"] is None:
+            quotes += data.count(b'"', first, end)
+        else:
+            kept.append(view[start:first])
+            start = end
+    if not kept or quotes != data.count(b'"'):
         return data_file
-    edge = re.escape(separator) + r"\r\n"
-    quoted = rf'(?<![^{edge}\ufeff])(?:"[^"]*")+(?![^{edge}])'
-    if '"' in re.sub(quoted, "", text):
-        return data_file
-    kept = re.sub(rf"({quoted})|(?<=\n)(?:\r*\n|\r+\Z)+", r"\1", text)
-    return data_file if kept == text else kept.encode("utf-8")
+    return b"".join([*kept, view[start:]])
 
 
 def _read_delimited(data_file: Path, separator: str) -> pl.DataFrame:
@@ -60,7 +68,7 @@ def _read_delimited(data_file: Path, separator: str) -> pl.DataFrame:
     try:
         return pl.read_csv(source, separator=separator)
     except pl.exceptions.ComputeError:
-        guessed = pl.scan_csv(source, separator=separator).collect_schema()
+        guessed = pl.read_csv(source, separator=separator, ignore_errors=True).schema
         words = {name: pl.String for name, kind in guessed.items() if kind == pl.String}
         return pl.read_csv(
             source, separator=separator, infer_schema_length=None, schema_overrides=words
