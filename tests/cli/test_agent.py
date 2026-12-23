@@ -109,6 +109,43 @@ def test_install_reports_a_guard_it_could_not_add(
     assert "Installed" not in captured.out
 
 
+@pytest.mark.parametrize("failure", [ValueError("unreadable"), PermissionError("read-only")])
+def test_install_says_what_was_installed_before_a_refusal(
+    failure: Exception, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    monkeypatch.setattr(install_mod, "detect_harnesses", lambda: ["claude", "codex"])
+
+    def second_fails(harness: str, *, method: str = "copy") -> None:
+        if harness == "codex":
+            raise failure
+
+    monkeypatch.setattr(install_mod, "install_harness", second_fails)
+    with pytest.raises(SystemExit):
+        agent_cli.cmd_agent_install(
+            _ns(all=True, yes=True, claude=False, codex=False, symlink=False)
+        )
+    err = capsys.readouterr().err
+    assert str(failure) in err
+    assert "Already installed for: claude." in err
+
+
+@pytest.mark.parametrize("failure", [ValueError("unreadable"), PermissionError("read-only")])
+def test_uninstall_reports_a_guard_it_could_not_remove(
+    failure: Exception, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    monkeypatch.setattr(install_mod, "detect_harnesses", lambda: ["claude"])
+
+    def refuse(harness: str) -> None:
+        raise failure
+
+    monkeypatch.setattr(install_mod, "uninstall_harness", refuse)
+    with pytest.raises(SystemExit):
+        agent_cli.cmd_agent_uninstall(_ns(all=True, yes=True, claude=False, codex=False))
+    captured = capsys.readouterr()
+    assert str(failure) in captured.err
+    assert "Removed" not in captured.out
+
+
 # --- uninstall --------------------------------------------------------------
 
 

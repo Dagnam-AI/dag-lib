@@ -23,7 +23,6 @@ enforcement; this hook only hardens them. The ``visibility=public`` heuristic is
 deliberately broad and will occasionally deny a benign public create/upload -- an
 accepted false positive, since a denial only asks the operator to re-run with a
 ``DAGNAM_CONFIRM=1`` prefix.
-
 """
 
 from __future__ import annotations
@@ -112,7 +111,7 @@ def main() -> int:
     """Entry point of the installed hook. Exit code 2 blocks the command, 0 lets it run."""
     try:
         event = json.load(sys.stdin)
-        command = str(event.get("tool_input", {}).get("command", ""))
+        command = str(event.get("tool_input", {}).get("command", "")).replace("\\\n", "")
     except (json.JSONDecodeError, AttributeError, ValueError):
         return 0  # fail-open
     if _COSTLY.search(command) and not _CONFIRMED.search(command):

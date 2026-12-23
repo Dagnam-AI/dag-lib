@@ -60,10 +60,18 @@ and this project follows [Semantic Versioning](https://semver.org/).
   The hook now blocks with exit code 2, and `dagnam agent install` adds it to
   `~/.claude/settings.json` and `~/.codex/hooks.json`. **Run `dagnam agent install` again**,
   and in Codex approve the new hook when asked: it does not run until you trust it.
+- The guard matches the text of the command line. It does not see what a script runs, a
+  request sent straight to the API, a module imported under another name or a quoted or
+  variable word, and one `DAGNAM_CONFIRM=1` in front of any command on the line lets the whole
+  line through. In Claude Code on Windows it covers only the Bash tool, with Git Bash
+  installed; commands run through PowerShell are not checked.
+- A command split with a trailing backslash, also in the middle of a word, is now caught.
 - The guard now runs with the project directory off the Python import path, so a file in a
   project cannot run in its place.
-- `dagnam agent install` no longer replaces a `hooks.json` it cannot read; it leaves the file
-  as it is and says so.
+- `dagnam agent install` and `uninstall` no longer replace or skip a hook file they cannot
+  read or write; they leave it as it is and say so. The file is replaced in one step, so a
+  failure cannot empty it.
+- Both commands honour `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
 - The Claude plugin's manifest and hook file moved to `.claude-plugin/plugin.json` and
   `hooks/hooks.json`, where Claude Code loads them.
 
