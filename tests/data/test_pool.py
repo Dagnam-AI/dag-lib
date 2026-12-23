@@ -17,6 +17,7 @@ from tests.data._plan_helpers import (
     plan,
     source,
     write_csv,
+    write_pets,
     write_sidecar,
 )
 
@@ -351,6 +352,18 @@ def test_a_built_in_dataset_is_matched_by_the_values_its_target_column_declares(
     pool = load_sources(plan(entry))
     for items in _all_frameworks(pool, "test"):
         assert [int(y) for _, y in items] == [3, 5]
+
+
+def test_a_table_of_pictures_and_a_built_in_dataset_cannot_pool(server_mode: Path) -> None:
+    write_pets(server_mode, A, 20)
+    _system(server_mode, B, [0, 1], [0], class_names=["cat", "dog"])
+    photo: Any = {
+        "input_column": "image",
+        "input_transform": {"kind": "image_resize", "params": {"size": [8, 8]}},
+    }
+    built_in = source(1, B, split=DECLARED, roles=["training", "testing"], input_column="x")
+    with pytest.raises(DataPlanError, match="cannot be pooled"):
+        load_sources(plan(source(0, A, **photo), built_in))
 
 
 def test_sources_stored_differently_cannot_pool(server_mode: Path) -> None:

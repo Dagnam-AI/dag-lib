@@ -59,7 +59,8 @@ class LoadedSource:
     native: list[NativeRow] | None = None
     #: The inputs by name, and the labels.
     named: tuple[ports.Named, npt.NDArray[np.generic]] | None = None
-    #: The transform of each picture input, by name; ``None`` without one.
+    #: The transform of each picture input, by name (``input`` for a source with one); ``None``
+    #: without one.
     pictures: dict[str, dict[str, object]] | None = None
 
 

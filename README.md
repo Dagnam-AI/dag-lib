@@ -258,7 +258,8 @@ dataset as `tabular` with format `csv`. `load_sources` then gives each row its p
 the model's input and decoded only when a batch needs it. Paths are checked: no `..`, no leading
 `/`, no backslash, and the file must be inside the archive. JPEG, PNG, WebP, BMP and GIF are read.
 `to_pytorch_loader()` on the dataset itself, without a plan, serves no picture: with a picture
-binding it refuses, and without a binding it reads the number columns only.
+binding it refuses, and without a binding it reads the number columns only. Pooled sources must give
+their pictures the same transform, and a table of pictures does not pool with a built-in dataset.
 
 ### Supported Dataset Formats
 

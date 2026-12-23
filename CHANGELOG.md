@@ -15,7 +15,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - A dataset can be one ZIP of a table and the pictures its rows name. `DagnamDataset.to_polars()`
   reads the table from the archive, and `dagnam.load_sources(plan)` serves a column of picture paths
   as resized pictures, decoded per batch. A path that leaves the archive, a missing picture and a
-  file that is not a JPEG, PNG, WebP, BMP or GIF are refused.
+  file that is not a JPEG, PNG, WebP, BMP or GIF are refused. Pooled sources must resize alike, and
+  such a table does not pool with a built-in dataset.
 - A named input of a plan can be a picture column of a table stored with its pictures:
   `to_pytorch_loader` gives it as a `[3, H, W]` tensor per row, decoded per batch. A picture that
   cannot be decoded names its row and its column.

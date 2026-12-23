@@ -64,13 +64,16 @@ def load_sources(plan: Mapping[str, object]) -> DataPool:
         _require_label_map(source, pooled=len(sources) > 1)
         dataset = load_dataset(source.dataset_id, version=source.version, binding=source.binding)
         loaded.append(_load(source, dataset, columns))
-    if len({item.kind for item in loaded}) > 1:
+    # A table of pictures is served as a built-in dataset is, but is not stored as one, and the
+    # two need not agree on channels: they do not pool either.
+    if len({(item.kind, item.pictures is None) for item in loaded}) > 1:
         raise DataPlanError(
             "Sources stored differently (tables, class folders, built-in datasets) "
             "cannot be pooled yet."
         )
     _require_same_columns(columns)
     _require_same_shape(loaded)
+    _require_same_pictures(loaded)
     # ``parse_plan`` checked it: the plan's own seed, whatever a source's split uses.
     return DataPool(loaded, cast("int", plan.get("seed", 42)))
 
@@ -100,6 +103,19 @@ def _require_same_shape(loaded: Sequence[LoadedSource]) -> None:
     }
     if len(shapes) > 1 or len(named) > 1:
         raise DataPlanError("Sources do not give features and targets of the same shape.")
+
+
+def _require_same_pictures(loaded: Sequence[LoadedSource]) -> None:
+    """Refuse pooled picture sources whose pictures would reach the model differently.
+
+    Named inputs are already held to this by ``parse_plan``; a source with one input is not.
+    """
+    first, *rest = [item.pictures or {} for item in loaded]
+    for name, transform in first.items():
+        if any(other[name] != transform for other in rest):
+            raise DataPlanError(
+                f"Data plan: input {name!r} must have the same transform in every source."
+            )
 
 
 def _require_same_columns(columns: Columns) -> None:
@@ -176,6 +192,7 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
             identities=identities,
             parts=parts,
             native=[(rows, i, None) for i in range(height)],
+            pictures={"input": cast("dict[str, object]", source.binding["input_transform"])},
         )
     return LoadedSource(
         position=source.position,

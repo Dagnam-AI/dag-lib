@@ -178,3 +178,12 @@ def test_an_unbound_table_never_reads_pictures(server_mode: Path) -> None:
     loader: Any = pool.to_pytorch_loader(split="train", batch_size=4, num_workers=0, shuffle=False)
     x, _ = loader.dataset[0]
     assert tuple(x.shape) == (1,)
+
+
+def test_pooled_picture_tables_must_resize_alike(server_mode: Path) -> None:
+    write_pets(server_mode, A, 20)
+    write_pets(server_mode, B, 20)
+    other = {"kind": "image_resize", "params": {"size": [8, 9]}}
+    # A batch of both would fail to stack: refused at load, before anything is trained.
+    with pytest.raises(DataPlanError, match="input 'input' must have the same transform"):
+        load_sources(plan(_pets(0, A), _pets(1, B, input_transform=other)))
