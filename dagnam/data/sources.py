@@ -29,10 +29,10 @@ from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import collect_audio_files
 from dagnam.data.loaders.csv import FEATURE_ROLES, TARGET_ROLES
 from dagnam.data.loaders.media import discover_class_folders, scan_class_samples
-from dagnam.data.pictures import bound_column, bound_pictures
+from dagnam.data.pictures import bound_column, bound_pictures, pictures_root
 from dagnam.data.plan import PlanSource, parse_plan
 from dagnam.data.pool import DataPool, LoadedSource, NativeRow
-from dagnam.data.ports import TABLE_FORMATS, input_arrays, require_table
+from dagnam.data.ports import TABLE_FORMATS, input_arrays, picture_inputs, require_table
 
 if TYPE_CHECKING:
     import polars as pl
@@ -138,7 +138,9 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
     if not isinstance(target, str) or target not in df.columns:
         raise DataPlanError(f"Source {source.position}: the binding names no target column here.")
     picture = None if source.inputs else bound_column(source, dataset)
-    named = input_arrays(source, df) if source.inputs else None
+    pictured = picture_inputs(source)
+    root = pictures_root(dataset) if pictured else None
+    named = input_arrays(source, df, root) if source.inputs else None
     features = (
         None
         if source.inputs or picture is not None
@@ -184,6 +186,7 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
         parts=parts,
         arrays=None if features is None else (features, labels),
         named=None if named is None else (named, labels),
+        pictures=pictured or None,
     )
 
 

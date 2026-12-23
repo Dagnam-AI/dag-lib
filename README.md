@@ -243,11 +243,12 @@ the same plan selects the same rows every time. A plan that cannot be honoured e
 - tables pool when they have the same numeric feature columns in the same order, or when every source
   binds its input column.
 
-A plan may give a model several named inputs from one table row (a text column and a list of number
-columns, for example). Each batch of `to_pytorch_loader` is then `(inputs, target)` where `inputs`
+A plan may give a model several named inputs from one table row (a text column, a list of number
+columns, a column of picture paths). Each batch of `to_pytorch_loader` is then `(inputs, target)` where `inputs`
 is a dictionary from input name to tensor, so the model is called as `model(**inputs)`. Pooled
 sources must give the same inputs, with the same transforms and the same number columns in the same
-order. This form loads from table files (CSV, TSV, JSON, JSONL) and in PyTorch only; anything else
+order. This form loads from table files (CSV, TSV, JSON, JSONL, or a ZIP of a table and its pictures)
+and in PyTorch only; anything else
 raises `dagnam.DataPlanError`, as does a missing or infinite value in one of the number columns or in a numeric target.
 
 A table may carry pictures: upload one ZIP with a table file (`.csv`, `.tsv` or `.jsonl`) at its top

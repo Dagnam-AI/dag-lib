@@ -218,12 +218,6 @@ PORTS_NEWER: list[tuple[str, Mutation]] = [
     ("the old input beside a named one", lambda p: _fields(p).update(input=_fields(p).pop("text"))),
     ("no target", lambda p: _fields(p).pop("target")),
     (
-        "an image input",
-        lambda p: _fields(p)["text"].update(
-            transform={"kind": "image_resize", "params": {"size": [8, 8]}}
-        ),
-    ),
-    (
         "a transform this release does not know",
         lambda p: _fields(p)["text"].update(transform={"kind": "one_hot", "params": {}}),
     ),
@@ -347,3 +341,68 @@ def test_too_many_inputs_are_counted_in_the_message() -> None:
     nine = {f"text_{i}": {**TEXT, "column": f"caption_{i}"} for i in range(9)}
     with pytest.raises(DataPlanError, match="9 inputs"):
         parse_plan(plan(port_source(0, A, inputs=nine)))
+
+
+PHOTO: dict[str, Any] = {
+    "column": "image",
+    "transform": {"kind": "image_resize", "params": {"size": [8, 6]}},
+}
+
+
+def test_a_picture_input_names_one_column_and_a_size() -> None:
+    parsed = parse_plan(plan(port_source(0, A, inputs={"photo": PHOTO, "numbers": NUMBERS})))
+    first = parsed[0].inputs[0]
+    assert (first.name, first.column, first.columns) == ("photo", "image", None)
+    assert first.transform == PHOTO["transform"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"column": None, "columns": ["image"]},
+        {"transform": {"kind": "image_resize", "params": {}}},
+        {"transform": {"kind": "image_resize"}},
+        {"transform": {"kind": "image_resize", "params": {"size": 8}}},
+        {"transform": {"kind": "image_resize", "params": {"size": [8]}}},
+        {"transform": {"kind": "image_resize", "params": {"size": [8, 8, 3]}}},
+        {"transform": {"kind": "image_resize", "params": {"size": [8, 0]}}},
+        {"transform": {"kind": "image_resize", "params": {"size": [8, 6.5]}}},
+        {"transform": {"kind": "image_resize", "params": {"size": [True, 8]}}},
+    ],
+)
+def test_a_malformed_picture_input_is_refused(change: dict[str, Any]) -> None:
+    photo = {**copy.deepcopy(PHOTO), **change}
+    with pytest.raises(DataPlanError, match="Data plan"):
+        parse_plan(plan(port_source(0, A, inputs={"photo": photo, "numbers": NUMBERS})))
+
+
+def test_a_picture_setting_this_release_does_not_know_needs_a_newer_dagnam() -> None:
+    photo = copy.deepcopy(PHOTO)
+    photo["transform"]["params"]["crop"] = "center"
+    with pytest.raises(DataPlanError, match="newer dagnam"):
+        parse_plan(plan(port_source(0, A, inputs={"photo": photo, "numbers": NUMBERS})))
+
+
+@pytest.mark.parametrize(
+    ("other", "named"),
+    [
+        (
+            {
+                "photo": {
+                    **PHOTO,
+                    "transform": {"kind": "image_resize", "params": {"size": [9, 6]}},
+                },
+                "numbers": NUMBERS,
+            },
+            "photo",
+        ),
+        ({"photo": PHOTO, "numbers": NUMBERS, "text": TEXT}, "text"),
+    ],
+)
+def test_sources_whose_inputs_differ_are_refused_by_the_input_name(
+    other: dict[str, Any], named: str
+) -> None:
+    mine = port_source(0, A, inputs={"photo": PHOTO, "numbers": NUMBERS})
+    theirs = port_source(1, B, inputs=other)
+    with pytest.raises(DataPlanError, match=f"input '{named}' differs"):
+        parse_plan(plan(mine, theirs))

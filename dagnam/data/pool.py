@@ -59,6 +59,8 @@ class LoadedSource:
     native: list[NativeRow] | None = None
     #: The inputs by name, and the labels.
     named: tuple[ports.Named, npt.NDArray[np.generic]] | None = None
+    #: The transform of each picture input, by name; ``None`` without one.
+    pictures: dict[str, dict[str, object]] | None = None
 
 
 class _PooledRows:
@@ -206,7 +208,7 @@ class DataPool:
         if self._kind == "ports":
             inputs, labels = self._named(taken)
             loader = ports.create_pytorch_loader(
-                inputs, labels, split, batch_size, num_workers, shuffle
+                inputs, labels, split, batch_size, num_workers, shuffle, first.pictures
             )
             return _with_collate(loader, collate_fn, batch_transform)
         if self._kind == "table":

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 import math
 import re
 from typing import cast
@@ -26,18 +27,22 @@ _SOURCE_KEYS = ("position", "stream", "dataset_id", "version", "roles", "split",
 #: The most named inputs one design has.
 MAX_INPUTS = 8
 _INPUT_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
-#: What an input of a table can be in this release (text to tokenize, or number columns as they are):
-#: per kind, the settings it needs and the least each may be.
+#: What an input of a table can be in this release (text to tokenize, number columns as they are,
+#: or a column of picture paths): per kind, the whole-number settings it needs and the least each may be.
 _INPUT_PARAMS: dict[str, dict[str, int]] = {
     "tokenize": {"vocab_size": 2, "sequence_length": 1},
     "identity": {},
+    "image_resize": {},
 }
 _ONE_INPUT = "a field set other than input and target"
 
 
 @dataclass(frozen=True)
 class PlanInput:
-    """One named input of a source: one column to tokenize, or number columns in order."""
+    """One named input of a source.
+
+    One column to tokenize, one column of picture paths, or number columns in order.
+    """
 
     name: str
     column: str | None
@@ -86,6 +91,13 @@ def _integer(value: object, what: str) -> int:
     if isinstance(value, int) and not isinstance(value, bool):
         return value
     raise DataPlanError(f"Data plan: {what} must be an integer.")
+
+
+def _size(value: object, name: str) -> None:
+    """Refuse a picture size that is not ``[height, width]``, each a whole number of at least 1."""
+    sides = cast("list[object]", value) if isinstance(value, list) else []
+    if len(sides) != 2 or min(_integer(side, f"{name} size") for side in sides) < 1:
+        raise DataPlanError(f"Data plan: {name} size must be [height, width], each at least 1.")
 
 
 def parse_plan(plan: object) -> list[PlanSource]:
@@ -236,12 +248,16 @@ def _input(name: str, value: object) -> PlanInput:
         raise _newer(f"the transform {kind!r} for input {name}")
     # The loader would put its own default in place of a bad setting, so refuse it here.
     least = _INPUT_PARAMS[kind]
-    params = _object(transform.get("params", {}), f"{name} params", tuple(least))
+    pictures = kind == "image_resize"
+    known = ("size",) if pictures else tuple(least)
+    params = _object(transform.get("params", {}), f"{name} params", known)
     for member, low in least.items():
         if _integer(params.get(member), f"{name} {member}") < low:
             raise DataPlanError(f"Data plan: {name} {member} must be at least {low}.")
+    if pictures:
+        _size(params.get("size"), name)
     column, columns = field.get("column"), field.get("columns")
-    if kind == "tokenize" and isinstance(column, str) and columns is None:
+    if (kind == "tokenize" or pictures) and isinstance(column, str) and columns is None:
         return PlanInput(name, column, None, transform)
     if (
         kind == "identity"
@@ -252,7 +268,8 @@ def _input(name: str, value: object) -> PlanInput:
     ):
         return PlanInput(name, None, tuple(cast("list[str]", columns)), transform)
     raise DataPlanError(
-        f"Data plan: the {name} field must name one column to tokenize, or list its number columns."
+        f"Data plan: the {name} field must name one column (text to tokenize, or pictures), "
+        "or list its number columns."
     )
 
 
@@ -274,11 +291,14 @@ def _require_same_inputs(sources: Sequence[PlanSource]) -> None:
         [(f.name, f.columns, {"params": {}, **f.transform}) for f in source.inputs]
         for source in sources
     )
-    if any(shape != first for shape in rest):
-        raise DataPlanError(
-            "Data plan: every source must give the same inputs, with the same transforms and "
-            "the same number columns in the same order."
-        )
+    for other in rest:
+        for ours, theirs in zip_longest(first, other):
+            if ours != theirs:
+                name = cast("tuple[str, ...]", ours or theirs)[0]
+                raise DataPlanError(
+                    "Data plan: every source must give the same inputs, with the same transforms "
+                    f"and the same number columns in the same order; input {name!r} differs."
+                )
 
 
 def _label_map(value: object) -> dict[str, int] | None:
