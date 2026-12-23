@@ -40,6 +40,20 @@ def _ports(inputs: Mapping[str, Mapping[str, object]] | None = None) -> PlanSour
     return parse_plan(plan(port_source(0, A, inputs=inputs)))[0]
 
 
+#: Leaves the price column free to be the target.
+WEIGHT_ONLY = {"numbers": {**NUMBERS, "columns": ["weight"]}, "text": TEXT}
+
+
+def _numeric_target(position: int, dataset_id: str) -> dict[str, object]:
+    """A source whose target is the number in the price column."""
+    entry = port_source(
+        position, dataset_id, inputs=WEIGHT_ONLY, target_column="price", label_map={}
+    )
+    binding: Any = entry["binding"]
+    binding["fields"]["target"]["transform"] = {"kind": "numeric", "params": {}}
+    return entry
+
+
 def test_each_input_gets_its_own_array_from_its_own_columns() -> None:
     arrays = input_arrays(_ports(), FRAME)
     assert list(arrays) == ["numbers", "text"]
@@ -125,13 +139,46 @@ def test_each_source_loads_its_inputs_by_name_beside_its_labels(server_mode: Pat
 def test_sources_whose_targets_differ_in_shape_are_refused(server_mode: Path) -> None:
     write_products(server_mode, A, 40)
     write_products(server_mode, B, 40, start=1000)
-    weight_only = {"numbers": {**NUMBERS, "columns": ["weight"]}, "text": TEXT}
-    classes = port_source(0, A, inputs=weight_only)
-    numbers = port_source(1, B, inputs=weight_only, target_column="price", label_map={})
-    binding: Any = numbers["binding"]
-    binding["fields"]["target"]["transform"] = {"kind": "numeric", "params": {}}
+    classes = port_source(0, A, inputs=WEIGHT_ONLY)
     with pytest.raises(DataPlanError, match="same shape"):
-        load_sources(plan(classes, numbers))
+        load_sources(plan(classes, _numeric_target(1, B)))
+
+
+@pytest.mark.parametrize("cell", ["", "inf"])
+def test_a_missing_or_infinite_numeric_target_is_refused_at_load(
+    server_mode: Path, cell: str
+) -> None:
+    write_products(server_mode, A, 40)
+    path = server_mode / A / "data.csv"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("\n3.0,", f"\n{cell},"), encoding="utf-8"
+    )
+    with pytest.raises(DataPlanError, match="target column 'price' has missing or infinite"):
+        load_sources(plan(_numeric_target(0, A)))
+
+
+def test_a_numeric_target_is_batched_as_a_column_of_floats(server_mode: Path) -> None:
+    write_products(server_mode, A, 40)
+    loader: Any = load_sources(plan(_numeric_target(0, A))).to_pytorch_loader(
+        split="train", batch_size=4, num_workers=0, shuffle=False
+    )
+    inputs, target = next(iter(loader))
+    assert tuple(target.shape) == (4, 1)
+    assert str(target.dtype) == "torch.float32"
+    # Each row's weight is twice its price, so the target stayed on its row.
+    assert inputs["numbers"].tolist() == (2 * target).tolist()
+
+
+def test_named_batches_come_through_a_worker_process(server_mode: Path) -> None:
+    write_products(server_mode, A, 40)
+    loader: Any = load_sources(plan(port_source(0, A))).to_pytorch_loader(
+        split="train", batch_size=4, num_workers=1, shuffle=False
+    )
+    inputs, target = next(iter(loader))
+    assert list(inputs) == ["numbers", "text"]
+    assert tuple(inputs["numbers"].shape) == (4, 2)
+    assert tuple(inputs["text"].shape) == (4, 4)
+    assert tuple(target.shape) == (4,)
 
 
 SPLITS = ("train", "val", "test")
@@ -185,7 +232,16 @@ def test_two_tables_pool_with_differently_named_text_columns(server_mode: Path) 
     write_products(server_mode, B, 100, start=1000, header=("price", "weight", "review", "label"))
     renamed = {"numbers": NUMBERS, "text": {**TEXT, "column": "review"}}
     pool = load_sources(plan(port_source(0, A), port_source(1, B, inputs=renamed)))
-    prices = [price for split in SPLITS for price, _ in _rows(pool, split)[0]["numbers"]]
+    prices: list[float] = []
+    for split in SPLITS:
+        inputs, targets = _rows(pool, split)
+        for (price, _), tokens, target in zip(
+            inputs["numbers"], inputs["text"], targets, strict=True
+        ):
+            # Both tables start on an even number, so a row's parity names its caption and class.
+            even = int(price) % 2 == 0
+            assert (tokens, target) == ((EVEN, 0) if even else (ODD, 1))
+            prices.append(price)
     assert sorted(prices) == [float(i) for i in [*range(200), *range(1000, 1100)]]
 
 

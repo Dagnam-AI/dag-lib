@@ -146,6 +146,11 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
         names = [str(value) for value in df[target].to_list()]
         _require_names(source, names)
         labels = np.array([source.label_map[name] for name in names], dtype=np.int64)
+    # An empty cell of a numeric target comes out as NaN, as it would in an input column.
+    if named is not None and not np.isfinite(labels.astype(np.float64)).all():
+        raise DataPlanError(
+            f"Source {source.position}: target column {target!r} has missing or infinite values."
+        )
     height = df.height
     declared: Declared = {
         name.lower(): [i for i in rows if 0 <= i < height]
