@@ -317,8 +317,10 @@ def test_cancel_exits_1_and_says_how_to_stop_an_endpoint_whose_create_was_never_
     root = _unanswered(request.getfixturevalue(account))
     _platform(monkeypatch, r.receipt(schema=CANCELLED))
 
-    assert run_cli(["audit", "cancel", str(root)]) == 1
+    with pytest.raises(SystemExit) as exc:
+        run_cli(["audit", "cancel", str(root)])
 
+    assert exc.value.code == 1
     out = capsys.readouterr().out
     assert "deployment audit-w1-head_tune: blocked" in out
     assert "dagnam deployments list" in out
@@ -332,9 +334,10 @@ def test_a_cancel_under_a_live_run_names_an_unanswered_create_too(
     root = _unanswered(published)
     _platform(monkeypatch, r.receipt(schema=CANCELLED))
 
-    with lock_audit(root):
-        assert run_cli(["audit", "cancel", str(root)]) == 1
+    with lock_audit(root), pytest.raises(SystemExit) as exc:
+        run_cli(["audit", "cancel", str(root)])
 
+    assert exc.value.code == 1
     assert "deployment audit-w1-head_tune: blocked" in capsys.readouterr().out
 
 
@@ -351,8 +354,10 @@ def test_delete_removes_nothing_while_a_create_is_unanswered(
     before = load_state(root)
     fake = _platform(monkeypatch)
 
-    assert run_cli(["audit", "delete", str(root), "--yes"]) == 1
+    with pytest.raises(SystemExit) as exc:
+        run_cli(["audit", "delete", str(root), "--yes"])
 
+    assert exc.value.code == 1
     assert "--already-deleted" in capsys.readouterr().out
     assert fake.call_log == []
     assert load_state(root) == before
@@ -362,11 +367,8 @@ def test_delete_goes_on_once_the_person_says_the_endpoint_is_gone(
     run_cli: CliRunner, audit_dir: Path, monkeypatch: PytestMonkeyPatch
 ) -> None:
     root = _unanswered(audit_dir)
-    state = load_state(root)
-    state.workloads["w1"][HEAD].run_status = "completed"
-    save_state(root, state)
     fake = _platform(monkeypatch)
 
-    run_cli(["audit", "delete", str(root), "--yes", "--already-deleted"])
+    assert run_cli(["audit", "delete", str(root), "--yes", "--already-deleted"]) == 0
 
-    assert ("deployment", "dep-2") in fake.call_log
+    assert ("delete_deployment", "dep-2") in fake.call_log
