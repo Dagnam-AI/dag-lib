@@ -107,6 +107,19 @@ class TestMaterializeFeatureMatrixNumericPath:
         assert matrix.shape == (2, 2)
         assert matrix.dtype.name == "float32"
 
+    def test_a_picture_binding_is_refused_and_never_read_as_numbers(self) -> None:
+        # A table with pictures read without a data plan: the number column beside the paths must
+        # not become the input of a picture model.
+        frame = pl.DataFrame({"image": ["cats/1.png", "dogs/1.png"], "price": [1.0, 2.0]})
+        binding: dict[str, object] = {
+            "input_column": "image",
+            "input_transform": {"kind": "image_resize", "params": {"size": [8, 8]}},
+        }
+        with pytest.raises(ValueError, match=r"read by dagnam\.load_sources"):
+            materialize_feature_matrix(frame, ["image", "price"], binding)
+        with pytest.raises(ValueError, match=r"read by dagnam\.load_sources"):
+            materialize_feature_matrix(frame, ["image"], binding)
+
 
 def _classes(*names: object) -> dict[str, object]:
     return {"target_transform": {"kind": "class_index", "params": {"classes": list(names)}}}

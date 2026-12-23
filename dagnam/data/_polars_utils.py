@@ -73,7 +73,8 @@ def materialize_feature_matrix(
 
     Text bindings select the declared input column and use the dataset's
     deterministic hash tokenizer. Other tabular inputs retain the legacy
-    numeric-column behavior.
+    numeric-column behavior. A picture binding is refused here: a table's
+    pictures are served by ``dagnam.load_sources``.
     """
     raw_transform = binding.get("input_transform") if binding is not None else None
     if isinstance(raw_transform, dict) and raw_transform.get("kind") == "tokenize":
@@ -93,6 +94,10 @@ def materialize_feature_matrix(
             maxlen=sequence_length,
             num_words=vocab_size,
         )
+
+    if isinstance(raw_transform, dict) and raw_transform.get("kind") == "image_resize":
+        # Falling through would train a picture model on the table's numbers.
+        raise ValueError("A picture column of a table is read by dagnam.load_sources(plan) only.")
 
     numeric = numeric_columns(df, candidates)
     if not numeric:

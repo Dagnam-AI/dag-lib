@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from unittest.mock import patch
+import zipfile
 
 import polars as pl
 import pytest
@@ -186,6 +187,54 @@ class TestToPolars:
         ds = DagnamDataset(meta, data_dir)
         df = ds.to_polars()
         assert df.height == 1
+
+    def test_a_table_in_an_archive_with_its_pictures(
+        self, meta: JsonObject, data_dir: Path
+    ) -> None:
+        # Commas in the header and in a cell: a guessed separator would split on them. The server
+        # splits a .tsv table on tabs, and so must this.
+        with zipfile.ZipFile(data_dir / "pets.zip", "w") as zf:
+            zf.writestr("data.tsv", "image\tcaption, long\tlabel\ncats/1.png\tred, big\tcat\n")
+            zf.writestr("cats/1.png", "x")
+        df = DagnamDataset(meta, data_dir).to_polars()
+        assert df.to_dicts() == [
+            {"image": "cats/1.png", "caption, long": "red, big", "label": "cat"}
+        ]
+
+    def test_a_table_in_the_one_folder_of_an_archive(
+        self, meta: JsonObject, data_dir: Path
+    ) -> None:
+        with zipfile.ZipFile(data_dir / "pets.zip", "w") as zf:
+            zf.writestr("pets/data.csv", "image,label\ncats/1.png,cat\n")
+            zf.writestr("pets/cats/1.png", "x")
+        df = DagnamDataset(meta, data_dir).to_polars()
+        assert df.to_dicts() == [{"image": "cats/1.png", "label": "cat"}]
+
+    def test_a_json_lines_table_in_an_archive(self, meta: JsonObject, data_dir: Path) -> None:
+        meta["format"] = "json"
+        with zipfile.ZipFile(data_dir / "pets.zip", "w") as zf:
+            zf.writestr("ROWS.JSONL", '{"image": "cats/1.png", "label": "cat"}\n')
+            zf.writestr("cats/1.png", "x")
+        df = DagnamDataset(meta, data_dir).to_polars()
+        assert df.to_dicts() == [{"image": "cats/1.png", "label": "cat"}]
+
+    def test_an_archive_without_a_table_says_what_it_needs(
+        self, meta: JsonObject, data_dir: Path
+    ) -> None:
+        with zipfile.ZipFile(data_dir / "pets.zip", "w") as zf:
+            zf.writestr("cats/1.png", "x")
+        with pytest.raises(FileNotFoundError, match="exactly one table file"):
+            DagnamDataset(meta, data_dir).to_polars()
+
+    def test_a_plain_csv_is_found_without_looking_for_an_archive(
+        self, meta: JsonObject, data_dir: Path
+    ) -> None:
+        (data_dir / "data.csv").write_text("x,y\n1,2\n")
+        with zipfile.ZipFile(data_dir / "other.zip", "w") as zf:
+            zf.writestr("data.csv", "a,b\n9,9\n")
+        df = DagnamDataset(meta, data_dir).to_polars()
+        assert list(df.columns) == ["x", "y"]
+        assert not (data_dir / "_extracted").exists()
 
 
 # ------------------------------------------------------------------

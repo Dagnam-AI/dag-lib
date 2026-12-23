@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 from pathlib import Path
 import shutil
 import tarfile
@@ -18,6 +19,7 @@ from dagnam.data.loaders.archive import (
     _safe_extract_tar,
     _validate_archive_size,
     ensure_extracted,
+    root_table,
     safe_extract_zip,
 )
 
@@ -326,3 +328,102 @@ def test_safe_extract_zip_rejects_symlink_member(tmp_path: Path) -> None:
     with zipfile.ZipFile(archive_path, "r") as zf:
         with pytest.raises(ValueError, match="Unsafe archive member link"):
             safe_extract_zip(zf, out)
+
+
+# ---------------------------------------------------------------- root_table
+
+
+def _zip_of(data_dir: Path, *names: str) -> None:
+    with zipfile.ZipFile(data_dir / "pets.zip", "w") as zf:
+        for name in names:
+            zf.writestr(name, "x")
+
+
+def test_root_table_does_not_step_into_a_lone_folder(tmp_path: Path) -> None:
+    _zip_of(tmp_path, "data.csv", "images/a/1.png")
+    table = root_table(tmp_path)
+    assert table == tmp_path / "_extracted" / "data.csv"
+    assert (tmp_path / "_extracted" / "images" / "a" / "1.png").is_file()
+    # The class-folder root of the same archive is one level down: a picture path must not start there.
+    assert ensure_extracted(tmp_path) == tmp_path / "_extracted" / "images"
+    assert root_table(tmp_path) == table
+
+
+def test_root_table_steps_into_the_one_folder_that_holds_everything(tmp_path: Path) -> None:
+    # Compressing a folder puts everything in it; what macOS adds beside it does not count.
+    _zip_of(
+        tmp_path,
+        "pets/data.csv",
+        "pets/cats/1.png",
+        "__MACOSX/pets/._data.csv",
+        "pets/.DS_Store",
+        ".DS_Store",
+    )
+    assert root_table(tmp_path) == tmp_path / "_extracted" / "pets" / "data.csv"
+
+
+@pytest.mark.parametrize(
+    "names",
+    [("a/b/data.csv", "a/b/1.png"), ("pets/data.csv", "readme.txt"), ("a/data.csv", "b/1.png")],
+)
+def test_root_table_steps_into_one_folder_only(tmp_path: Path, names: tuple[str, ...]) -> None:
+    _zip_of(tmp_path, *names)
+    with pytest.raises(FileNotFoundError, match="exactly one table file"):
+        root_table(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("images/1.png",),
+        ("data/data.csv", "1.png"),
+        (".data.csv", "1.png"),
+        ("__MACOSX/data.csv", "1.png"),
+        ("data.csv/1.png", "2.png"),
+        ("a.csv", "b.tsv"),
+        ("data.json",),
+    ],
+)
+def test_root_table_refuses_none_or_several(tmp_path: Path, names: tuple[str, ...]) -> None:
+    _zip_of(tmp_path, *names)
+    with pytest.raises(FileNotFoundError, match="exactly one table file"):
+        root_table(tmp_path)
+
+
+def test_root_table_reads_any_case_of_the_three_endings(tmp_path: Path) -> None:
+    for at, name in enumerate(("Rows.TSV", "rows.jsonl", "data.csv")):
+        folder = tmp_path / str(at)
+        folder.mkdir()
+        _zip_of(folder, name, "1.png", "__MACOSX/._data.csv")
+        assert root_table(folder) == folder / "_extracted" / name
+
+
+def test_root_table_does_not_read_a_link(tmp_path: Path) -> None:
+    # Extraction writes no links, so a table that is one was put there by something else.
+    _zip_of(tmp_path, "1.png")
+    extracted = tmp_path / "_extracted"
+    extracted.mkdir()
+    (extracted / ".dagnam-complete").touch()
+    outside = tmp_path / "outside.csv"
+    outside.write_text("a\n1\n", encoding="utf-8")
+    (extracted / "data.csv").symlink_to(outside)
+    with pytest.raises(FileNotFoundError, match="exactly one table file"):
+        root_table(tmp_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a backslash separates folders on Windows")
+def test_root_table_refuses_a_name_with_a_backslash(tmp_path: Path) -> None:
+    _zip_of(tmp_path, "pets\\data.csv", "1.png")
+    with pytest.raises(FileNotFoundError, match="exactly one table file"):
+        root_table(tmp_path)
+
+
+def test_root_table_is_none_without_an_archive(tmp_path: Path) -> None:
+    assert root_table(tmp_path) is None
+    assert not (tmp_path / "_extracted").exists()
+
+
+def test_root_table_refuses_a_zip_that_is_not_one(tmp_path: Path) -> None:
+    (tmp_path / "pets.zip").write_bytes(b"not a zip")
+    with pytest.raises(FileNotFoundError, match="exactly one table file"):
+        root_table(tmp_path)
