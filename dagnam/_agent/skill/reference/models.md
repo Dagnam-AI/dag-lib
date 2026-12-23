@@ -3,7 +3,7 @@
 ## Registry (your model versions)
 
 - `dagnam.models.push(name=..., slug=..., description=..., files=[...]) -> dict` — new entry and draft version, upload, wait for the platform to verify each file (`inspection_timeout`, default 600 s), finalize. A verification failure raises `ChecksumError`. **[guardrail: uploads data]**
-- `dagnam.models.continue_push(version_id, files=[...]) -> dict`: finish the draft a failed `push` left (its error names it); a file the draft already holds is not sent again. **[guardrail: uploads data]**
+- `dagnam.models.continue_push(version_id, files=[...]) -> dict`: finish the draft a failed `push` left (its error names it); give the same files: a verified one is not sent again, and a draft holding any other file is refused. **[guardrail: uploads data]**
 - Weights must be `.safetensors` or `.onnx`; pickle and HDF5 files raise `ValueError` before any request.
 - `dagnam.models.resolve(version_id)`, `get_lineage(version_id)`, `list_artifacts(version_id)["items"]`, `download(version_id, artifact_id)` (checksum-verified, cached), `get_task_contract(key, version)`.
 - CLI: `dagnam models push|get|list|artifacts|download|lineage|task-contract`. `dagnam models list` answers one page; continue with `--cursor`, or walk all with `--all`.

@@ -196,3 +196,27 @@ def test_a_held_artifact_that_cannot_be_compared_is_said(tmp_path: Path, why: st
     with pytest.warns(UserWarning, match="could not be compared"):
         _push_a_held_file(tmp_path, client)
     client.finalize_run_artifacts.assert_called_once_with("j")
+
+
+@pytest.mark.parametrize(
+    ("last", "raised"),
+    [(APIError(422, "artifacts"), ModelError), (APIError(422, "unverified"), APIError)],
+)
+def test_the_last_finalize_attempt_is_read_like_the_ones_before_it(
+    tmp_path: Path,
+    monkeypatch: PytestMonkeyPatch,
+    last: APIError,
+    raised: type[Exception],
+) -> None:
+    path = tmp_path / "config.json"
+    path.write_bytes(b"{}")
+    client = _client()
+    waits: list[float] = []
+    monkeypatch.setattr(model_artifacts.time, "sleep", waits.append)
+
+    def finalize(_job: str) -> None:
+        raise last if len(waits) == 9 else APIError(503, "busy")
+
+    client.finalize_run_artifacts.side_effect = finalize
+    with pytest.raises(raised):
+        models.push_run_artifacts(job_id="j", files=[str(path)], client=client)

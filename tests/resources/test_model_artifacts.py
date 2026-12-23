@@ -161,6 +161,7 @@ def test_a_failed_upload_names_the_draft_and_how_to_continue_it(tmp_path: Path) 
 def _draft(*rows: tuple[str, str, str]) -> MagicMock:
     """A client whose draft holds ``(logical_key, status, sha256)`` rows, then verifies all."""
     client = _client()
+    client.get_model_version.return_value = {"id": "version-1", "status": "draft"}
     held = [{"logical_key": k, "verification_status": s, "sha256": d} for k, s, d in rows]
     client.list_model_version_artifacts.side_effect = [{"items": held}, {"items": []}]
     return client
@@ -191,3 +192,41 @@ def test_continue_push_refuses_to_publish_older_bytes_than_the_file(tmp_path: Pa
         models.continue_push("version-1", files=[str(_file(tmp_path, "w.onnx"))], client=client)
     client.upload_model_artifact.assert_not_called()
     client.finalize_model_version.assert_not_called()
+
+
+def test_continue_push_sends_an_unverified_file_again(tmp_path: Path) -> None:
+    """A reservation whose bytes never arrived reads pending too, and only a resend ends it."""
+    client = _draft(("weights/w.onnx", "pending", hashlib.sha256(b"w").hexdigest()))
+    models.continue_push("version-1", files=[str(_file(tmp_path, "w.onnx"))], client=client)
+    client.upload_model_artifact.assert_called_once()
+    client.finalize_model_version.assert_called_once_with("version-1")
+
+
+def test_continue_push_refuses_a_draft_holding_a_file_that_was_not_named(tmp_path: Path) -> None:
+    client = _draft(("weights/old.onnx", "verified", "0" * 64))
+    with pytest.raises(ModelError, match=r"also holds weights/old\.onnx"):
+        models.continue_push("version-1", files=[str(_file(tmp_path, "new.onnx"))], client=client)
+    client.upload_model_artifact.assert_not_called()
+    client.finalize_model_version.assert_not_called()
+
+
+@pytest.mark.parametrize("extra", [(), ("weights/more.onnx",)], ids=["same files", "more held"])
+def test_continue_push_returns_a_version_already_published(
+    tmp_path: Path, extra: tuple[str, ...]
+) -> None:
+    digest = hashlib.sha256(b"w").hexdigest()
+    client = _draft(*((k, "verified", digest) for k in ("weights/w.onnx", *extra)))
+    client.get_model_version.return_value = {"id": "version-1", "status": "ready"}
+    assert models.continue_push(
+        "version-1", files=[str(_file(tmp_path, "w.onnx"))], client=client
+    ) == {"id": "version-1", "status": "ready"}
+    client.upload_model_artifact.assert_not_called()
+    client.finalize_model_version.assert_not_called()
+
+
+def test_continue_push_cannot_add_to_a_published_version(tmp_path: Path) -> None:
+    client = _draft()
+    client.get_model_version.return_value = {"id": "version-1", "status": "ready"}
+    with pytest.raises(ModelError, match=r"published without w\.onnx"):
+        models.continue_push("version-1", files=[str(_file(tmp_path, "w.onnx"))], client=client)
+    client.upload_model_artifact.assert_not_called()

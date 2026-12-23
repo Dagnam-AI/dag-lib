@@ -146,30 +146,48 @@ def continue_push(
 ) -> JsonObject:
     """Finish a draft version a failed :func:`push` left: upload what it lacks and finalize.
 
-    Give the same ``files`` as the push. One the draft already holds is not sent again.
+    Give the same ``files`` as the push. One the platform has verified is not sent again; one
+    still unverified is, since nothing says whether all its bytes arrived. A version that is
+    already published is returned as it is, when it holds those files.
 
     Raises:
         FileNotFoundError, ValueError, ChecksumError, UploadError: as :func:`push`.
-        ModelError: as :func:`push`, or the draft holds different content under a file's name.
+        ModelError: as :func:`push`; or the draft also holds a file that ``files`` does not name,
+            which finalizing would publish with the others; or different content under a name.
     """
     keys = _checked_files(files)
     resolved = resolve_client(client, api_key, api_url)
+    version = resolved.get_model_version(version_id)
     page = resolved.list_model_version_artifacts(version_id)
-    held = {
-        str(row.get("logical_key")): row.get("sha256")
-        for row in map(ensure_json_object, ensure_json_array(page.get("items")))
-        if row.get("verification_status") != "failed"
-    }
-    missing: list[tuple[str, Path]] = []
-    for kind, path in keys:
-        key = f"{kind}/{path.name}"
-        if key not in held:
-            missing.append((kind, path))
-        elif held[key] not in (None, compute_file_checksum(path)):
+    rows = [ensure_json_object(row) for row in ensure_json_array(page.get("items"))]
+    wanted = {f"{kind}/{path.name}": (kind, path) for kind, path in keys}
+    sent: set[str] = set()
+    unnamed: list[str] = []
+    for row in rows:
+        key = str(row.get("logical_key"))
+        if key not in wanted:
+            unnamed.append(key)
+        elif row.get("verification_status") == "verified":  # anything else is sent again
+            if row.get("sha256") not in (None, compute_file_checksum(wanted[key][1])):
+                raise ModelError(
+                    f"Model version {version_id} already holds different content as {key}; "
+                    "push a new version instead"
+                )
+            sent.add(key)
+    missing = [item for key, item in wanted.items() if key not in sent]
+    if version.get("status") == "ready":
+        if missing:
+            names = ", ".join(path.name for _, path in missing)
             raise ModelError(
-                f"Model version {version_id} already holds different content as {key}; "
+                f"Model version {version_id} is already published without {names}; "
                 "push a new version instead"
             )
+        return version
+    if unnamed:
+        raise ModelError(
+            f"Model version {version_id} also holds {', '.join(sorted(unnamed))}, which would be "
+            "published too: name every file of the draft, or push a new version"
+        )
     return _fill_draft(
         resolved,
         version_id,
@@ -344,7 +362,8 @@ def push_run_artifacts(
                 raise
             _check_held(resolved, run_id, name, path)
 
-    for wait in _FINALIZE_WAITS:
+    waits = iter(_FINALIZE_WAITS)
+    while True:
         try:
             return resolved.finalize_run_artifacts(run_id)
         except APIError as exc:
@@ -355,10 +374,10 @@ def push_run_artifacts(
                     "a file this run's recipe expects was never pushed: name every expected "
                     "file in `files` and push again"
                 ) from exc
-            if exc.status_code not in (0, 422) and exc.status_code < 500:
+            wait = next(waits, None)
+            if wait is None or (exc.status_code not in (0, 422) and exc.status_code < 500):
                 raise
         time.sleep(wait)
-    return resolved.finalize_run_artifacts(run_id)
 
 
 __all__ = ["continue_push", "push", "push_run_artifacts"]
