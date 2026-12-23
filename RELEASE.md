@@ -47,8 +47,10 @@ name and version (`pip install dagnam==0.26.0rc2`).
 
 For 0.26, the first release that speaks API v2 only, the release candidates are
 for rehearsals against the new platform before it moves, and `pip install dagnam`
-keeps resolving 0.25 until then. The final `0.26.0` is bumped, folded and tagged
-after the platform serves API v2, never before.
+keeps resolving 0.25 until then. The final `0.26.0` is tagged after the platform
+serves API v2, never before. Its version and changelog section are already in place; the
+heading reads `unreleased`, which the changelog check refuses, so put the release date
+there just before tagging.
 
 ## Version bump (single source of truth)
 

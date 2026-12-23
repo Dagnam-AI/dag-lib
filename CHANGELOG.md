@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.26.0] - unreleased
+
+The first final release that speaks API v2 only. It holds everything in 0.26.0rc1 and 0.26.0rc2
+below, and these changes made after 0.26.0rc2.
+
 ### Added
 
 - Hub publishing accepts the `qwen-research` licence (no commercial use).
