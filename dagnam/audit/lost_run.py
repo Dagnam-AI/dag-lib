@@ -163,6 +163,13 @@ NOT_LISTED_YET = (
     " minutes, nothing was started"
 )
 
+NOT_LISTED_BEFORE_DELETE = (
+    "the create of a training run got no answer and no run of it is listed yet, so it may still"
+    " appear, bill and need the audit's dataset: nothing was deleted. Wait a few minutes; if the"
+    " project still lists no such run, nothing was started, and `dagnam audit delete` with"
+    " `--unanswered-dealt-with` deletes the rest"
+)
+
 READ_BY_OTHER_RUN = "read_by_other_run"
 """The ``code`` of a dataset or project left in place for a run that is not this audit's."""
 RUNS_UNREAD = "runs_unread"
@@ -212,14 +219,22 @@ def other_run_row(
 
 
 def adopt_lost_runs(
-    client: JobListClient, state: AuditState, *, cancelling: bool = False, dealt_with: bool = False
+    client: JobListClient,
+    state: AuditState,
+    *,
+    cancelling: bool = False,
+    dealt_with: bool = False,
+    assume_gone: bool = False,
 ) -> list[dict[str, Any]]:
     """Give every lost run of this audit's its job id before a cancel or a delete.
 
     Returns the ``blocked`` rows of what it cannot name as its own. ``cancelling`` also reports a
-    run that is not listed yet; ``dealt_with`` is the caller's word about the runs without this
-    audit's id, which are then left alone (a delete keeps what they use: :func:`other_run_row`).
-    Several runs that all carry the id need no row: the platform's own cancel and delete take each.
+    run that is not listed yet, and so does a delete of a local-only audit (a published one's is
+    the platform's to delete) unless ``dealt_with``. ``dealt_with`` is also the caller's word about
+    the listed runs without this audit's id, which are then left alone (a delete keeps what they
+    use: :func:`other_run_row`); ``assume_gone`` leaves those too, but says nothing about a run
+    that is not listed. Several runs that all carry the id need no row: the platform's own cancel
+    and delete take each.
     """
     rows: list[dict[str, Any]] = []
     for step in state.all_steps():
@@ -236,7 +251,7 @@ def adopt_lost_runs(
             continue
         if len(own) == 1:
             adopt_job(step, own[0])
-        elif own or (others and dealt_with):
+        elif own or (others and (dealt_with or assume_gone)):
             continue
         elif others:
             rows += [
@@ -244,10 +259,13 @@ def adopt_lost_runs(
             ]
         elif cancelling:
             rows.append(blocked("training_job", None, NOT_LISTED_YET, NOT_ANSWERED))
+        elif state.audit_id is None and not dealt_with:
+            rows.append(blocked("training_job", None, NOT_LISTED_BEFORE_DELETE, NOT_ANSWERED))
     return rows
 
 
 __all__ = [
+    "NOT_LISTED_BEFORE_DELETE",
     "NOT_LISTED_YET",
     "READ_BY_OTHER_RUN",
     "RUNS_UNREAD",

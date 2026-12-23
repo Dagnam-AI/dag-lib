@@ -50,7 +50,8 @@ below, and these changes made after 0.26.0rc2.
   A run without this audit's id (your own, or any run of a `--local-only` audit) is never cancelled
   or deleted: it is named, and `audit delete` deletes nothing until you delete it yourself or pass
   `--unanswered-dealt-with`, which leaves it (`--already-deleted` leaves it too); a published audit
-  then stays until the run is deleted. A directory written by an older version has no mark:
+  then stays until the run is deleted. A `--local-only` delete that finds no run listed yet deletes
+  nothing until you pass `--unanswered-dealt-with`. A directory written by an older version has no mark:
   look at the project's training runs before you rerun or delete such an audit.
 - **`dagnam audit cancel` and `dagnam audit delete` no longer pass over an endpoint whose create got
   no answer** (a Ctrl+C or a lost connection while it was being made). It may be billing and neither

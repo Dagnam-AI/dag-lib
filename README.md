@@ -656,7 +656,9 @@ it as `blocked`, and `audit delete` deletes nothing until you either delete the 
 (`dagnam training cancel <id>`, `dagnam training delete <id>`) or pass `--unanswered-dealt-with`,
 which deletes the rest and leaves the run as it is; a published audit then stays, with the dataset
 the run reads, until you delete the run. `--already-deleted` leaves it too. A `--local-only`
-audit's runs carry no id, so all of them are only named. If
+audit's runs carry no id, so all of them are only named. A `--local-only` `audit delete` that finds
+no run listed yet deletes nothing, because the run may still appear: wait a few minutes, and if the
+project still lists none, pass `--unanswered-dealt-with`. If
 `audit cancel` finds no run listed yet, it says so and exits 1: run it again in a minute; if none
 is listed after a few minutes, nothing was started.
 

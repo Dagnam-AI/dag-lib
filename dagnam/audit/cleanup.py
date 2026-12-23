@@ -386,8 +386,9 @@ def delete_audit(
 
     A run whose create was never answered is first looked up as a job; only one carrying this
     audit's id is deleted with the rest. A run of that dataset version without it is a ``blocked``
-    row and nothing is deleted, unless ``dealt_with``, which leaves that run as it is.
-    ``assume_gone`` does not skip the look-up and leaves it too.
+    row and nothing is deleted, unless ``dealt_with``, which leaves that run as it is
+    (``assume_gone`` does not skip the look-up and leaves it too). A local-only delete that finds
+    no run listed is a ``blocked`` row as well, until ``dealt_with``.
 
     Every delete this client makes itself keeps a dataset or project that a run which is not the
     audit's uses, lost create or not, and keeps the directory out of the deleted state so that a
@@ -410,7 +411,7 @@ def delete_audit(
         write_receipt(audit_dir, receipt)
         return receipt
     # Looked up under `assume_gone` too: what a run that is not the audit's reads is never deleted.
-    rows = adopt_lost_runs(client, state, dealt_with=dealt_with or assume_gone)
+    rows = adopt_lost_runs(client, state, dealt_with=dealt_with, assume_gone=assume_gone)
     if assume_gone and state.audit_id is not None and not unclaimed(state):
         rows = []  # nothing here for this client to delete, so a failed look-up stops nothing
     rows += (

@@ -250,7 +250,7 @@ def test_what_a_run_reads_is_deleted_once_that_run_is_gone(tmp_path: Path) -> No
 
     client.delete_errors.clear()
     client.jobs, client.present["job"] = [], set()
-    assert delete_audit(tmp_path, client)["audit_status"] == "deleted"
+    assert delete_audit(tmp_path, client, dealt_with=True)["audit_status"] == "deleted"
     assert (client.present["dataset"], client.present["project"]) == (set(), set())
 
 
@@ -356,6 +356,32 @@ def test_a_delete_of_a_published_audit_leaves_tagged_runs_to_the_platform(tmp_pa
     delete_audit(tmp_path, client)
     assert ("delete_audit", "audit-1") in client.call_log
     assert _touched(client, "job-hand") == []
+
+
+@pytest.mark.parametrize("assume_gone", [False, True])
+def test_a_local_only_delete_waits_for_a_run_that_is_not_listed_yet(
+    tmp_path: Path, assume_gone: bool
+) -> None:
+    save_state(tmp_path, _lost(None))
+    client = _platform_with()
+
+    receipt = delete_audit(tmp_path, client, assume_gone=assume_gone)
+
+    assert _rows(receipt) == [("training_job", None, "blocked")]
+    assert "--unanswered-dealt-with" in str(receipt["entries"])
+    assert client.present["dataset"] == {"ds-1"}
+
+    done = delete_audit(tmp_path, client, assume_gone=assume_gone, dealt_with=True)
+
+    assert done["audit_status"] == "deleted"
+    assert client.present["dataset"] == set()
+
+
+def test_a_published_delete_leaves_a_run_not_listed_yet_to_the_platform(tmp_path: Path) -> None:
+    save_state(tmp_path, _lost())
+    client = _platform_with()
+    delete_audit(tmp_path, client)
+    assert ("delete_audit", "audit-1") in client.call_log
 
 
 @pytest.mark.parametrize("audit_id", ["audit-1", None])
