@@ -20,6 +20,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   not an id and sits past the length is no longer read.
 - `compute_file_checksum` hashes a file with `hashlib.file_digest` instead of its own 8 KB read loop.
   The digest is unchanged.
+- An audit scan estimates the tokens of a row's messages only when their byte count could take the
+  row over the training budget. Which rows are over it is unchanged.
 
 ### Fixed
 
