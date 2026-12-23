@@ -18,8 +18,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 import unicodedata
 
-from PIL import Image
-
 from dagnam.data.loaders.system.column_store import Column
 from dagnam.data.loaders.system.decoders._helpers import read_rgb, safe_subpath
 from dagnam.data.loaders.system.decoders.base import DecodeError
@@ -53,9 +51,9 @@ def _picture_path(root: Path, cell: object, row: int, column: str) -> Path:
     where = f"Row {row} of column {column!r}"
     if not isinstance(cell, str) or not _plain(cell) or not cell.lower().endswith(PICTURE_SUFFIXES):
         raise DecodeError(f"{where} does not hold a plain relative path to a picture.")
-    names = cell.split("/")
-    # Hidden files and what macOS adds do not count in the archive, so no cell names one.
-    if names[0] != "__MACOSX" and not names[-1].startswith("."):
+    # Hidden files do not count in the archive, so no cell names one. A ``__MACOSX`` folder is not
+    # looked for: the server leaves it out at the archive's root only, and accepts one further down.
+    if not cell.split("/")[-1].startswith("."):
         # A ZIP made on macOS holds UTF-8 names without saying so; Python extracts them as cp437.
         for spelling in (cell, cell.encode().decode("cp437")):
             try:
@@ -98,8 +96,12 @@ def read_picture(path: Path) -> npt.NDArray[np.uint8]:
     """
     try:
         return read_rgb(path, formats=PICTURE_FORMATS)
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
-        # Pillow's message holds the file's name, so it is not chained.
+    except (DecodeError, MemoryError):
+        # The pixel limit's own refusal, and a machine out of memory: neither is a damaged file.
+        raise
+    except Exception:
+        # Pillow's readers raise many types for damaged bytes (OSError, EOFError, IndexError,
+        # SyntaxError, struct.error among them). Its message holds the file's name: not chained.
         raise DecodeError(
             "The file is not a picture this dagnam reads (JPEG, PNG, WebP, BMP or GIF)."
         ) from None

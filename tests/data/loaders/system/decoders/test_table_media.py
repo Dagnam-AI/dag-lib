@@ -5,10 +5,11 @@ from __future__ import annotations
 import io
 from pathlib import Path
 import pickle
+import struct
 import zipfile
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFile
 import pytest
 
 from dagnam.data.loaders.archive import root_table
@@ -82,13 +83,18 @@ def test_a_picture_that_is_not_there_is_refused(tmp_path: Path) -> None:
             picture_paths(tmp_path, [cell], column="image")
 
 
-@pytest.mark.parametrize(
-    "cell", [".1.png", "cats/.1.png", "cats/._1.png", "__MACOSX/cats/1.png", "__MACOSX/1.png"]
-)
+@pytest.mark.parametrize("cell", [".1.png", "cats/.1.png", "cats/._1.png"])
 def test_a_hidden_file_cannot_be_named(tmp_path: Path, cell: str) -> None:
     _picture(tmp_path / cell)
     with pytest.raises(DecodeError, match="names a picture the archive does not hold"):
         picture_paths(tmp_path, [cell], column="image")
+
+
+def test_a_macosx_folder_beside_the_table_is_read(tmp_path: Path) -> None:
+    # The server leaves ``__MACOSX`` out at the archive's root only: inside the one folder that
+    # holds everything it is a folder like any other.
+    picture = _picture(tmp_path / "__MACOSX" / "1.png")
+    assert picture_paths(tmp_path, ["__MACOSX/1.png"], column="image") == [picture.resolve()]
 
 
 def test_a_link_that_leaves_the_folder_is_refused(tmp_path: Path) -> None:
@@ -190,3 +196,52 @@ def test_a_column_can_be_sent_to_a_loader_process(tmp_path: Path) -> None:
     column = picture_column(tmp_path, ["a.png"], column="image")
     # A loader's worker processes receive the column pickled.
     assert pickle.dumps(column)
+
+
+@pytest.mark.parametrize(
+    ("name", "fmt"),
+    [("a.jpg", "JPEG"), ("a.png", "PNG"), ("a.webp", "WEBP"), ("a.bmp", "BMP"), ("a.gif", "GIF")],
+)
+def test_a_truncated_picture_names_its_row_and_column(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, fmt: str
+) -> None:
+    monkeypatch.setattr(ImageFile, "LOAD_TRUNCATED_IMAGES", False)
+    # Noise, so that half of the file is well short of the whole picture in every format.
+    noise = np.random.default_rng(0).integers(0, 256, (64, 64, 3), dtype=np.uint8)
+    path = tmp_path / name
+    Image.fromarray(noise).save(path, format=fmt)
+    data = path.read_bytes()
+    path.write_bytes(data[: len(data) // 2])
+    column = picture_column(tmp_path, [name], column="image")
+    with pytest.raises(DecodeError, match="Row 1 of column 'image': The file is not a picture"):
+        _ = column[0]
+
+
+@pytest.mark.parametrize(
+    "error", [EOFError, IndexError, KeyError, TypeError, ValueError, SyntaxError, struct.error]
+)
+def test_whatever_a_reader_raises_is_the_same_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    def damaged(path: Path, formats: tuple[str, ...] | None = None) -> None:
+        raise error(f"broken: {path.name}")
+
+    _picture(tmp_path / "a.png")
+    column = picture_column(tmp_path, ["a.png"], column="image")
+    monkeypatch.setattr(table_media, "read_rgb", damaged)
+    with pytest.raises(
+        DecodeError, match="Row 1 of column 'image': The file is not a picture"
+    ) as e:
+        _ = column[0]
+    assert "a.png" not in str(e.value)
+
+
+def test_running_out_of_memory_is_not_a_damaged_picture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(path: Path, formats: tuple[str, ...] | None = None) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(table_media, "read_rgb", full)
+    with pytest.raises(MemoryError):
+        read_picture(_picture(tmp_path / "a.png"))

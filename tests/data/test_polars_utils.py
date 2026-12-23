@@ -119,6 +119,22 @@ class TestMaterializeFeatureMatrixNumericPath:
             materialize_feature_matrix(frame, ["image", "price"], binding)
         with pytest.raises(ValueError, match=r"read by dagnam\.load_sources"):
             materialize_feature_matrix(frame, ["image"], binding)
+        # A binding that names no column of the table is refused all the same.
+        for column in ("gone", None):
+            with pytest.raises(ValueError, match=r"read by dagnam\.load_sources"):
+                materialize_feature_matrix(
+                    frame, ["image", "price"], {**binding, "input_column": column}
+                )
+
+    def test_a_number_column_marked_as_the_picture_loads_as_numbers(self) -> None:
+        # Pixel columns, one of them given the role of the picture input: as before.
+        frame = pl.DataFrame({"p0": [0, 255], "p1": [128, 7]})
+        binding: dict[str, object] = {
+            "input_column": "p0",
+            "input_transform": {"kind": "image_resize", "params": {"size": [1, 2]}},
+        }
+        matrix = materialize_feature_matrix(frame, ["p0", "p1"], binding)
+        assert matrix.tolist() == [[0.0, 128.0], [255.0, 7.0]]
 
 
 def _classes(*names: object) -> dict[str, object]:
