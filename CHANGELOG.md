@@ -77,6 +77,13 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `convert-to-safetensors` no longer replaces a file that appeared while it was converting.
 - `deployments harness-config` finds the revision being served on any page of the list.
 - Event uploads count duplicates across every batch.
+- Audit cleanup keeps a dataset when a project is made, deleted or restored while your projects are
+  being listed.
+- `dagnam.models.continue_push` sends again any file the platform has not verified, returns a
+  version that is already published, and refuses a draft holding a file you did not name.
+- `push_run_artifacts` names a file that was never pushed on its last attempt too.
+- An endpoint deleted while an audit is pausing it is recorded as deleted, not paused.
+- What the command line prints after an interrupt has terminal control characters removed.
 
 
 ## [0.26.0rc1] - 2026-12-22
