@@ -1,9 +1,14 @@
 """Account and usage requests."""
 
+import httpx
+
 from dagnam._core.aio.workspaces import WorkspacesMixin
 from dagnam._core.client.account import (
+    place_of,
+    place_url,
     query_params,
     raise_for_profile,
+    raise_for_register,
     redirected_path,
     storage_quota,
 )
@@ -13,15 +18,36 @@ from dagnam._types import JsonObject
 
 
 class AsyncAccountMixin(WorkspacesMixin):
+    async def _signup_place(self) -> str | None:
+        url = place_url(self.api_url)
+        if url is None:
+            return None
+        try:
+            resp = await self._client.get(url)
+            return place_of(resp.json()) if resp.status_code == 200 else None
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+            return None
+
     async def register(self, email: str, password: str, *, age_16_or_older: bool) -> JsonObject:
-        """Create an account; ``age_16_or_older`` is the person's own confirmation."""
+        """Create an account; ``age_16_or_older`` is the person's own confirmation.
+
+        The platform may refuse a sign-up by country.
+        """
+        body: JsonObject = {
+            "email": email,
+            "password": password,
+            "age_16_or_older": age_16_or_older,
+        }
+        place = await self._signup_place()
+        if place is not None:
+            body["place"] = place
         return response_json_object(
             await self._request(
                 "POST",
                 "/v2/auth/register",
-                json={"email": email, "password": password, "age_16_or_older": age_16_or_older},
+                json=body,
                 headers={"Accept": "application/json"},
-                raise_for=raise_for_generic,
+                raise_for=raise_for_register,
             )
         )
 

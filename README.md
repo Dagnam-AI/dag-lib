@@ -69,6 +69,9 @@ dagnam logout              # revoke the session; --local only forgets it
 By default the SDK talks to `https://api.dagnam.ai`. Override it with
 `DAGNAM_API_URL`, `dagnam.configure(api_url=...)`, or per-call `api_url=...`.
 
+Creating an account (`dagnam register`, `dagnam.account.register`) asks the website where the
+sign-up comes from and sends that with it. A sign-up may be refused by country.
+
 ## Local Generated-Code Metrics
 
 Generated training projects install `dagnam` through their `requirements.txt`.
@@ -1024,7 +1027,7 @@ Environment variables:
 | --- | --- |
 | `DAGNAM_API_KEY` | API key used by client and CLI calls |
 | `DAGNAM_API_URL` | API base URL override |
-| `DAGNAM_WEB_URL` | Website that `dagnam login` opens |
+| `DAGNAM_WEB_URL` | Website that `dagnam login` opens and `dagnam register` asks |
 | `DAGNAM_DEBUG` | Any non-empty value re-raises the real traceback instead of the rendered error block (same as `--debug`) |
 | `DAGNAM_CACHE_LOCK_TIMEOUT` | Dataset cache-lock acquisition timeout in seconds; an unparseable value falls back to the default |
 | `DAGNAM_DATASET_ID` | Training dataset id recorded when `dagnam.training.init` registers a local run |

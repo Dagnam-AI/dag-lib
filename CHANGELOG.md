@@ -9,6 +9,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `dagnam register` and `dagnam.account.register` send where the sign-up comes from, as the website
+  gives it. A sign-up may be refused by country.
 - `dagnam.load_sources(plan)` reads a plan with several named inputs per row. For a table source,
   `to_pytorch_loader` then gives `({name: tensor}, target)` batches. Class folders, built-in
   datasets, TensorFlow and Flax refuse such a plan with `DataPlanError`.

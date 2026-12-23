@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from dagnam._core.aio import AsyncDagnamClient
+from dagnam._core.client.account import SIGNUP_PLACE_REQUIRED
 from dagnam._core.exceptions import APIError, AuthError, ResponseError
 
 if TYPE_CHECKING:
@@ -180,3 +181,70 @@ async def test_async_pages_standing_and_renamed_handle(
     assert dict(history.calls[0].request.url.params) == {"cursor": "c1"}
     assert await client.get_account_standing() == {}
     assert await client.get_public_profile("old") == {"username": "new"}
+
+
+WEB = "https://web.test"
+REGISTER = "/v2/auth/register"
+PROBLEM = {"Content-Type": "application/problem+json"}
+
+
+async def test_async_register_sends_the_place_the_website_gives(
+    client: AsyncDagnamClient, mock: RespxMockRouter, monkeypatch: PytestMonkeyPatch
+) -> None:
+    monkeypatch.setenv("DAGNAM_WEB_URL", WEB)
+    place = mock.get(f"{WEB}/place").mock(
+        return_value=httpx.Response(200, json={"place": "v1.US.CA.1.sig"})
+    )
+    route = mock.post(REGISTER).mock(return_value=httpx.Response(201, json={"id": "u1"}))
+    await client.register("a@b.c", "Secret123!", age_16_or_older=True)
+    assert "authorization" not in place.calls[0].request.headers
+    assert b'"place":"v1.US.CA.1.sig"' in route.calls[0].request.read().replace(b" ", b"")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(503, text="no key"),
+        httpx.Response(200, text="<html></html>"),
+        httpx.Response(200, json=["v1"]),
+        httpx.ConnectError("down"),
+    ],
+)
+async def test_async_register_without_a_place_when_the_website_gives_none(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    monkeypatch: PytestMonkeyPatch,
+    answer: httpx.Response | httpx.ConnectError,
+) -> None:
+    monkeypatch.setenv("DAGNAM_WEB_URL", WEB)
+    mock.get(f"{WEB}/place").mock(side_effect=[answer])
+    route = mock.post(REGISTER).mock(return_value=httpx.Response(201, json={"id": "u1"}))
+    await client.register("a@b.c", "Secret123!", age_16_or_older=True)
+    assert b'"place"' not in route.calls[0].request.read()
+
+
+async def test_async_register_says_what_to_do_when_the_platform_needs_a_place(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    mock.post(REGISTER).mock(
+        return_value=httpx.Response(
+            422, json={"code": "place_confirmation_required"}, headers=PROBLEM
+        )
+    )
+    with pytest.raises(APIError) as caught:
+        await client.register("a@b.c", "Secret123!", age_16_or_older=True)
+    assert caught.value.message == SIGNUP_PLACE_REQUIRED
+
+
+async def test_async_register_says_the_platforms_sentence_for_a_refused_place(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    sentence = "Dagnam is not available where you are."
+    mock.post(REGISTER).mock(
+        return_value=httpx.Response(
+            403, json={"code": "signup_place_blocked", "detail": sentence}, headers=PROBLEM
+        )
+    )
+    with pytest.raises(APIError) as caught:
+        await client.register("a@b.c", "Secret123!", age_16_or_older=True)
+    assert (caught.value.message, caught.value.code) == (sentence, "signup_place_blocked")
