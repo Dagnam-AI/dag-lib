@@ -60,13 +60,15 @@ _MODIFIERS = (
 )
 # SDK: a call through a resource module.
 _SDK_MODULE_CALLS = (
-    r"foundation\s*\.\s*(?:evaluate|submit)\s*\(",
+    r"(?:foundation|evaluations)\s*\.\s*(?:evaluate|submit)\s*\(",
     r"deployments?\s*\.\s*(?:create|delete)",
     r"training\s*\.\s*(?:create|delete)",
-    r"projects?\s*\.\s*delete",
-    r"hub\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
+    r"(?:projects?|project_versions)\s*\.\s*delete",
+    r"hub(?:_lineage|_files)?\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
+    r"hub_publish\s*\.\s*(?:publish|finalize)",  # its ``create_payload`` only builds a dict
     # a function imported from one of these by its bare name says nothing where it is called
-    r"resources\s*\.\s*(?:foundation|deployments|training|projects|hub)\s+import\b",
+    r"resources\s*\.\s*(?:foundation|evaluations|deployments|training|projects|project_versions"
+    r"|hub|hub_publish|hub_lineage|hub_files)\s+import\b",
 )
 # SDK: names that say enough alone (a client method, or a function imported by name).
 _SDK_NAMES = (
@@ -80,6 +82,7 @@ _SDK_NAMES = (
     # destroys
     "delete_dataset|delete_deployment|delete_hub_model|delete_model_entry|delete_project",
     "delete_training_jobs|delete_audit|bulk_delete|purge_model_version|rotate_deployment_key",
+    "replace_refused_copy",
     "cancel_training_job|cancel_audit|halt_audit",
     # publishes, shares, or acts in the user's name
     r"finalize_hub_model|create_hub_model\b|link_hub_model_design",

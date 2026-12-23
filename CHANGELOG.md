@@ -49,8 +49,10 @@ below, and these changes made after 0.26.0rc2.
   `\n` inside a string (`python -c $'...'`). `evaluate` and `deployments warm` count when
   `--scorer` or `--on` comes anywhere after them, so a flag behind a `;` or `&&` inside an
   argument no longer runs a paid command unasked. Any import from the `foundation`,
-  `deployments`, `training`, `projects` or `hub` resource module asks too. A loop counts once,
-  and what a script runs is still not seen.
+  `evaluations`, `deployments`, `training`, `projects`, `project_versions`, `hub`,
+  `hub_publish`, `hub_lineage` or `hub_files` resource module asks too, and so do the calls
+  those modules hold that spend, destroy or publish (`evaluations.evaluate`,
+  `hub_files.delete_file`). A loop counts once, and what a script runs is still not seen.
 
 ## [0.26.0rc2] - 2026-12-22
 

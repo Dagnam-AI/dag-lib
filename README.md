@@ -861,9 +861,12 @@ Its limits:
 - It does not read the shell, so text that only names a guarded action counts too: a comment, a
   `grep delete_project` beside the command, a commit message, or an import by name next to its
   call (write `dagnam.delete_dataset(...)`). Run the guarded command alone.
-- Any import from the `foundation`, `deployments`, `training`, `projects` or `hub` resource
-  module (`from dagnam.resources.hub import get`) asks, because a function called by its bare
-  name (`submit`, `create`, `delete`) cannot be told from a free one.
+- Any import from the `foundation`, `evaluations`, `deployments`, `training`, `projects`,
+  `project_versions`, `hub`, `hub_publish`, `hub_lineage` or `hub_files` resource module
+  (`from dagnam.resources.hub import get`) asks, because a function called by its bare name
+  (`submit`, `create`, `delete`) cannot be told from a free one. Two such imports in one call are
+  refused even with the confirmation, harmless ones too: import one per call, or write the call
+  through the module (`dagnam.hub.get(...)`).
 - So do `--help` on a guarded command (two in one call are refused even with the prefix), writing
   a file whose text names two actions, and a failure message that names one after the command
   (`|| echo 'training create failed'`).

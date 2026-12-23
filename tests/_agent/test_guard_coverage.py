@@ -8,6 +8,7 @@ user's name or makes something public) or free.
 from __future__ import annotations
 
 import argparse
+import importlib
 import inspect
 from typing import TYPE_CHECKING
 
@@ -112,6 +113,12 @@ GUARDED_SDK = """
     projects.bulk_delete projects.delete projects.delete_version
     training.cancel_training_job training.create_training_job training.delete_training_jobs
     training.restart training.restore_checkpoint training.resume
+
+    evaluations.evaluate
+    hub_files.delete_file hub_files.link_design hub_files.replace_refused_copy
+    hub_lineage.delete_version hub_lineage.finalize_version
+    hub_publish.finalize hub_publish.publish hub_publish.publish_version
+    project_versions.delete_version
 """
 FREE_SDK = """
     client.add_file_from_training client.bind_run_token client.claim_audit_resources
@@ -185,7 +192,26 @@ FREE_SDK = """
     training.allowed_strategies training.estimate_resources training.save_model
     training.stream_training
     training.training_logs training.training_metrics training.training_metrics_summary
+
+    evaluations.evaluation_compute_options
+    hub_files.add_file_from_training hub_files.await_clean_files hub_files.stored_name
+    hub_files.wait_for_inspection
+    hub_lineage.derivatives hub_lineage.use_in_studio
+    hub_publish.base_fields hub_publish.create_payload hub_publish.normalize_stage
+    hub_publish.split_architecture hub_publish.stored_name
+    project_versions.compare_versions project_versions.latest_version
+    project_versions.restore_version
 """
+
+
+# Not in ``resources.__all__``, but importable on their own and holding guarded calls.
+_SPLIT_MODULES = (
+    "evaluations",
+    "hub_files",
+    "hub_lineage",
+    "hub_publish",
+    "project_versions",
+)
 
 
 def _leaves(
@@ -224,8 +250,10 @@ def _sdk_surface() -> set[str]:
         ("dagnam", _public_functions(dagnam)),
         ("audit", _public_functions(audit)),
     ]
-    for module_name in resources.__all__:
-        module = getattr(resources, module_name)
+    for module_name in (*resources.__all__, *_SPLIT_MODULES):
+        module = getattr(resources, module_name, None) or importlib.import_module(
+            f"dagnam.resources.{module_name}"
+        )
         # ``datasets_upload`` is another name for ``datasets``, listed once under the latter.
         if module.__name__.endswith(f".{module_name}"):
             surfaces.append((module_name, _public_functions(module)))

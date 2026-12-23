@@ -165,6 +165,11 @@ _IMPORTED_BY_NAME = (
     'python -c "from dagnam.resources.training import (\n    create,\n); create(p)"',
     'python -c "from dagnam.resources.projects import delete; delete(p)"',
     'python -c "from dagnam.resources.hub import publish; publish(n)"',
+    'python -c "from dagnam.resources.evaluations import evaluate; evaluate(project_id=p)"',
+    'python -c "from dagnam.resources.hub_publish import publish; publish(n)"',
+    'python -c "from dagnam.resources.hub_lineage import delete_version; delete_version(v)"',
+    'python -c "from dagnam.resources.hub_files import delete_file; delete_file(m, f)"',
+    'python -c "from dagnam.resources.project_versions import delete_version as d; d(p, v)"',
 )
 
 
