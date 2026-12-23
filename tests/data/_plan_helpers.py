@@ -7,8 +7,10 @@ import copy
 import io
 import json
 from pathlib import Path
+from typing import Any
 import zipfile
 
+import numpy as np
 from PIL import Image
 
 A = "11111111-1111-4111-8111-111111111111"
@@ -209,3 +211,38 @@ def write_pets(
         zf.writestr("data.csv", "\n".join(lines) + "\n")
     described: dict[str, object] = {"feature_schema": PETS_SCHEMA, **meta}
     write_sidecar(meta_dir, dataset_id, root, ["pets.zip"], **described)
+
+
+def write_system(
+    meta_dir: Path,
+    dataset_id: str,
+    labels: list[int],
+    test_labels: list[int],
+    class_names: list[str] | None = None,
+    **meta: object,
+) -> None:
+    root = meta_dir / dataset_id
+    root.mkdir()
+    np.savez(
+        root / "data.npz",
+        x=np.arange(len(labels), dtype=np.int64).reshape(-1, 1),
+        y=np.asarray(labels, dtype=np.int64),
+        xt=100 + np.arange(len(test_labels), dtype=np.int64).reshape(-1, 1),
+        yt=np.asarray(test_labels, dtype=np.int64),
+    )
+    write_sidecar(
+        meta_dir,
+        dataset_id,
+        root,
+        [],
+        format="array",
+        source_type="system",
+        file_path=str(root / "data.npz"),
+        layout={"x": {"key": "x", "test_key": "xt"}, "label": {"key": "y", "test_key": "yt"}},
+        class_names=class_names,
+        **meta,
+    )
+
+
+def torch_rows(loader: Any) -> list[tuple[Any, Any]]:
+    return [(x, y) for batch_x, batch_y in loader for x, y in zip(batch_x, batch_y, strict=True)]

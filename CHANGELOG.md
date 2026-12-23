@@ -62,7 +62,7 @@ and this project follows [Semantic Versioning](https://semver.org/).
   must stop. A Flax model trained at such a size sees other inputs when it is scored or trained
   further; pass the two swapped to score it on inputs like those it was trained on.
 - A finite but absurd cost or latency, beyond 1e12 USD or 1e12 milliseconds for one call with
-  either sign, now makes its row malformed too. Such values could put `Infinity` in
+  either sign, now makes its row malformed. Such values could put `Infinity` in
   `scan-report.json`, which is not valid JSON.
 - A `--price-table` holding a price that is negative, NaN, infinite or too large for a float is now
   refused as a bad price table. A negative or non-finite price used to be accepted, and an integer

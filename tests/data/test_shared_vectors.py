@@ -15,7 +15,7 @@ import polars as pl
 import pytest
 
 from dagnam import encode_text
-from dagnam.data import sources
+from dagnam.data import class_list
 from dagnam.data._polars_utils import encode_target_series
 
 if TYPE_CHECKING:
@@ -55,6 +55,6 @@ def test_a_built_in_datasets_own_class_list_is_the_shared_one(case: dict[str, An
         class_names=case["metadata"].get("class_names"), raw_meta=case["metadata"]
     )
 
-    found = sources._class_names(cast("PlanSource", source), cast("DagnamDataset", dataset))
+    found = class_list._class_names(cast("PlanSource", source), cast("DagnamDataset", dataset))
 
     assert found == case["classes"]

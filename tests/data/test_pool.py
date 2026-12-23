@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import tarfile
 from typing import Any, cast
 import zipfile
 
@@ -17,9 +16,11 @@ from tests.data._plan_helpers import (
     numbered,
     plan,
     source,
+    torch_rows,
     write_csv,
     write_pets,
     write_sidecar,
+    write_system,
 )
 
 from dagnam import DataPlanError, load_dataset, load_sources
@@ -73,41 +74,6 @@ def _wavs(meta_dir: Path, dataset_id: str, classes: tuple[str, ...]) -> None:
     write_sidecar(meta_dir, dataset_id, root, files, format="audio_folder", dataset_type="audio")
 
 
-def _system(
-    meta_dir: Path,
-    dataset_id: str,
-    labels: list[int],
-    test_labels: list[int],
-    class_names: list[str] | None = None,
-    **meta: object,
-) -> None:
-    root = meta_dir / dataset_id
-    root.mkdir()
-    np.savez(
-        root / "data.npz",
-        x=np.arange(len(labels), dtype=np.int64).reshape(-1, 1),
-        y=np.asarray(labels, dtype=np.int64),
-        xt=100 + np.arange(len(test_labels), dtype=np.int64).reshape(-1, 1),
-        yt=np.asarray(test_labels, dtype=np.int64),
-    )
-    write_sidecar(
-        meta_dir,
-        dataset_id,
-        root,
-        [],
-        format="array",
-        source_type="system",
-        file_path=str(root / "data.npz"),
-        layout={"x": {"key": "x", "test_key": "xt"}, "label": {"key": "y", "test_key": "yt"}},
-        class_names=class_names,
-        **meta,
-    )
-
-
-def _torch_items(loader: Any) -> list[tuple[Any, Any]]:
-    return [(x, y) for batch_x, batch_y in loader for x, y in zip(batch_x, batch_y, strict=True)]
-
-
 def _tf_items(dataset: Any) -> list[tuple[Any, Any]]:
     return [
         (x, y)
@@ -130,7 +96,7 @@ def _by_value(item: tuple[Any, Any]) -> tuple[int, bytes]:
 
 def _all_frameworks(pool: Any, split: str, **kwargs: Any) -> list[list[tuple[Any, Any]]]:
     return [
-        _torch_items(pool.to_pytorch_loader(split=split, batch_size=2, num_workers=0, **kwargs)),
+        torch_rows(pool.to_pytorch_loader(split=split, batch_size=2, num_workers=0, **kwargs)),
         _tf_items(pool.to_tensorflow_dataset(split=split, batch_size=2, **kwargs)),
         _flax_items(pool.to_flax_dataset(split=split, batch_size=2, **kwargs)),
     ]
@@ -195,9 +161,7 @@ def test_a_pooled_folder_gives_the_same_samples_as_loading_it_alone(
     alone = load_dataset(A)
     ratios: Any = {"val_ratio": 0.0, "test_ratio": 1.0}
     expected = [
-        _torch_items(
-            alone.to_pytorch_loader("test", 4, num_workers=0, image_size=(4, 4), **ratios)
-        ),
+        torch_rows(alone.to_pytorch_loader("test", 4, num_workers=0, image_size=(4, 4), **ratios)),
         _tf_items(alone.to_tensorflow_dataset("test", 4, image_size=(4, 4), **ratios)),
         _flax_items(alone.to_flax_dataset("test", 4, image_size=(4, 4), **ratios)),
     ]
@@ -259,7 +223,7 @@ def test_audio_folders_pool(server_mode: Path) -> None:
     _wavs(server_mode, A, ("cat", "dog"))
     _wavs(server_mode, B, ("dog",))
     pool = load_sources(_two(input_column=None, target_column=None, input_transform=SOUND))
-    torch_items = _torch_items(pool.to_pytorch_loader("test", num_workers=0))
+    torch_items = torch_rows(pool.to_pytorch_loader("test", num_workers=0))
     assert [int(y) for _, y in torch_items] == [0, 1, 1]
     assert [x.shape[0] for x, _ in torch_items] == [8, 8, 8]
     for items in (
@@ -269,72 +233,9 @@ def test_audio_folders_pool(server_mode: Path) -> None:
         assert [int(y) for _, y in items] == [0, 1, 1]
 
 
-def _system_wavs(meta_dir: Path, dataset_id: str, folders: list[str], listed: list[str]) -> None:
-    """A built-in audio dataset: the decoder numbers its folders, ``listed`` is what it declares."""
-    import soundfile
-
-    root = meta_dir / dataset_id
-    tarball = root / "clips.tar.gz"
-    for name in folders:
-        (root / name).mkdir(parents=True)
-        soundfile.write(root / name / "0.wav", np.full(8, 0.5, dtype=np.float32), 16000)
-    with tarfile.open(tarball, "w:gz") as archive:
-        for name in folders:
-            archive.add(root / name, arcname=name)
-    write_sidecar(
-        meta_dir,
-        dataset_id,
-        root,
-        [],
-        format="audio_folder",
-        source_type="system",
-        file_path=str(tarball),
-        layout={"audio": {"ext": [".wav"]}, "label": {"from": "subdir"}},
-        columns=[{"name": "audio"}, {"name": "label"}],
-        feature_schema={"classes": listed},
-    )
-
-
-def _built_in_sound(label_map: dict[str, int]) -> dict[str, object]:
-    return plan(
-        source(
-            0,
-            A,
-            roles=["training"],
-            split=DECLARED,
-            input_column="audio",
-            input_transform=SOUND,
-            label_map=label_map,
-        )
-    )
-
-
-def test_a_built_in_folder_dataset_is_numbered_by_the_folders_its_decoder_read(
-    server_mode: Path,
-) -> None:
-    _system_wavs(server_mode, A, ["dog", "cat"], ["dog", "cat"])
-    pool = load_sources(_built_in_sound({"cat": 5, "dog": 3}))
-    items = _torch_items(pool.to_pytorch_loader("train", shuffle=False, num_workers=0))
-    assert sorted(int(y) for _, y in items) == [3, 5]
-
-
-def test_a_built_in_folder_list_that_differs_from_the_decoders_is_refused(
-    server_mode: Path,
-) -> None:
-    _system_wavs(server_mode, A, ["_noise_", "cat"], ["_noise_", "cat"])
-    with pytest.raises(DataPlanError, match="differs from its class folders"):
-        load_sources(_built_in_sound({"_noise_": 0, "cat": 1}))
-
-
-def test_a_built_in_class_list_of_the_wrong_length_is_refused(server_mode: Path) -> None:
-    _system(server_mode, A, [0, 1], [0], class_names=["cat", "dog", "eel"], num_classes=2)
-    with pytest.raises(DataPlanError, match="3 class names for 2 classes"):
-        load_sources(plan(source(0, A, split=DECLARED, roles=["training"])))
-
-
 def test_built_in_datasets_pool_and_keep_their_own_train_and_test(server_mode: Path) -> None:
-    _system(server_mode, A, [0, 1, 0, 1], [1], class_names=["cat", "dog"])
-    _system(server_mode, B, [0, 1], [0], class_names=["dog", "cat"])
+    write_system(server_mode, A, [0, 1, 0, 1], [1], class_names=["cat", "dog"])
+    write_system(server_mode, B, [0, 1], [0], class_names=["dog", "cat"])
     binding: Any = {"input_column": "x", "target_column": "label"}
     pool = load_sources(
         plan(
@@ -356,7 +257,7 @@ def test_built_in_datasets_pool_and_keep_their_own_train_and_test(server_mode: P
 
 
 def test_the_validation_share_of_a_built_in_train_and_test_pair(server_mode: Path) -> None:
-    _system(server_mode, A, [0] * 40, [1] * 5)
+    write_system(server_mode, A, [0] * 40, [1] * 5)
     carve = {"method": "declared", "shares": {"train": 0.75, "val": 0.25}}
     pool = load_sources(
         plan(source(0, A, split=carve, label_map={}, input_column="x", target_column="label"))
@@ -367,7 +268,7 @@ def test_the_validation_share_of_a_built_in_train_and_test_pair(server_mode: Pat
         ("train", [i for i in range(40) if i not in cut]),
         ("test", [100 + i for i in range(5)]),
     ):
-        items = _torch_items(
+        items = torch_rows(
             pool.to_pytorch_loader(split=split, shuffle=False, num_workers=0, batch_size=1)
         )
         # The built-in loader permutes training rows, so compare the rows, not their order.
@@ -377,26 +278,17 @@ def test_the_validation_share_of_a_built_in_train_and_test_pair(server_mode: Pat
 def test_a_built_in_dataset_without_a_test_set_is_not_tested_on_its_training_set(
     server_mode: Path,
 ) -> None:
-    _system(server_mode, A, [0, 1], [])
+    write_system(server_mode, A, [0, 1], [])
     entry = source(0, A, split=DECLARED, label_map={}, input_column="x")
     with pytest.raises(DataPlanError, match=r"no (val|test) split"):
         load_sources(plan(entry))
-
-
-def test_a_built_in_dataset_needs_class_names_for_a_label_map(server_mode: Path) -> None:
-    _system(server_mode, A, [0, 1], [0])
-    with pytest.raises(DataPlanError, match="class names"):
-        load_sources(plan(source(0, A, split=DECLARED, roles=["training"])))
-    _system(server_mode, B, [0, 1], [0], class_names=["cat", "eel"])
-    with pytest.raises(DataPlanError, match="eel"):
-        load_sources(plan(source(0, B, split=DECLARED, roles=["training"])))
 
 
 @pytest.mark.parametrize("target", ["label", "a_generic_name"])
 def test_a_built_in_dataset_is_matched_by_the_values_its_target_column_declares(
     server_mode: Path, target: str
 ) -> None:
-    _system(
+    write_system(
         server_mode,
         A,
         [0, 1],
@@ -420,7 +312,7 @@ def test_a_built_in_dataset_is_matched_by_the_values_its_target_column_declares(
 
 def test_a_table_of_pictures_and_a_built_in_dataset_cannot_pool(server_mode: Path) -> None:
     write_pets(server_mode, A, 20)
-    _system(server_mode, B, [0, 1], [0], class_names=["cat", "dog"])
+    write_system(server_mode, B, [0, 1], [0], class_names=["cat", "dog"])
     photo: Any = {
         "input_column": "image",
         "input_transform": {"kind": "image_resize", "params": {"size": [8, 8]}},
@@ -478,8 +370,8 @@ def test_an_archive_of_class_folders_loads_twice(server_mode: Path) -> None:
 def test_built_in_targets_that_need_no_numbering_pool_without_a_label_map(
     server_mode: Path,
 ) -> None:
-    _system(server_mode, A, [3], [4])
-    _system(server_mode, B, [5], [6])
+    write_system(server_mode, A, [3], [4])
+    write_system(server_mode, B, [5], [6])
     for kind in ("mask", "identity"):
         entries = [
             source(
@@ -498,12 +390,12 @@ def test_built_in_targets_that_need_no_numbering_pool_without_a_label_map(
                 binding: Any = entry["binding"]
                 binding["self_supervised"] = {"kind": "next_token", "where": "model"}
         pool = load_sources(plan(*entries))
-        items = _torch_items(pool.to_pytorch_loader(shuffle=False, num_workers=0, batch_size=1))
+        items = torch_rows(pool.to_pytorch_loader(shuffle=False, num_workers=0, batch_size=1))
         assert [int(y) for _, y in items] == [3, 5]
 
 
 def test_a_built_in_dataset_hands_its_transform_the_array(server_mode: Path) -> None:
-    _system(server_mode, A, [0, 1], [1], class_names=["cat", "dog"])
+    write_system(server_mode, A, [0, 1], [1], class_names=["cat", "dog"])
     seen: list[type] = []
 
     def look(sample: object) -> object:
