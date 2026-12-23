@@ -194,6 +194,21 @@ def test_a_price_that_is_not_a_finite_number_of_0_or_more_is_refused(
         PriceTable.load(path)
 
 
+@pytest.mark.parametrize("field", ["input_per_m", "output_per_m", "cached_input_per_m"])
+@pytest.mark.parametrize("price", ["true", "false"])
+def test_a_boolean_price_is_refused(tmp_path: Path, field: str, price: str) -> None:
+    prices = {"input_per_m": "1", "output_per_m": "2", "cached_input_per_m": "0.5", field: price}
+    fields = ", ".join(f'"{name}": {value}' for name, value in prices.items())
+    path = tmp_path / "bad.json"
+    path.write_text(
+        '{"version": "x", "as_of": "2026-09-06", "rows": {"m": {'
+        + fields
+        + ', "cheaper_variant": null}}}'
+    )
+    with pytest.raises(PriceTableError, match="row m has a mistyped field"):
+        PriceTable.load(path)
+
+
 def test_a_price_of_0_is_accepted(tmp_path: Path) -> None:
     path = tmp_path / "t.json"
     path.write_text(

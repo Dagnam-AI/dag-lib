@@ -35,7 +35,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `scan-report.json`, which is not valid JSON.
 - A `--price-table` holding a price that is negative, NaN, infinite or too large for a float is now
   refused as a bad price table. A negative or non-finite price used to be accepted, and an integer
-  too large for a float ended the scan with an unexplained error.
+  too large for a float ended the scan with an unexplained error. A boolean cached-input price,
+  accepted before as 1 or 0, is refused too.
 
 ## [0.26.0] - unreleased
 
