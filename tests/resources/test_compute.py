@@ -44,6 +44,35 @@ def test_a_class_that_does_not_fit_raises_with_the_suggestion() -> None:
         pick({"nothing_fits": "too big"}, None)
 
 
+def test_a_row_without_a_suggestion_prints_only_its_reason() -> None:
+    row: JsonObject = {"class": "demo", "gpu_count": 1, "selectable": False, "reason": "in use"}
+    for suggestion in ({}, {"suggestion": None}):
+        assert format_option({**row, **suggestion}) == "demo:1 unavailable: in use"
+
+
+@pytest.mark.parametrize(
+    ("options", "message", "code", "reason_code"),
+    [
+        ({"nothing_fits": "too big"}, "too big", "no_gpu_tier_fits", None),
+        (
+            {"nothing_fits": None, "options": [{}, {"reason": "in use", "reason_code": "gpu_cap"}]},
+            "in use",
+            "compute_not_selectable",
+            "gpu_cap",
+        ),
+        ({"options": [{"reason": "in use"}]}, "in use", "compute_not_selectable", None),
+        ({"options": []}, "No GPU is offered by default", "no_gpu_tier_fits", None),
+    ],
+)
+def test_no_default_says_why_and_never_none(
+    options: JsonObject, message: str, code: str, reason_code: str | None
+) -> None:
+    with pytest.raises(ComputeNotSelectableError) as caught:
+        pick(options, None)
+    assert message in caught.value.message
+    assert (caught.value.code, caught.value.reason_code) == (code, reason_code)
+
+
 def test_no_gpu_class_or_count_is_hard_coded() -> None:
     for path in Path("dagnam").rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf8"))):
