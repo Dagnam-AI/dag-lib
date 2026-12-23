@@ -103,9 +103,6 @@ def test_too_many_absent_scorers_raise(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("results", "message"),
     [
-        ({"subject": [Score("mae@1", math.nan, 1)]}, "mae@1: the value is not finite"),
-        ({"subject": [Score("mae@1", math.inf, 1)]}, "not finite"),
-        ({"subject": [Score("mae@1", 1.0, 1, (0.0, math.inf))]}, "not JSON compliant"),
         ({"subject": [Score("mae@1", 1.0, 1, detail={"x": math.nan})]}, "not JSON compliant"),
         ({"teacher": []}, "unknown role.*teacher"),
         ({"subject": [Score("mae@1", 1.0, 1)] * 41}, "at most 40 results, not 41"),
@@ -115,12 +112,39 @@ def test_too_many_absent_scorers_raise(tmp_path: Path) -> None:
         ),
     ],
 )
-def test_non_finite_unknown_role_and_too_many_results_raise(
+def test_a_nan_detail_an_unknown_role_and_too_many_results_raise(
     tmp_path: Path, results: dict[str, list[Score]], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
         write_report(tmp_path / "evaluation_report.json", results, 1)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "score",
+    [
+        Score("perplexity@1", math.nan, 1),
+        Score("perplexity@1", math.inf, 1),
+        Score("perplexity@1", -1.1e300, 1),
+        Score("perplexity@1", 1.0, 1, (0.0, math.inf)),
+    ],
+)
+def test_a_score_the_platform_cannot_store_is_left_out(tmp_path: Path, score: Score) -> None:
+    kept = Score("mae@1", report.VALUE_MAX, 1)
+    document = written(tmp_path, {"subject": [score, kept]})
+    assert [row["scorer_key"] for row in document["results"]] == ["mae@1"]
+    [left_out] = document["scorers_absent"]
+    assert left_out["key"] == "perplexity@1"
+    assert left_out["reason"].startswith("the subject score holds a number")
+
+
+def test_both_roles_left_out_share_one_reason(tmp_path: Path) -> None:
+    score = Score("perplexity@1", 1e301, 1)
+    path = tmp_path / "evaluation_report.json"
+    write_report(path, {"subject": [score], "baseline": [score]}, 1, {"perplexity@1": "before"})
+    [left_out] = json.loads(path.read_text(encoding="utf-8"))["scorers_absent"]
+    why = "score holds a number the platform cannot record (value 1e+301; the largest it takes is 1e+300 in size)"
+    assert left_out["reason"] == f"before; the subject {why}; the baseline {why}"
 
 
 def test_an_oversized_detail_is_dropped_and_flagged(tmp_path: Path) -> None:

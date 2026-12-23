@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import json
-import math
 import os
 from pathlib import Path
 import tempfile
@@ -21,11 +20,16 @@ REPORT_MAX = 262_144
 """Most bytes the report file may take."""
 REASON_MAX = 500
 """Most characters of the reason a scorer has no value; a longer one is cut."""
+VALUE_MAX = 1e300
+"""Largest size of a number the platform stores; it refuses the whole report for one more."""
+
+
+def _storable(score: Score) -> bool:
+    # ``abs(nan) <= VALUE_MAX`` is false, so this refuses NaN and infinities too.
+    return all(abs(number) <= VALUE_MAX for number in (score.value, *(score.interval or ())))
 
 
 def _row(role: str, score: Score) -> dict[str, Any]:
-    if not math.isfinite(score.value):
-        raise ValueError(f"{score.key}: the value is not finite")
     row: dict[str, Any] = {
         "role": role,
         "scorer_key": score.key,
@@ -59,6 +63,9 @@ def write_report(
     ``detail_dropped`` rather than failing the run; so are the largest ones while the
     file would be over :data:`REPORT_MAX` bytes. A score's ``sample_count`` over
     :data:`SAMPLE_COUNT_MAX` (tokens of a very large split) is written as that.
+    A score whose value or interval the platform cannot store (not a number, or over
+    :data:`VALUE_MAX` in size, as the perplexity of a diverged model) is left out and
+    listed under ``scorers_absent``, so that the other scores are still recorded.
 
     Args:
         path: The file to write; its folder must exist.
@@ -70,15 +77,26 @@ def write_report(
 
     Raises:
         ValueError: an unknown role, more than 40 results or absent scorers, or a
-            number that is not finite.
+            ``detail`` holding a number that is not finite.
     """
     unknown = sorted(set(results) - set(ROLES))
     if unknown:
         raise ValueError(f"unknown role(s): {', '.join(unknown)}")
-    rows = [_row(role, score) for role in ROLES for score in results.get(role, ())]
-    if len(rows) > RESULTS_MAX:
-        raise ValueError(f"a report holds at most {RESULTS_MAX} results, not {len(rows)}")
-    missing = [{"key": key, "reason": why[:REASON_MAX]} for key, why in (absent or {}).items()]
+    scored = [(role, score) for role in ROLES for score in results.get(role, ())]
+    if len(scored) > RESULTS_MAX:
+        raise ValueError(f"a report holds at most {RESULTS_MAX} results, not {len(scored)}")
+    rows: list[dict[str, Any]] = []
+    reasons = dict(absent or {})
+    for role, score in scored:
+        if _storable(score):
+            rows.append(_row(role, score))
+            continue
+        why = (
+            f"the {role} score holds a number the platform cannot record "
+            f"(value {score.value:g}; the largest it takes is {VALUE_MAX:g} in size)"
+        )
+        reasons[score.key] = f"{reasons[score.key]}; {why}" if score.key in reasons else why
+    missing = [{"key": key, "reason": why[:REASON_MAX]} for key, why in reasons.items()]
     if len(missing) > RESULTS_MAX:
         raise ValueError(f"a report names at most {RESULTS_MAX} absent scorers, not {len(missing)}")
     document = {

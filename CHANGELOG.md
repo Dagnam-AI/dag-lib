@@ -19,9 +19,6 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `dagnam.foundation.list_scorers` says which scorers apply to a model on a dataset split.
 - The agent guard also asks for confirmation before `dagnam.foundation.submit`, which starts a paid
   fine-tune.
-- `dagnam evaluate` and `dagnam evaluations show`. The agent guard asks for confirmation before an
-  evaluation starts. The run id is printed before `--output` is written, and `show` says why a
-  scorer has no score.
 
 ### Changed
 
@@ -35,6 +32,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `dagnam.evaluation.write_report` leaves out a score the platform cannot store (not a number, or
+  over 1e300 in size, such as the perplexity of a diverged model) and says why under
+  `scorers_absent`, so the platform no longer refuses the whole report.
 - `create_training_job` and `estimate_resources` with `validation_dataset_id` or
   `test_dataset_id` are no longer refused: each dataset is now sent with the role name the API
   accepts (`training`, `validation`, `testing`).
