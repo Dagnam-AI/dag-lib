@@ -93,7 +93,7 @@ def _integer(value: object, what: str) -> int:
     raise DataPlanError(f"Data plan: {what} must be an integer.")
 
 
-def _size(value: object, name: str) -> None:
+def picture_size(value: object, name: str) -> None:
     """Refuse a picture size that is not ``[height, width]``, each a whole number of at least 1."""
     sides = cast("list[object]", value) if isinstance(value, list) else []
     if len(sides) != 2 or min(_integer(side, f"{name} size") for side in sides) < 1:
@@ -255,7 +255,7 @@ def _input(name: str, value: object) -> PlanInput:
         if _integer(params.get(member), f"{name} {member}") < low:
             raise DataPlanError(f"Data plan: {name} {member} must be at least {low}.")
     if pictures:
-        _size(params.get("size"), name)
+        picture_size(params.get("size"), name)
     column, columns = field.get("column"), field.get("columns")
     if (kind == "tokenize" or pictures) and isinstance(column, str) and columns is None:
         return PlanInput(name, column, None, transform)

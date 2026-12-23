@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 from typing import Any
 import zipfile
 
+import numpy as np
+from PIL import Image
 import pytest
 from tests.data._plan_helpers import (
     PETS_SCHEMA,
@@ -57,10 +60,11 @@ def test_a_picture_column_loads_as_resized_pictures(server_mode: Path) -> None:
             assert int(y) == i % 2
 
 
-def test_a_batch_stacks_the_pictures(server_mode: Path) -> None:
+@pytest.mark.parametrize("workers", [0, 1])
+def test_a_batch_stacks_the_pictures(server_mode: Path, workers: int) -> None:
     write_pets(server_mode, A, 100)
     loader: Any = load_sources(plan(_pets(0, A))).to_pytorch_loader(
-        split="train", batch_size=4, num_workers=0, shuffle=False
+        split="train", batch_size=4, num_workers=workers, shuffle=False
     )
     x, y = next(iter(loader))
     assert tuple(x.shape) == (4, 3, 8, 8)
@@ -187,3 +191,63 @@ def test_pooled_picture_tables_must_resize_alike(server_mode: Path) -> None:
     # A batch of both would fail to stack: refused at load, before anything is trained.
     with pytest.raises(DataPlanError, match="input 'input' must have the same transform"):
         load_sources(plan(_pets(0, A), _pets(1, B, input_transform=other)))
+
+
+def test_a_picture_is_the_same_through_a_table_and_a_class_folder(server_mode: Path) -> None:
+    pytest.importorskip("torchvision")
+    # Noise, wider than high, resized higher than wide: a swapped side, another filter or a
+    # mirrored picture would show.
+    pixels = np.random.default_rng(0).integers(0, 256, (4, 6, 3), dtype=np.uint8)
+    buffer = io.BytesIO()
+    Image.fromarray(pixels).save(buffer, format="PNG")
+    table = server_mode / A
+    table.mkdir(parents=True)
+    with zipfile.ZipFile(table / "pets.zip", "w") as zf:
+        zf.writestr("cat.png", buffer.getvalue())
+        zf.writestr("data.csv", "image,label\ncat.png,cat\n")
+    write_sidecar(server_mode, A, table, ["pets.zip"], feature_schema=PETS_SCHEMA)
+    folder = server_mode / B
+    (folder / "cat").mkdir(parents=True)
+    (folder / "cat" / "0.png").write_bytes(buffer.getvalue())
+    write_sidecar(
+        server_mode, B, folder, ["cat/0.png"], format="image_folder", dataset_type="image"
+    )
+    train = {"method": "random", "shares": {"train": 1}}
+    size = {"kind": "image_resize", "params": {"size": [8, 5]}}
+    found: list[Any] = []
+    for entry in (_pets(0, A, split=train, input_transform=size), source(0, B, split=train)):
+        loader: Any = load_sources(plan(entry)).to_pytorch_loader(
+            split="train", batch_size=1, num_workers=0, shuffle=False, image_size=(8, 5)
+        )
+        x, _ = loader.dataset[0]
+        found.append(np.asarray(x))
+    assert found[0].shape == (3, 8, 5)
+    np.testing.assert_allclose(found[0], found[1], atol=1e-6)
+
+
+@pytest.mark.parametrize("size", [8, [8], [8, 0], [8, 6.5]])
+def test_a_size_that_is_not_two_whole_numbers_is_refused_at_load(
+    server_mode: Path, size: object
+) -> None:
+    write_pets(server_mode, A, 20)
+    transform = {"kind": "image_resize", "params": {"size": size}}
+    with pytest.raises(DataPlanError, match="Data plan: input size"):
+        load_sources(plan(_pets(0, A, input_transform=transform)))
+
+
+def test_pooled_picture_tables_must_give_the_same_kind_of_target(server_mode: Path) -> None:
+    write_pets(server_mode, A, 20)
+    write_pets(server_mode, B, 20)
+    number = _pets(1, B, target_column="price", target_kind="numeric", label_map={})
+    with pytest.raises(DataPlanError, match="targets of the same shape"):
+        load_sources(plan(_pets(0, A), number))
+
+
+@pytest.mark.parametrize("column", ["image", None])
+def test_a_picture_binding_with_no_picture_column_is_a_plan_error(
+    server_mode: Path, column: str | None
+) -> None:
+    # A table of file names that the platform never typed as pictures.
+    write_pets(server_mode, A, 20, feature_schema={"columns": []})
+    with pytest.raises(DataPlanError, match="no picture column there"):
+        load_sources(plan(_pets(0, A, input_column=column)))

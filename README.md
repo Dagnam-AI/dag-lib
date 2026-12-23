@@ -260,6 +260,7 @@ the model's input and decoded only when a batch needs it. Paths are checked: no 
 `to_pytorch_loader()` on the dataset itself, without a plan, serves no picture: with a picture
 binding it refuses, and without a binding it reads the number columns only. Pooled sources must give
 their pictures the same transform, and a table of pictures does not pool with a built-in dataset.
+Pictures are read as RGB: the model's input needs three channels.
 
 ### Supported Dataset Formats
 
@@ -271,6 +272,7 @@ their pictures the same transform, and a table of pictures does not pool with a 
 | JSONL | yes | yes | yes | yes |
 | Image folder | no | yes | yes | yes |
 | Audio folder | no | yes | yes | yes |
+| ZIP of a table and its pictures | yes (the table) | with a plan | with a plan | with a plan |
 
 Image folder datasets support both `root/{split}/{class}/*` and
 `root/{class}/*` layouts. Audio folder datasets support WAV, MP3, and FLAC

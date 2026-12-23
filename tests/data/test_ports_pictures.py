@@ -24,7 +24,7 @@ from dagnam.data.loaders.system.decoders.base import DecodeError
 SHARES = {"train": 0.8, "val": 0.1, "test": 0.1}
 PHOTO: dict[str, object] = {
     "column": "image",
-    "transform": {"kind": "image_resize", "params": {"size": [8, 8]}},
+    "transform": {"kind": "image_resize", "params": {"size": [8, 5]}},
 }
 PRICE: dict[str, object] = {
     "columns": ["price"],
@@ -51,13 +51,13 @@ def test_a_row_gives_its_picture_and_its_numbers(server_mode: Path) -> None:
     for at, i in enumerate(wanted):
         inputs, target = loader.dataset[at]
         assert list(inputs) == ["photo", "numbers"]
-        assert tuple(inputs["photo"].shape) == (3, 8, 8)
+        assert tuple(inputs["photo"].shape) == (3, 8, 5)
         assert str(inputs["photo"].dtype) == "torch.float32"
         assert float(inputs["photo"][0, 0, 0]) == pytest.approx(i / 255.0)
         assert inputs["numbers"].tolist() == [float(i)]
         assert int(target) == i % 2
     batch, _ = next(iter(loader))
-    assert tuple(batch["photo"].shape) == (4, 3, 8, 8)
+    assert tuple(batch["photo"].shape) == (4, 3, 8, 5)
     assert tuple(batch["numbers"].shape) == (4, 1)
 
 
@@ -109,3 +109,29 @@ def test_a_picture_input_needs_its_archive(server_mode: Path) -> None:
     write_sidecar(server_mode, A, root, ["data.csv"], feature_schema=PETS_SCHEMA)
     with pytest.raises(DataPlanError, match="input 'photo' takes pictures, which need the table"):
         load_sources(plan(port_source(0, A, inputs=BOTH)))
+
+
+@pytest.mark.parametrize(("split", "workers"), [("train", 0), ("val", 0), ("val", 1)])
+def test_a_row_stays_together_in_every_batch(server_mode: Path, split: str, workers: int) -> None:
+    write_pets(server_mode, A, 100)
+    pool = load_sources(plan(port_source(0, A, inputs=BOTH)))
+    rows = [i for i in range(100) if part(unit(42, A, str(i)), SHARES) == split]
+    # One row is left over: ``val`` gives it as a short last batch, ``train`` drops it.
+    loader: Any = pool.to_pytorch_loader(
+        split=split, batch_size=len(rows) - 1, num_workers=workers, shuffle=True
+    )
+    seen: list[int] = []
+    for batch, targets in loader:
+        for photo, price, target in zip(batch["photo"], batch["numbers"], targets, strict=True):
+            i = round(float(photo[0, 0, 0]) * 255)
+            assert (price.tolist(), int(target)) == ([float(i)], i % 2)
+            seen.append(i)
+    assert len(set(seen)) == len(seen) == len(rows) - (split == "train")
+
+
+def test_a_picture_column_cannot_be_the_target(server_mode: Path) -> None:
+    # Its paths would be numbered as if each were a class.
+    schema = {"columns": [{"name": "image", "type": "image"}, {"name": "label", "type": "image"}]}
+    write_pets(server_mode, A, 20, feature_schema=schema)
+    with pytest.raises(DataPlanError, match="picture column 'label' cannot be the target"):
+        load_sources(plan(port_source(0, A, inputs=BOTH, label_map={})))

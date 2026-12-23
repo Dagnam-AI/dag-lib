@@ -17,7 +17,7 @@ from dagnam.data.loaders.system.bound_dataset import BoundNativeDataset
 from dagnam.data.loaders.system.column_store import Column, ColumnStore
 from dagnam.data.loaders.system.decoders.base import DecodeError
 from dagnam.data.loaders.system.decoders.table_media import picture_column
-from dagnam.data.plan import PlanSource
+from dagnam.data.plan import PlanSource, picture_size
 
 if TYPE_CHECKING:
     import numpy as np
@@ -27,28 +27,33 @@ if TYPE_CHECKING:
     from dagnam._types import NativeSplit
 
 
-def bound_column(source: PlanSource, dataset: DagnamDataset) -> str | None:
-    """The source's bound input column, when the dataset's schema types it as a picture.
-
-    Raises:
-        DataPlanError: the target is that column or another picture column.
-    """
+def _picture_columns(dataset: DagnamDataset) -> list[object]:
+    """The names the dataset's schema types as pictures."""
     listed = (dataset.feature_schema or {}).get("columns")
-    typed = [
+    return [
         column.get("name")
         for column in (listed if isinstance(listed, list) else [])
         if isinstance(column, dict) and column.get("type") == "image"
     ]
+
+
+def bound_column(source: PlanSource, dataset: DagnamDataset) -> str | None:
+    """The source's bound input column, when the dataset's schema types it as a picture."""
     name = source.binding.get("input_column")
-    if not isinstance(name, str) or name not in typed:
-        return None
+    return name if isinstance(name, str) and name in _picture_columns(dataset) else None
+
+
+def require_no_picture_target(source: PlanSource, dataset: DagnamDataset) -> None:
+    """Refuse a picture column as the target of a source that takes pictures.
+
+    Raises:
+        DataPlanError: its paths would be numbered as if each were a class.
+    """
     target = cast("str", source.binding.get("target_column"))
-    if target in typed:
-        # Its paths would be numbered as if each were a class.
+    if target in _picture_columns(dataset):
         raise DataPlanError(
             f"Source {source.position}: the picture column {target!r} cannot be the target."
         )
-    return name
 
 
 def pictures_root(dataset: DagnamDataset) -> Path | None:
@@ -74,19 +79,20 @@ def bound_pictures(
     """The rows of a picture column as ``(picture, label)``, and the dataset that carries their kind.
 
     Raises:
-        DataPlanError: the binding gives no size to resize to, the table lacks the
+        DataPlanError: the binding gives no usable size to resize to, the table lacks the
             column, the dataset is not one ZIP of a table and its pictures, or a
             cell does not name a picture inside it.
     """
     transform = cast("dict[str, object]", source.binding.get("input_transform") or {})
     params = transform.get("params")
-    sized = isinstance(params, dict) and bool(cast("dict[str, object]", params).get("size"))
-    if transform.get("kind") != "image_resize" or not sized:
+    size = cast("dict[str, object]", params).get("size") if isinstance(params, dict) else None
+    if transform.get("kind") != "image_resize" or not size:
         # Pictures of different sizes cannot share a batch.
         raise DataPlanError(
             f"Source {source.position}: the picture column {column!r} needs an image_resize "
             "transform with a size."
         )
+    picture_size(size, "input")
     if column not in df.columns:
         raise DataPlanError(f"Source {source.position}: the table has no column {column!r}.")
     root = pictures_root(dataset)

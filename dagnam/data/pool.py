@@ -44,8 +44,8 @@ class LoadedSource:
     """One source's rows and which of them each part takes.
 
     Exactly one of ``arrays`` (table), ``named`` (table with named inputs),
-    ``samples`` (class folder) and ``native`` (built-in dataset) is set; ``parts``
-    and ``identities`` index into it.
+    ``samples`` (class folder) and ``native`` (built-in dataset, or a table's picture
+    column) is set; ``parts`` and ``identities`` index into it.
     """
 
     position: int
@@ -62,10 +62,12 @@ class LoadedSource:
     #: The transform of each picture input, by name (``input`` for a source with one); ``None``
     #: without one.
     pictures: dict[str, dict[str, object]] | None = None
+    #: The labels of a picture table, whose rows are ``native``; ``None`` elsewhere.
+    labels: npt.NDArray[np.generic] | None = None
 
 
 class _PooledRows:
-    """Rows of several built-in datasets as one indexable dataset."""
+    """Rows of several built-in datasets or picture tables as one indexable dataset."""
 
     def __init__(self, rows: list[NativeRow], input_kind: object) -> None:
         self._rows = rows

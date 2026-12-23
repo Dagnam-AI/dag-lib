@@ -29,7 +29,12 @@ from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import collect_audio_files
 from dagnam.data.loaders.csv import FEATURE_ROLES, TARGET_ROLES
 from dagnam.data.loaders.media import discover_class_folders, scan_class_samples
-from dagnam.data.pictures import bound_column, bound_pictures, pictures_root
+from dagnam.data.pictures import (
+    bound_column,
+    bound_pictures,
+    pictures_root,
+    require_no_picture_target,
+)
 from dagnam.data.plan import PlanSource, parse_plan
 from dagnam.data.pool import DataPool, LoadedSource, NativeRow
 from dagnam.data.ports import TABLE_FORMATS, input_arrays, picture_inputs, require_table
@@ -101,7 +106,12 @@ def _require_same_shape(loaded: Sequence[LoadedSource]) -> None:
         )
         for inputs, labels in (item.named for item in loaded if item.named is not None)
     }
-    if len(shapes) > 1 or len(named) > 1:
+    pictured = {
+        (labels.shape[1:], labels.dtype.kind)
+        for labels in (item.labels for item in loaded)
+        if labels is not None
+    }
+    if len(shapes) > 1 or len(named) > 1 or len(pictured) > 1:
         raise DataPlanError("Sources do not give features and targets of the same shape.")
 
 
@@ -155,6 +165,8 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
         raise DataPlanError(f"Source {source.position}: the binding names no target column here.")
     picture = None if source.inputs else bound_column(source, dataset)
     pictured = picture_inputs(source)
+    if picture is not None or pictured:
+        require_no_picture_target(source, dataset)
     root = pictures_root(dataset) if pictured else None
     named = input_arrays(source, df, root) if source.inputs else None
     features = (
@@ -193,6 +205,7 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
             parts=parts,
             native=[(rows, i, None) for i in range(height)],
             pictures={"input": cast("dict[str, object]", source.binding["input_transform"])},
+            labels=labels,
         )
     return LoadedSource(
         position=source.position,
@@ -216,6 +229,15 @@ def _feature_matrix(
 ) -> npt.NDArray[np.generic]:
     """The features of a table source with one input, noting which columns they hold."""
     features_from = _feature_columns(source, dataset, df.columns, target)
+    transform = cast("dict[str, object]", source.binding.get("input_transform") or {})
+    # Ahead of the matrix maker's own refusal, which sends the reader to ``load_sources``.
+    if transform.get("kind") == "image_resize" and source.binding.get(
+        "input_column"
+    ) not in numeric_columns(df, df.columns):
+        raise DataPlanError(
+            f"Source {source.position}: the input takes pictures, and the dataset has no picture "
+            "column there: a table and its pictures come in one ZIP."
+        )
     features = materialize_feature_matrix(df, features_from, source.binding)
     bound = isinstance(source.binding.get("input_column"), str)
     # What the matrix holds: non-numeric columns are dropped from an unbound table.
