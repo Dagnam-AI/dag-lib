@@ -1,0 +1,180 @@
+"""``dagnam.load_sources`` over a table whose input column names pictures in the same ZIP."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+import zipfile
+
+import pytest
+from tests.data._plan_helpers import (
+    PETS_SCHEMA,
+    A,
+    B,
+    numbered,
+    plan,
+    source,
+    write_csv,
+    write_pets,
+    write_sidecar,
+)
+
+from dagnam import DataPlanError, load_sources
+from dagnam.data.assign import part, unit
+from dagnam.data.load import load_dataset
+from dagnam.data.loaders.system.decoders.base import DecodeError
+
+SHARES = {"train": 0.8, "val": 0.1, "test": 0.1}
+RESIZE = {"kind": "image_resize", "params": {"size": [8, 8]}}
+
+
+def _pets(position: int, dataset_id: str, **changes: Any) -> dict[str, object]:
+    fields: dict[str, Any] = {"input_column": "image", "input_transform": RESIZE, **changes}
+    return source(position, dataset_id, **fields)
+
+
+def _expected(dataset_id: str, count: int, wanted: str) -> list[int]:
+    return [i for i in range(count) if part(unit(42, dataset_id, str(i)), SHARES) == wanted]
+
+
+def _rows(pool: Any, split: str) -> list[tuple[Any, Any]]:
+    loader: Any = pool.to_pytorch_loader(split=split, batch_size=4, num_workers=0, shuffle=False)
+    return [loader.dataset[i] for i in range(len(loader.dataset))]
+
+
+def test_a_picture_column_loads_as_resized_pictures(server_mode: Path) -> None:
+    write_pets(server_mode, A, 100)
+    pool = load_sources(plan(_pets(0, A)))
+    for split in ("train", "val", "test"):
+        rows = _rows(pool, split)
+        wanted = _expected(A, 100, split)
+        assert len(rows) == len(wanted)
+        for (x, y), i in zip(rows, wanted, strict=True):
+            # Channels first for PyTorch, scaled to 0..1; picture ``i`` is the colour ``(i, 0, 0)``.
+            assert tuple(x.shape) == (3, 8, 8)
+            assert float(x[0, 0, 0]) == pytest.approx(i / 255.0)
+            assert float(x[1, 0, 0]) == 0.0
+            assert int(y) == i % 2
+
+
+def test_a_batch_stacks_the_pictures(server_mode: Path) -> None:
+    write_pets(server_mode, A, 100)
+    loader: Any = load_sources(plan(_pets(0, A))).to_pytorch_loader(
+        split="train", batch_size=4, num_workers=0, shuffle=False
+    )
+    x, y = next(iter(loader))
+    assert tuple(x.shape) == (4, 3, 8, 8)
+    assert len(y) == 4
+
+
+def test_two_such_sources_pool(server_mode: Path) -> None:
+    write_pets(server_mode, A, 60)
+    write_pets(server_mode, B, 40)
+    pool = load_sources(plan(_pets(0, A), _pets(1, B)))
+    assert len(_rows(pool, "train")) == len(_expected(A, 60, "train")) + len(
+        _expected(B, 40, "train")
+    )
+
+
+def test_a_picture_the_archive_does_not_hold_is_refused_at_load(server_mode: Path) -> None:
+    write_pets(server_mode, A, 20, missing=7)
+    # Picture 7 is the eighth row: rows are counted from 1, as the platform counts them.
+    with pytest.raises(DataPlanError, match="Source 0: Row 8 of column 'image' names a picture"):
+        load_sources(plan(_pets(0, A)))
+
+
+def test_a_damaged_picture_names_its_row_when_it_is_asked_for(server_mode: Path) -> None:
+    write_pets(server_mode, A, 20)
+    pool = load_sources(plan(_pets(0, A)))
+    loader: Any = pool.to_pytorch_loader(split="train", batch_size=4, num_workers=0, shuffle=False)
+    # Loading checked that every picture is there. Damage them all after it: nothing was decoded yet.
+    # In server mode they are extracted beside the links to the files, not beside the files.
+    pictures = list(load_dataset(A).data_dir.rglob("*.png"))
+    assert len(pictures) == 20
+    for picture in pictures:
+        picture.write_bytes(b"not a picture")
+    first = _expected(A, 20, "train")[0]
+    with pytest.raises(DecodeError, match=f"Row {first + 1} of column 'image': The file is not"):
+        loader.dataset[0]
+
+
+@pytest.mark.parametrize(
+    "transform",
+    [
+        {"kind": "identity", "params": {}},
+        {"kind": "image_resize", "params": {}},
+        {"kind": "image_resize", "params": {"size": None}},
+        {"kind": "image_resize"},
+    ],
+)
+def test_a_picture_column_needs_a_size(server_mode: Path, transform: dict[str, object]) -> None:
+    write_pets(server_mode, A, 20)
+    with pytest.raises(DataPlanError, match="needs an image_resize transform with a size"):
+        load_sources(plan(_pets(0, A, input_transform=transform)))
+
+
+@pytest.mark.parametrize("beside", [None, "pictures.zip"])
+def test_a_picture_column_needs_its_archive(server_mode: Path, beside: str | None) -> None:
+    root = server_mode / A
+    root.mkdir(parents=True)
+    (root / "data.csv").write_text("image,price,label\na.png,1.0,cat\nb.png,2.0,dog\n", "utf-8")
+    files = ["data.csv"]
+    if beside is not None:
+        # A ZIP with no table of its own beside a plain table is not this form either.
+        with zipfile.ZipFile(root / beside, "w") as zf:
+            zf.writestr("a.png", "x")
+        files.append(beside)
+    write_sidecar(server_mode, A, root, files, feature_schema=PETS_SCHEMA)
+    with pytest.raises(DataPlanError, match="the table and its pictures in one ZIP"):
+        load_sources(plan(_pets(0, A)))
+
+
+def test_the_picture_column_cannot_be_the_target(server_mode: Path) -> None:
+    write_pets(server_mode, A, 20)
+    with pytest.raises(DataPlanError, match="picture column 'image' cannot be the target"):
+        load_sources(plan(_pets(0, A, target_column="image")))
+
+
+def test_another_picture_column_cannot_be_the_target(server_mode: Path) -> None:
+    # Its paths would be numbered as if each were a class.
+    schema = {"columns": [{"name": "image", "type": "image"}, {"name": "label", "type": "image"}]}
+    write_pets(server_mode, A, 20, feature_schema=schema)
+    with pytest.raises(DataPlanError, match="picture column 'label' cannot be the target"):
+        load_sources(plan(_pets(0, A)))
+
+
+def test_a_schema_that_names_a_column_the_table_lacks_is_refused(server_mode: Path) -> None:
+    schema = {"columns": [{"name": "photo", "type": "image"}]}
+    write_pets(server_mode, A, 20, feature_schema=schema)
+    with pytest.raises(DataPlanError, match="the table has no column 'photo'"):
+        load_sources(plan(_pets(0, A, input_column="photo")))
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        None,
+        {"columns": "odd"},
+        {"columns": ["odd"]},
+        {"columns": [{"name": "x"}]},
+        {"columns": [{"name": "x", "type": "numeric"}]},
+        {"columns": [{"name": "label", "type": "image"}]},
+    ],
+)
+def test_a_table_with_no_picture_column_loads_as_before(server_mode: Path, schema: object) -> None:
+    meta: dict[str, Any] = {} if schema is None else {"feature_schema": schema}
+    write_csv(server_mode, A, numbered(100), **meta)
+    pool = load_sources(plan(source(0, A)))
+    loader: Any = pool.to_pytorch_loader(split="train", batch_size=4, num_workers=0, shuffle=False)
+    assert len(loader.dataset) == len(_expected(A, 100, "train"))
+    x, _ = loader.dataset[0]
+    assert tuple(x.shape) == (1,)
+
+
+def test_an_unbound_table_never_reads_pictures(server_mode: Path) -> None:
+    # No bound input column: the features are the table's number columns, whatever the schema types.
+    write_pets(server_mode, A, 100)
+    pool = load_sources(plan(source(0, A, input_column=None)))
+    loader: Any = pool.to_pytorch_loader(split="train", batch_size=4, num_workers=0, shuffle=False)
+    x, _ = loader.dataset[0]
+    assert tuple(x.shape) == (1,)

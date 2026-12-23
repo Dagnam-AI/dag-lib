@@ -29,6 +29,7 @@ from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import collect_audio_files
 from dagnam.data.loaders.csv import FEATURE_ROLES, TARGET_ROLES
 from dagnam.data.loaders.media import discover_class_folders, scan_class_samples
+from dagnam.data.pictures import bound_column, bound_pictures
 from dagnam.data.plan import PlanSource, parse_plan
 from dagnam.data.pool import DataPool, LoadedSource, NativeRow
 from dagnam.data.ports import TABLE_FORMATS, input_arrays, require_table
@@ -136,8 +137,13 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
     target = source.binding.get("target_column")
     if not isinstance(target, str) or target not in df.columns:
         raise DataPlanError(f"Source {source.position}: the binding names no target column here.")
+    picture = None if source.inputs else bound_column(source, dataset)
     named = input_arrays(source, df) if source.inputs else None
-    features = None if source.inputs else _feature_matrix(source, dataset, df, target, columns)
+    features = (
+        None
+        if source.inputs or picture is not None
+        else _feature_matrix(source, dataset, df, target, columns)
+    )
     if source.label_map is None:
         labels: npt.NDArray[np.generic] = encode_target_series(
             df[target], dataset.class_names, source.binding
@@ -157,13 +163,25 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
         for name, rows in dataset.split_membership.items()
     }
     identities = [str(i) for i in range(height)]
+    parts = _assign(source, dataset, identities, declared)
+    if picture is not None:
+        shown, rows = bound_pictures(source, dataset, df, picture, labels)
+        return LoadedSource(
+            position=source.position,
+            dataset=shown,
+            binding=source.binding,
+            kind="native",
+            identities=identities,
+            parts=parts,
+            native=[(rows, i, None) for i in range(height)],
+        )
     return LoadedSource(
         position=source.position,
         dataset=dataset,
         binding=source.binding,
         kind="table" if named is None else "ports",
         identities=identities,
-        parts=_assign(source, dataset, identities, declared),
+        parts=parts,
         arrays=None if features is None else (features, labels),
         named=None if named is None else (named, labels),
     )

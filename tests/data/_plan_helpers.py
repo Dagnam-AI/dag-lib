@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import copy
+import io
 import json
 from pathlib import Path
+import zipfile
+
+from PIL import Image
 
 A = "11111111-1111-4111-8111-111111111111"
 B = "9f0c2b6e-3d57-4a1a-8f2e-6b1d4c7a9e05"
@@ -161,3 +165,43 @@ def write_products(
         lines.append(f"{float(i)},{float(2 * i)},{caption},{label}")
     (root / "data.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
     write_sidecar(meta_dir, dataset_id, root, ["data.csv"], **meta)
+
+
+PETS_SCHEMA: Mapping[str, object] = {
+    "columns": [
+        {"name": "image", "type": "image"},
+        {"name": "price", "type": "numeric"},
+        {"name": "label", "type": "categorical"},
+    ]
+}
+
+
+def write_pets(
+    meta_dir: Path,
+    dataset_id: str,
+    count: int,
+    *,
+    missing: int | None = None,
+    **meta: object,
+) -> None:
+    """A ZIP of ``data.csv`` (image, price, label) and ``count`` pictures, as a run receives it.
+
+    Picture ``i`` is 6 wide, 4 high and one colour, ``(i, 0, 0)``; its price is ``i``; even rows
+    are ``cat``, odd rows ``dog``. ``missing`` leaves picture ``i`` out of the archive: that is
+    row ``i + 1`` of the table, since rows are counted from 1.
+    """
+    root = meta_dir / dataset_id
+    root.mkdir(parents=True, exist_ok=True)
+    lines = ["image,price,label"]
+    with zipfile.ZipFile(root / "pets.zip", "w") as zf:
+        for i in range(count):
+            name = f"images/{i % 2}/{i}.png"
+            lines.append(f"{name},{float(i)},{'cat' if i % 2 == 0 else 'dog'}")
+            if i == missing:
+                continue
+            pixels = io.BytesIO()
+            Image.new("RGB", (6, 4), (i, 0, 0)).save(pixels, format="PNG")
+            zf.writestr(name, pixels.getvalue())
+        zf.writestr("data.csv", "\n".join(lines) + "\n")
+    described: dict[str, object] = {"feature_schema": PETS_SCHEMA, **meta}
+    write_sidecar(meta_dir, dataset_id, root, ["pets.zip"], **described)

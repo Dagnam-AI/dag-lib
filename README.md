@@ -250,6 +250,15 @@ sources must give the same inputs, with the same transforms and the same number 
 order. This form loads from table files (CSV, TSV, JSON, JSONL) and in PyTorch only; anything else
 raises `dagnam.DataPlanError`, as does a missing or infinite value in one of the number columns or in a numeric target.
 
+A table may carry pictures: upload one ZIP with a table file (`.csv`, `.tsv` or `.jsonl`) at its top
+level (or in the one folder that holds everything) and the pictures anywhere beside or below it, and
+give each row the picture's path from the table file's folder (`images/cats/1.png`). Declare the
+dataset as `tabular` with format `csv`. `load_sources` then gives each row its picture, resized to
+the model's input and decoded only when a batch needs it. Paths are checked: no `..`, no leading
+`/`, no backslash, and the file must be inside the archive. JPEG, PNG, WebP, BMP and GIF are read.
+`to_pytorch_loader()` on the dataset itself, without a plan, serves no picture: with a picture
+binding it refuses, and without a binding it reads the number columns only.
+
 ### Supported Dataset Formats
 
 | Format | polars | PyTorch | TensorFlow | Flax/JAX |

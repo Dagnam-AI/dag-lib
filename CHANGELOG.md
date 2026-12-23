@@ -12,6 +12,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `dagnam.load_sources(plan)` reads a plan with several named inputs per row. For a table source,
   `to_pytorch_loader` then gives `({name: tensor}, target)` batches. Class folders, built-in
   datasets, TensorFlow and Flax refuse such a plan with `DataPlanError`.
+- A dataset can be one ZIP of a table and the pictures its rows name. `DagnamDataset.to_polars()`
+  reads the table from the archive, and `dagnam.load_sources(plan)` serves a column of picture paths
+  as resized pictures, decoded per batch. A path that leaves the archive, a missing picture and a
+  file that is not a JPEG, PNG, WebP, BMP or GIF are refused.
 
 ## [0.26.0] - unreleased
 
