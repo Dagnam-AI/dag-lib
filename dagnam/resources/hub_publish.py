@@ -49,6 +49,7 @@ LICENSES = (
     "openrail-m",
     "llama-community",
     "gemma",
+    "qwen",
     "qwen-research",
 )
 
