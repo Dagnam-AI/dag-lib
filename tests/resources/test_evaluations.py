@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -119,6 +120,15 @@ def test_list_scorers_passes_the_answer_through(subject: Subject, sent: dict[str
     c.list_evaluation_scorers.assert_called_once_with(
         {**sent, "dataset_version_id": "dv1", "dataset_split": "test"}
     )
+
+
+def test_predictions_are_saved_under_the_run_id(tmp_path: Path) -> None:
+    c = MagicMock(spec=DagnamClient)
+    saved = foundation.download_predictions("e 1", tmp_path, client=c)
+    c.download_evaluation_predictions.assert_called_once_with(
+        "e 1", tmp_path / "e%201-predictions.jsonl"
+    )
+    assert saved == c.download_evaluation_predictions.return_value
 
 
 def test_get_evaluation_delegates() -> None:

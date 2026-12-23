@@ -139,6 +139,7 @@ FREE_SDK = """
     client.validate_code
 
     dagnam.allowed_strategies dagnam.compute_file_checksum dagnam.configure
+    dagnam.encode_text
     dagnam.inference dagnam.deployment_health dagnam.enable_debug_logging dagnam.estimate_resources
     dagnam.evict_lru dagnam.inference_schema dagnam.init dagnam.is_cached dagnam.iter_items
     dagnam.load_dataset dagnam.load_metadata dagnam.load_sources dagnam.preview_dataset

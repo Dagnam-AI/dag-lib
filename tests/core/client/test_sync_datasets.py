@@ -302,6 +302,11 @@ def test_get_dataset_projects_reads_the_linking_projects(
 def test_get_dataset_projects_404_is_dataset_not_found(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.get(f"{API}/v2/datasets/ds1/projects", status_code=404, json={"detail": "Not Found"})
+    rmock.get(
+        f"{API}/v2/datasets/ds1/projects",
+        status_code=404,
+        headers={"Content-Type": "application/problem+json"},
+        json={},
+    )
     with pytest.raises(DatasetNotFoundError):
         client.get_dataset_projects("ds1")

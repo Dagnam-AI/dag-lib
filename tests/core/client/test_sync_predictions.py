@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import io
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
 import requests
@@ -36,6 +37,34 @@ def test_the_file_is_fetched_without_the_key_and_verified(
     assert "Authorization" not in rmock.request_history[-1].headers
 
 
+def test_a_direct_answer_with_no_digest_is_saved_with_a_warning(
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rmock.get(ROUTE, content=BODY)
+    dest = client.download_evaluation_predictions("r1", tmp_path / "p.jsonl")
+    assert dest.read_bytes() == BODY
+    assert "could not be verified" in caplog.text
+
+
+class _Dropped(io.BytesIO):
+    """A body whose connection drops while it is read."""
+
+    @override
+    def read(self, size: int | None = -1) -> bytes:
+        raise OSError(SIGNED)
+
+
+def test_a_dropped_connection_leaves_nothing_and_never_names_the_url(
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
+) -> None:
+    _redirect(rmock, DIGEST)
+    rmock.get(SIGNED, body=_Dropped())
+    with pytest.raises(APIError, match="Download failed") as excinfo:
+        client.download_evaluation_predictions("r1", tmp_path / "p.jsonl")
+    assert "secret" not in str(excinfo.value)
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_a_wrong_digest_leaves_nothing(
     client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
 ) -> None:
@@ -46,8 +75,8 @@ def test_a_wrong_digest_leaves_nothing(
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("status", [404, 410])
-def test_none_yet_and_gone_keep_their_status(
+@pytest.mark.parametrize("status", [403, 404, 410])
+def test_a_refusal_keeps_its_status(
     client: DagnamClient, rmock: RequestsMocker, tmp_path: Path, status: int
 ) -> None:
     rmock.get(ROUTE, status_code=status, json={"code": "x"})

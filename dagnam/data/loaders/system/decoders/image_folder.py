@@ -22,7 +22,7 @@ class ImageFolderDecoder:
     def decode(self, artifact_dir: Path, layout: dict[str, object], split: str) -> ColumnStore:
         del split
         image_spec = spec_dict(layout, "image")
-        root = safe_subpath(artifact_dir, str(image_spec["dir"]))
+        root = safe_subpath(artifact_dir, str(image_spec.get("dir", ".")))
         image_exts = extensions(image_spec)
         if not root.exists():
             raise DecodeError(f"image_folder: image root does not exist: {root}")

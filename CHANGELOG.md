@@ -46,6 +46,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - The evaluation row limit (`max_examples`, `dagnam evaluate --max-examples`) takes a fixed-seed
   random sample of the split, not its first rows; the help and docstrings now say so.
 
+### Fixed
+
+- A built-in image folder dataset whose layout names no `dir` is read from the dataset's root, as
+  audio folders are. Before, loading it raised `KeyError`.
+
 ## [0.26.0rc1] - 2026-12-22
 
 ### Added
