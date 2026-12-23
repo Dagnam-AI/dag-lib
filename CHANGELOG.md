@@ -34,6 +34,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - A finite but absurd cost or latency, beyond 1e12 USD or 1e12 milliseconds for one call with
   either sign, now makes its row malformed too. Such values could put `Infinity` in
   `scan-report.json`, which is not valid JSON.
+- A `--price-table` holding a price that is negative, NaN, infinite or too large for a float is now
+  refused as a bad price table. A negative or non-finite price used to be accepted, and an integer
+  too large for a float ended the scan with an unexplained error.
 
 ## [0.26.0] - unreleased
 

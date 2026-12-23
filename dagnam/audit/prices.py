@@ -22,6 +22,7 @@ from datetime import date
 import json
 from pathlib import Path
 import re
+import sys
 from typing import Any
 
 from dagnam._core.exceptions import DagnamError
@@ -184,5 +185,8 @@ def _row(path: Path, model: str, raw: Any) -> PriceRow:
     variant_ok = values[3] is None or isinstance(values[3], str)
     if not (prices_ok and cached_ok and variant_ok):
         raise PriceTableError(path, f"row {model} has a mistyped field")
+    # JSON as Python reads it also holds NaN, Infinity and integers no float can hold.
+    if not all(v is None or 0 <= v <= sys.float_info.max for v in values[:3]):
+        raise PriceTableError(path, f"row {model} has a price that is not a finite number >= 0")
     cached = None if values[2] is None else float(values[2])
     return PriceRow(model, float(values[0]), float(values[1]), cached, values[3])
