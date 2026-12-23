@@ -297,3 +297,10 @@ def test_pooled_sources_give_the_same_transform_for_each_input(param: str) -> No
     second = port_source(1, B, inputs={"numbers": NUMBERS, "text": other})
     with pytest.raises(DataPlanError, match="same inputs"):
         parse_plan(plan(port_source(0, A), second))
+
+
+def test_a_transform_without_params_is_the_one_with_none_in_it() -> None:
+    bare = {"numbers": {**NUMBERS, "transform": {"kind": "identity"}}, "text": TEXT}
+    parsed = parse_plan(plan(port_source(0, A), port_source(1, B, inputs=bare)))
+    # Each source keeps its transform as it was written.
+    assert parsed[1].inputs[0].transform == {"kind": "identity"}

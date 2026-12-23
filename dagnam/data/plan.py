@@ -261,8 +261,9 @@ def _require_own_columns(inputs: Sequence[PlanInput], target: object) -> None:
 
 def _require_same_inputs(sources: Sequence[PlanSource]) -> None:
     """Refuse pooled sources whose inputs would meet in the wrong place or be read differently."""
+    # A transform written without ``params`` says the same as one with none in it.
     first, *rest = (
-        [(field.name, field.columns, field.transform) for field in source.inputs]
+        [(f.name, f.columns, {"params": {}, **f.transform}) for f in source.inputs]
         for source in sources
     )
     if any(shape != first for shape in rest):
