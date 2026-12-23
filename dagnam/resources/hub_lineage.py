@@ -14,6 +14,7 @@ from uuid import UUID
 from dagnam._core.client import DagnamClient
 from dagnam._core.client.base import safe_download_basename
 from dagnam._core.client.hub import safe_dest
+from dagnam._core.files import write_bytes
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject, ensure_json_array
 from dagnam.resources.hub_publish import normalize_stage
@@ -131,7 +132,7 @@ def download(
         target = safe_dest(Path(dest_dir), name)
         target.parent.mkdir(parents=True, exist_ok=True)
         design = resolved.get_hub_model_architecture(mid, str(version["id"]))
-        target.write_text(json.dumps(design, indent=2), encoding="utf-8")
+        write_bytes(target, json.dumps(design, indent=2).encode("utf-8"))
         saved.append(str(target))
     return saved
 

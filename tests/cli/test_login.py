@@ -30,7 +30,7 @@ def test_login_key_of_any_scope_is_verified_and_stored(
     with patch("getpass.getpass", return_value="sk_example"):
         assert run_cli(["login", "--key", "--api-url", API]) == 0
     assert requests_mock.call_count == 1
-    assert store.load() == ("key", "sk_example")
+    assert store.load() == ("key", signin.BoundKey("sk_example", API).dump())
     assert config.load_config() == {"api_url": API, "training_metrics_path": "custom"}
 
 
@@ -76,7 +76,7 @@ def test_a_second_login_revokes_the_session_it_replaces(
     with patch("getpass.getpass", return_value="sk_example"):
         assert run_cli(["login", "--key", "--api-url", API]) == 0
     assert parse_qs(requests_mock.last_request.text or "") == {"token": ["drt_old"]}
-    assert store.load() == ("key", "sk_example")
+    assert store.load() == ("key", signin.BoundKey("sk_example", API).dump())
     assert "Settings" in capsys.readouterr().err
 
 
@@ -140,7 +140,7 @@ def test_login_key_can_move_a_legacy_key(run_cli: CliRunner, requests_mock: Requ
         patch("builtins.input", return_value="new-path"),
     ):
         assert run_cli(["login", "--key"]) == 0
-    assert store.load() == ("key", "legacy")
+    assert store.load() == ("key", signin.BoundKey("legacy", API).dump())
     assert config.load_config() == {"api_url": API, "training_metrics_path": "new-path"}
 
 
@@ -185,5 +185,5 @@ def test_an_interrupted_revoke_leaves_the_new_login_set_up(
     requests_mock.get(STANDING, json={})
     with patch("getpass.getpass", return_value="sk_example"):
         assert run_cli(["login", "--key", "--api-url", API]) == 130
-    assert store.load() == ("key", "sk_example")
+    assert store.load() == ("key", signin.BoundKey("sk_example", API).dump())
     assert config.load_config()["api_url"] == API

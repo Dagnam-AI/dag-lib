@@ -67,7 +67,7 @@ class AsyncCheckpointsMixin(BaseAsyncDagnamClient):
         location: str | None = None
         expected_checksum: str | None = None
         try:
-            async with self._client.stream("GET", url, headers=self._headers()) as resp:
+            async with self._client.stream("GET", url, headers=await self._auth_headers()) as resp:
                 expected_checksum = resp.headers.get("x-checksum-sha256")
                 location = redirect_location(resp, self.api_url)
                 if location is None:

@@ -16,6 +16,7 @@ import requests
 from dagnam._core._retry import RetryBudget, run_with_retry
 from dagnam._core.client.base_download import resolve_max_download_bytes, scrub_secret_params
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
+from dagnam._core.files import replacing
 from dagnam._types import JsonObject
 from dagnam.data.cache import cache_dir_name
 from dagnam.data.dataset import DagnamDataset
@@ -91,7 +92,8 @@ def _copy_local_artifact(source: Path, destination: Path) -> None:
     if source.resolve() == destination.resolve():
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, destination)
+    with source.open("rb") as handle, replacing(destination) as copy:
+        shutil.copyfileobj(handle, copy)
 
 
 def _open_artifact_response(url: str) -> requests.Response:
@@ -134,30 +136,23 @@ def _download_artifact(url: str, destination: Path) -> None:
         raise ValueError(f"Refusing to fetch system dataset artifact from non-http(s) URL: {url!r}")
     max_bytes = resolve_max_download_bytes()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    tmp = destination.with_suffix(destination.suffix + ".tmp")
-    tmp.unlink(missing_ok=True)
-    try:
-        # Connect/initial-response phase is retried (transient 429/5xx + transport
-        # errors) via _open_artifact_response; the streamed body is capped so a
-        # hostile server cannot fill the disk. _open_artifact_response already
-        # rejects a non-2xx status, so no separate raise_for_status() is needed.
-        with _open_artifact_response(url) as response, tmp.open("wb") as handle:
-            length = response.headers.get("Content-Length")
-            if length is not None and int(length) > max_bytes:
-                raise DownloadTooLargeError(0, f"Artifact exceeds max_download_bytes={max_bytes}")
-            written = 0
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                if chunk:
-                    written += len(chunk)
-                    if written > max_bytes:
-                        raise DownloadTooLargeError(
-                            0, f"Artifact exceeded max_download_bytes={max_bytes}"
-                        )
-                    handle.write(chunk)
-        tmp.replace(destination)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
+    # Connect/initial-response phase is retried (transient 429/5xx + transport
+    # errors) via _open_artifact_response; the streamed body is capped so a
+    # hostile server cannot fill the disk. _open_artifact_response already
+    # rejects a non-2xx status, so no separate raise_for_status() is needed.
+    with _open_artifact_response(url) as response, replacing(destination) as handle:
+        length = response.headers.get("Content-Length")
+        if length is not None and int(length) > max_bytes:
+            raise DownloadTooLargeError(0, f"Artifact exceeds max_download_bytes={max_bytes}")
+        written = 0
+        for chunk in response.iter_content(chunk_size=1024 * 1024):
+            if chunk:
+                written += len(chunk)
+                if written > max_bytes:
+                    raise DownloadTooLargeError(
+                        0, f"Artifact exceeded max_download_bytes={max_bytes}"
+                    )
+                handle.write(chunk)
 
 
 def _sha256(path: Path) -> str:

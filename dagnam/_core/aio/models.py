@@ -150,7 +150,9 @@ class AsyncModelsMixin(AsyncDatasetUploadMixin):
             "/registry/versions/{v}/artifacts/{a}/content", v=version_id, a=artifact_id
         )
         try:
-            async with self._client.stream("GET", url, headers=self._headers()) as response:
+            async with self._client.stream(
+                "GET", url, headers=await self._auth_headers()
+            ) as response:
                 location = redirect_location(response, self.api_url)
                 if location is None:
                     raise_for_model(await aread_error_prefix(response), artifact_id)

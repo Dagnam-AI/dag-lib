@@ -166,3 +166,56 @@ class TestContentDispositionFilename:
         ):
             with pytest.raises(ValueError, match="Unsafe filename"):
                 _parse_async_filename(value)
+
+
+@pytest.mark.parametrize(
+    "content_range",
+    ["bytes 6-8/11", "bytes 6-10/*", "bytes 6-5/6"],
+    ids=["stops_short", "unknown_size", "empty_range"],
+)
+def test_a_range_that_is_not_the_rest_of_the_file_is_downloaded_again(
+    requests_mock: RequestsMocker, tmp_path: Path, content_range: str
+) -> None:
+    (tmp_path / "data.csv.part").write_bytes(b"hello ")
+    _redirect(requests_mock)
+    requests_mock.get(
+        STORE,
+        [
+            {"status_code": 206, "headers": {"Content-Range": content_range}, "content": b"wor"},
+            {"status_code": 200, "content": b"hello world"},
+        ],
+    )
+    path = _client().download_dataset("ds1", tmp_path, filename="data.csv")
+    assert path.read_bytes() == b"hello world"
+
+
+@pytest.mark.parametrize(
+    ("body", "kept"), [(b"wor", b"hello wor"), (b"world!!", None)], ids=["short", "too_long"]
+)
+def test_a_resume_that_does_not_add_up_is_not_taken_as_the_file(
+    requests_mock: RequestsMocker, tmp_path: Path, body: bytes, kept: bytes | None
+) -> None:
+    part = tmp_path / "data.csv.part"
+    part.write_bytes(b"hello ")
+    _redirect(requests_mock)
+    requests_mock.get(
+        STORE, status_code=206, headers={"Content-Range": "bytes 6-10/11"}, content=body
+    )
+    with pytest.raises(APIError, match="Incomplete download"):
+        _client().download_dataset("ds1", tmp_path, filename="data.csv")
+    assert not (tmp_path / "data.csv").exists()
+    assert (part.read_bytes() if part.exists() else None) == kept
+
+
+def test_a_link_left_as_the_partial_is_not_resumed_or_written(
+    requests_mock: RequestsMocker, tmp_path: Path
+) -> None:
+    other = tmp_path / "other"
+    other.write_bytes(b"mine")
+    (tmp_path / "data.csv.part").symlink_to(other)
+    _redirect(requests_mock)
+    requests_mock.get(STORE, content=b"fresh")
+    path = _client().download_dataset("ds1", tmp_path, filename="data.csv")
+    assert "Range" not in requests_mock.last_request.headers
+    assert (other.read_bytes(), path.read_bytes()) == (b"mine", b"fresh")
+    assert not path.is_symlink()

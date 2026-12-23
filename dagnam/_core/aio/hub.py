@@ -127,7 +127,9 @@ class AsyncHubMixin(AsyncDatasetUploadMixin):
         for fid, dest, checksum in targets:
             url = self.api_url + v2("/hub/models/{m}/files/{f}/content", m=model_id, f=fid)
             try:
-                async with self._client.stream("GET", url, headers=self._headers()) as response:
+                async with self._client.stream(
+                    "GET", url, headers=await self._auth_headers()
+                ) as response:
                     location = redirect_location(response, self.api_url)
                     if location is None:
                         if response.is_error:

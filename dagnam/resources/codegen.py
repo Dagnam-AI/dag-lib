@@ -18,6 +18,7 @@ from dagnam._core.client import DagnamClient
 from dagnam._core.client.base import safe_download_basename
 from dagnam._core.client.hub import safe_dest
 from dagnam._core.exceptions import ResponseError
+from dagnam._core.files import write_bytes
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject
 
@@ -82,12 +83,12 @@ def write_package(package: JsonObject, dest: Union[str, Path], *, as_zip: bool) 
     target = Path(dest)
     if as_zip:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(_zip_bytes(members))
+        write_bytes(target, _zip_bytes(members))
         return target
     target.mkdir(parents=True, exist_ok=True)
     paths = [(safe_dest(target, name), data) for name, data in members]
     for path, data in paths:
-        path.write_bytes(data)
+        write_bytes(path, data)
     return target
 
 
@@ -101,7 +102,7 @@ def write_job_dag(package: JsonObject, out: Union[str, Path], stem: str) -> Path
     data = dict(_members(package))[IR_FILENAME]
     target = Path(out) / f"{stem}-dag.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
+    write_bytes(target, data)
     return target
 
 

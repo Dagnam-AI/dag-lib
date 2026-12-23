@@ -175,6 +175,23 @@ def test_the_saved_key_file_is_readable_by_its_owner_only(
     assert json.loads(out_path.read_text(encoding="utf-8")) == {"api_key": "dk"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
+def test_a_link_at_the_key_file_is_replaced_not_followed(
+    run_cli: CliRunner, tmp_path: Path
+) -> None:
+    other = tmp_path / "other"
+    other.write_text("mine", encoding="utf-8")
+    out_path = tmp_path / "deployment.json"
+    out_path.symlink_to(other)
+    fake = SimpleNamespace(deploy_model_version=mock.Mock(return_value={"api_key": "dk"}))
+    with mock.patch("dagnam.deployments", fake):
+        args = ["deployments", "deploy-version", "mv-1", "--name", "n", "--project-id", "p1"]
+        assert run_cli([*args, "--output", str(out_path)]) == 0
+    assert other.read_text(encoding="utf-8") == "mine"
+    assert not out_path.is_symlink()
+    assert json.loads(out_path.read_text(encoding="utf-8")) == {"api_key": "dk"}
+
+
 def test_an_output_that_cannot_be_written_still_shows_the_key(
     run_cli: CliRunner, capsys: StrCapture, tmp_path: Path
 ) -> None:

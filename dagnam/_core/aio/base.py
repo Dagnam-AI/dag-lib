@@ -30,6 +30,7 @@ from dagnam._core.client.base_download import (
 from dagnam._core.client.common import bearer_headers
 from dagnam._core.client.rejections import annotate_api_error, register_api_prefix
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
+from dagnam._core.files import replacing
 from dagnam._core.transfer import is_safe_target
 from dagnam._core.wire import USER_AGENT
 from dagnam._types import FormData, JsonValue, QueryParams, UploadFiles
@@ -74,10 +75,14 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
 
     @override
     def _headers(self) -> dict[str, str]:
-        # ponytail: the rotation blocks the event loop once per token lifetime; make header
-        # building async if that ever matters.
-        self.api_key = signin.current(self.api_key)
         return bearer_headers(self.api_key)
+
+    @override
+    async def _auth_headers(self) -> dict[str, str]:
+        """:meth:`_headers`, rotating a session that is about to expire off the event loop."""
+        if signin.expiring(self.api_key):
+            self.api_key = await asyncio.to_thread(signin.current, self.api_key)
+        return self._headers()
 
     async def _request(
         self,
@@ -105,7 +110,7 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
         ``retry=False`` sends the request once, whatever it answers.
         """
         url = f"{self.api_url}{path}"
-        req_headers = dict(headers or self._headers())
+        req_headers = dict(headers or await self._auth_headers())
         if idempotent and idempotency_key is None:
             idempotency_key = str(uuid.uuid4())
         if idempotency_key is not None:
@@ -194,10 +199,12 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
     async def _stream_response_to_file(self, resp: httpx.Response, dest: Path) -> None:
         """Stream an open httpx response body to ``dest``, bounded by the cap.
 
+        ``dest`` changes only once the whole body is on disk; a link there is replaced.
+
         ``resp`` must come from an open ``self._client.stream(...)`` context so
         the body is never buffered in memory (a large checkpoint would OOM). An
         oversized ``Content-Length`` is rejected up-front and a body that crosses
-        ``max_download_bytes`` mid-stream aborts and deletes the partial file.
+        ``max_download_bytes`` mid-stream aborts and leaves ``dest`` as it was.
         """
         max_bytes = resolve_max_download_bytes()
         total = resp.headers.get("content-length")
@@ -208,18 +215,14 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
             )
         dest.parent.mkdir(parents=True, exist_ok=True)
         written = 0
-        try:
-            with open(dest, "wb") as fh:
-                async for chunk in resp.aiter_bytes():
-                    written += len(chunk)
-                    if written > max_bytes:
-                        raise DownloadTooLargeError(
-                            0, f"Download exceeded max_download_bytes={max_bytes}"
-                        )
-                    fh.write(chunk)
-        except DownloadTooLargeError:
-            await asyncio.to_thread(dest.unlink, missing_ok=True)
-            raise
+        with replacing(dest) as fh:
+            async for chunk in resp.aiter_bytes():
+                written += len(chunk)
+                if written > max_bytes:
+                    raise DownloadTooLargeError(
+                        0, f"Download exceeded max_download_bytes={max_bytes}"
+                    )
+                fh.write(chunk)
 
 
 def _extract_content_disposition_raw(header: str | None) -> str | None:

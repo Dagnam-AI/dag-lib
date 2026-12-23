@@ -64,6 +64,9 @@ class AsyncStreamMixin:
     def _headers(self) -> dict[str, str]:
         raise NotImplementedError
 
+    async def _auth_headers(self) -> dict[str, str]:
+        raise NotImplementedError
+
     @asynccontextmanager
     async def _open_sse(
         self,
@@ -81,7 +84,7 @@ class AsyncStreamMixin:
         in ``Last-Event-ID``, no redirect followed, a refused open raised through ``raise_for``
         and a transport failure an ``APIError`` with no URL secret in it.
         """
-        headers = {**self._headers(), "Accept": "text/event-stream"}
+        headers = {**await self._auth_headers(), "Accept": "text/event-stream"}
         if key:
             headers["Authorization"] = f"Bearer {key}"
         if last_event_id:

@@ -474,3 +474,18 @@ def test_get_stream_no_auth_scrubs_token_on_timeout(monkeypatch: PytestMonkeyPat
 )
 def test_safe_download_basename(raw: str, expected: str) -> None:
     assert safe_download_basename(raw, default="DEF") == expected
+
+
+def test_a_download_cut_short_leaves_the_old_file(
+    tmp_path: Path, monkeypatch: PytestMonkeyPatch
+) -> None:
+    monkeypatch.setattr(base_mod, "resolve_max_download_bytes", lambda: 4)
+    dest = tmp_path / "model.bin"
+    dest.write_bytes(b"old")
+    with pytest.raises(base_mod.DownloadTooLargeError):
+        BaseDagnamClient._stream_response_to_file(
+            _FakeResp([b"xx", b"xx", b"xx"], content_length=None),  # pyright: ignore[reportArgumentType]
+            dest,
+            show_progress=False,
+        )
+    assert [(p.name, p.read_bytes()) for p in tmp_path.iterdir()] == [("model.bin", b"old")]

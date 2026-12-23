@@ -331,7 +331,7 @@ class AsyncProjectsMixin(BaseAsyncDagnamClient):
             return dest
 
         try:
-            async with self._client.stream("GET", url, headers=self._headers()) as resp:
+            async with self._client.stream("GET", url, headers=await self._auth_headers()) as resp:
                 location = redirect_location(resp, self.api_url)
                 if location is None:
                     if not resp.is_success:

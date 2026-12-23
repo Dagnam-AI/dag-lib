@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from contextlib import AsyncExitStack
 from pathlib import Path
-import re
 
 import httpx
 
@@ -20,11 +19,29 @@ from dagnam._core.client.base import safe_download_basename
 from dagnam._core.client.base_download import resolve_max_download_bytes
 from dagnam._core.client.common import raise_for_dataset
 from dagnam._core.client.dataset_upload import fields
+from dagnam._core.client.datasets import check_resumed, range_total
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
+from dagnam._core.files import open_partial, resume_size
 from dagnam._core.pagination import page_params
 from dagnam._core.transfer import is_safe_target
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, JsonValue
+
+
+async def _append(response: httpx.Response, partial: Path) -> None:
+    """Add the body to ``partial``, bounded over what it already holds."""
+    limit = resolve_max_download_bytes()
+    try:
+        with open_partial(partial) as file:
+            if file.tell() + int(response.headers.get("content-length", 0)) > limit:
+                raise DownloadTooLargeError(0, "Download exceeds byte limit")
+            async for chunk in response.aiter_bytes():
+                if file.tell() + len(chunk) > limit:
+                    raise DownloadTooLargeError(0, "Download exceeds byte limit")
+                file.write(chunk)
+    except DownloadTooLargeError:
+        await asyncio.to_thread(partial.unlink, missing_ok=True)
+        raise
 
 
 class AsyncDatasetsMixin(AsyncDatasetOperationsMixin, AsyncDatasetUploadMixin):
@@ -131,7 +148,7 @@ class AsyncDatasetsMixin(AsyncDatasetOperationsMixin, AsyncDatasetUploadMixin):
         await asyncio.to_thread(output_dir.mkdir, parents=True, exist_ok=True)
         name = safe_download_basename(filename, default="dataset") if filename is not None else None
         partial = output_dir / f"{name}.part"
-        offset = partial.stat().st_size if name and resume and partial.is_file() else 0
+        offset = resume_size(partial) if name and resume else 0
         url = self.api_url + v2("/datasets/{d}/download", d=dataset_id)
         params = {"version": version} if version else None
         headers = {"Range": f"bytes={offset}-"} if offset else {}
@@ -141,7 +158,9 @@ class AsyncDatasetsMixin(AsyncDatasetOperationsMixin, AsyncDatasetUploadMixin):
                 location = download_url
                 if location is None:
                     response = await stack.enter_async_context(
-                        self._client.stream("GET", url, headers=self._headers(), params=params)
+                        self._client.stream(
+                            "GET", url, headers=await self._auth_headers(), params=params
+                        )
                     )
                     location = redirect_location(response, self.api_url)
                     if location is None and response.is_error:
@@ -170,8 +189,8 @@ class AsyncDatasetsMixin(AsyncDatasetOperationsMixin, AsyncDatasetUploadMixin):
                 )
                 partial = dest.with_name(dest.name + ".part")
                 if stale or response.status_code == 206:
-                    match = re.match(r"bytes\s+(\d+)-", response.headers.get("Content-Range", ""))
-                    if stale or not offset or not match or int(match[1]) != offset:
+                    total = range_total(response.headers.get("Content-Range", ""), offset)
+                    if stale or not offset or total is None:
                         partial.unlink(missing_ok=True)
                         if not offset:
                             raise APIError(206, "Unexpected partial download")
@@ -183,15 +202,12 @@ class AsyncDatasetsMixin(AsyncDatasetOperationsMixin, AsyncDatasetUploadMixin):
                             resume=False,
                             download_url=download_url,
                         )
-                    limit = resolve_max_download_bytes()
-                    with partial.open("ab") as file:
-                        async for chunk in response.aiter_bytes():
-                            if file.tell() + len(chunk) > limit:
-                                raise DownloadTooLargeError(0, "Download exceeds byte limit")
-                            file.write(chunk)
+                    await _append(response, partial)
+                    check_resumed(partial, total)
                 else:
+                    # Written in place, not staged: an interrupted body is what a resume continues.
                     partial.unlink(missing_ok=True)
-                    await self._stream_response_to_file(response, partial)
+                    await _append(response, partial)
                 return partial.replace(dest)
         except httpx.TimeoutException:
             raise APIError(0, "Request timed out") from None

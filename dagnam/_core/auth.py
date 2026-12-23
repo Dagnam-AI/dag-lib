@@ -120,7 +120,7 @@ def get_api_key(override: Optional[str] = None) -> str:
         kind, blob = saved
         if kind == "session":
             return signin.AccessToken.of(signin.Session.load(blob))
-        return blob
+        return signin.BoundKey.load(blob)
     config_key = get_config_value("api_key")
     if isinstance(config_key, str):
         return config_key

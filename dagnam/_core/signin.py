@@ -64,10 +64,35 @@ class Session:
         raise AuthError("Invalid saved session. Run dagnam login again.")
 
 
-class AccessToken(str):
-    """Identify a stored session across client construction without retaining its private key."""
+class BoundKey(str):
+    """A stored credential with the API it was issued for: it is never sent to another one."""
 
     issuer: str
+
+    def __new__(cls, value: str, issuer: str = "") -> BoundKey:
+        key = super().__new__(cls, value)
+        key.issuer = issuer
+        return key
+
+    def dump(self) -> str:
+        return json.dumps({"key": str(self), "api_url": self.issuer})
+
+    @classmethod
+    def load(cls, blob: str) -> BoundKey:
+        try:
+            match json.loads(blob):
+                case {"key": str(key), "api_url": str(api)} if key and api:
+                    return cls(key, api)
+                case _:
+                    pass
+        except ValueError:
+            pass
+        raise AuthError("Invalid saved key. Run dagnam login again.")
+
+
+class AccessToken(BoundKey):
+    """Identify a stored session across client construction without retaining its private key."""
+
     thumbprint: str
     expires_at: float
 
@@ -75,7 +100,7 @@ class AccessToken(str):
     def __new__(
         cls, value: str, issuer: str = "", thumbprint: str = "", expires_at: float = 0
     ) -> AccessToken:
-        token = super().__new__(cls, value)
+        token = str.__new__(cls, value)
         token.issuer = issuer
         token.thumbprint = thumbprint
         token.expires_at = expires_at
@@ -96,8 +121,8 @@ class AccessToken(str):
 
 
 def check_issuer(token: str, url: str) -> None:
-    if isinstance(token, AccessToken) and token.issuer != url:
-        raise AuthError("Stored session belongs to another API URL. Run dagnam login again.")
+    if isinstance(token, BoundKey) and token.issuer != url:
+        raise AuthError("Stored login belongs to another API URL. Run dagnam login again.")
 
 
 @dataclass(frozen=True, repr=False)
@@ -310,9 +335,14 @@ def refresh(session: Session | AccessToken, store: ModuleType = credential_store
         return new
 
 
+def expiring(token: str) -> bool:
+    """Whether :func:`current` would rotate the session before sending it."""
+    return isinstance(token, AccessToken) and time.time() > token.expires_at - _EXPIRY_MARGIN
+
+
 def current(token: str) -> str:
     """The bearer to send now: a stored session is rotated just before it expires."""
-    if isinstance(token, AccessToken) and time.time() > token.expires_at - _EXPIRY_MARGIN:
+    if isinstance(token, AccessToken) and expiring(token):
         try:
             return AccessToken.of(refresh(token))
         except APIError:

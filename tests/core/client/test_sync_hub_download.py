@@ -106,15 +106,24 @@ def test_a_name_that_is_not_one_plain_file_is_refused(tmp_path: Path, name: str)
         safe_dest(tmp_path, name)
 
 
-@pytest.mark.parametrize("name", ["config.json", "config.json.part"])
 def test_a_symlink_at_the_destination_is_refused(
-    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path, name: str
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
 ) -> None:
-    (tmp_path / name).symlink_to(tmp_path / "elsewhere")
+    (tmp_path / "config.json").symlink_to(tmp_path / "elsewhere")
     _one_file(rmock)
     rmock.get(URL, content=b"new")
     with pytest.raises(ResponseError):
         client.download_hub_model_files("m", tmp_path)
+    assert not (tmp_path / "elsewhere").exists()
+
+
+def test_a_link_named_like_a_partial_file_is_never_written_through(
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
+) -> None:
+    (tmp_path / "config.json.part").symlink_to(tmp_path / "elsewhere")
+    _one_file(rmock)
+    rmock.get(URL, content=b"new")
+    assert client.download_hub_model_files("m", tmp_path)[0].read_bytes() == b"new"
     assert not (tmp_path / "elsewhere").exists()
 
 

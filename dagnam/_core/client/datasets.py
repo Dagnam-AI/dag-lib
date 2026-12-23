@@ -19,10 +19,30 @@ from dagnam._core.client.common import raise_for_dataset
 from dagnam._core.client.dataset_operations import DatasetOperationsMixin
 from dagnam._core.client.dataset_upload import DatasetUploadMixin, fields
 from dagnam._core.exceptions import APIError
+from dagnam._core.files import resume_size
 from dagnam._core.pagination import page_params
 from dagnam._core.transfer import is_safe_target, no_netrc
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, JsonValue
+
+
+def range_total(header: str, offset: int) -> int | None:
+    """The file's size, if ``Content-Range`` runs from ``offset`` to its end; else ``None``."""
+    match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", header.strip())
+    if match is None:
+        return None
+    first, last, total = (int(part) for part in match.groups())
+    return total if first == offset and first <= last == total - 1 else None
+
+
+def check_resumed(partial: Path, total: int) -> None:
+    """Keep a resumed file from being taken as whole when it is not ``total`` bytes long."""
+    size = partial.stat().st_size
+    if size == total:
+        return
+    if size > total:
+        partial.unlink()  # not the file's bytes: nothing to resume from
+    raise APIError(206, f"Incomplete download: {size} of {total} bytes")
 
 
 class DatasetsClientMixin(DatasetOperationsMixin, DatasetUploadMixin):
@@ -129,7 +149,7 @@ class DatasetsClientMixin(DatasetOperationsMixin, DatasetUploadMixin):
         output_dir.mkdir(parents=True, exist_ok=True)
         name = safe_download_basename(filename, default="dataset") if filename is not None else None
         partial = output_dir / f"{name}.part"
-        offset = partial.stat().st_size if name and resume and partial.is_file() else 0
+        offset = resume_size(partial) if name and resume else 0
         url = self.api_url + v2("/datasets/{d}/download", d=dataset_id)
         params = {"version": version} if version else None
         headers = {"Range": f"bytes={offset}-"} if offset else {}
@@ -180,8 +200,8 @@ class DatasetsClientMixin(DatasetOperationsMixin, DatasetUploadMixin):
                 )
                 partial = dest.with_name(dest.name + ".part")
                 if stale or response.status_code == 206:
-                    match = re.match(r"bytes\s+(\d+)-", response.headers.get("Content-Range", ""))
-                    if stale or not offset or not match or int(match[1]) != offset:
+                    total = range_total(response.headers.get("Content-Range", ""), offset)
+                    if stale or not offset or total is None:
                         partial.unlink(missing_ok=True)
                         if not offset:
                             raise APIError(206, "Unexpected partial download")
@@ -195,9 +215,11 @@ class DatasetsClientMixin(DatasetOperationsMixin, DatasetUploadMixin):
                             show_progress=show_progress,
                         )
                     self._append_stream_to_file(response, partial, show_progress=show_progress)
+                    check_resumed(partial, total)
                 else:
+                    # Written in place, not staged: an interrupted body is what a resume continues.
                     partial.unlink(missing_ok=True)
-                    self._stream_response_to_file(response, partial, show_progress=show_progress)
+                    self._append_stream_to_file(response, partial, show_progress=show_progress)
                 return partial.replace(dest)
         except requests.Timeout:
             raise APIError(0, "Request timed out") from None

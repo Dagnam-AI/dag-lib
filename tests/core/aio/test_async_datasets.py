@@ -291,3 +291,34 @@ async def test_an_unsafe_download_redirect_is_refused(
         mock.get(first).mock(return_value=httpx.Response(302, headers={"Location": second}))
     with pytest.raises(APIError, match=match):
         await client.download_dataset("d", tmp_path, filename="x")
+
+
+async def test_a_resume_that_does_not_add_up_keeps_the_partial(
+    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
+) -> None:
+    (tmp_path / "x.part").write_bytes(b"a")
+    url = "https://store.test/d"
+    mock.get(ROOT + "/d/download").mock(return_value=httpx.Response(302, headers={"Location": url}))
+    mock.get(url).mock(
+        return_value=httpx.Response(206, headers={"Content-Range": "bytes 1-2/3"}, content=b"b")
+    )
+    with pytest.raises(APIError, match="Incomplete download"):
+        await client.download_dataset("d", tmp_path, filename="x")
+    assert (tmp_path / "x.part").read_bytes() == b"ab"
+    assert not (tmp_path / "x").exists()
+
+
+async def test_a_full_answer_past_the_byte_limit_leaves_nothing(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("dagnam._core.aio.datasets.resolve_max_download_bytes", lambda: 2)
+    url = "https://store.test/d"
+    mock.get(ROOT + "/d/download").mock(return_value=httpx.Response(302, headers={"Location": url}))
+    mock.get(url).mock(return_value=httpx.Response(200, content=b"abc"))
+    with pytest.raises(DownloadTooLargeError):
+        await client.download_dataset("d", tmp_path, filename="x")
+    assert not (tmp_path / "x").exists()
+    assert not (tmp_path / "x.part").exists()

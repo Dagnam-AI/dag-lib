@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
-import sys
 from typing import TYPE_CHECKING
 
 from dagnam._core.exceptions import LROTimeoutError
+from dagnam._core.files import write_bytes
 from dagnam._types import ensure_json_array, ensure_json_object
 from dagnam.cli.common import (
     add_collection_output_args,
@@ -172,11 +171,8 @@ def _render_deployed(deployment: JsonObject) -> str:
 
 def _write_private(path: Path, text: str) -> None:
     """Write ``text`` (it holds a one-time key) to a file only its owner can read."""
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w", encoding="utf-8") as stream:
-        if sys.platform != "win32":
-            os.fchmod(stream.fileno(), 0o600)  # an existing file is tightened before the key lands
-        stream.truncate()
-        stream.write(text)
+    # A new file moved over the name: a link there keeps its target, an old file's mode is gone.
+    write_bytes(path, text.encode("utf-8"), mode=0o600)
 
 
 def cmd_deployments_deploy_version(args: argparse.Namespace) -> None:

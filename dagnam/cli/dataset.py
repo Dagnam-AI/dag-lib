@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import dagnam
 from dagnam._core import auth, client as clients
+from dagnam._core.files import write_bytes
 from dagnam._core.pagination import iter_items
 from dagnam._types import JsonObject
 from dagnam.cli.common import (
@@ -232,7 +233,7 @@ def _preview_samples(
             )
             out_dir.mkdir(parents=True, exist_ok=True)
             dest = out_dir / filename
-            dest.write_bytes(image_bytes)
+            write_bytes(dest, image_bytes)
             saved.append(dest)
             row[key] = filename
         rows.append(row)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import httpx
@@ -209,3 +210,25 @@ async def test_async_refreshes_once(requests_mock) -> None:
         assert response.status_code == 200
         assert route.calls[-1].request.headers["Authorization"] == "Bearer dat_new"
     assert requests_mock.call_count == 1
+
+
+async def test_an_expiring_session_is_rotated_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop_thread = threading.get_ident()
+    seen: list[int] = []
+
+    def rotate(_token: str) -> str:
+        seen.append(threading.get_ident())
+        return "fresh"
+
+    monkeypatch.setattr(signin, "expiring", lambda token: token != "fresh")
+    monkeypatch.setattr(signin, "current", rotate)
+    client = BaseAsyncDagnamClient(API, "stale")
+    try:
+        assert await client._auth_headers() == {"Authorization": "Bearer fresh"}
+        assert await client._auth_headers() == {"Authorization": "Bearer fresh"}
+    finally:
+        await client._client.aclose()
+    assert len(seen) == 1
+    assert seen[0] != loop_thread

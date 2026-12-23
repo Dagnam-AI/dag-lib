@@ -94,7 +94,9 @@ def cmd_login(
         ).strip()
     session = None
     if args.key:
-        kind, secret = "key", _key_from_prompt(api_url, getpass_func)
+        # Bound to its API: an interrupted login cannot send it to the previously saved one.
+        key = signin.BoundKey(_key_from_prompt(api_url, getpass_func), api_url)
+        kind, secret = "key", key.dump()
     else:
         session = _browser_session(api_url, no_browser=args.no_browser)
         kind, secret = "session", session.dump()

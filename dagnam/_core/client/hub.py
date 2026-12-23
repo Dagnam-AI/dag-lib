@@ -21,6 +21,7 @@ from dagnam._core.client.common import (
 )
 from dagnam._core.client.dataset_upload import DatasetUploadMixin, FileSource, fields
 from dagnam._core.exceptions import APIError, ChecksumError, HubError, ResponseError
+from dagnam._core.files import temp_beside
 from dagnam._core.pagination import page_params
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, QueryParams, QueryValue
@@ -137,8 +138,8 @@ def safe_dest(dest_dir: str | Path, name: str) -> Path:
 
 @contextmanager
 def staged(dest: Path, checksum: str | None) -> Generator[Path]:
-    """Yield ``<dest>.part`` to write into; it replaces ``dest`` only once complete and verified."""
-    part = safe_dest(dest.parent, dest.name + ".part")
+    """Yield a path of this download's own; it replaces ``dest`` once complete and verified."""
+    part = temp_beside(dest, ".part")
     try:
         yield part
         if checksum is not None:
