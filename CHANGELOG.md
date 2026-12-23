@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.26.0rc2] - 2026-12-22
+
 ### Added
 
 - `dagnam.save_model(job_id, *, wait=True, timeout=300)` and `dagnam training save-model <job>`

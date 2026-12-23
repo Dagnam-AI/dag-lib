@@ -137,7 +137,7 @@ from dagnam.training import (
     write_training_state,
 )
 
-__version__ = "0.26.0rc1"
+__version__ = "0.26.0rc2"
 
 if TYPE_CHECKING:
     # Declared for type checkers and ``__all__``; loaded lazily at runtime via

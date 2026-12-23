@@ -43,7 +43,7 @@ Three things hold that order:
 
 A release candidate (`X.Y.ZrcN`) is tagged and published the same way, as
 `dagnam/vX.Y.ZrcN`. `pip install dagnam` never picks one up: it is installed by
-name and version (`pip install dagnam==0.26.0rc1`).
+name and version (`pip install dagnam==0.26.0rc2`).
 
 For 0.26, the first release that speaks API v2 only, the release candidates are
 for rehearsals against the new platform before it moves, and `pip install dagnam`
