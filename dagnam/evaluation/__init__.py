@@ -15,6 +15,11 @@ class scores        ``[rows, classes]`` logits or probabilities   class indices 
 numbers             ``[rows]``                                    ``[rows]``
 text                list of strings                               list of strings
 token log probs     per token (see ``language``)                  per token (see ``language``)
+masks               integer class per pixel                       the same shape
+embeddings          anchors ``[rows, width]``                     positives (see ``retrieval``)
+reconstructions     ``[images, ...]``                             the same shape
+samples             features of generated images                  features of real images
+loss                mean loss of each batch                       examples in each batch
 ==================  ============================================  ==================================
 """
 

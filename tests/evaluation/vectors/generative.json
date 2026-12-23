@@ -1,0 +1,15 @@
+{
+  "source": "hand-computed; rewritten by scripts/gen_evaluation_vectors.py from the reference libraries",
+  "inputs": {
+    "shifted": {"predictions": [[0, 0], [2, 0], [0, 2], [2, 2]], "references": [[1, 0], [3, 0], [1, 2], [3, 2]]},
+    "scaled": {"predictions": [[0, 0], [2, 0], [0, 2], [2, 2]], "references": [[0, 0], [4, 0], [0, 4], [4, 4]]},
+    "points": {"predictions": [[0, 0], [0, 0]], "references": [[1, 1], [1, 1]]},
+    "losses": {"predictions": [2.0, 1.0], "references": [1, 3]}
+  },
+  "cases": [
+    {"key": "fid@1", "input": "scaled", "params": {}, "value": 4.666666666666667},
+    {"key": "fid@1", "input": "shifted", "params": {}, "value": 1.0},
+    {"key": "held-out-loss@1", "input": "losses", "params": {}, "value": 1.25},
+    {"key": "kid@1", "input": "points", "params": {}, "value": 7.0}
+  ]
+}

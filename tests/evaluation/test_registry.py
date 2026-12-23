@@ -16,9 +16,13 @@ KEYS = [
     "bleu@1",
     "cer@1",
     "chrf@1",
+    "dice@1",
     "ece@1",
     "exact-match@1",
+    "fid@1",
+    "held-out-loss@1",
     "json-field-f1@1",
+    "kid@1",
     "log-loss@1",
     "macro-f1@1",
     "macro-precision@1",
@@ -26,27 +30,40 @@ KEYS = [
     "mae@1",
     "mape@1",
     "mcc@1",
+    "mean-iou@1",
     "micro-f1@1",
+    "mrr@1",
     "mse@1",
+    "ndcg@1",
+    "pair-recall@1",
     "perplexity@1",
+    "pixel-accuracy@1",
     "preference-accuracy@1",
+    "psnr@1",
     "r2@1",
+    "reconstruction-mse@1",
     "rmse@1",
     "roc-auc@1",
     "rouge-l@1",
+    "ssim@1",
     "token-accuracy@1",
     "token-f1@1",
     "tool-call-match@1",
     "top-k-accuracy@1",
+    "triplet-accuracy@1",
     "weighted-f1@1",
     "wer@1",
 ]
+# The two sides of a sample distance are sets of their own, so their counts may differ.
+PAIRED = [key for key in KEYS if key not in ("fid@1", "kid@1")]
 
 pytestmark = pytest.mark.usefixtures("sacrebleu")
 
 CALL = '{"name": "add", "arguments": {"x": 1}}'
 OBJECT = '{"a": 1, "b": 2}'
 LOGPROBS = np.array([-0.5, -1.0, -0.25, -2.0])
+IMAGES = np.random.default_rng(0).random((4, 1, 11, 12))
+VECTORS = np.array([[1.0, 0.0], [0.0, 1.0], [3.0, 1.0], [1.0, 2.0]])
 
 # One batch each scorer of an output can score: predictions, references. A key that
 # reads its output differently has its own entry.
@@ -62,11 +79,25 @@ SAMPLES: dict[str, tuple[Any, Any]] = {
     "preference-accuracy@1": (LOGPROBS, np.array([-1.0, -1.0, -1.0, -1.0])),
     "tool-call-match@1": ([CALL, CALL, "no", CALL], [CALL, CALL, CALL, CALL]),
     "json-field-f1@1": ([OBJECT, "{}", OBJECT, "no"], [OBJECT, OBJECT, OBJECT, OBJECT]),
+    "mask": (
+        np.array([[0, 1], [1, 2], [2, 0], [0, 0]]),
+        np.array([[0, 1], [2, 2], [2, 0], [1, 0]]),
+    ),
+    "embedding": (VECTORS, VECTORS[[0, 2, 1, 3]]),
+    "triplet-accuracy@1": (VECTORS, (VECTORS[[0, 2, 1, 3]], VECTORS[::-1])),
+    "reconstruction": (IMAGES, IMAGES[::-1]),
+    "loss": (np.array([2.0, 1.0, 0.5, 0.25]), np.array([4, 4, 4, 2])),
+    "samples": (VECTORS, VECTORS * 2 + 1),
 }
 
 
 def sample(key: str) -> tuple[Any, Any]:
     return SAMPLES.get(key) or SAMPLES[_registry.SCORERS[key].output]
+
+
+def part(values: Any, rows: slice) -> Any:
+    """Some rows of a batch; a triplet's references are two arrays."""
+    return tuple(v[rows] for v in values) if isinstance(values, tuple) else values[rows]
 
 
 def test_every_key_of_the_contract_group_is_registered() -> None:
@@ -77,9 +108,11 @@ def test_every_key_of_the_contract_group_is_registered() -> None:
 def test_two_updates_equal_one_update_of_the_concatenation(key: str) -> None:
     predictions, references = sample(key)
     split = scorer(key)
-    split.update(predictions[:2], references[:2])
-    split.update(predictions[2:], references[2:])
-    assert split.result() == score(key, predictions, references)
+    split.update(part(predictions, slice(2)), part(references, slice(2)))
+    split.update(part(predictions, slice(2, None)), part(references, slice(2, None)))
+    parts, whole = split.result(), score(key, predictions, references)
+    assert parts.value == pytest.approx(whole.value)
+    assert (parts.key, parts.sample_count) == (key, whole.sample_count)
 
 
 @pytest.mark.parametrize("key", KEYS)
@@ -88,16 +121,16 @@ def test_empty_update_result_raises_no_samples(key: str) -> None:
         scorer(key).result()
     predictions, references = sample(key)
     built = scorer(key)
-    built.update(predictions[:0], references[:0])
+    built.update(part(predictions, slice(0)), part(references, slice(0)))
     with pytest.raises(ValueError, match="no samples"):
         built.result()
 
 
-@pytest.mark.parametrize("key", KEYS)
+@pytest.mark.parametrize("key", PAIRED)
 def test_mismatched_lengths_raise(key: str) -> None:
     predictions, references = sample(key)
-    with pytest.raises(ValueError, match="predictions but"):
-        scorer(key).update(predictions, references[:-1])
+    with pytest.raises(ValueError, match=r"predictions (but|have shape)"):
+        scorer(key).update(predictions, part(references, slice(-1)))
 
 
 def test_score_is_scorer_update_result() -> None:

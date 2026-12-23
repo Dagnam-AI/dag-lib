@@ -8,7 +8,15 @@ from functools import partial
 import math
 from typing import Any, Literal
 
-from dagnam.evaluation import classification, language, regression, text
+from dagnam.evaluation import (
+    classification,
+    generative,
+    language,
+    regression,
+    retrieval,
+    text,
+    vision,
+)
 from dagnam.evaluation._base import Score, Scorer
 
 
@@ -43,6 +51,10 @@ def _rows(
 
 
 _LABEL = ("class_scores", ("label",))
+_IMAGE = ("reconstruction", ("input",))
+_SAMPLES = ("samples", ("real_images",))
+_DATA_RANGE = Param("data_range", "float", 1.0, math.ulp(0.0), math.inf)  # above 0
+_SAMPLE_COUNT = Param("sample_count", "int", 5000, 1000, 50000)
 
 SCORERS: dict[str, Spec] = {
     **_rows(*_LABEL, classification.LABEL_SCORERS),
@@ -61,6 +73,19 @@ SCORERS: dict[str, Spec] = {
     **_rows("token_logprobs", ("text",), language.TOKEN_SCORERS),
     **_rows("token_logprobs", ("preference",), language.PREFERENCE_SCORERS),
     **_rows("text", ("reference",), text.SCORERS),
+    **_rows("mask", ("mask",), vision.MASK_SCORERS, Param("ignore_index", "int", None, 0, 65535)),
+    **_rows("embedding", ("pair",), retrieval.PAIR_SCORERS, Param("k", "int", 10, 1, 1000)),
+    **_rows("embedding", ("triplet",), {"triplet-accuracy@1": retrieval.triplet_accuracy}),
+    **_rows(*_IMAGE, {"reconstruction-mse@1": vision.reconstruction_mse}),
+    **_rows(*_IMAGE, {"psnr@1": vision.psnr, "ssim@1": vision.ssim}, _DATA_RANGE),
+    **_rows("loss", (), {"held-out-loss@1": generative.held_out_loss}),
+    **_rows(*_SAMPLES, {"fid@1": generative.frechet_distance}, _SAMPLE_COUNT),
+    **_rows(
+        *_SAMPLES,
+        {"kid@1": generative.kernel_distance},
+        _SAMPLE_COUNT,
+        Param("seed", "int", 0, 0, 2**32 - 1),
+    ),
 }
 
 

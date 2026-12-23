@@ -8,6 +8,10 @@ throwaway environment. This script is run by hand; nothing imports it.
     uvx --with scikit-learn==1.7.2 python scripts/gen_evaluation_vectors.py regression
     uvx --with rouge-score==0.1.2 --with torchmetrics==1.8.2 --with sacrebleu==2.6.0 \
         --with dagnam-contracts==0.5.0 python scripts/gen_evaluation_vectors.py text
+    uvx --with torchmetrics==1.8.2 python scripts/gen_evaluation_vectors.py vision
+    uvx --with scikit-learn==1.7.2 python scripts/gen_evaluation_vectors.py retrieval
+    uvx --with scikit-learn==1.7.2 --with scipy==1.16.2 \
+        python scripts/gen_evaluation_vectors.py generative
 
 Read the diff it leaves: a changed value is a disagreement with the reference.
 
@@ -134,7 +138,91 @@ def text() -> tuple[dict[str, Oracle], list[str]]:
     }, ["rouge-score", "torchmetrics", "sacrebleu"]
 
 
-GROUPS = {"classification": classification, "regression": regression, "text": text}
+def vision() -> tuple[dict[str, Oracle], list[str]]:
+    import torch
+    from torchmetrics.functional import image
+    from torchmetrics.functional.classification import (
+        multiclass_accuracy,
+        multiclass_f1_score,
+        multiclass_jaccard_index,
+    )
+
+    def masks(measure: Callable[..., Any], **options: Any) -> Oracle:
+        def oracle(p: Any, r: Any, params: dict[str, Any]) -> float:
+            predicted, truth = torch.tensor(p), torch.tensor(r)
+            classes = int(max(predicted.max(), truth.max())) + 1
+            ignore = params.get("ignore_index")
+            return float(measure(predicted, truth, classes, ignore_index=ignore, **options))
+
+        return oracle
+
+    def images(measure: Callable[..., Any]) -> Oracle:
+        def oracle(p: Any, r: Any, params: dict[str, Any]) -> float:
+            predicted = torch.tensor(p, dtype=torch.float64)
+            truth = torch.tensor(r, dtype=torch.float64)
+            return float(measure(predicted, truth))
+
+        return oracle
+
+    return {
+        "mean-iou@1": masks(multiclass_jaccard_index, average="macro"),
+        "dice@1": masks(multiclass_f1_score, average="macro"),
+        "pixel-accuracy@1": masks(multiclass_accuracy, average="micro"),
+        "reconstruction-mse@1": images(lambda p, t: ((p - t) ** 2).mean()),
+        "psnr@1": images(lambda p, t: image.peak_signal_noise_ratio(p, t, data_range=1.0)),
+        "ssim@1": images(
+            lambda p, t: image.structural_similarity_index_measure(p, t, data_range=1.0)
+        ),
+    }, ["torchmetrics"]
+
+
+def retrieval() -> tuple[dict[str, Oracle], list[str]]:
+    import numpy as np
+    from sklearn import metrics as sk
+    from sklearn.metrics.pairwise import cosine_similarity
+
+    def recall(p: Any, r: Any, params: dict[str, Any]) -> float:
+        rows = np.arange(len(p))
+        return sk.top_k_accuracy_score(rows, cosine_similarity(p, r), k=params["k"])
+
+    def ndcg(p: Any, r: Any, params: dict[str, Any]) -> float:
+        return sk.ndcg_score(np.eye(len(p)), cosine_similarity(p, r), k=params["k"])
+
+    # No library scores a cut-off MRR or a triplet as defined here: those stay hand-computed.
+    return {"pair-recall@1": recall, "ndcg@1": ndcg}, ["scikit-learn"]
+
+
+def generative() -> tuple[dict[str, Oracle], list[str]]:
+    import numpy as np
+    from scipy.linalg import sqrtm
+    from sklearn.metrics.pairwise import polynomial_kernel
+
+    def fid(p: Any, r: Any, params: dict[str, Any]) -> float:
+        first, second = np.cov(p, rowvar=False), np.cov(r, rowvar=False)
+        gap = np.mean(p, axis=0) - np.mean(r, axis=0)
+        root = np.real(sqrtm(first @ second))
+        return float(gap @ gap + np.trace(first + second - 2 * root))
+
+    def kid(p: Any, r: Any, params: dict[str, Any]) -> float:
+        # Equal sides no larger than a subset: every subset is the whole set.
+        size = len(p)
+        within = sum(
+            (k.sum() - np.trace(k)) / (size * (size - 1))
+            for k in (polynomial_kernel(p), polynomial_kernel(r))
+        )
+        return float(within - 2 * polynomial_kernel(p, r).mean())
+
+    return {"fid@1": fid, "kid@1": kid}, ["scipy", "scikit-learn"]
+
+
+GROUPS = {
+    "classification": classification,
+    "regression": regression,
+    "text": text,
+    "vision": vision,
+    "retrieval": retrieval,
+    "generative": generative,
+}
 
 
 def main(group: str) -> None:
