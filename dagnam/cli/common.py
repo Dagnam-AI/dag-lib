@@ -13,6 +13,8 @@ import sys
 import time
 from typing import TYPE_CHECKING, NoReturn
 
+from dagnam._core.text import sanitize_terminal_text
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -330,7 +332,7 @@ def run_command(args: argparse.Namespace) -> int:
         args.func(args)
     except KeyboardInterrupt as exc:
         for note in getattr(exc, "__notes__", ()):
-            print(note, file=sys.stderr)
+            print(sanitize_terminal_text(note), file=sys.stderr)  # it can name a server id
         return 130
     except BrokenPipeError:
         # Downstream pipe closed (e.g. `dagnam ... | head`): exit quietly, and

@@ -466,8 +466,8 @@ def test_confirm_destructive_mismatch_exits_1(
 def test_an_interrupt_prints_what_it_left_behind(capsys: StrCapture) -> None:
     def interrupted(_args: argparse.Namespace) -> None:
         exc = KeyboardInterrupt()
-        exc.add_note("draft version v1 is kept")
+        exc.add_note("draft version \x1b]0;x\x07v1 is kept")  # the id is the server's
         raise exc
 
     assert common.run_command(argparse.Namespace(func=interrupted)) == 130
-    assert "draft version v1 is kept" in capsys.readouterr().err
+    assert capsys.readouterr().err == "draft version ]0;xv1 is kept\n"
