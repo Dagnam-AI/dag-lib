@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import import_module
 from itertools import count
@@ -267,6 +268,70 @@ def test_an_interrupt_still_hears_the_calls_already_sent(
     paid = [0, 1, 2] if third_row_sent else [0, 1]
     assert sorted(sent) == [f"q{i}" for i in paid]
     assert sorted(landed) == [0, *paid]  # q0 twice: Ctrl+C cut its first report short
+
+
+def test_a_call_whose_future_an_interrupt_lost_is_still_heard(
+    monkeypatch: PytestMonkeyPatch,
+) -> None:
+    """Ctrl+C can land after the call is submitted and before the replay keeps its future."""
+    frontier = sys.modules["dagnam.audit.frontier"]
+    sent = threading.Event()
+
+    class _LosesTheFuture(ThreadPoolExecutor):
+        @override
+        def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+            super().submit(fn, *args, **kwargs)
+            assert sent.wait(timeout=30.0)
+            raise KeyboardInterrupt
+
+    def post(_session: requests.Session, _url: str, **_kwargs: Any) -> Any:
+        sent.set()
+        body = {"choices": [{"message": {"content": "ok"}}]}
+        return SimpleNamespace(status_code=200, json=lambda: body, raise_for_status=lambda: None)
+
+    landed: list[int] = []
+    monkeypatch.setattr(frontier, "ThreadPoolExecutor", _LosesTheFuture)
+    monkeypatch.setattr(requests.Session, "post", post)
+    with pytest.warns(UserWarning, match="Interrupted"), pytest.raises(KeyboardInterrupt):
+        replay_holdout(ENDPOINT, _rows(1), on_result=lambda index, *_: landed.append(index))
+    assert landed == [0]
+
+
+def test_a_second_interrupt_during_the_wait_keeps_the_answers_that_arrive(
+    monkeypatch: PytestMonkeyPatch, stop_seen: threading.Event
+) -> None:
+    frontier = sys.modules["dagnam.audit.frontier"]
+    real = frontier.as_completed
+    waits = count()
+
+    def interrupted_again(futures: Any) -> Any:
+        if next(waits):  # the wait that follows the first interrupt
+            raise KeyboardInterrupt
+        return real(futures)
+
+    second_sent = threading.Event()
+
+    def post(_session: requests.Session, _url: str, **kwargs: Any) -> Any:
+        if kwargs["json"]["messages"][-1]["content"] == "q1":
+            second_sent.set()
+            assert stop_seen.wait(timeout=30.0)  # still in flight at both interrupts
+        else:
+            assert second_sent.wait(timeout=30.0)
+        body = {"choices": [{"message": {"content": "ok"}}]}
+        return SimpleNamespace(status_code=200, json=lambda: body, raise_for_status=lambda: None)
+
+    landed: list[int] = []
+
+    def on_result(index: int, _answer: str | None, _ms: float) -> None:
+        landed.append(index)
+        if landed == [0]:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(frontier, "as_completed", interrupted_again)
+    monkeypatch.setattr(requests.Session, "post", post)
+    with pytest.warns(UserWarning, match="Interrupted"), pytest.raises(KeyboardInterrupt):
+        replay_holdout(ENDPOINT, _rows(2), concurrency=2, on_result=on_result)
+    assert sorted(landed) == [0, 0, 1]
 
 
 def test_a_failing_result_callback_stops_the_replay_without_an_interrupt_notice(

@@ -37,7 +37,13 @@ below, and these changes made after 0.26.0rc2.
   NaN already did. An export where more than 5% of the rows are malformed is refused whole.
 - A Ctrl+C that arrives while an audit replay is writing down an answer no longer loses it, so a
   rerun does not pay for that row again. `replay_holdout` reports such a row a second time, so an
-  `on_result` callback must accept the same row twice.
+  `on_result` callback must accept the same row twice. The same now holds for a Ctrl+C that lands
+  just as a call is sent, and for a second Ctrl+C while the replay waits for the calls in flight.
+- A wrong value for a flag with fixed choices (`--optimizer-state weights`) is reported as that
+  flag's value, not as an unknown subcommand.
+- `dagnam.load_sources` pools a built-in dataset with a `label_map` when its class names are listed
+  only in the analysis of its target column or as its class folders, instead of refusing it or
+  numbering the classes by the declared column values.
 
 ### Security
 

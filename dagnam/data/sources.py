@@ -28,7 +28,7 @@ from dagnam.data.load import load_dataset
 from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import collect_audio_files
 from dagnam.data.loaders.csv import FEATURE_ROLES, TARGET_ROLES
-from dagnam.data.loaders.media import discover_class_folders, scan_class_samples
+from dagnam.data.loaders.media import SPLIT_NAMES, discover_class_folders, scan_class_samples
 from dagnam.data.plan import PlanSource, parse_plan
 from dagnam.data.pool import DataPool, LoadedSource, NativeRow
 
@@ -254,25 +254,39 @@ def _load_native(source: PlanSource, dataset: DagnamDataset) -> LoadedSource:
 
 
 def _class_names(source: PlanSource, dataset: DagnamDataset) -> list[str]:
-    """A built-in dataset's class names: its own list, else its declared target values."""
-    return dataset.class_names or _declared_classes(source, dataset)
+    """A built-in dataset's class names; native class ``i`` is entry ``i``.
 
-
-def _declared_classes(source: PlanSource, dataset: DagnamDataset) -> list[str]:
-    """The ``values`` the dataset declares for its target column: native class ``i`` is entry ``i``."""
+    The platform's rule, so both sides number alike: the dataset's own list, else the values
+    analysis read from the target column, else its class folders (unless they are split folders),
+    else the values its ``columns`` declare for the target.
+    """
+    if dataset.class_names:
+        return dataset.class_names
+    raw_schema = dataset.raw_meta.get("feature_schema")
+    schema = raw_schema if isinstance(raw_schema, dict) else {}
+    raw_analysed = schema.get("class_values")
+    analysed = raw_analysed if isinstance(raw_analysed, dict) else {}
     raw_columns = dataset.raw_meta.get("columns")
     entries = raw_columns if isinstance(raw_columns, list) else []
-    values = {
+    declared = {
         str(entry.get("name")): entry.get("values") for entry in entries if isinstance(entry, dict)
     }
     target = str(source.binding.get("target_column"))
-    if target not in values:
+    if target not in declared and target not in analysed:
         # The binding may carry a generic name; the dataset's column roles say which is the target.
         raw_roles = dataset.raw_meta.get("column_roles")
         roles = raw_roles if isinstance(raw_roles, dict) else {}
         target = next((name for name, role in roles.items() if role in TARGET_ROLES), "")
-    found = values.get(target)
-    return [str(value) for value in found] if isinstance(found, list) else []
+    folders = _texts(schema.get("classes"))
+    if any(name.lower() in SPLIT_NAMES for name in folders):
+        folders = []
+    return _texts(analysed.get(target)) or folders or _texts(declared.get(target))
+
+
+def _texts(values: object) -> list[str]:
+    return (
+        [str(value) for value in cast("list[object]", values)] if isinstance(values, list) else []
+    )
 
 
 # -- which rows go where ------------------------------------------------------

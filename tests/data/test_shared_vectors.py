@@ -30,14 +30,6 @@ def _cases(name: str) -> list[dict[str, Any]]:
 
 _TEXT = _cases("text_hash_1.json")
 _CLASSES = _cases("class_list.json")
-# The platform takes these from ``feature_schema`` and sends the list with the run
-# (``target_transform.params.classes``); the library does not read ``feature_schema`` for it.
-_FROM_THE_RUN = {
-    "analysed values of the target column, before folders and declared values",
-    "class folders, before declared values",
-    "class folders need no target",
-}
-_OWN_RULE = [case for case in _CLASSES if case["name"] not in _FROM_THE_RUN]
 
 
 @pytest.mark.parametrize("case", _TEXT, ids=[case["name"] for case in _TEXT])
@@ -56,7 +48,7 @@ def test_the_runs_class_list_numbers_each_class_by_its_position(case: dict[str, 
     assert encode_target_series(series, None, binding).tolist() == list(range(len(classes)))[::-1]
 
 
-@pytest.mark.parametrize("case", _OWN_RULE, ids=[case["name"] for case in _OWN_RULE])
+@pytest.mark.parametrize("case", _CLASSES, ids=[case["name"] for case in _CLASSES])
 def test_a_built_in_datasets_own_class_list_is_the_shared_one(case: dict[str, Any]) -> None:
     source = SimpleNamespace(binding={"target_column": case["target"]})
     dataset = SimpleNamespace(
@@ -66,7 +58,3 @@ def test_a_built_in_datasets_own_class_list_is_the_shared_one(case: dict[str, An
     found = sources._class_names(cast("PlanSource", source), cast("DagnamDataset", dataset))
 
     assert found == case["classes"]
-
-
-def test_the_cases_left_to_the_run_exist() -> None:
-    assert {case["name"] for case in _CLASSES} >= _FROM_THE_RUN
