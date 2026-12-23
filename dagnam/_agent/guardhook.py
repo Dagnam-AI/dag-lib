@@ -1,4 +1,4 @@
-"""Cross-platform PreToolUse hook: block un-confirmed costly Dagnam commands.
+"""PreToolUse hook: block un-confirmed costly Dagnam commands.
 
 Reads the harness hook event (JSON on stdin) and, if the Bash command runs a costly
 Dagnam action (deploying a model version, creating or deleting a deployment, training
@@ -30,8 +30,8 @@ import re
 import sys
 
 # Costly actions in BOTH the CLI verb shape and the Python SDK shape. re.DOTALL so a
-# newline between ``dagnam`` and the action (a multi-line or line-continuation
-# command) cannot hide it from the deny check.
+# newline between ``dagnam`` and the action (a multi-line command) cannot hide it from the
+# deny check; ``main`` joins line continuations first, as the shell does.
 _COSTLY = re.compile(
     r"\bdagnam\b.*\b(?:"
     r"deployments?\s+(?:create|delete|deploy-version)"  # CLI: dagnam deployments deploy-version
@@ -46,7 +46,7 @@ _COSTLY = re.compile(
     r"|(?:resume|restart|restore_checkpoint)\s*\("  # SDK: dagnam.resume(jid), restart(jid), ...
     r"|create_training_job|create_deployment|deploy_model_version"  # client method shapes
     r"|resume_training_job|restart_training_job|restore_from_checkpoint|finalize_hub_model"
-    r"|visibility\s*=\s*[\\'\"]*public"  # any public create/upload (quotes/escapes optional)
+    r"|visibility(?:\s*=\s*|\s+)[\\'\"]*public"  # any public create/upload (quotes/escapes optional)
     r")",
     re.DOTALL,
 )
@@ -67,7 +67,7 @@ def main() -> int:
     """Entry point of the installed hook. Exit code 2 blocks the command, 0 lets it run."""
     try:
         event = json.load(sys.stdin)
-        command = str(event.get("tool_input", {}).get("command", ""))
+        command = str(event.get("tool_input", {}).get("command", "")).replace("\\\n", "")
     except (json.JSONDecodeError, AttributeError, ValueError):
         return 0  # fail-open
     if _COSTLY.search(command) and not _CONFIRMED.search(command):

@@ -682,7 +682,9 @@ dagnam agent install
 
 By default this **auto-detects** the agent harnesses you have installed (Claude Code
 via `~/.claude`, Codex via `~/.codex` / `~/.agents`), shows exactly what it will write,
-and asks before proceeding. Flags for explicit / non-interactive (CI) installs:
+and asks before proceeding. `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, when set, are used in place
+of `~/.claude` and `~/.codex`, here and everywhere below. Flags for explicit /
+non-interactive (CI) installs:
 
 | Flag | Effect |
 | --- | --- |
@@ -700,28 +702,36 @@ It is idempotent and reversible — re-running updates in place, and
   harness's auto-discovered skills directory (`~/.claude/skills/dagnam`,
   `~/.agents/skills/dagnam`). Versions are stamped to match the installed SDK, so the
   skill never drifts from the CLI/SDK it documents.
-- **Claude Code:** the `PreToolUse` guard hook, added to `~/.claude/settings.json`, and a
-  copy of the plugin (the `dagnam-runner` subagent, which drives long train→watch→deploy
-  loops in an isolated context) under `~/.claude/plugins/dagnam`. Claude Code does not load
-  that folder by itself; for the subagent, use the marketplace below.
+- **Claude Code:** the `PreToolUse` guard hook, added to `~/.claude/settings.json`. The
+  plugin files are also copied to `~/.claude/plugins/dagnam`, which Claude Code does not load
+  by itself.
 - **Codex:** skill metadata (`openai.yaml`) plus the guard hook, added to
   `~/.codex/hooks.json`. **Codex does not run a new hook until you trust it:** approve it
   when Codex asks at its next start.
 
 The hook is merged in: your other settings and hooks are kept, and a file that cannot be read
-as JSON hook configuration is left untouched and the install stops.
+as JSON hook configuration is left untouched and the command stops. Uninstalling moves any
+hook you added after it, so Codex asks you to trust that one again.
+
+The hook runs the Python you installed from. Run `dagnam agent uninstall` before removing that
+environment, and `dagnam agent install` again after recreating it: without the interpreter
+nothing is blocked.
 
 **Dry-run / preview-by-default guardrail.** Read, build, generate, and preview actions
 run freely. Anything that **spends money, is irreversible, or is public** — creating a
 training job or deployment, deleting a project/job/deployment, or publishing to the hub
 — is gated: the agent must show an execution plan and get your explicit confirmation
-first. This is enforced behaviorally by the skill and hardened by a cross-platform
-`PreToolUse` hook (`python -m dagnam._agent.guardhook`), which blocks with exit code 2 and
-is **fail-open**, so it can never wedge the agent.
+first. This is enforced behaviorally by the skill and hardened by a `PreToolUse` hook
+(`python -m dagnam._agent.guardhook`), which blocks with exit code 2 and is **fail-open**, so
+it can never wedge the agent.
 
-**Second door (Claude plugin marketplace).** The repository also exposes a
-`.claude-plugin/marketplace.json`, so Claude Code users can `/plugin install` the
-`dagnam-runner` subagent and guard hook directly from the repo.
+The hook is a safety net with limits:
+
+- It checks a fixed list of commands, not every destructive one: for example,
+  `dagnam projects bulk-delete` and `dagnam hub delete` are not on it.
+- In Claude Code on Windows it covers only the Bash tool, with Git Bash installed. Without Git
+  Bash, and for the PowerShell tool, nothing is blocked. Codex on Windows has not been tested.
+- A project whose `.claude/settings.json` sets `disableAllHooks` turns it off.
 
 ## Reliability
 

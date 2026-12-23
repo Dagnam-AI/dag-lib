@@ -34,11 +34,13 @@ def cmd_agent_install(args: argparse.Namespace) -> None:
         print("Aborted. Nothing was installed.")
         return
     method = "symlink" if args.symlink else "copy"
+    done: list[str] = []
     try:
         for h in targets:
             _install.install_harness(h, method=method)
-    except ValueError as exc:
-        error(str(exc))
+            done.append(h)
+    except (OSError, ValueError) as exc:
+        error(f"{exc}" + (f" Already installed for: {', '.join(done)}." if done else ""))
     print(f"Installed the Dagnam skill for: {', '.join(targets)}")
     if "codex" in targets:
         print(
@@ -57,8 +59,11 @@ def cmd_agent_uninstall(args: argparse.Namespace) -> None:
     ).strip().lower() not in ("y", "yes"):
         print("Aborted. Nothing was removed.")
         return
-    for h in targets:
-        _install.uninstall_harness(h)
+    try:
+        for h in targets:
+            _install.uninstall_harness(h)
+    except (OSError, ValueError) as exc:
+        error(str(exc))
     print(f"Removed the Dagnam skill from: {', '.join(targets)}")
 
 

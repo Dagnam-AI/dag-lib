@@ -11,9 +11,12 @@ from dataclasses import dataclass, field
 from importlib import resources
 from importlib.metadata import PackageNotFoundError, version
 import json
+import os
 from pathlib import Path
 import shutil
+import stat
 import sys
+import tempfile
 from typing import cast
 
 Harness = str  # "claude" | "codex"
@@ -86,26 +89,35 @@ def package_version() -> str:
         return __version__
 
 
+def _claude_home() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or _home() / ".claude")
+
+
+def _codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or _home() / ".codex")
+
+
 def detect_harnesses() -> list[Harness]:
-    """Return installed harnesses in stable order. Claude -> ~/.claude; Codex -> ~/.codex or ~/.agents."""
-    home = _home()
+    """Return installed harnesses in stable order.
+
+    Claude -> ``CLAUDE_CONFIG_DIR`` or ~/.claude; Codex -> ``CODEX_HOME`` or ~/.codex, or ~/.agents.
+    """
     found: list[Harness] = []
-    if (home / ".claude").exists():
+    if _claude_home().exists():
         found.append("claude")
-    if (home / ".codex").exists() or (home / ".agents").exists():
+    if _codex_home().exists() or (_home() / ".agents").exists():
         found.append("codex")
     return found
 
 
 def _skill_dest(harness: Harness) -> Path:
-    home = _home()
     if harness == "claude":
-        return home / ".claude" / "skills" / "dagnam"
-    return home / ".agents" / "skills" / "dagnam"  # codex
+        return _claude_home() / "skills" / "dagnam"
+    return _home() / ".agents" / "skills" / "dagnam"  # codex
 
 
 def _claude_plugin_dir() -> Path:
-    return _home() / ".claude" / "plugins" / "dagnam"
+    return _claude_home() / "plugins" / "dagnam"
 
 
 def plan_for(harness: Harness) -> InstallPlan:
@@ -162,8 +174,8 @@ def _stamp_version(path: Path, key: str = "version") -> None:
 def _hook_config(harness: Harness) -> Path:
     """The user file each harness reads hooks from."""
     if harness == "claude":
-        return _home() / ".claude" / "settings.json"
-    return _home() / ".codex" / "hooks.json"
+        return _claude_home() / "settings.json"
+    return _codex_home() / "hooks.json"
 
 
 def _read_hook_config(path: Path) -> tuple[dict[str, object], dict[str, object], list[object]]:
@@ -186,8 +198,8 @@ def _read_hook_config(path: Path) -> tuple[dict[str, object], dict[str, object],
             if isinstance(pre, list):
                 return config, events, cast("list[object]", pre)
     raise ValueError(
-        f"{path} is not a hook configuration this can read, so the Dagnam guard was not added. "
-        "Fix the file and run `dagnam agent install` again."
+        f"{path} is not a hook configuration this can read, so the Dagnam guard in it was not "
+        "changed. Fix the file and run the command again."
     )
 
 
@@ -212,16 +224,69 @@ def _without_guard(groups: list[object]) -> list[object]:
 
 
 def _write_hook_config(path: Path, config: dict[str, object]) -> None:
+    """Replace ``path`` in one step, so a failure part way cannot empty the user's file.
+
+    Raises ``ValueError`` for a number JSON cannot carry and ``OSError`` if the file cannot be
+    replaced; either way it is left as it was.
+    """
+    try:
+        text = json.dumps(config, indent=2, ensure_ascii=False, allow_nan=False)
+    except ValueError as exc:
+        raise ValueError(
+            f"{path} holds a number that cannot be written back as JSON, so the Dagnam guard in "
+            "it was not changed. Fix the file and run the command again."
+        ) from exc
+    # A lone surrogate, valid in JSON only as an escape, has no UTF-8 form: write the escape back.
+    data = (text + "\n").encode("utf-8", "backslashreplace")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    target = path.resolve()  # write through a symlink, which stays a symlink
+    mode = None
+    if target.exists():
+        if not os.access(target, os.W_OK):  # a rename would get past a read-only file
+            raise PermissionError(f"{path} is read-only, so the Dagnam guard was not changed.")
+        mode = stat.S_IMODE(target.stat().st_mode)
+    handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+    temporary = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        if mode is not None:
+            temporary.chmod(mode)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _with_guard(groups: list[object]) -> list[object]:
+    """``groups`` with the current guard where the old one was, else at the end.
+
+    Codex records its trust in a hook by the hook's position, so no other hook may move.
+    """
+    handler: dict[str, object] = {"type": "command", "command": _guard_command()}
+    ours: dict[str, object] = {"matcher": "Bash", "hooks": [handler]}
+    for at, group in enumerate(groups):
+        rest = _without_guard([group])
+        if rest == [group]:
+            continue
+        after = _without_guard(groups[at + 1 :])  # drops any second copy
+        if not rest:
+            return [*groups[:at], ours, *after]
+        shared = cast("dict[str, object]", group)
+        if shared.get("matcher") in (None, "", "*", "Bash"):
+            handlers = cast("list[object]", shared["hooks"])
+            swapped = [handler if _is_guard_hook(hook) else hook for hook in handlers]
+            return [*groups[:at], {**shared, "hooks": swapped}, *after]
+        return [*groups[:at], *rest, *after, ours]  # that group never sees Bash
+    return [*groups, ours]
 
 
 def _add_guard_hook(harness: Harness) -> Path:
     """Put the guard in the harness's hook config, once, keeping every other setting."""
     path = _hook_config(harness)
     config, hooks, pre = _read_hook_config(path)
-    handler = {"type": "command", "command": _guard_command()}
-    hooks["PreToolUse"] = [*_without_guard(pre), {"matcher": "Bash", "hooks": [handler]}]
+    hooks["PreToolUse"] = _with_guard(pre)
     _write_hook_config(path, config)
     return path
 
@@ -230,16 +295,19 @@ def _remove_guard_hook(harness: Harness) -> list[Path]:
     """Take the guard out of the harness's hook config; returns the file if it changed.
 
     So an uninstall does not leave a hook firing against a module that is about to go.
+    Raises ``ValueError`` or ``OSError``, as installing does, if it may still be in there.
     """
     path = _hook_config(harness)
-    try:
-        config, hooks, pre = _read_hook_config(path)
-    except ValueError:
-        return []
+    config, hooks, pre = _read_hook_config(path)
     kept = _without_guard(pre)
     if kept == pre:
         return []
-    hooks["PreToolUse"] = kept
+    if kept:
+        hooks["PreToolUse"] = kept
+    else:
+        del hooks["PreToolUse"]
+        if not hooks:
+            del config["hooks"]
     _write_hook_config(path, config)
     return [path]
 
@@ -260,7 +328,8 @@ def _install_codex_extras(wrote: list[Path]) -> None:
 def install_harness(harness: Harness, *, method: str = "copy") -> InstallResult:
     """Install the skill, the adapter files and the guard hook for one harness. Idempotent.
 
-    Raises ``ValueError``, with nothing installed, if the harness's hook config cannot be read.
+    Raises ``ValueError`` or ``OSError``, with nothing installed, if the harness's hook config
+    cannot be read or written.
     """
     config = _add_guard_hook(harness)  # first, so a refusal leaves nothing half installed
     dest = _skill_dest(harness)
@@ -280,8 +349,8 @@ def install_harness(harness: Harness, *, method: str = "copy") -> InstallResult:
 def _stamp_claude_guard_interpreter(guard_path: Path) -> None:
     """Pin the copied plugin's guard hook to the current interpreter.
 
-    The bundled asset runs whatever ``python`` is on PATH (the marketplace install has nothing
-    better); this copy uses the same command as the user's hook config.
+    The bundled asset runs whatever ``python`` is on PATH; this copy uses the same command as
+    the user's hook config.
     """
     data = json.loads(guard_path.read_text(encoding="utf-8"))
     data["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = _guard_command()
@@ -289,8 +358,12 @@ def _stamp_claude_guard_interpreter(guard_path: Path) -> None:
 
 
 def uninstall_harness(harness: Harness) -> list[Path]:
-    """Remove what ``install_harness`` wrote for a harness. Returns removed paths. Idempotent."""
-    removed: list[Path] = []
+    """Remove what ``install_harness`` wrote for a harness. Returns removed paths. Idempotent.
+
+    Raises ``ValueError`` or ``OSError``, with nothing removed, if the guard cannot be taken out
+    of the harness's hook config.
+    """
+    removed = _remove_guard_hook(harness)  # first, so a refusal leaves nothing half removed
     dest = _skill_dest(harness)
     if _remove_dest(dest):
         removed.append(dest)
@@ -299,5 +372,4 @@ def uninstall_harness(harness: Harness) -> list[Path]:
         if plugin_dir.exists():
             shutil.rmtree(plugin_dir)
             removed.append(plugin_dir)
-    removed.extend(_remove_guard_hook(harness))
     return removed
