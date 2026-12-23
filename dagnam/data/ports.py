@@ -50,7 +50,8 @@ def input_arrays(source: PlanSource, df: pl.DataFrame) -> Named:
     """One array per named input of ``source``, in the plan's order.
 
     Raises:
-        DataPlanError: a listed column is missing, or a number column is not numbers.
+        DataPlanError: a listed column is missing, or a number column is not numbers
+            or has a missing or infinite value.
     """
     arrays: Named = {}
     for field in source.inputs:
@@ -71,7 +72,15 @@ def input_arrays(source: PlanSource, df: pl.DataFrame) -> Named:
                 f"Source {source.position}: input {field.name!r} takes numbers, "
                 f"but column(s) {words} are not numbers."
             )
-        arrays[field.name] = np.asarray(df.select(wanted).to_numpy(), dtype=np.float32)
+        array = np.asarray(df.select(wanted).to_numpy(), dtype=np.float32)
+        # An empty cell comes out as NaN, which would turn the loss and the weights into NaN.
+        usable = np.isfinite(array).all(axis=0).tolist()
+        if gaps := [column for column, ok in zip(wanted, usable, strict=True) if not ok]:
+            raise DataPlanError(
+                f"Source {source.position}: input {field.name!r} has missing or infinite "
+                f"values in column(s) {gaps}."
+            )
+        arrays[field.name] = array
     return arrays
 
 

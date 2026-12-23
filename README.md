@@ -248,7 +248,7 @@ columns, for example). Each batch of `to_pytorch_loader` is then `(inputs, targe
 is a dictionary from input name to tensor, so the model is called as `model(**inputs)`. Pooled
 sources must give the same inputs, with the same transforms and the same number columns in the same
 order. This form loads from table files (CSV, TSV, JSON, JSONL) and in PyTorch only; anything else
-raises `dagnam.DataPlanError`.
+raises `dagnam.DataPlanError`, as does a missing or infinite value in one of the number columns.
 
 ### Supported Dataset Formats
 

@@ -75,6 +75,24 @@ def test_a_number_column_that_is_not_numbers_is_refused_not_dropped() -> None:
         input_arrays(_ports(words), frame)
 
 
+@pytest.mark.parametrize(
+    ("column", "values"),
+    [
+        ("price", [1.0, None, 3.0]),
+        ("weight", [10, None, 30]),
+        ("price", [1.0, float("inf"), 3.0]),
+        ("price", [1.0, float("nan"), 3.0]),
+    ],
+)
+def test_a_missing_or_infinite_number_is_refused_and_names_its_column(
+    column: str, values: list[float | None]
+) -> None:
+    frame = FRAME.with_columns(pl.Series(column, values))
+    expected = rf"Source 0: input 'numbers' has missing or infinite .* \['{column}'\]"
+    with pytest.raises(DataPlanError, match=expected):
+        input_arrays(_ports(), frame)
+
+
 def test_named_inputs_load_from_a_table_file_only() -> None:
     require_table(_ports(), "CSV", native=False)
     for stored, native in [("image_folder", False), ("audio_folder", False), ("csv", True)]:
