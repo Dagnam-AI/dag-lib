@@ -33,6 +33,7 @@ CALLS: list[tuple[str, str, Callable[[DagnamClient], object]]] = [
     ("POST", EVALUATIONS, lambda c: c.create_evaluation({"project_id": "p"})),
     ("GET", f"{EVALUATIONS}/e1", lambda c: c.get_evaluation("e1")),
     ("GET", VERSION_EVALUATIONS, lambda c: c.list_version_evaluations("v1")),
+    ("GET", f"{EVALUATIONS}/scorers", lambda c: c.list_evaluation_scorers({"version_id": "v"})),
 ]
 
 
@@ -53,6 +54,14 @@ def test_the_catalogue_is_paged_by_cursor(client: DagnamClient, rmock: RequestsM
     rmock.get(CATALOG, json={"items": []})
     client.list_foundation_catalog(cursor="next", limit=5)
     assert rmock.last_request.qs == {"cursor": ["next"], "limit": ["5"]}
+
+
+def test_the_scorer_listing_names_its_subject_and_split(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.get(f"{EVALUATIONS}/scorers", json={"offered": []})
+    client.list_evaluation_scorers({"catalogue_id": "c1", "dataset_split": "test"})
+    assert rmock.last_request.qs == {"catalogue_id": ["c1"], "dataset_split": ["test"]}
 
 
 def test_a_run_is_created_with_its_compute_choice(

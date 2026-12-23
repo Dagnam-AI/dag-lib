@@ -124,6 +124,7 @@
 /v2/training/compute-options
 /v2/training/estimate-resources
 /v2/training/evaluations
+/v2/training/evaluations/scorers
 /v2/training/evaluations/{run_id}
 /v2/training/foundation-runs
 /v2/training/foundation-runs/{run_id}

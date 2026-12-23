@@ -274,6 +274,8 @@ def _http_report(exc: BaseException) -> ErrorReport:
             ],
         )
     if code in (400, 422):
+        if api_exc.code:
+            fields = [*fields, ("Code", api_exc.code)]
         return ErrorReport(
             title=f"the request was rejected by the API (HTTP {code})",
             fields=fields,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+import json
 from typing import TYPE_CHECKING
 
 import httpx
@@ -32,6 +33,7 @@ CALLS: list[tuple[str, str, Callable[[AsyncDagnamClient], Awaitable[object]]]] =
     ("POST", EVALUATIONS, lambda c: c.create_evaluation({"project_id": "p"})),
     ("GET", f"{EVALUATIONS}/e1", lambda c: c.get_evaluation("e1")),
     ("GET", VERSION_EVALUATIONS, lambda c: c.list_version_evaluations("v1")),
+    ("GET", f"{EVALUATIONS}/scorers", lambda c: c.list_evaluation_scorers({"version_id": "v"})),
 ]
 
 
@@ -89,3 +91,25 @@ async def test_a_retried_create_keeps_its_idempotency_key(
     assert await call(client) == {"a": 1}
     first, second = (c.request.headers["Idempotency-Key"] for c in route.calls)
     assert first == second
+
+
+@pytest.mark.parametrize("key", ["version_id", "catalogue_id", "training_job_id"])
+async def test_each_subject_form_is_sent_as_given(
+    client: AsyncDagnamClient, mock: RespxMockRouter, key: str
+) -> None:
+    route = mock.post(EVALUATIONS).mock(return_value=httpx.Response(201, json={"run_id": "e1"}))
+    await client.create_evaluation({"subject": {key: "x"}})
+    assert json.loads(route.calls[-1].request.content) == {"subject": {key: "x"}}
+
+
+async def test_the_scorer_listing_names_its_subject_and_split(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    route = mock.get(f"{EVALUATIONS}/scorers").mock(
+        return_value=httpx.Response(200, json={"offered": []})
+    )
+    await client.list_evaluation_scorers({"training_job_id": "j1", "dataset_split": "test"})
+    assert dict(route.calls[-1].request.url.params) == {
+        "training_job_id": "j1",
+        "dataset_split": "test",
+    }

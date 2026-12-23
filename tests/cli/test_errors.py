@@ -319,6 +319,15 @@ def test_not_found_errors_suggest_list_command(exc: DagnamError, list_command: s
     assert list_command in out
 
 
+@pytest.mark.parametrize("status", [400, 422])
+def test_a_rejected_request_prints_its_code(status: int) -> None:
+    error = APIError(status, "no runner", code="evaluation_subject_unsupported")
+    out = errors_mod.render_error(error)
+    assert "no runner" in out
+    assert "evaluation_subject_unsupported" in out
+    assert "Code" not in errors_mod.render_error(APIError(status, "bad payload"))
+
+
 def test_hub_rule_error_prints_the_message_and_its_code() -> None:
     out = errors_mod.render_error(
         HubRuleError(409, "Still inspecting: w.safetensors", code="files_pending")

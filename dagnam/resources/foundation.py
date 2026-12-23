@@ -27,6 +27,9 @@ Fine-tune a curated base model with a shipped training recipe:
     )
     dagnam.foundation.get_run(run["run_id"])["status"]
 
+Scoring a model (``list_scorers``, ``evaluate``) is described in
+:mod:`dagnam.resources.evaluations`.
+
 Recipes and catalog entries come back exactly as served, and
 ``hyperparameters`` is forwarded exactly as given. That is the one design rule
 of this module: a recipe declares its own hyperparameters once, and both the
@@ -46,6 +49,17 @@ from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import RunFailedError
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject
+from dagnam.resources.evaluations import (
+    CatalogueRef,
+    RunRef,
+    Subject,
+    VersionRef,
+    evaluate,
+    evaluation_compute_options,
+    get_evaluation,
+    list_evaluations,
+    list_scorers,
+)
 
 # The job status values a run can settle on; everything else is still moving.
 _COMPLETED = "completed"
@@ -257,101 +271,19 @@ def wait_run(
         sleep(min(poll_seconds, remaining))
 
 
-def evaluate(
-    *,
-    project_id: str,
-    subject_version_id: str,
-    dataset_version_id: str,
-    dataset_split: str,
-    scorer_keys: list[str],
-    baseline_version_id: str | None = None,
-    scorer_params: JsonObject | None = None,
-    confirm_resource_warning: bool = False,
-    max_duration_seconds: int | None = None,
-    client: DagnamClient | None = None,
-    api_key: str | None = None,
-    api_url: str | None = None,
-) -> JsonObject:
-    """Score a registry model version against a held-out dataset split.
-
-    Each entry in ``scorer_keys`` must appear in the subject's (and, when
-    given, the baseline's) task contract compatibility list -- the API
-    verifies this at submit time rather than silently skipping an
-    incompatible scorer. Pass ``baseline_version_id`` to compare the subject
-    against a second, contract-compatible version in the same run.
-    ``max_duration_seconds`` caps the run (60 to 86,400; an hour when omitted).
-
-    Returns the created run: ``run_id``, ``training_job_id`` (follow the job
-    with the training APIs), and the ``resolved_params`` each scorer was
-    frozen with.
-
-    Raises:
-        APIError: an id in the request did not resolve to something this
-            caller may use (404, uniform for every id so it cannot be used to
-            probe for other people's projects, versions, or datasets), or the
-            specification did not bind -- an unready subject/baseline, a
-            baseline on a different task contract, an unsupported scorer, or
-            a dataset that does not satisfy the evaluation's requirements
-            (400).
-        QuotaExceededError: the account is at its concurrent-training limit.
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    payload: JsonObject = {
-        "project_id": project_id,
-        "subject_version_id": subject_version_id,
-        "baseline_version_id": baseline_version_id,
-        "dataset_version_id": dataset_version_id,
-        "dataset_split": dataset_split,
-        "scorer_keys": [str(key) for key in scorer_keys],
-        "scorer_params": scorer_params or {},
-        "confirm_resource_warning": confirm_resource_warning,
-    }
-    if max_duration_seconds is not None:
-        payload["max_duration_seconds"] = max_duration_seconds
-    return resolved.create_evaluation(payload)
-
-
-def get_evaluation(
-    run_id: str,
-    *,
-    client: DagnamClient | None = None,
-    api_key: str | None = None,
-    api_url: str | None = None,
-) -> JsonObject:
-    """Read back a frozen evaluation specification.
-
-    Raises:
-        EvaluationRunNotFoundError: no such run for this caller. The API
-            answers the same 404 for a run that does not exist and one that
-            belongs to someone else.
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.get_evaluation(run_id)
-
-
-def list_evaluations(
-    version_id: str,
-    *,
-    client: DagnamClient | None = None,
-    api_key: str | None = None,
-    api_url: str | None = None,
-) -> JsonObject:
-    """List the evaluation runs that score a registry model version.
-
-    Newest first, one page of at most 50. A version no run has scored answers
-    an empty ``items``, and is not an error.
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.list_version_evaluations(version_id)
-
-
 __all__ = [
+    "CatalogueRef",
+    "RunRef",
+    "Subject",
+    "VersionRef",
     "compute_options",
     "evaluate",
+    "evaluation_compute_options",
     "get_evaluation",
     "get_run",
     "list_bases",
     "list_evaluations",
     "list_recipes",
+    "list_scorers",
     "submit",
 ]

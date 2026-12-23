@@ -38,7 +38,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "deployments",
         ),
     ),
-    ("Training", ("training", "stream")),
+    ("Training", ("training", "stream", "evaluate", "evaluations")),
     ("Account", ("workspace", "plans", "usage", "profile", "config", "version", "agent")),
 )
 
@@ -66,6 +66,8 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "deployments": "Manage model deployments.",
     "training": "Create, inspect, and manage training jobs.",
     "stream": "Stream live training events.",
+    "evaluate": "Score a model on a dataset split.",
+    "evaluations": "Read evaluation runs.",
     "usage": "Show plan, usage, and remaining limits.",
     "profile": "View a user's public profile.",
     "config": "Inspect and update saved configuration.",

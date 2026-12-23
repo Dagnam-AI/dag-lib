@@ -35,6 +35,7 @@ _CATALOG_PATH = v2("/registry/foundation-catalog")
 _RECIPES_PATH = v2("/training/recipes")
 _RUNS_PATH = v2("/training/foundation-runs")
 _EVALUATIONS_PATH = v2("/training/evaluations")
+_SCORERS_PATH = v2("/training/evaluations/scorers")
 
 
 def raise_for_foundation_run(resp: ResponseLike, run_id: str | None = None) -> None:
@@ -147,6 +148,7 @@ class FoundationClientMixin(BaseDagnamClient):
         path: str,
         *,
         run_id: str | None = None,
+        params: QueryParams | None = None,
         json_body: JsonObject | None = None,
         idempotent: bool = False,
     ) -> JsonObject:
@@ -155,11 +157,16 @@ class FoundationClientMixin(BaseDagnamClient):
             method,
             path,
             raise_for=lambda r: raise_for_evaluation_run(r, run_id),
+            params=requests_query_params(params),
             json=json_body,
             allow_redirects=False,
             idempotent=idempotent,
         )
         return response_json_object(resp)
+
+    def list_evaluation_scorers(self, params: QueryParams) -> JsonObject:
+        """What can score one subject on one split. ``GET /v2/training/evaluations/scorers``."""
+        return self._evaluation_request("GET", _SCORERS_PATH, params=params)
 
     def create_evaluation(self, payload: JsonObject) -> JsonObject:
         """Submit an evaluation run. ``POST /v2/training/evaluations``.

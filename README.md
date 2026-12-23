@@ -410,6 +410,50 @@ The file is read in a separate Python process. A crafted checkpoint cannot put y
 memory or credentials in the output, but it can put this computer's Python install paths there,
 which may include your account name.
 
+## Evaluation
+
+### Scoring locally
+
+Score predictions you already hold, with the same metrics the platform uses. It needs no account
+and no network:
+
+```python
+from dagnam.evaluation import keys, score
+
+score("accuracy@1", [[0.9, 0.1], [0.2, 0.8]], [0, 0]).value  # 0.5
+keys()  # every scorer
+```
+
+`bleu@1` and `chrf@1` also need the `sacrebleu` package.
+
+### Evaluating on the platform
+
+A model version, a catalogue base model or a completed training run of a design can be scored on a
+dataset split. Listing the scorers that apply costs nothing:
+
+```bash
+dagnam evaluate --version VERSION_ID --dataset-version DATASET_VERSION_ID
+dagnam evaluate --version VERSION_ID --dataset-version DATASET_VERSION_ID \
+  --project PROJECT_ID --scorer accuracy@1
+dagnam evaluations show RUN_ID
+```
+
+With `--scorer`, the command shows the price and asks before it starts; `--yes` skips the question.
+Use `--catalogue ID` or `--run TRAINING_JOB_ID` for the other subjects.
+
+```python
+subject = dagnam.foundation.VersionRef(version_id)
+dagnam.foundation.list_scorers(subject, dataset_version_id)["offered"]
+run = dagnam.foundation.evaluate(
+    project_id=project_id,
+    subject=subject,
+    dataset_version_id=dataset_version_id,
+    dataset_split="test",
+    scorer_keys=["accuracy@1"],
+)
+dagnam.foundation.get_evaluation(run["run_id"])["results"]
+```
+
 ## Async Client
 
 Install the async extra:

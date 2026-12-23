@@ -17,5 +17,12 @@
 
 ## Evaluations
 
-- **[guardrail: costly]** `dagnam.foundation.evaluate(project_id=..., subject_version_id=..., dataset_version_id=..., dataset_split=..., scorer_keys=[...])`, then `get_evaluation(run_id)`.
-- `dagnam.foundation.list_evaluations(version_id)["items"]` — evaluation runs that score a version.
+The model is one of `VersionRef(version_id)` (registry), `CatalogueRef(catalogue_id)` (a base model) or `RunRef(training_job_id)` (a completed run of a design), each reached as `dagnam.foundation.VersionRef` and so on.
+
+1. `dagnam.foundation.list_scorers(subject, dataset_version_id, dataset_split="test")` starts nothing: `offered` are the scorers that apply, `not_offered` says what the data lacks. CLI: `dagnam evaluate --version ID --dataset-version ID` with no `--scorer`.
+2. `dagnam.foundation.evaluation_compute_options(project_id=..., subject=..., dataset_version_id=..., dataset_split=..., scorer_keys=[...])` starts nothing and prices the run: show the user the selectable rows.
+3. **[guardrail: costly]** After the user approves a row, `dagnam.foundation.evaluate(<the same arguments>, compute={"class": row["class"], "gpu_count": row["gpu_count"]}, rate_id=row["rate_id"])`. Add `baseline=` to compare two models, `max_examples=` to score the first rows only. CLI: `dagnam evaluate --version ID --dataset-version ID --project ID --scorer KEY` asks before it starts; `--yes` skips the question, so use it only after the user approved.
+4. `dagnam.foundation.get_evaluation(run_id)` or `dagnam evaluations show RUN_ID`: each result has a `value`, and a `role`, 95% interval and `detail` where recorded.
+
+- `dagnam.foundation.list_evaluations(version_id)["items"]`: evaluation runs that score a version.
+- To score predictions you already hold, with no account or cost: `dagnam.evaluation.score("accuracy@1", predictions, references)`.

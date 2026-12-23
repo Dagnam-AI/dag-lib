@@ -7,6 +7,25 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `dagnam.evaluation` scores predictions on your machine with the platform's metrics:
+  `dagnam.evaluation.score`, `scorer`, `keys` and `write_report`.
+- `dagnam.foundation.evaluate` scores a catalogue base model or a completed training run of a design
+  as well as a registry version (`VersionRef`, `CatalogueRef`, `RunRef`), can score the first rows
+  only (`max_examples`), and takes the compute choice and rate that
+  `dagnam.foundation.evaluation_compute_options` prices.
+- `dagnam.foundation.list_scorers` says which scorers apply to a model on a dataset split.
+- `dagnam evaluate` and `dagnam evaluations show`. The agent guard asks for confirmation before an
+  evaluation starts.
+
+### Changed
+
+- `dagnam.foundation.evaluate` names the model as `subject`; `subject_version_id=` and
+  `baseline_version_id=` still work.
+- A request the API rejects (HTTP 400 or 422) prints its error code.
+
+
 ## [0.26.0rc1] - 2026-12-22
 
 ### Added

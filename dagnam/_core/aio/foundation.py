@@ -71,6 +71,7 @@ class AsyncFoundationMixin(BaseAsyncDagnamClient):
         path: str,
         *,
         run_id: str | None = None,
+        params: QueryParams | None = None,
         json_body: JsonObject | None = None,
         idempotent: bool = False,
     ) -> JsonObject:
@@ -78,11 +79,16 @@ class AsyncFoundationMixin(BaseAsyncDagnamClient):
         resp = await self._request(
             method,
             path,
+            params=params,
             json=json_body,
             raise_for=lambda r: raise_for_evaluation_run(r, run_id),
             idempotent=idempotent,
         )
         return response_json_object(resp)
+
+    async def list_evaluation_scorers(self, params: QueryParams) -> JsonObject:
+        """What can score one subject on one split."""
+        return await self._evaluation_req("GET", v2("/training/evaluations/scorers"), params=params)
 
     async def create_evaluation(self, payload: JsonObject) -> JsonObject:
         """Submit an evaluation run, with an ``Idempotency-Key`` so it cannot double-spend."""

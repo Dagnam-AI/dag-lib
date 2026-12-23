@@ -3,7 +3,7 @@
 Reads the harness hook event (JSON on stdin) and, if the Bash command runs a costly
 Dagnam action (deploying a model version, creating or deleting a deployment, training
 create/delete, resuming, restarting or restoring a training job (each charges credits up
-front), projects delete, hub publish, or a public visibility flag) WITHOUT an
+front), starting an evaluation, projects delete, hub publish, or a public visibility flag) WITHOUT an
 explicit ``DAGNAM_CONFIRM=1`` prefix, emits a deny decision. Both the CLI verb shape
 (``dagnam deployments deploy-version``) and the Python SDK shape
 (``python -c "import dagnam; dagnam.deployments.deploy_model_version(...)"``, which
@@ -35,6 +35,8 @@ _COSTLY = re.compile(
     r"\bdagnam\b.*\b(?:"
     r"deployments?\s+(?:create|delete|deploy-version)"  # CLI: dagnam deployments deploy-version
     r"|training\s+(?:create|delete|resume|restart|restore)"  # resume/restart/restore charge credits
+    r"|evaluate\b.*--scorer"  # without --scorer the command only lists what applies
+    r"|foundation\s*\.\s*evaluate\s*\(|create_evaluation"  # SDK: an evaluation charges credits
     r"|projects?\s+delete"
     r"|deployments?\s*\.\s*(?:create|delete|deploy_model_version)"  # SDK shape of the above
     r"|training\s*\.\s*(?:create|delete)"  # SDK: dagnam.training.create(

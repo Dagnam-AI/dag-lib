@@ -313,3 +313,28 @@ def test_other_shapes_of_accepting_a_license_are_denied(
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
     assert guardhook.main() == 0
     assert "deny" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dagnam evaluate --version v --dataset-version d --project p --scorer accuracy@1",
+        "dagnam evaluate --run j \\\n  --dataset-version d --scorer mae@1 --project p --yes",
+        "python -c \"import dagnam; dagnam.foundation.evaluate(project_id='p')\"",
+        'python -c "import dagnam; c.create_evaluation({})  # dagnam"',
+    ],
+)
+def test_starting_an_evaluation_needs_confirmation(command: str) -> None:
+    assert guardhook._COSTLY.search(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dagnam evaluate --version v --dataset-version d",
+        "dagnam evaluations show r1",
+        "python -c \"import dagnam; dagnam.foundation.get_evaluation('e1')\"",
+    ],
+)
+def test_reading_evaluations_is_free(command: str) -> None:
+    assert not guardhook._COSTLY.search(command)
