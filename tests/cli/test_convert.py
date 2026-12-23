@@ -56,6 +56,8 @@ def test_json_output(
 def test_a_refused_format_exits_1_with_the_reason(
     run_cli: Callable[[list[str]], int], capsys: StrCapture
 ) -> None:
-    assert run_cli(["convert-to-safetensors", "model.pkl"]) == 1
+    with pytest.raises(SystemExit) as stopped:
+        run_cli(["convert-to-safetensors", "model.pkl"])
 
+    assert stopped.value.code == 1
     assert ".pt, .pth, .bin or .ckpt" in capsys.readouterr().err

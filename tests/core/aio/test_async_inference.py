@@ -48,7 +48,9 @@ async def test_async_predict_batch_health_schema_and_rate(
 
 
 async def test_async_predict_404(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.post(f"{BASE}/predict").mock(return_value=httpx.Response(404))
+    mock.post(f"{BASE}/predict").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
     with pytest.raises(DeploymentNotFoundError):
         await client.predict("dep1", {})
 

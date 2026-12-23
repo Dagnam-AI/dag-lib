@@ -68,7 +68,9 @@ async def test_each_method_uses_its_route(
 
 
 async def test_a_missing_entry_is_typed(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get(f"{ENTRIES}/m1").mock(return_value=httpx.Response(404, json={}))
+    mock.get(f"{ENTRIES}/m1").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
     with pytest.raises(ModelNotFoundError):
         await client.get_model_entry("m1")
 
@@ -118,15 +120,24 @@ async def test_a_download_follows_one_redirect_without_the_credential(
     assert "Authorization" not in stored.calls[0].request.headers
 
 
-@pytest.mark.parametrize(("status", "error"), [(404, ModelNotFoundError), (302, ResponseError)])
+@pytest.mark.parametrize(
+    ("status", "headers", "error"),
+    [
+        (404, {"Content-Type": "application/problem+json"}, ModelNotFoundError),
+        (302, {}, ResponseError),
+    ],
+)
 async def test_a_content_answer_without_a_redirect_raises(
     client: AsyncDagnamClient,
     mock: RespxMockRouter,
     tmp_path: Path,
     status: int,
+    headers: dict[str, str],
     error: type[Exception],
 ) -> None:
-    mock.get(f"{VERSION}/artifacts/a1/content").mock(return_value=httpx.Response(status))
+    mock.get(f"{VERSION}/artifacts/a1/content").mock(
+        return_value=httpx.Response(status, headers=headers)
+    )
     with pytest.raises(error):
         await client.download_model_artifact("v1", "a1", tmp_path / "w")
 

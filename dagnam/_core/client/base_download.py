@@ -181,14 +181,12 @@ class DownloadMixin:
                 stream=True,
                 allow_redirects=ALLOW_REDIRECTS,
             )
-        except requests.ConnectionError as exc:
-            raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
-        except requests.Timeout as exc:
-            raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
+        except requests.ConnectionError:
+            raise APIError(0, "Connection failed") from None  # its text holds the signed URL
+        except requests.Timeout:
+            raise APIError(0, "Request timed out") from None
         except requests.RequestException as exc:
-            raise APIError(
-                0, f"Request failed: {type(exc).__name__}"
-            ) from exc  # its text holds the URL
+            raise APIError(0, f"Request failed: {type(exc).__name__}") from None
 
     @staticmethod
     def _append_stream_to_file(

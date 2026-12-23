@@ -82,7 +82,9 @@ def test_list_entries_sends_its_filters(client: DagnamClient, rmock: RequestsMoc
 
 
 def test_a_missing_entry_is_typed(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{ENTRIES}/m1", status_code=404, json={})
+    rmock.get(
+        f"{ENTRIES}/m1", status_code=404, headers={"Content-Type": "application/problem+json"}
+    )
     with pytest.raises(ModelNotFoundError):
         client.get_model_entry("m1")
 
@@ -171,7 +173,10 @@ def test_a_download_follows_one_redirect_without_the_credential(
 
 @pytest.mark.parametrize(
     ("status", "headers", "error"),
-    [(404, {}, ModelNotFoundError), (302, {}, ResponseError)],
+    [
+        (404, {"Content-Type": "application/problem+json"}, ModelNotFoundError),
+        (302, {}, ResponseError),
+    ],
 )
 def test_a_content_answer_without_a_redirect_raises(
     client: DagnamClient,
@@ -195,9 +200,11 @@ def test_a_storage_refusal_or_failure_never_shows_the_url(
     with pytest.raises(APIError) as refused:
         client.download_model_artifact_stream("v1", "a1", tmp_path / "w")
     rmock.get(STORE, exc=requests.ConnectionError(signed))
-    with pytest.raises(APIError, match="interrupted") as dropped:
+    with pytest.raises(APIError, match="Connection failed") as dropped:
         client.download_model_artifact_stream("v1", "a1", tmp_path / "w")
-    assert "secret" not in f"{refused.value}{dropped.value}"
+    said = f"{refused.value}{dropped.value}"
+    assert "secret" not in said
+    assert "store.test" not in said
 
 
 def test_recorded_license_terms_are_read_then_accepted(

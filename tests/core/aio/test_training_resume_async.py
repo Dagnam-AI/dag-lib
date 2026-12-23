@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
-from tests.core.client.test_common_credits import TRAINING_BODY
+from tests.core.client.test_common_credits import TRAINING_PROBLEM
 
 from dagnam._core.exceptions import (
     APIError,
@@ -44,9 +44,7 @@ async def test_resume_returns_the_created_job(
 async def test_resume_402_raises_the_typed_credits_refusal(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post(RESUME).mock(
-        return_value=httpx.Response(402, json={**TRAINING_BODY, "code": "insufficient_credits"})
-    )
+    mock.post(RESUME).mock(return_value=httpx.Response(402, json=TRAINING_PROBLEM))
     with pytest.raises(InsufficientCreditsError) as caught:
         await client.resume_training_job("j1")
     assert caught.value.required_credits == 120

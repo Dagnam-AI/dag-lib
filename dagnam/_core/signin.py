@@ -207,6 +207,8 @@ def _reply(conn: socket.socket, *, ok: bool) -> None:
 def _callback(pending: Pending, timeout: float) -> str:
     """Listen until a callback carries this attempt's ``state``; anything else is turned away."""
     deadline = time.monotonic() + timeout
+    if pending.listener.fileno() == -1:  # already used
+        raise AuthError("Sign-in callback missing or invalid.")
     with pending.listener as listener:
         while (left := deadline - time.monotonic()) > 0:
             listener.settimeout(left)

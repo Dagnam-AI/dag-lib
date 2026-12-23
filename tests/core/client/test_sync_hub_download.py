@@ -150,7 +150,9 @@ def test_an_unknown_file_id_and_search_filter_are_refused(
 
 
 @pytest.mark.parametrize(
-    ("headers", "status"), [({}, 302), ({"Location": "/_dev/o"}, 404)], ids=["no_location", "404"]
+    ("headers", "status"),
+    [({}, 302), ({"Location": "/_dev/o", "Content-Type": "application/problem+json"}, 404)],
+    ids=["no_location", "404"],
 )
 def test_a_content_request_that_gives_no_file_raises(
     client: DagnamClient,

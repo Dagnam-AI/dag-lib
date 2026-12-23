@@ -89,7 +89,7 @@ def test_a_404_names_what_is_missing(
     call: Callable[[DagnamClient], object],
     error: type[Exception],
 ) -> None:
-    rmock.get(url, status_code=404, json={})
+    rmock.get(url, status_code=404, headers={"Content-Type": "application/problem+json"}, json={})
     with pytest.raises(error):
         call(client)
 

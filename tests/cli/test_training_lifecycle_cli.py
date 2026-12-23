@@ -67,7 +67,8 @@ _ESTIMATE = {
     "estimated_memory_mb": 512,
     "estimated_training_time_seconds": 60,
     "estimated_disk_space_mb": 128,
-    "estimated_cost_usd": 1.5,
+    "credits_min": 3,
+    "credits_max": 7,
     "warnings": ["low memory"],
     "recommendations": ["use a smaller batch"],
 }
@@ -101,7 +102,7 @@ def test_training_estimate_passes_hyperparameters(run_cli: CliRunner, capsys: St
     assert kwargs["config_overrides"]["data"] == {"sources": [{"dataset_id": "ds1"}]}
     out = capsys.readouterr().out
     assert "Estimated memory:   512 MB" in out
-    assert "Estimated cost:     1.5" in out
+    assert "Estimated credits:  3 to 7" in out
     assert "low memory" in out
     assert "use a smaller batch" in out
 

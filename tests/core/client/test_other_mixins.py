@@ -11,7 +11,6 @@ from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import (
     APIError,
     AuthError,
-    CodegenError,
     CodegenValidationError,
     DeploymentNotFoundError,
     TrainingJobNotFoundError,
@@ -36,7 +35,11 @@ def rmock():
 
 def test_predict_404(client: DagnamClient, rmock: RequestsMocker) -> None:
     # A POST 404 is a domain error, mapped and never retried.
-    rmock.post(f"{API}/v2/inference/dep1/predict", status_code=404)
+    rmock.post(
+        f"{API}/v2/inference/dep1/predict",
+        status_code=404,
+        headers={"Content-Type": "application/problem+json"},
+    )
     client._sleep = lambda _s: None
     with pytest.raises(DeploymentNotFoundError):
         client.predict("dep1", {"x": 1})
@@ -194,8 +197,9 @@ def test_codegen_get_retries_transient(client: DagnamClient, rmock: RequestsMock
 def test_codegen_post_500_is_not_retried(client: DagnamClient, rmock: RequestsMocker) -> None:
     rmock.post(f"{API}/v2/projects/p1/validate", status_code=500, text="boom")
     client._sleep = lambda _s: None
-    with pytest.raises(CodegenError):
+    with pytest.raises(APIError) as caught:
         client.validate_code("p1")
+    assert caught.value.status_code == 500
     assert rmock.call_count == 1
 
 

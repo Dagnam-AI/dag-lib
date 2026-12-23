@@ -131,13 +131,14 @@ def atomic_write(path: Path, text: str) -> None:
         if sys.platform != "win32":
             with suppress(OSError):
                 os.chmod(temp, 0o600)
-        for attempt in range(5):
+        attempt = 0
+        while True:  # Windows refuses while another process has the file open, for a moment.
             try:
                 os.replace(temp, path)
                 break
             except PermissionError:
-                # Windows refuses while another process has the file open, for a moment.
-                if attempt == 4:
+                attempt += 1
+                if attempt == 5:
                     raise
                 time.sleep(0.1)
     finally:

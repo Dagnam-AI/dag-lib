@@ -206,11 +206,13 @@ def test_what_the_command_writes_before_the_first_read_is_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay: bool, steps: list[int]
 ) -> None:
     path = tmp_path / "events.jsonl"
-    path.write_text('{"type": "metric", "step": 1}\n', encoding="utf-8")
+    path.write_text(
+        '{"type": "metric", "step": 1, "epoch": 1, "metrics": {"loss": 1}}\n', encoding="utf-8"
+    )
 
     def popen(_command: list[str], env: dict[str, str]) -> _Process:
         with path.open("a", encoding="utf-8") as sink:
-            sink.write('{"type": "metric", "step": 2}\n')
+            sink.write('{"type": "metric", "step": 2, "epoch": 1, "metrics": {"loss": 1}}\n')
         return _Process(polls=0, on_poll=lambda: None)
 
     monkeypatch.setattr("subprocess.Popen", popen)
@@ -225,3 +227,19 @@ def test_what_the_command_writes_before_the_first_read_is_sent(
         retry_initial_interval=0,
     )
     assert [event["step"] for batch in client.batches for event in batch] == steps
+
+
+def test_a_command_whose_wait_takes_no_timeout_is_still_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "events.jsonl"
+    process = _Process(polls=2, on_poll=_interrupt(path))
+    waits: list[int] = []
+
+    def wait_without_timeout() -> int:
+        waits.append(0)
+        return 0
+
+    monkeypatch.setattr(process, "wait", wait_without_timeout)
+    assert _attach(path, monkeypatch, process, _Client()) == 130
+    assert (process.terminated, waits) == (True, [0])

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -63,7 +63,12 @@ def test_push_checkpoint_reserves_puts_completes_and_returns_the_old_shape(
     file = tmp_path / "w.pt"
     file.write_bytes(b"abc")
     rmock.post(PUSH, json={"upload": {"id": "u"}, "put": PUT})
-    rmock.put(URL, status_code=200)
+
+    def stored(request: Any, context: Any) -> str:
+        b"".join(request.body)  # storage reads the body; the digest is of what it consumed
+        return ""
+
+    rmock.put(URL, text=stored)
     rmock.post(PUSH + "/u/complete", json={"id": "c", "epoch": 2, "step": 3, "size_bytes": 3})
     result = client.push_checkpoint("j", FileStream(file), epoch=2, step=3, name=file.name)
     assert result == {

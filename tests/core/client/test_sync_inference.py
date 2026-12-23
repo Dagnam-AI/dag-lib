@@ -43,7 +43,7 @@ def test_an_input_over_65536_bytes_is_refused_locally(
 
 
 def test_a_missing_deployment_stream_is_typed(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(STREAM, status_code=404)
+    rmock.post(STREAM, status_code=404, headers={"Content-Type": "application/problem+json"})
     with pytest.raises(DeploymentNotFoundError):
         client.open_inference_stream("dep1", {"x": 1})
 
@@ -91,7 +91,7 @@ def test_batch_health_schema_and_rate(client: DagnamClient, rmock: RequestsMocke
     assert client.predict_batch("dep1", [{"x": 1}])["predictions"] == []
     assert client.deployment_health("dep1")["status"] == "running"
     assert client.schema("dep1") == {"input_schema": {}}
-    assert rmock.last_request.timeout == DEFAULT_TIMEOUT
+    assert rmock.last_request.timeout == (DEFAULT_TIMEOUT, DEFAULT_TIMEOUT)
     assert client.inference_rate("gpu-a")["credits_per_hour"] == 5
 
 

@@ -113,7 +113,7 @@ def test_a_scan_refusal_carries_the_platforms_code_and_detail(
     status = 503 if code in {"scan_queue_full", "scan_unavailable"} else 409
     rmock.post(
         f"{AUDITS}/scans",
-        json={"code": code, "detail": "why not"},
+        json={"code": code, "title": "why not", "detail": "why not"},
         status_code=status,
         headers=PROBLEM,
     )

@@ -93,7 +93,9 @@ async def test_async_resume_is_never_sent_twice(
 
 
 async def test_async_get_deployment_404(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get(f"{BASE}/missing").mock(return_value=httpx.Response(404))
+    mock.get(f"{BASE}/missing").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
     with pytest.raises(DeploymentNotFoundError):
         await client.get_deployment("missing")
 

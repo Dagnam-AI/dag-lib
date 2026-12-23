@@ -119,7 +119,7 @@ class RunsClientMixin(RunCredential, TrainingClientMixin):
             job_id, f"checkpoints/{quote_path_segment(upload)}/complete", completion
         )
         return {
-            "checkpoint_id": result["id"],
+            "checkpoint_id": result.get("id"),
             "epoch": epoch,
             "step": step,
             "size_bytes": len(stream),

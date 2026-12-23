@@ -170,7 +170,8 @@ def test_a_cancel_on_the_website_stops_a_live_run(
     assert state.halted is not None
     assert state.halted["reason"] == "cancelled"
     assert load_state(audit_dir).halted == state.halted
-    assert platform.cancelled_jobs == ["job-1"]  # admitted into the halted audit: stopped here
+    assert "cancel_audit" in platform.call_log  # admitted into the halted audit: the cancel's
+    assert state.workloads["w1"][HEAD].run_status == "cancelled"  # walk stops the run
     assert platform.submits == 1
     assert "get_foundation_run" not in platform.call_log
     assert platform.halts == []
@@ -188,14 +189,15 @@ def test_a_cancel_read_once_is_the_reason_the_run_keeps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The read that saw the cancel may be the only one that succeeds."""
-    answers: list[dict[str, str] | None] = [{"reason": "cancelled", "detail": "on the website"}]
+    answers = ["cancelled"]
 
-    def ended_once(_client: object, _audit_id: object) -> dict[str, str] | None:
+    def ended_once(_client: object, _audit_id: object) -> str | None:
         return answers.pop() if answers and platform.submits == 1 else None
 
     monkeypatch.setattr("dagnam.audit.orchestrate.account_ended", ended_once)
     state = run(publisher=Publisher(platform, AuditState()))
-    assert state.halted == {"reason": "cancelled", "detail": "on the website"}
+    assert state.halted is not None
+    assert state.halted["reason"] == "cancelled"
     assert load_state(audit_dir).halted == state.halted
     assert platform.submits == 1
 
@@ -417,4 +419,4 @@ def test_a_cancel_that_finished_during_the_create_deletes_the_endpoint(
     assert state.halted is not None
     assert state.halted["reason"] == "cancelled"
     assert platform.deleted == ["dep-1"]
-    assert "dep-1" in str(state.halted["detail"])
+    assert state.workloads["w1"][HEAD].deploy_status == "deleted"

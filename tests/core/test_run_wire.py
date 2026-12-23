@@ -15,8 +15,8 @@ def test_events_go_in_batches_of_at_most_100_and_one_mebibyte() -> None:
     payloads = list(batches(events, None))
     assert [len(p["events"]) for p in payloads] == [100, 2, 1]
     assert all(len(json.dumps(p).encode()) <= 1048576 for p in payloads)
-    with pytest.raises(ValueError):
-        list(batches([{"type": "log", "message": "x" * 1048576}], None))
+    with pytest.warns(UserWarning, match="over one MiB"):
+        assert list(batches([{"type": "log", "message": "x" * 1048576}], None)) == []
 
 
 def test_every_event_carries_its_own_timestamp_and_schema_version() -> None:
@@ -40,7 +40,7 @@ def test_bad_parts_and_status() -> None:
 def test_a_failed_run_carries_its_exit_code() -> None:
     assert ending("failed", None, -9)["exit_code"] == -9
     assert ending("failed", None)["exit_code"] == 1
-    assert ending("completed", None, 3) == {"status": "completed"}
+    assert ending("completed", None, 3) == {"status": "completed", "final_metrics": {}}
 
 
 def test_the_counts_of_every_batch_are_added_up() -> None:

@@ -85,7 +85,7 @@ def test_run_publishes_the_scan_the_candidates_and_every_step(
     # A resumed run republishes nothing but its resume: the audit exists and no step moved.
     calls = list(platform.call_log)
     assert run_cli(["audit", "run", str(prepared_dir), "--yes"]) == 0
-    assert platform.call_log == [*calls, "resume_audit"]
+    assert platform.call_log == [*calls, "resume_audit", *["get_audit"] * 3]
 
 
 def test_run_local_only_opens_no_audit_route_and_says_nothing_about_the_account(

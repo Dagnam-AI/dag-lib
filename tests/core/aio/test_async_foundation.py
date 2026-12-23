@@ -64,7 +64,9 @@ async def test_a_404_names_what_is_missing(
     call: Callable[[AsyncDagnamClient], Awaitable[object]],
     error: type[Exception],
 ) -> None:
-    mock.get(path).mock(return_value=httpx.Response(404, json={}))
+    mock.get(path).mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
     with pytest.raises(error):
         await call(client)
 

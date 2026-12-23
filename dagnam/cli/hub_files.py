@@ -129,7 +129,6 @@ def _accept_recorded(args: argparse.Namespace) -> None:
             break
     else:
         error(f"Nothing to accept: this model asks for no '{args.license}' license.")
-        return
     recorded = item.get("terms_sha256")
     digest = recorded if isinstance(recorded, str) else ""
     if args.terms_sha256 and args.terms_sha256 != digest:

@@ -115,8 +115,7 @@ def signed_parts(body: JsonObject) -> list[tuple[int, Presigned]]:
         if type(number) is not int or number < 1:
             raise ResponseError(200, "Invalid part number")
         put = parse_ticket({"upload": {"id": str(number)}, "put": row.get("put")}).put
-        if put is None:
-            raise ResponseError(200, "Missing part URL")
+        assert put is not None  # parse_ticket refuses a ticket with neither a PUT nor parts
         result.append((number, put))
     return result
 

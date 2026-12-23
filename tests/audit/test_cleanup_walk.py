@@ -267,7 +267,7 @@ class TestDatasetsAnotherProjectUses:
             ({"items": [{"id": "p1"}], "total": 1}, None),
             ({"items": [{"id": "p1"}], "next_cursor": "", "total": 1}, None),
             ({"items": [{"id": "p1"}], "next_cursor": 2, "total": 1}, None),
-            ({"items": [{"id": "p1"}], "next_cursor": None, "total_": 1, "total": 1}, None),
+            ({"items": [{"id": "p1"}], "next_cursor": None, "total_": 1}, None),
             ({"items": [{"id": "p1"}], "next_cursor": None, "total": True}, None),
             ({"items": [{"id": "p1"}], "next_cursor": None}, None),
             ({"items": [{"id": "p1"}], "next_cursor": None, "total": "1"}, None),

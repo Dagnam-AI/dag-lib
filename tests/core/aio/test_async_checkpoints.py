@@ -266,12 +266,12 @@ async def test_async_list_checkpoints_404_not_retried(
 
 _DOWNLOAD_REFUSALS = [
     pytest.param(
-        {"detail": {"error": "account_pending_deletion", "message": "Scheduled."}},
+        {"code": "account_pending_deletion", "detail": "Scheduled."},
         AccountPendingDeletionError,
         id="pending-deletion",
     ),
     pytest.param(
-        {"detail": {"error": "insufficient_scope", "message": "Needs read."}},
+        {"code": "insufficient_scope", "detail": "Needs read."},
         PermissionDeniedError,
         id="insufficient-scope",
     ),

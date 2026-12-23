@@ -7,85 +7,6 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-
-- `dagnam.evaluation` scores predictions on your machine with the platform's metrics:
-  `dagnam.evaluation.score`, `scorer`, `keys` and `write_report`. The mask scorers count images,
-  and a report states at most 999,999,999 samples for a score, the most the platform records.
-- `dagnam.foundation.evaluate` scores a catalogue base model or a completed training run of a design
-  as well as a registry version (`VersionRef`, `CatalogueRef`, `RunRef`), can score the first rows
-  only (`max_examples`), and takes the compute choice and rate that
-  `dagnam.foundation.evaluation_compute_options` prices.
-- `dagnam.foundation.list_scorers` says which scorers apply to a model on a dataset split.
-- The agent guard also asks for confirmation before `dagnam.foundation.submit`, which starts a paid
-  fine-tune.
-- The agent guard now asks for confirmation before every command and SDK call that charges credits,
-  destroys something, publishes or acts in your name. New: `audit run`, `audit cancel` and
-  `audit delete`; inference (`run`, `batch`, `stream`); `deployments resume` and `warm --on`, new
-  revisions and key rotation; `training cancel`; deleting datasets, hub models, files and versions,
-  registry models and project versions; `projects bulk-delete` and restoring share links; hub
-  reviews, reports and design links; `--visibility public` written with a space, and `unlisted`;
-  `agent uninstall`.
-- `dagnam evaluate` and `dagnam evaluations show`. The agent guard asks for confirmation before an
-  evaluation starts. The run id is printed before `--output` is written, and `show` says why a
-  scorer has no score.
-- `dagnam training create --rate-id` creates the run at the price you were shown (the `rate_id`
-  of a `training options --json` row); the platform refuses it if the price changed.
-- `end_run` takes the `exit_code` of a failed run.
-
-### Changed
-
-- A key saved by `dagnam login --key` is used only with the API it was saved for. Run
-  `dagnam login --key` once more if you saved a key with an earlier 0.26 pre-release.
-- Downloads, and the file `deployments deploy-version --output` writes, are written to a new file
-  that takes the old one's place once complete. An interrupted download leaves the previous file,
-  and a link at the destination is replaced instead of written to.
-- `dagnam.foundation.evaluate` names the model as `subject`; `subject_version_id=` and
-  `baseline_version_id=` still work.
-- A request the API rejects (HTTP 400 or 422) prints its error code.
-- `dagnam deployments deploy-version` shows the one-time deployment key before it writes
-  `--output`, so a file that cannot be written no longer loses it.
-- The command line takes flags only in full (`--scorer`, not `--sc`), so that a shortened flag
-  cannot start a paid action the agent guard does not see.
-
-### Fixed
-
-- `dagnam.evaluation.write_report` leaves out a score the platform cannot store (not a number, or
-  over 1e300 in size, such as the perplexity of a diverged model) and says why under
-  `scorers_absent`, so the platform no longer refuses the whole report.
-- `create_training_job` and `estimate_resources` with `validation_dataset_id` or
-  `test_dataset_id` are no longer refused: each dataset is now sent with the role name the API
-  accepts (`training`, `validation`, `testing`).
-- One unusual reading no longer stops live metrics for the rest of a run. A percent outside 0 to
-  100 or a negative byte count is left out and noted in the run's log, and a metric report with
-  more than 256 values is sent in parts.
-- When the platform offers no default GPU or no suggestion, the library and CLI now print the
-  platform's reason instead of `None`.
-- A resumed dataset download is taken as complete only when the server sends exactly the rest of
-  the file.
-- A resumed hub publish skips a file only when the platform holds that name with the same
-  content, and `push_run_artifacts` stops when the run holds a different file under a name it
-  pushes (and warns when it cannot compare them).
-- `dagnam hub accept-license --terms-sha256` accepts only the terms that digest names.
-- A deployment create that may still succeed keeps its idempotency key, so a retry does not make
-  a second endpoint.
-- An interrupted audit keeps the answers of the calls already sent, a cancelled one keeps its
-  reason, and an audit deletes an endpoint only when it clearly never served.
-- `dagnam attach` sends what its command writes while it starts, honours `--replay` with a
-  command, and reports the command's exit code.
-- The async client renews a sign-in without blocking the event loop.
-- `convert-to-safetensors` no longer replaces a file that appeared while it was converting.
-- `deployments harness-config` finds the revision being served on any page of the list.
-- Event uploads count duplicates across every batch.
-- Audit cleanup keeps a dataset when a project is made, deleted or restored while your projects are
-  being listed.
-- `dagnam.models.continue_push` sends again any file the platform has not verified, returns a
-  version that is already published, and refuses a draft holding a file you did not name.
-- `push_run_artifacts` names a file that was never pushed on its last attempt too.
-- An endpoint deleted while an audit is pausing it is recorded as deleted, not paused.
-- What the command line prints after an interrupt has terminal control characters removed.
-
-
 ## [0.26.0rc1] - 2026-12-22
 
 ### Added
@@ -120,6 +41,29 @@ and this project follows [Semantic Versioning](https://semver.org/).
   a coding tool at a deployed model. The deployment key is never written.
 - `dagnam workspace list`, `dagnam plans`, and `account.credits`, `usage`, `credit_history`,
   `workspaces` and `plans`.
+- `dagnam.evaluation` scores predictions on your machine with the platform's metrics:
+  `dagnam.evaluation.score`, `scorer`, `keys` and `write_report`. The mask scorers count images,
+  and a report states at most 999,999,999 samples for a score, the most the platform records.
+- `dagnam.foundation.evaluate` scores a catalogue base model or a completed training run of a design
+  as well as a registry version (`VersionRef`, `CatalogueRef`, `RunRef`), can score the first rows
+  only (`max_examples`), and takes the compute choice and rate that
+  `dagnam.foundation.evaluation_compute_options` prices.
+- `dagnam.foundation.list_scorers` says which scorers apply to a model on a dataset split.
+- The agent guard also asks for confirmation before `dagnam.foundation.submit`, which starts a paid
+  fine-tune.
+- The agent guard now asks for confirmation before every command and SDK call that charges credits,
+  destroys something, publishes or acts in your name. New: `audit run`, `audit cancel` and
+  `audit delete`; inference (`run`, `batch`, `stream`); `deployments resume` and `warm --on`, new
+  revisions and key rotation; `training cancel`; deleting datasets, hub models, files and versions,
+  registry models and project versions; `projects bulk-delete` and restoring share links; hub
+  reviews, reports and design links; `--visibility public` written with a space, and `unlisted`;
+  `agent uninstall`.
+- `dagnam evaluate` and `dagnam evaluations show`. The agent guard asks for confirmation before an
+  evaluation starts. The run id is printed before `--output` is written, and `show` says why a
+  scorer has no score.
+- `dagnam training create --rate-id` creates the run at the price you were shown (the `rate_id`
+  of a `training options --json` row); the platform refuses it if the price changed.
+- `end_run` takes the `exit_code` of a failed run.
 
 ### Changed
 
@@ -196,6 +140,57 @@ and this project follows [Semantic Versioning](https://semver.org/).
   links.
 - Duplicating a project and importing a `dag.json` send an `Idempotency-Key`, so a transient
   failure is retried without making a second copy.
+- A key saved by `dagnam login --key` is used only with the API it was saved for.
+- Downloads, and the file `deployments deploy-version --output` writes, are written to a new file
+  that takes the old one's place once complete. An interrupted download leaves the previous file,
+  and a link at the destination is replaced instead of written to.
+- `dagnam.foundation.evaluate` names the model as `subject`; `subject_version_id=` and
+  `baseline_version_id=` still work.
+- A request the API rejects (HTTP 400 or 422) prints its error code.
+- `dagnam deployments deploy-version` shows the one-time deployment key before it writes
+  `--output`, so a file that cannot be written no longer loses it.
+- The command line takes flags only in full (`--scorer`, not `--sc`), so that a shortened flag
+  cannot start a paid action the agent guard does not see.
+
+### Fixed
+
+- `dagnam.evaluation.write_report` leaves out a score the platform cannot store (not a number, or
+  over 1e300 in size, such as the perplexity of a diverged model) and says why under
+  `scorers_absent`, so the platform no longer refuses the whole report.
+- `create_training_job` and `estimate_resources` with `validation_dataset_id` or
+  `test_dataset_id` are no longer refused: each dataset is now sent with the role name the API
+  accepts (`training`, `validation`, `testing`).
+- One unusual reading no longer stops live metrics for the rest of a run. A percent outside 0 to
+  100 or a negative byte count is left out and noted in the run's log, and a metric report with
+  more than 256 values is sent in parts.
+- When the platform offers no default GPU or no suggestion, the library and CLI now print the
+  platform's reason instead of `None`.
+- A resumed dataset download is taken as complete only when the server sends exactly the rest of
+  the file.
+- A resumed hub publish skips a file only when the platform holds that name with the same
+  content, and `push_run_artifacts` stops when the run holds a different file under a name it
+  pushes (and warns when it cannot compare them).
+- `dagnam hub accept-license --terms-sha256` accepts only the terms that digest names.
+- A deployment create that may still succeed keeps its idempotency key, so a retry does not make
+  a second endpoint.
+- An interrupted audit keeps the answers of the calls already sent, a cancelled one keeps its
+  reason, and an audit deletes an endpoint only when it clearly never served.
+- `dagnam training attach` sends what its command writes while it starts, honours `--replay` with a
+  command, and reports the command's exit code.
+- The async client renews a sign-in without blocking the event loop.
+- `convert-to-safetensors` no longer replaces a file that appeared while it was converting.
+- `deployments harness-config` finds the revision being served on any page of the list.
+- Event uploads count duplicates across every batch.
+- Audit cleanup keeps a dataset when a project is made, deleted or restored while your projects are
+  being listed.
+- `dagnam.models.continue_push` sends again any file the platform has not verified, returns a
+  version that is already published, and refuses a draft holding a file you did not name.
+- `push_run_artifacts` names a file that was never pushed on its last attempt too.
+- An endpoint deleted while an audit is pausing it is recorded as deleted, not paused.
+- What the command line prints after an interrupt has terminal control characters removed.
+- A storage download that fails or times out no longer puts the storage address in the error.
+- An audit no longer stops with an unexpected error when a project lookup answers something that
+  is not a project.
 
 ## [0.25.0] - 2026-12-05
 

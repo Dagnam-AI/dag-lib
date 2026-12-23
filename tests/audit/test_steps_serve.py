@@ -253,7 +253,7 @@ def test_wait_active_timeout_deletes_an_endpoint_that_never_served(
     ctx = make_ctx(deploy_timeout=5.0)
     step = ctx.step(_served(_trained(), ctx))
     assert (step.deploy_status, step.error) == (
-        "timeout",
+        "deleted",
         "deploy_timeout: not active after 5s; it never served and was deleted",
     )
     assert (platform.paused, platform.deleted) == ([], ["dep-1"])

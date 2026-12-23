@@ -44,6 +44,14 @@ TRAINING_BODY: JsonObject = {
         "available_credits": 30,
     },
 }
+TRAINING_PROBLEM: JsonObject = {
+    "code": "insufficient_credits",
+    "detail": TRAINING_MESSAGE,
+    "required": 120,
+    "balance": 30,
+    "next_steps": ["request_credits", "reduce_job_size"],
+}
+"""The same refusal as an API v2 problem document."""
 INFERENCE_BODY: JsonObject = {
     "error": "insufficient_credits",
     "message": INFERENCE_MESSAGE,
@@ -164,7 +172,7 @@ def test_a_402_whose_marker_is_another_error_stays_a_plan_limit() -> None:
 
 
 def test_the_sync_client_raises_it(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(RESTART, status_code=402, json={**TRAINING_BODY, "code": "insufficient_credits"})
+    rmock.post(RESTART, status_code=402, json=TRAINING_PROBLEM)
     with pytest.raises(InsufficientCreditsError) as caught:
         client.restart_training_job("j1")
     assert caught.value.required_credits == 120

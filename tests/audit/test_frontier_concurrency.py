@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import import_module
 import json
 import sys
 import threading
@@ -190,7 +191,9 @@ def test_the_replay_reuses_its_connections() -> None:
 def test_an_endpoint_that_never_starts_ends_the_replay_after_two_long_holds(
     requests_mock: RequestsMocker, monkeypatch: PytestMonkeyPatch
 ) -> None:
-    monkeypatch.setattr("dagnam.audit.frontier.SLOW_REFUSAL_SECONDS", -1.0)  # every 503 is slow
+    # ``dagnam.audit.frontier`` the attribute is the function the package exports.
+    module = import_module("dagnam.audit.frontier")
+    monkeypatch.setattr(module, "SLOW_REFUSAL_SECONDS", -1.0)  # every 503 is slow
     requests_mock.post(CHAT_URL, status_code=503, headers={"Retry-After": "0"})
     with pytest.raises(EndpointNotStartedError):
         replay_holdout(ENDPOINT, _rows(20), concurrency=2)
@@ -231,3 +234,16 @@ def test_an_interrupt_still_hears_the_calls_already_sent(monkeypatch: PytestMonk
     with pytest.raises(KeyboardInterrupt):
         replay_holdout(ENDPOINT, _rows(3), concurrency=2, on_result=on_result)
     assert landed[:2] == [0, 1]
+
+
+def test_a_failing_result_callback_stops_the_replay_without_an_interrupt_notice(
+    requests_mock: RequestsMocker, recwarn: pytest.WarningsRecorder
+) -> None:
+    requests_mock.post(CHAT_URL, json={"choices": [{"message": {"content": "a"}}]})
+
+    def broken(_index: int, _answer: str | None, _seconds: float) -> None:
+        raise ValueError("disk full")
+
+    with pytest.raises(ValueError, match="disk full"):
+        replay_holdout(ENDPOINT, _rows(1), on_result=broken)
+    assert not recwarn.list

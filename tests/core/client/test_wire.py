@@ -58,11 +58,12 @@ def test_predict_sends_bearer_only_and_wraps_the_input(
 
 def test_predict_batch_wraps_inputs(client: DagnamClient, rmock: RequestsMocker) -> None:
     url = f"{API}/v2/inference/dep_1/predict/batch"
-    rmock.post(url, json=[{"y": 1}, {"y": 2}])
+    answer = {"predictions": [{"y": 1}, {"y": 2}], "latency_ms": 2.0}
+    rmock.post(url, json=answer)
 
     result = client.predict_batch("dep_1", [{"x": 1}, {"x": 2}])
 
-    assert result == [{"y": 1}, {"y": 2}]
+    assert result == answer
     assert rmock.last_request.json() == {"inputs": [{"x": 1}, {"x": 2}]}
 
 
@@ -129,7 +130,9 @@ def test_no_token_is_minted(client: DagnamClient, rmock: RequestsMocker) -> None
 
 def test_inference_404_maps_to_deploymenterror(client: DagnamClient, rmock: RequestsMocker) -> None:
     url = f"{API}/v2/inference/dep_404/predict"
-    rmock.post(url, status_code=404, text="not found")
+    rmock.post(
+        url, status_code=404, headers={"Content-Type": "application/problem+json"}, text="not found"
+    )
 
     with pytest.raises(DeploymentNotFoundError):
         client.predict("dep_404", {"x": 1})

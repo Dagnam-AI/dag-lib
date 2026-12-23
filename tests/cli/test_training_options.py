@@ -80,7 +80,8 @@ def test_a_moved_price_tells_the_user_to_run_options_again(
         mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS),
         mock.patch("dagnam.create_training_job", side_effect=PriceChangedError("changed")),
     ):
-        assert run_cli(["training", "create", "p"]) == 1
+        with pytest.raises(SystemExit):
+            run_cli(["training", "create", "p"])
     assert "options again" in capsys.readouterr().err
 
 
@@ -97,7 +98,8 @@ def test_cli_prints_the_way_out(run_cli: CliRunner, capsys: StrCapture) -> None:
         ]
     }
     with mock.patch("dagnam.resources.training.compute_options", return_value=options):
-        assert run_cli(["training", "create", "p", "--gpu", "demo"]) == 1
+        with pytest.raises(SystemExit):
+            run_cli(["training", "create", "p", "--gpu", "demo"])
     assert "larger" in capsys.readouterr().err
 
 

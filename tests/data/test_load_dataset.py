@@ -153,7 +153,7 @@ class TestSystemDatasetRouting:
             load_dataset("mnist-digits", cache_dir=str(tmp_path))
         assert requests_mock.call_count == 1
         assert exc_info.value.dataset_id == "mnist-digits"
-        assert 'dagnam.datasets.list(scope="all")' in str(exc_info.value)
+        assert 'dagnam.datasets.list(scope="all", source_type="system")' in str(exc_info.value)
 
 
 # ------------------------------------------------------------------

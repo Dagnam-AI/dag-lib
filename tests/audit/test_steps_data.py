@@ -113,7 +113,9 @@ def test_resolve_version_handles_no_versions_yet(
             ],
         ]
     )
-    monkeypatch.setattr(platform, "list_dataset_versions", lambda dataset_id: next(listings))
+    monkeypatch.setattr(
+        platform, "list_dataset_versions", lambda dataset_id: {"items": next(listings)}
+    )
     assert ctx.step(resolve_version(state, ctx)).version_id == "ds-1-v1"
 
 

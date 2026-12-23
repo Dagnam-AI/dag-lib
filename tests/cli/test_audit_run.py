@@ -108,7 +108,7 @@ def test_run_confirmed_runs_the_frontier_and_writes_the_report(
     assert run_cli(["audit", "run", str(prepared_dir), "--yes", "--json"]) == 0
     printed = json.loads(capsys.readouterr().out.partition("\n{")[2].join(["{", ""]))
     assert printed["workloads"][0]["winner"]["kind"] == "head_tune"
-    assert platform.call_log == [*calls, "resume_audit"]
+    assert platform.call_log == [*calls, "resume_audit", *["get_audit"] * 3]
 
 
 def test_run_json_listing_then_report(

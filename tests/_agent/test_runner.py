@@ -144,7 +144,7 @@ def test_watch_training_summarizes_and_returns_zero_on_complete(
     _patch_stream(
         monkeypatch,
         [
-            _FakeEvent("metric", {"name": "loss", "value": 0.5, "step": 1}),
+            _FakeEvent("metrics", [{"metric_type": "loss", "value": 0.5, "step": 1}, "noise"]),
             _FakeEvent("log", "non-dict payload is tolerated"),
             _FakeEvent("complete", {"job_id": "j1"}),
         ],

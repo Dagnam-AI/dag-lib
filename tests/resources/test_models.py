@@ -399,9 +399,9 @@ class TestDownloadArtifactFilename:
         body = b"weights"
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [
-            {"id": "a1", "sha256": sha, "filename": "adapter_model.safetensors"}
-        ]
+        client.list_model_version_artifacts.return_value = {
+            "items": [{"id": "a1", "sha256": sha, "filename": "adapter_model.safetensors"}]
+        }
         client.download_model_artifact_stream.side_effect = side
 
         path = models.download("v1", "a1", client=client, cache_dir=model_cache)
@@ -412,9 +412,9 @@ class TestDownloadArtifactFilename:
         body = b"{}"
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [
-            {"id": "a1", "sha256": sha, "logical_key": "architecture_config/config.json"}
-        ]
+        client.list_model_version_artifacts.return_value = {
+            "items": [{"id": "a1", "sha256": sha, "logical_key": "architecture_config/config.json"}]
+        }
         client.download_model_artifact_stream.side_effect = side
 
         path = models.download("v1", "a1", client=client, cache_dir=model_cache)
@@ -425,9 +425,9 @@ class TestDownloadArtifactFilename:
         body = b"weights"
         side, sha = _fake_download(body)
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [
-            {"id": "a1", "sha256": sha, "filename": "../../etc/passwd"}
-        ]
+        client.list_model_version_artifacts.return_value = {
+            "items": [{"id": "a1", "sha256": sha, "filename": "../../etc/passwd"}]
+        }
         client.download_model_artifact_stream.side_effect = side
 
         path = models.download("v1", "a1", client=client, cache_dir=model_cache)
@@ -447,10 +447,12 @@ class TestDownloadArtifactFilename:
             ("a-weights", "adapter_model.safetensors", b"weights"),
         ]
         client = MagicMock(spec=DagnamClient)
-        client.list_model_version_artifacts.return_value = [
-            {"id": artifact_id, "sha256": _sha256(body), "filename": filename}
-            for artifact_id, filename, body in specs
-        ]
+        client.list_model_version_artifacts.return_value = {
+            "items": [
+                {"id": artifact_id, "sha256": _sha256(body), "filename": filename}
+                for artifact_id, filename, body in specs
+            ]
+        }
 
         paths: dict[str, Path] = {}
         for artifact_id, filename, body in specs:

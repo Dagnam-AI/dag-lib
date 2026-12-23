@@ -9,7 +9,7 @@ import pytest
 import requests
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.exceptions import APIError, ProjectNotFoundError
+from dagnam._core.exceptions import APIError, ProjectNotFoundError, ResponseError
 from dagnam._types import JsonObject, ensure_json_array
 
 if TYPE_CHECKING:
@@ -153,9 +153,11 @@ def test_versions_routes(client: DagnamClient, rmock: RequestsMocker) -> None:
     assert rmock.last_request.method == "DELETE"
 
 
-def test_a_non_object_answer_is_a_type_error(client: DagnamClient, rmock: RequestsMocker) -> None:
+def test_a_non_object_answer_is_a_response_error(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
     rmock.get(f"{P}/p1", text="<html>proxy</html>")
-    with pytest.raises(TypeError):
+    with pytest.raises(ResponseError):
         client.get_project("p1")
 
 

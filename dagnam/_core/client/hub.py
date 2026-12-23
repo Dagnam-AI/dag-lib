@@ -287,7 +287,8 @@ class HubClientMixin(DatasetUploadMixin):
             try:
                 with self._get_stream(url) as response:
                     if not is_redirect_response(response):
-                        raise_for_hub(read_error_prefix(response), model_id)
+                        if response.status_code >= 400:
+                            raise_for_hub(read_error_prefix(response), model_id)
                         raise ResponseError(response.status_code, "Missing storage redirect")
                     with self._follow_one_redirect(response) as data:
                         if data.status_code != 200:

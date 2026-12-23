@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from tests.core.client.test_common_credits import TRAINING_BODY
+from tests.core.client.test_common_credits import TRAINING_PROBLEM
 
 from dagnam._core.exceptions import (
     APIError,
@@ -51,7 +51,7 @@ def test_resume_quotes_the_job_id(client: DagnamClient, rmock: RequestsMocker) -
 def test_resume_402_raises_the_typed_credits_refusal(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.post(RESUME, status_code=402, json={**TRAINING_BODY, "code": "insufficient_credits"})
+    rmock.post(RESUME, status_code=402, json=TRAINING_PROBLEM)
     with pytest.raises(InsufficientCreditsError) as caught:
         client.resume_training_job("j1")
     assert (caught.value.required_credits, caught.value.available_credits) == (120, 30)

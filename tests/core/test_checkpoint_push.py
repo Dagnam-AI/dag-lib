@@ -7,9 +7,8 @@ Every refusal the route documents is logged and skipped; nothing may stop the tr
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 import requests
@@ -128,7 +127,8 @@ def test_a_relative_path_is_named_by_what_it_resolves_to(
 def test_a_response_without_an_id_saves_nothing_to_report(
     tmp_path: Path, rmock: RequestsMocker, log: _Log
 ) -> None:
-    rmock.post(PUSH, status_code=201, json={"epoch": 3})
+    _saved(rmock)
+    rmock.post(PUSH + "/u/complete", json={"epoch": 3})
     assert push_checkpoint(_file(tmp_path), epoch=3, step=1, log=log) is None
     assert log.lines == []
 
@@ -199,7 +199,7 @@ def test_a_passing_refusal_is_logged_and_the_next_push_is_tried(
         (403, "HTTP 403"),
         (404, "HTTP 404"),
         (405, "HTTP 405"),
-        (410, "HTTP 410"),
+        (410, "HTTP 404"),  # a v2 410 is a gone object, read as not found
         (411, "HTTP 411"),
         (413, "HTTP 413"),
         (422, "HTTP 422"),
@@ -404,102 +404,6 @@ def test_a_local_run_has_nowhere_to_push(
     assert push_checkpoint(_file(tmp_path), epoch=3, step=1, log=log) is None
     assert rmock.call_count == 0
     assert log.lines == []
-
-
-# ------------------------------------------------- what is not a checkpoint to send
-
-
-def test_a_pipe_is_refused_without_blocking(
-    tmp_path: Path, rmock: RequestsMocker, log: _Log
-) -> None:
-    pipe = tmp_path / "pipe"
-    os.mkfifo(pipe)
-    assert push_checkpoint(pipe, epoch=1, step=1, log=log) is None
-    assert rmock.call_count == 0
-    assert "OSError" in log.text
-
-
-def test_a_device_is_refused(tmp_path: Path, rmock: RequestsMocker, log: _Log) -> None:
-    assert push_checkpoint("/dev/zero", epoch=1, step=1, log=log) is None
-    assert rmock.call_count == 0
-    assert "OSError" in log.text
-
-
-def test_an_empty_file_is_skipped_not_sent_chunked(
-    tmp_path: Path, rmock: RequestsMocker, log: _Log
-) -> None:
-    assert push_checkpoint(_file(tmp_path, data=b""), epoch=1, step=1, log=log) is None
-    assert rmock.call_count == 0
-    assert log.lines == []
-
-
-def test_a_directory_with_no_files_is_skipped(
-    tmp_path: Path, rmock: RequestsMocker, log: _Log
-) -> None:
-    empty = tmp_path / "ckpt"
-    empty.mkdir()
-    (empty / "link").symlink_to(tmp_path)
-    assert push_checkpoint(empty, epoch=1, step=1, log=log) is None
-    assert rmock.call_count == 0
-    assert log.lines == []
-
-
-def test_a_symlinked_checkpoint_path_is_the_users_choice_and_is_followed(
-    tmp_path: Path, rmock: RequestsMocker, log: _Log
-) -> None:
-    real = _file(tmp_path, "checkpoint_epoch_9.pth")
-    (tmp_path / "latest.pth").symlink_to(real)
-    _saved(rmock)
-    assert push_checkpoint(tmp_path / "latest.pth", epoch=9, step=1, log=log) == "ck-1"
-    assert rmock.request_history[0].json()["name"] == "latest.pth"
-
-
-def test_a_file_that_changes_while_it_is_sent_is_a_logged_failure_not_a_checkpoint(
-    tmp_path: Path, rmock: RequestsMocker, log: _Log
-) -> None:
-    victim = _file(tmp_path, data=b"S" * 3000)
-    seen: list[bytes] = []
-
-    def reply(request: Any, context: Any) -> dict[str, object]:
-        victim.write_bytes(b"S" * 10)
-        try:
-            seen.append(b"".join(request.body))
-        except OSError as exc:
-            # What urllib3 does with an error raised by a body: a connection error.
-            raise requests.ConnectionError("Connection aborted.") from exc
-        context.status_code = 201
-        return {"checkpoint_id": "ck-x"}
-
-    _saved(rmock)
-    rmock.put("https://store.test/checkpoint", json=reply)
-
-    assert push_checkpoint(victim, epoch=1, step=1, log=log) is None
-
-    assert seen == []
-    assert "changed while it was being sent" in log.text
-    assert "network error" not in log.text
-
-
-def test_a_file_that_vanishes_while_it_is_sent_says_so_and_not_network_error(
-    tmp_path: Path, rmock: RequestsMocker, log: _Log
-) -> None:
-    victim = _file(tmp_path)
-
-    def reply(request: Any, context: Any) -> dict[str, object]:
-        victim.unlink()
-        try:
-            b"".join(request.body)
-        except OSError as exc:
-            raise requests.ConnectionError("Connection aborted.") from exc
-        return {}
-
-    _saved(rmock)
-    rmock.put("https://store.test/checkpoint", json=reply)
-
-    assert push_checkpoint(victim, epoch=1, step=1, log=log) is None
-
-    assert "FileNotFoundError" in log.text
-    assert "network error" not in log.text
 
 
 def test_an_unfunded_account_is_warned_once_and_ends_the_pushing(

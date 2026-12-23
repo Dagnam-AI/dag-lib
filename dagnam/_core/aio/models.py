@@ -155,7 +155,8 @@ class AsyncModelsMixin(AsyncDatasetUploadMixin):
             ) as response:
                 location = redirect_location(response, self.api_url)
                 if location is None:
-                    raise_for_model(await aread_error_prefix(response), artifact_id)
+                    if response.status_code >= 400:
+                        raise_for_model(await aread_error_prefix(response), artifact_id)
                     raise ResponseError(response.status_code, "Missing storage redirect")
             async with (
                 httpx.AsyncClient(timeout=self.timeout) as storage,

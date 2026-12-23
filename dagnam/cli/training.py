@@ -101,10 +101,7 @@ def _data(args: argparse.Namespace) -> JsonObject | None:
         if role:
             if role not in _ROLES:
                 error(f"Unknown dataset role '{role}': use training, validation or testing.")
-            role = _ROLES[role]
-            roles = source.setdefault("roles", [])
-            if isinstance(roles, list):
-                roles.append(role)
+            source["roles"] = [*ensure_json_array(source.get("roles", [])), _ROLES[role]]
     for pair in args.dataset_version or []:
         key, _, version = pair.partition("=")
         if key not in sources or not version:

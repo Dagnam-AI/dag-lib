@@ -209,7 +209,9 @@ def test_a_wait_that_runs_out_says_the_change_may_still_finish(
     operation.wait.side_effect = LROTimeoutError("timed out")
     fake = SimpleNamespace(pause=mock.Mock(return_value=operation))
     with mock.patch("dagnam.deployments", fake):
-        assert run_cli(["deployments", "pause", "dep-1"]) == 1
+        with pytest.raises(SystemExit) as stopped:
+            run_cli(["deployments", "pause", "dep-1"])
+    assert stopped.value.code == 1
     assert "may still finish" in capsys.readouterr().err
 
 

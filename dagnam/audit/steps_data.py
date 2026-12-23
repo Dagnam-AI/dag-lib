@@ -13,6 +13,7 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
+from dagnam._core.exceptions import ResponseError
 from dagnam._core.pagination import iter_items
 from dagnam.audit.claims import claim_created
 from dagnam.audit.preflight import UPGRADE, installed_contract, version_gap
@@ -82,7 +83,7 @@ def _project_owner(state: AuditState, ctx: StepContext) -> str | None:
         return None
     try:
         owner = ctx.client.get_project(state.project_id).get("owner_id")
-    except TypeError:  # a 200 that is not a project: the real client names it by its Python type
+    except (TypeError, ResponseError):  # a 200 that is not a project
         LOG.warning(
             "the platform's answer for project %s was not a project; its earlier upload of %s,"
             " if any, is not reused (these rows are uploaded afresh)",

@@ -40,9 +40,10 @@ class TestFormatRootHelp:
         assert "Official CLI for Dagnam.AI" in out
         assert "Commands:" in out
         assert "  Auth:" in out
-        assert "    login        Sign in through a browser or use an API key." in out
-        assert "    logout       Remove stored credentials." in out
-        assert "    whoami       Show the current authenticated identity." in out
+        words = " ".join(out.split())
+        assert "login Sign in through a browser or use an API key." in words
+        assert "logout Remove stored credentials." in words
+        assert "whoami Show the current authenticated identity." in words
         assert "Examples:" in out
         assert DOCS_URL in out
         # Compact help must NOT contain the multi-line ASCII art block.
@@ -72,8 +73,9 @@ class TestFormatRootHelp:
             "    version      Show version and environment info.",
             "    agent        Install the Dagnam Agent Skill into Claude Code / Codex.",
         )
+        words = " ".join(out.split())
         for line in expected_lines:
-            assert line in out
+            assert " ".join(line.split()) in words
 
     def test_banner_help_includes_ascii_art(self) -> None:
         from dagnam.cli.common import format_ascii_art

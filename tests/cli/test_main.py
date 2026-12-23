@@ -49,19 +49,20 @@ class TestLogin:
         monkeypatch.setattr("getpass.getpass", lambda _: "test-key-123")
         monkeypatch.setattr("dagnam._core.config.CONFIG_DIR", config_dir)
         monkeypatch.setattr("dagnam._core.config.CONFIG_FILE", config_file)
-        monkeypatch.setattr("sys.argv", ["dagnam", "login"])
+        monkeypatch.setattr("sys.argv", ["dagnam", "login", "--key"])
 
         # Mock the client so it doesn't actually hit the network
-        with mock.patch("dagnam._core.client.DagnamClient.list_datasets", return_value=[]):
+        with mock.patch("dagnam._core.client.DagnamClient.get_account_standing"):
             main()
 
-        assert config_file.exists()
-        data = json.loads(config_file.read_text())
-        assert data["api_key"] == "test-key-123"
+        assert "api_key" not in json.loads(config_file.read_text())
+        stored = json.loads((config_dir / "credentials.json").read_text())
+        assert stored[0] == "key"
+        assert "test-key-123" in stored[1]
 
     def test_empty_key_exits(self, monkeypatch: PytestMonkeyPatch) -> None:
         monkeypatch.setattr("getpass.getpass", lambda _: "  ")
-        monkeypatch.setattr("sys.argv", ["dagnam", "login"])
+        monkeypatch.setattr("sys.argv", ["dagnam", "login", "--key"])
 
         with pytest.raises(SystemExit) as exc_info:
             main()

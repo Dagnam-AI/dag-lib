@@ -15,7 +15,7 @@ import pytest
 import requests
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.exceptions import APIError, ModelError, VersionKeptError
+from dagnam._core.exceptions import APIError, ModelError, ResponseError, VersionKeptError
 from dagnam.audit.candidates import CandidateKind
 from dagnam.audit.claims import ClaimError, claim_recorded
 from dagnam.audit.cleanup import (
@@ -306,10 +306,10 @@ def test_the_client_identity_is_a_digest_of_host_and_key_and_never_either() -> N
 @pytest.mark.parametrize(
     "answer", [{"text": "<html>proxy</html>"}, {"json": ["not", "a", "project"]}]
 )
-def test_a_project_read_answered_with_a_non_project_raises_the_type_error_the_adoption_names(
+def test_a_project_read_answered_with_a_non_project_raises_the_error_the_adoption_names(
     requests_mock: RequestsMocker, answer: dict[str, Any]
 ) -> None:
     """The real client's own reaction to a 200 that is not a project, which the adoption catches."""
     requests_mock.get(f"{API}/v2/projects/proj-1", **answer)
-    with pytest.raises(TypeError):
+    with pytest.raises(ResponseError):
         _client().get_project("proj-1")

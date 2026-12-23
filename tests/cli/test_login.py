@@ -40,7 +40,11 @@ def test_invalid_key_never_saved(
 ) -> None:
     requests_mock.get(STANDING, status_code=403, json={"code": "api_key_paused"})
     with patch("getpass.getpass", return_value=key):
-        assert run_cli(["login", "--key", "--api-url", API]) == 1
+        try:
+            code: object = run_cli(["login", "--key", "--api-url", API])
+        except SystemExit as stopped:  # an empty key stops at the prompt
+            code = stopped.code
+        assert code == 1
     assert store.load() is None
     assert "sk_invalid" not in capsys.readouterr().err
 
@@ -106,8 +110,8 @@ def test_a_platform_with_no_known_website_is_refused_before_the_browser(
     run_cli: CliRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("DAGNAM_WEB_URL")
-    with patch("webbrowser.open") as browser:
-        assert run_cli(["login", "--api-url", API]) == 1
+    with patch("webbrowser.open") as browser, pytest.raises(SystemExit):
+        run_cli(["login", "--api-url", API])
     browser.assert_not_called()
 
 

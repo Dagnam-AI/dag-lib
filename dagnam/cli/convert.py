@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING
 
-from dagnam.cli.common import print_json
+from dagnam._core.text import sanitize_terminal_text
+from dagnam.cli.common import error, print_json
 from dagnam.resources import convert
 
 if TYPE_CHECKING:
@@ -13,7 +14,13 @@ if TYPE_CHECKING:
 
 
 def cmd_convert(args: argparse.Namespace) -> None:
-    destination, tensors = convert.convert_checkpoint(args.src, args.out, overwrite=args.overwrite)
+    try:
+        destination, tensors = convert.convert_checkpoint(
+            args.src, args.out, overwrite=args.overwrite
+        )
+    except (ImportError, MemoryError, OSError, RuntimeError, ValueError) as exc:
+        # Each says what to do about it; the CLI's fallback would hide the sentence.
+        error(sanitize_terminal_text(str(exc)) or type(exc).__name__)
     if args.json:
         print_json({"source": args.src, "destination": str(destination), "tensors": tensors})
     else:

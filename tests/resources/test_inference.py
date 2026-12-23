@@ -84,7 +84,11 @@ class TestClientErrorMapping:
             DagnamClient("https://x", "key").predict("dep_1", {"x": 1})
 
     def test_predict_maps_404(self, rmock: RequestsMocker) -> None:
-        rmock.post("https://x/v2/inference/dep_404/predict", status_code=404)
+        rmock.post(
+            "https://x/v2/inference/dep_404/predict",
+            status_code=404,
+            headers={"Content-Type": "application/problem+json"},
+        )
         with pytest.raises(DeploymentNotFoundError):
             DagnamClient("https://x", "key").predict("dep_404", {"x": 1})
 
@@ -109,7 +113,11 @@ class TestClientErrorMapping:
         assert out["input_schema"] == {"type": "object"}
 
     def test_schema_maps_404(self, rmock: RequestsMocker) -> None:
-        rmock.get("https://x/v2/inference/dep_404/schema", status_code=404)
+        rmock.get(
+            "https://x/v2/inference/dep_404/schema",
+            status_code=404,
+            headers={"Content-Type": "application/problem+json"},
+        )
         with pytest.raises(DeploymentNotFoundError):
             DagnamClient("https://x", "key").schema("dep_404")
 

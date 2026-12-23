@@ -220,7 +220,7 @@ def test_a_run_the_platform_will_neither_stop_nor_delete_blocks_it_and_its_datas
 
     blocked = _blocked(receipt)
     assert set(blocked) == {("training_job", "job-1"), ("dataset", "ds-1")}
-    assert "Cannot delete job with status running" in blocked[("training_job", "job-1")]
+    assert "job_not_deletable" in blocked[("training_job", "job-1")]
 
 
 def test_a_refusal_blocks_only_its_own_id_and_the_local_rows_still_go(

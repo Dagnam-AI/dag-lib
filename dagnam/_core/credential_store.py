@@ -117,12 +117,14 @@ def lock() -> Generator[None, None, None]:
         if windows:
             api = import_module("msvcrt")
             # LK_LOCK gives up after ten seconds; a token request may hold the lock longer.
-            for attempt in range(6):
+            attempt = 0
+            while True:
                 try:
                     api.locking(fd, api.LK_LOCK, 1)
                     break
                 except OSError:
-                    if attempt == 5:
+                    attempt += 1
+                    if attempt == 6:
                         raise
             try:
                 yield

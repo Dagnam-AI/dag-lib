@@ -80,6 +80,16 @@ def isolated_home(
 
 
 @pytest.fixture(autouse=True)
+def no_real_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that reaches the browser sign-in fails at once instead of opening a tab and waiting."""
+
+    def _refuse(url: str, *_args: object, **_kwargs: object) -> bool:
+        raise AssertionError("a test tried to open a real browser")
+
+    monkeypatch.setattr("webbrowser.open", _refuse)
+
+
+@pytest.fixture(autouse=True)
 def unforced_colour(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin colour off suite-wide so stderr assertions ignore the caller's shell.
 
