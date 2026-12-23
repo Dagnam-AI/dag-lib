@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "cases": [
+    {"name": "the dataset's own list wins over every other source, in its order", "metadata": {"class_names": ["b", "a"], "feature_schema": {"class_values": {"label": ["x"]}, "classes": ["y"]}, "columns": [{"name": "label", "values": ["z"]}]}, "target": "label", "classes": ["b", "a"]},
+    {"name": "the own list needs no target", "metadata": {"class_names": ["no", "yes"]}, "target": null, "classes": ["no", "yes"]},
+    {"name": "an empty own list falls through", "metadata": {"class_names": [], "columns": [{"name": "label", "values": ["a", "b"]}]}, "target": "label", "classes": ["a", "b"]},
+    {"name": "analysed values of the target column, before folders and declared values", "metadata": {"feature_schema": {"class_values": {"risk": ["high", "low", "none"]}, "classes": ["cat", "dog"]}, "columns": [{"name": "risk", "values": ["z"]}]}, "target": "risk", "classes": ["high", "low", "none"]},
+    {"name": "analysed values of another column do not count", "metadata": {"feature_schema": {"class_values": {"other": ["a"]}}}, "target": "label", "classes": []},
+    {"name": "class folders, before declared values", "metadata": {"feature_schema": {"classes": ["cat", "dog"]}, "columns": [{"name": "label", "values": ["z"]}]}, "target": "label", "classes": ["cat", "dog"]},
+    {"name": "class folders need no target", "metadata": {"feature_schema": {"classes": ["cat", "dog"]}}, "target": null, "classes": ["cat", "dog"]},
+    {"name": "split folders are no classes, in any case of letters", "metadata": {"feature_schema": {"classes": ["Train", "test"]}, "columns": [{"name": "label", "values": ["a", "b"]}]}, "target": "label", "classes": ["a", "b"]},
+    {"name": "one split folder among others drops the whole folder list", "metadata": {"feature_schema": {"classes": ["cat", "val"]}}, "target": "label", "classes": []},
+    {"name": "declared values of the target column, in their order and not sorted", "metadata": {"columns": [{"name": "island", "values": ["Torgersen", "Biscoe"]}, {"name": "species", "values": ["Gentoo", "Chinstrap", "Adelie"]}]}, "target": "species", "classes": ["Gentoo", "Chinstrap", "Adelie"]},
+    {"name": "number values are listed as text, in their order", "metadata": {"columns": [{"name": "label", "values": [10, 2]}]}, "target": "label", "classes": ["10", "2"]},
+    {"name": "declared values need a target", "metadata": {"columns": [{"name": "label", "values": ["a"]}]}, "target": null, "classes": []},
+    {"name": "a target column with no values", "metadata": {"columns": [{"name": "label"}]}, "target": "label", "classes": []},
+    {"name": "nothing known", "metadata": {}, "target": "label", "classes": []}
+  ]
+}

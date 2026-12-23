@@ -225,7 +225,7 @@ def _load_native(source: PlanSource, dataset: DagnamDataset) -> LoadedSource:
     test = cast("IndexedDataset | None", dataset.native_test)
     lookup: npt.NDArray[np.int64] | None = None
     if source.label_map is not None:
-        class_names = dataset.class_names or _declared_classes(source, dataset)
+        class_names = _class_names(source, dataset)
         if not class_names:
             raise DataPlanError(
                 f"Source {source.position}: the dataset has no class names to match."
@@ -251,6 +251,11 @@ def _load_native(source: PlanSource, dataset: DagnamDataset) -> LoadedSource:
         parts=_assign(source, dataset, identities, declared),
         native=rows,
     )
+
+
+def _class_names(source: PlanSource, dataset: DagnamDataset) -> list[str]:
+    """A built-in dataset's class names: its own list, else its declared target values."""
+    return dataset.class_names or _declared_classes(source, dataset)
 
 
 def _declared_classes(source: PlanSource, dataset: DagnamDataset) -> list[str]:
