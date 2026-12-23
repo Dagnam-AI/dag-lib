@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+from dagnam._core._resume import dropped_body_pointer
 from dagnam._core.aio.base import BaseAsyncDagnamClient
 from dagnam._core.client.common import (
     quote_path_segment,
@@ -118,7 +119,14 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
             )
         except APIError as exc:
             raise unanswered_create(exc, key) from exc
-        created = response_json_object(resp)
+        # A replay that dropped its body points at the deployment it made: read it.
+        try:
+            created = response_json_object(resp)
+            if (pointer := dropped_body_pointer(resp, created)) is not None:
+                created = await self.get_deployment(pointer)
+        except DagnamError as exc:
+            exc.after_unanswered = True  # the replay says it exists: a refused read does not
+            raise
         if key_was_redacted(created, resp.headers.get("Idempotency-Replayed")):
             try:
                 created.update(await self.rotate_deployment_key(str(created["id"])))

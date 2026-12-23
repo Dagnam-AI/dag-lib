@@ -29,6 +29,9 @@ below, and these changes made after 0.26.0rc2.
 
 ### Fixed
 
+- **The async client did not say that a create may have gone through.** An error that follows a
+  send with no answer now has `after_unanswered` set, as on the sync client, and a replayed
+  `deploy_model_version` that came back without its body is read back.
 - **`dagnam audit cancel` and `dagnam audit delete` no longer pass over an endpoint whose create got
   no answer** (a Ctrl+C or a lost connection while it was being made). It may be billing and neither
   command has its id, so each now shows it as `blocked`, says how to find and delete it, and exits

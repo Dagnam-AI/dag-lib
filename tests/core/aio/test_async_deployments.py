@@ -9,7 +9,11 @@ import httpx
 import pytest
 
 from dagnam._core.aio import AsyncDagnamClient
-from dagnam._core.exceptions import APIError, DeploymentNotFoundError
+from dagnam._core.exceptions import (
+    APIError,
+    DeploymentNotFoundError,
+    DeploymentValidationError,
+)
 from dagnam._core.exceptions_platform import DeploymentKeyError
 
 if TYPE_CHECKING:
@@ -18,6 +22,9 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.anyio
 
 BASE = "/v2/deployments"
+
+
+async def _no_sleep(_delay: float) -> None: ...
 
 
 async def test_async_deployments_full_surface(
@@ -126,3 +133,66 @@ async def test_async_a_delete_with_no_answer_is_not_sent_again(
     with pytest.raises(APIError):
         await client.delete_deployment("d1")
     assert route.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "first",
+    [httpx.Response(503, json={}), httpx.ConnectError("lost")],
+    ids=["server-error", "no-connection"],
+)
+async def test_async_a_refusal_after_a_send_with_no_answer_keeps_the_key_that_replays_it(
+    client: AsyncDagnamClient, mock: RespxMockRouter, first: httpx.Response | Exception
+) -> None:
+    client._async_sleep = _no_sleep
+    create = mock.post(f"{BASE}/from-model-version").mock(
+        side_effect=[first, httpx.Response(422, json={"detail": "refused"})]
+    )
+    with pytest.raises(DeploymentValidationError) as exc:
+        await client.deploy_model_version("mv", name="n", project_id="p", idempotency_key="k-1")
+    assert create.call_count == 2
+    assert exc.value.after_unanswered is True
+
+
+async def test_async_a_throttled_create_that_is_then_refused_made_nothing(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    client._async_sleep = _no_sleep
+    mock.post(f"{BASE}/from-model-version").mock(
+        side_effect=[
+            httpx.Response(429, json={}),
+            httpx.Response(422, json={"detail": "refused"}),
+        ]
+    )
+    with pytest.raises(DeploymentValidationError) as exc:
+        await client.deploy_model_version("mv", name="n", project_id="p")
+    assert exc.value.after_unanswered is False
+
+
+async def test_async_a_replay_without_its_body_is_read_back(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    mock.post(f"{BASE}/from-model-version").mock(
+        return_value=httpx.Response(
+            202, json={"resource_id": "d1"}, headers={"Idempotency-Replayed": "true"}
+        )
+    )
+    mock.get(f"{BASE}/d1").mock(return_value=httpx.Response(200, json={"id": "d1"}))
+    mock.post(f"{BASE}/d1/rotate-key").mock(
+        return_value=httpx.Response(200, json={"api_key": "dk2"})
+    )
+    made = await client.deploy_model_version("mv", name="n", project_id="p")
+    assert made == {"id": "d1", "api_key": "dk2"}
+
+
+async def test_async_a_refused_read_of_a_replayed_create_still_says_it_may_exist(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    mock.post(f"{BASE}/from-model-version").mock(
+        return_value=httpx.Response(
+            202, json={"resource_id": "d1"}, headers={"Idempotency-Replayed": "true"}
+        )
+    )
+    mock.get(f"{BASE}/d1").mock(return_value=httpx.Response(404, json={}))
+    with pytest.raises(DeploymentNotFoundError) as exc:
+        await client.deploy_model_version("mv", name="n", project_id="p")
+    assert exc.value.after_unanswered is True
