@@ -175,6 +175,30 @@ def test_numeric_coercion() -> None:
             base.as_float(bad)
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [10**400, "1e400", float("inf"), float("-inf"), "inf", "-Infinity"],
+    ids=["huge-int", "exponent-text", "inf", "minus-inf", "inf-text", "minus-inf-text"],
+)
+def test_a_number_no_float_can_hold_is_a_malformed_row(bad: object) -> None:
+    with pytest.raises(base.MalformedRowError):
+        base.as_float(bad)
+    with pytest.raises(base.MalformedRowError):
+        base.as_int(bad)
+
+
+def test_a_count_above_two_to_the_53_is_a_malformed_row() -> None:
+    assert base.as_int(2**53) == 2**53
+    assert base.as_int(-(2**53)) == -(2**53)
+    for bad in (2**53 + 2, -(2**53) - 2, 1.7e308, "1e300"):
+        with pytest.raises(base.MalformedRowError):
+            base.as_int(bad)
+
+
+def test_an_outcome_too_large_for_a_float_is_no_outcome() -> None:
+    assert base.optional_outcome(10**400) is None
+
+
 def test_text_stringifies_containers() -> None:
     assert base.text({"a": [1, "b"]}) == '{"a": [1, "b"]}'
     assert base.text(None) == ""

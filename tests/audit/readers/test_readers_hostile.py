@@ -215,3 +215,43 @@ def test_a_json_document_nested_too_deep_is_one_malformed_row_not_a_crash(tmp_pa
 
     with pytest.raises(UnsupportedExportError):  # the second line is read, the first is not
         _read(path, "jsonl")
+
+
+@pytest.mark.parametrize("huge", ["1" + "0" * 400, "1e400"], ids=["integer", "exponent"])
+def test_a_token_count_no_float_can_hold_is_one_malformed_row(
+    fixtures_dir: Path, tmp_path: Path, huge: str
+) -> None:
+    clean = (fixtures_dir / "generic_sample.jsonl").read_text(encoding="utf-8")
+    first, rest = clean.split("\n", 1)
+    assert '"in_tok": 118' in first
+    (tmp_path / "clean.jsonl").write_text(clean * 4, encoding="utf-8")
+    path = tmp_path / "huge.jsonl"
+    poisoned = first.replace('"in_tok": 118', f'"in_tok": {huge}') + "\n" + rest
+    path.write_text(poisoned + clean * 3, encoding="utf-8")
+
+    scan = scan_export(path, source="jsonl", column_map=COLUMN_MAP)
+    whole, _ = _read(tmp_path / "clean.jsonl", "jsonl")
+    kept, stats = _read(path, "jsonl")
+
+    assert scan.stats.rows_malformed == stats.rows_malformed == 1
+    assert len(kept) == len(whole) - 1
+
+
+def test_token_counts_too_large_to_price_are_one_malformed_row(
+    fixtures_dir: Path, tmp_path: Path
+) -> None:
+    # Each count fits a float, but their sum as an integer does not, and pricing it raised.
+    clean = (fixtures_dir / "openai_sample.jsonl").read_text(encoding="utf-8")
+    first, rest = clean.split("\n", 1)
+    row = json.loads(first)
+    row["response"]["body"]["usage"] = {
+        "input_tokens": 1.7e308,
+        "cache_creation_input_tokens": 1.7e308,
+    }
+    path = tmp_path / "huge.jsonl"
+    path.write_text(json.dumps(row) + "\n" + rest + clean, encoding="utf-8")
+
+    scan = scan_export(path, source="openai")
+
+    assert scan.stats.rows_malformed == 1
+    assert scan.stats.rows_kept == scan.stats.rows_seen - 1
