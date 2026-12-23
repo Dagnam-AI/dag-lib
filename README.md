@@ -727,8 +727,10 @@ it can never wedge the agent.
 
 The hook is a safety net with limits:
 
-- It checks a fixed list of commands, not every destructive one: for example,
+- It checks a fixed list of commands, not every paid or destructive one: for example,
+  `dagnam audit run`, `dagnam deployments resume`, `dagnam dataset delete`,
   `dagnam projects bulk-delete` and `dagnam hub delete` are not on it.
+- It reads the command line only, not a script the command runs.
 - In Claude Code on Windows it covers only the Bash tool, with Git Bash installed. Without Git
   Bash, and for the PowerShell tool, nothing is blocked. Codex on Windows has not been tested.
 - A project whose `.claude/settings.json` sets `disableAllHooks` turns it off.
