@@ -72,13 +72,17 @@ def test_a_row_whose_bytes_do_not_fit_is_estimated_whole() -> None:
 
 
 def test_no_character_decomposes_to_more_than_three_times_its_bytes() -> None:
-    # What the byte bound rests on: NFC is never longer than NFD in bytes.
+    # What the byte bound rests on: NFD is at most three times the bytes, and NFC is never longer
+    # than NFD, because no two characters compose into one with more bytes than the pair.
     for code in range(0x110000):
         char = chr(code)
+        own = len(char.encode("utf-8", "surrogatepass"))
         nfd = unicodedata.normalize("NFD", char)
-        assert len(nfd.encode("utf-8", "surrogatepass")) <= 3 * len(
-            char.encode("utf-8", "surrogatepass")
-        ), hex(code)
+        assert len(nfd.encode("utf-8", "surrogatepass")) <= 3 * own, hex(code)
+        parts = unicodedata.decomposition(char).split()
+        if len(parts) == 2 and not parts[0].startswith("<"):  # a pair NFC may compose
+            pair = "".join(chr(int(part, 16)) for part in parts)
+            assert own <= len(pair.encode("utf-8")), hex(code)
 
 
 @settings(max_examples=300, deadline=None)
