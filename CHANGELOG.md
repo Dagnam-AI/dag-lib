@@ -28,6 +28,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `dagnam.foundation.evaluate` names the model as `subject`; `subject_version_id=` and
   `baseline_version_id=` still work.
 - A request the API rejects (HTTP 400 or 422) prints its error code.
+- `dagnam deployments deploy-version` shows the one-time deployment key before it writes
+  `--output`, so a file that cannot be written no longer loses it.
 - The command line takes flags only in full (`--scorer`, not `--sc`), so that a shortened flag
   cannot start a paid action the agent guard does not see.
 

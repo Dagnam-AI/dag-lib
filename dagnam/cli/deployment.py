@@ -191,14 +191,15 @@ def cmd_deployments_deploy_version(args: argparse.Namespace) -> None:
         warm=args.warm,
         idempotency_key=args.idempotency_key,
     )
-    if args.output is not None:
-        _write_private(Path(args.output), json.dumps(deployment, indent=2, default=str) + "\n")
+    # Printed first: the deployment exists and this is its only key, and the write can fail.
     emit_result(
         deployment,
         output=None,
         json_stdout=args.json,
         render_human=lambda _result: _render_deployed(deployment),
     )
+    if args.output is not None:
+        _write_private(Path(args.output), json.dumps(deployment, indent=2, default=str) + "\n")
     print_next_step(f"dagnam deployments revisions {deployment.get('id')}")
 
 

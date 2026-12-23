@@ -175,6 +175,16 @@ def test_the_saved_key_file_is_readable_by_its_owner_only(
     assert json.loads(out_path.read_text(encoding="utf-8")) == {"api_key": "dk"}
 
 
+def test_an_output_that_cannot_be_written_still_shows_the_key(
+    run_cli: CliRunner, capsys: StrCapture, tmp_path: Path
+) -> None:
+    fake = SimpleNamespace(deploy_model_version=mock.Mock(return_value={"api_key": "dk"}))
+    with mock.patch("dagnam.deployments", fake):
+        args = ["deployments", "deploy-version", "mv-1", "--name", "n", "--project-id", "p1"]
+        assert run_cli([*args, "--output", str(tmp_path / "missing" / "d.json")]) == 1
+    assert "dk" in capsys.readouterr().out
+
+
 def test_a_wait_that_runs_out_says_the_change_may_still_finish(
     run_cli: CliRunner, capsys: StrCapture
 ) -> None:
