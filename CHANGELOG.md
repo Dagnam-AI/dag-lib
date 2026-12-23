@@ -18,9 +18,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
   The hook now blocks with exit code 2, and `dagnam agent install` adds it to
   `~/.claude/settings.json` and `~/.codex/hooks.json`. **You must run `dagnam agent install`
   again**, and in Codex approve the new hook when asked: it does not run until you trust it.
-- The guard checks a fixed list of commands, not every destructive one (`projects bulk-delete`
-  and `hub delete` are not on it). In Claude Code on Windows it covers only the Bash tool, with
-  Git Bash installed; commands run through PowerShell are not checked.
+- The guard checks a fixed list of commands, not every paid or destructive one (`audit run`,
+  `deployments resume`, `dataset delete`, `projects bulk-delete` and `hub delete` are not on it),
+  and it reads the command line only, not a script the command runs. In Claude Code on Windows it
+  covers only the Bash tool, with Git Bash installed; commands run through PowerShell are not
+  checked.
 - `--visibility public` written with a space, and a command split with a trailing backslash,
   are now caught.
 - The guard now runs with the project directory off the Python import path, so a file in a
