@@ -137,3 +137,27 @@ def port_source(
             "label_map": {"cat": 0, "dog": 1} if label_map is None else label_map,
         },
     }
+
+
+def write_products(
+    meta_dir: Path,
+    dataset_id: str,
+    count: int,
+    *,
+    start: int = 0,
+    header: tuple[str, str, str, str] = ("price", "weight", "caption", "label"),
+    **meta: object,
+) -> None:
+    """A four-column CSV. Row ``i``: price ``i``, weight ``2 * i``, then a caption and a class.
+
+    Even rows (counted from ``start``) are ``red box`` and ``cat``; odd rows ``blue ball`` and ``dog``.
+    """
+    root = meta_dir / dataset_id
+    root.mkdir(parents=True, exist_ok=True)
+    lines = [",".join(header)]
+    for i in range(start, start + count):
+        even = (i - start) % 2 == 0
+        caption, label = ("red box", "cat") if even else ("blue ball", "dog")
+        lines.append(f"{float(i)},{float(2 * i)},{caption},{label}")
+    (root / "data.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_sidecar(meta_dir, dataset_id, root, ["data.csv"], **meta)

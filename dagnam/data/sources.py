@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -31,8 +31,10 @@ from dagnam.data.loaders.csv import FEATURE_ROLES, TARGET_ROLES
 from dagnam.data.loaders.media import discover_class_folders, scan_class_samples
 from dagnam.data.plan import PlanSource, parse_plan
 from dagnam.data.pool import DataPool, LoadedSource, NativeRow
+from dagnam.data.ports import TABLE_FORMATS, input_arrays, require_table
 
-_TABLE_FORMATS = ("csv", "tsv", "json", "jsonl")
+if TYPE_CHECKING:
+    import polars as pl
 #: The names a dataset's own splits may use for each part. Narrower than the
 #: loaders' ratio-era aliases on purpose: validation rows never stand in for test.
 _ALIASES = {
@@ -87,7 +89,15 @@ def _require_same_shape(loaded: Sequence[LoadedSource]) -> None:
         (features.shape[1:], features.dtype.kind, labels.shape[1:], labels.dtype.kind)
         for features, labels in (item.arrays for item in loaded if item.arrays is not None)
     }
-    if len(shapes) > 1:
+    named = {
+        (
+            tuple((name, array.shape[1:], array.dtype.kind) for name, array in inputs.items()),
+            labels.shape[1:],
+            labels.dtype.kind,
+        )
+        for inputs, labels in (item.named for item in loaded if item.named is not None)
+    }
+    if len(shapes) > 1 or len(named) > 1:
         raise DataPlanError("Sources do not give features and targets of the same shape.")
 
 
@@ -105,10 +115,11 @@ def _require_same_columns(columns: Columns) -> None:
 
 
 def _load(source: PlanSource, dataset: DagnamDataset, columns: Columns) -> LoadedSource:
+    require_table(source, dataset.format, native=dataset.native_train is not None)
     if dataset.native_train is not None:
         return _load_native(source, dataset)
     fmt = dataset.format.lower()
-    if fmt in _TABLE_FORMATS:
+    if fmt in TABLE_FORMATS:
         return _load_table(source, dataset, columns)
     if fmt == "image_folder":
         return _load_folder(source, dataset, "image")
@@ -125,12 +136,8 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
     target = source.binding.get("target_column")
     if not isinstance(target, str) or target not in df.columns:
         raise DataPlanError(f"Source {source.position}: the binding names no target column here.")
-    features_from = _feature_columns(source, dataset, df.columns, target)
-    features = materialize_feature_matrix(df, features_from, source.binding)
-    bound = isinstance(source.binding.get("input_column"), str)
-    # What the matrix holds: non-numeric columns are dropped from an unbound table.
-    used = features_from if bound else numeric_columns(df, features_from)
-    columns.append((bound, tuple(used)))
+    named = input_arrays(source, df) if source.inputs else None
+    features = None if source.inputs else _feature_matrix(source, dataset, df, target, columns)
     if source.label_map is None:
         labels: npt.NDArray[np.generic] = encode_target_series(
             df[target], dataset.class_names, source.binding
@@ -149,11 +156,29 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
         position=source.position,
         dataset=dataset,
         binding=source.binding,
-        kind="table",
+        kind="table" if named is None else "ports",
         identities=identities,
         parts=_assign(source, dataset, identities, declared),
-        arrays=(features, labels),
+        arrays=None if features is None else (features, labels),
+        named=None if named is None else (named, labels),
     )
+
+
+def _feature_matrix(
+    source: PlanSource,
+    dataset: DagnamDataset,
+    df: pl.DataFrame,
+    target: str,
+    columns: Columns,
+) -> npt.NDArray[np.generic]:
+    """The features of a table source with one input, noting which columns they hold."""
+    features_from = _feature_columns(source, dataset, df.columns, target)
+    features = materialize_feature_matrix(df, features_from, source.binding)
+    bound = isinstance(source.binding.get("input_column"), str)
+    # What the matrix holds: non-numeric columns are dropped from an unbound table.
+    used = features_from if bound else numeric_columns(df, features_from)
+    columns.append((bound, tuple(used)))
+    return features
 
 
 def _feature_columns(

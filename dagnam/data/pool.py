@@ -27,6 +27,7 @@ from dagnam.data.loaders import (
     image_folder,
     tf as tf_loader,
 )
+from dagnam.data.ports import Named
 from dagnam.training import report_data
 
 if TYPE_CHECKING:
@@ -42,8 +43,9 @@ NativeRow = tuple[IndexedDataset, int, "npt.NDArray[np.int64] | None"]
 class LoadedSource:
     """One source's rows and which of them each part takes.
 
-    Exactly one of ``arrays`` (table), ``samples`` (class folder) and ``native``
-    (built-in dataset) is set; ``parts`` and ``identities`` index into it.
+    Exactly one of ``arrays`` (table), ``named`` (table with named inputs),
+    ``samples`` (class folder) and ``native`` (built-in dataset) is set; ``parts``
+    and ``identities`` index into it.
     """
 
     position: int
@@ -55,6 +57,8 @@ class LoadedSource:
     arrays: tuple[npt.NDArray[np.generic], npt.NDArray[np.generic]] | None = None
     samples: list[tuple[Path, int]] | None = None
     native: list[NativeRow] | None = None
+    #: The inputs by name, and the labels.
+    named: tuple[Named, npt.NDArray[np.generic]] | None = None
 
 
 class _PooledRows:
