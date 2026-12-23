@@ -40,8 +40,11 @@ below, and these changes made after 0.26.0rc2.
   are refused, even with the prefix, so run one guarded command per call. One needs the prefix
   where a command starts, in front of the action: one inside an argument after it does not count.
   A quoted command word (`dagnam training "delete"`) is now caught, and so is a command after
-  `\n` inside a string (`python -c $'...'`). A loop counts once, and what a script runs is still
-  not seen.
+  `\n` inside a string (`python -c $'...'`). `evaluate` and `deployments warm` count when
+  `--scorer` or `--on` comes anywhere after them, so a flag behind a `;` or `&&` inside an
+  argument no longer runs a paid command unasked. Any import from the `foundation`,
+  `deployments`, `training`, `projects` or `hub` resource module asks too. A loop counts once,
+  and what a script runs is still not seen.
 
 ## [0.26.0rc2] - 2026-12-22
 

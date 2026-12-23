@@ -838,9 +838,16 @@ the command line with quotes and backslashes removed, and counts the guarded act
 - **One needs `DAGNAM_CONFIRM=1`** where a command starts, in front of the action: at the start
   of the line, after `;`, `&&`, `|`, `(`, `)` or `{`, on a new line, or first inside a quoted
   string (`ssh box 'DAGNAM_CONFIRM=1 ...'`).
+- **`evaluate` and `deployments warm`** count when `--scorer` or `--on` comes anywhere after
+  them, even past a `;` or `&&`. So a listing before a run, or beside another command that takes
+  the flag, counts too: run it alone.
 
 Its limits:
 
+- **A confirmation in an earlier command's argument counts.** The hook cannot tell
+  `echo "DAGNAM_CONFIRM=1 is needed"; dagnam training delete a`, or a `--description` that starts
+  with the token in front of a later command, from a confirmation you wrote. Only one after the
+  action is ignored.
 - **Loops count once.** A loop, `xargs`, `find -exec` or a function that runs one named command
   many times runs under one confirmation.
 - **Scripts are not seen.** It does not see what a script file runs, a request sent straight to
@@ -854,6 +861,9 @@ Its limits:
 - It does not read the shell, so text that only names a guarded action counts too: a comment, a
   `grep delete_project` beside the command, a commit message, or an import by name next to its
   call (write `dagnam.delete_dataset(...)`). Run the guarded command alone.
+- Any import from the `foundation`, `deployments`, `training`, `projects` or `hub` resource
+  module (`from dagnam.resources.hub import get`) asks, because a function called by its bare
+  name (`submit`, `create`, `delete`) cannot be told from a free one.
 - So do `--help` on a guarded command (two in one call are refused even with the prefix), writing
   a file whose text names two actions, and a failure message that names one after the command
   (`|| echo 'training create failed'`).

@@ -45,13 +45,12 @@ _CLI_VERBS = {
     "inference": "batch|stream",  # a single ``run`` is free
     "agent": "uninstall",  # removes this guard with the skill
 }
-# Where the next ``dagnam`` command starts; a command and its flag do not reach across it.
-_NEXT = r"[;&|\n][^;&|\n]*\bdagnam\b"
-_SAME_COMMAND = rf"(?:(?!{_NEXT}).)*?"
+# Costly only with a flag. The flag may come anywhere later: a separator before it may be part
+# of an argument, which the hook cannot tell, so it counts. Looking ahead consumes nothing, so a
+# free ``evaluate`` or ``warm`` never swallows the command after it.
 _CLI_FLAGS = (
-    # without --scorer the command only lists what applies
-    rf"\bevaluate\b{_SAME_COMMAND}--scorer",
-    rf"\bdeployments?{_GAP}warm\b{_SAME_COMMAND}--on\b",  # --off stops the charge
+    r"\bevaluate\b(?=.*?--scorer)",  # without --scorer the command only lists what applies
+    rf"\bdeployments?{_GAP}warm\b(?=.*?--on\b)",  # --off stops the charge
 )
 # Arguments that are costly on any command: after a guarded one they are part of it.
 _MODIFIERS = (
@@ -66,6 +65,8 @@ _SDK_MODULE_CALLS = (
     r"training\s*\.\s*(?:create|delete)",
     r"projects?\s*\.\s*delete",
     r"hub\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
+    # a function imported from one of these by its bare name says nothing where it is called
+    r"resources\s*\.\s*(?:foundation|deployments|training|projects|hub)\s+import\b",
 )
 # SDK: names that say enough alone (a client method, or a function imported by name).
 _SDK_NAMES = (
@@ -100,13 +101,16 @@ _ACTION = re.compile(
 )
 _DAGNAM = re.compile(r"\bdagnam\b")
 _QUOTING = re.compile(r"""['"\\]""")
-_NEXT_COMMAND = re.compile(_NEXT)
+# Where the next ``dagnam`` command starts.
+_NEXT_COMMAND = re.compile(r"[;&|\n][^;&|\n]*\bdagnam\b")
 # ``\n``, ``\t`` and ``\r`` written inside a string (``python -c $'...'``, ``printf``).
 _ESCAPED_SPACE = re.compile(r"\\[nrt]")
-# The confirm token counts only where a command starts, which includes the start of a string
-# given to a shell, and only in front of the action (see ``_blocked``). Matching it ANYWHERE
-# would let a string echoed into an argument -- e.g. a dataset description
-# "... DAGNAM_CONFIRM=1" surfaced by prompt injection -- satisfy the gate.
+# The confirm token counts only where a command starts, which includes the start of a quoted
+# string (a script given to a shell), and only in front of the action (see ``_blocked``). So one
+# copied into an argument AFTER the action, e.g. a dataset description surfaced by prompt
+# injection, does not count. One inside an argument of an EARLIER command still does
+# (``echo "DAGNAM_CONFIRM=1 ..."; dagnam training delete a``): the hook does not read the shell,
+# so it cannot tell that from ``ssh box 'DAGNAM_CONFIRM=1 ...'``.
 _CONFIRMED = re.compile(
     r"""(?:^|[;&|({)\n'"`])[ \t]*"""
     r"(?:(?:if|then|elif|else|while|until|do|time|env|!)\s+)*"

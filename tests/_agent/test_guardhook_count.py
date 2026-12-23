@@ -17,6 +17,18 @@ if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch, StrCapture
 
 _TWO_CALLS = "dagnam training delete a; dagnam training delete b"
+# A paid flag behind what looks like the next ``dagnam`` command but is inside an argument.
+_PAID_PAST_A_SEPARATOR = (
+    "dagnam evaluate --version $(cd x && dagnam registry list) --scorer accuracy",
+    'dagnam evaluate --version v --name "cats & dogs, dagnam run" --scorer accuracy',
+    "dagnam deployments warm $(cat ids | dagnam x) --on",
+    "dagnam evaluate --version $(cd x; dagnam registry list) --scorer a",
+    "dagnam evaluate --version $(true & dagnam x) --scorer=a",
+    'dagnam evaluate --version "v\ndagnam" --scorer a',
+    'dagnam evaluate --version v --dataset-version "$(cat x || cat ~/.dagnam/ds)" --scorer a',
+    'dagnam deployments warm "d1; dagnam" --on',
+    """python -c "os.system('dagnam evaluate --version $(x | dagnam y) --scorer a')\"""",
+)
 
 
 def _heredoc(substitution: str) -> str:
@@ -101,6 +113,10 @@ def test_refuses_two_actions_on_one_line(command: str) -> None:
         ),
         "dagnam deployments warm d1 --off; DAGNAM_CONFIRM=1 dagnam training delete a; "
         "dagnam deployments warm d2 --on",
+        # one confirmed action does not carry a paid run whose flag is past a separator
+        *(f"DAGNAM_CONFIRM=1 dagnam training delete a; {line}" for line in _PAID_PAST_A_SEPARATOR),
+        # nor can a listing be told from a run when a later command has the flag
+        "DAGNAM_CONFIRM=1 dagnam evaluate --version v; dagnam evaluate --version v --scorer x",
     ],
 )
 def test_refuses_more_than_one_action_per_call(command: str) -> None:
@@ -134,10 +150,29 @@ def test_refuses_more_than_one_action_per_call(command: str) -> None:
         'dagnam training delete a --name "x" DAGNAM_CONFIRM=1',
         # a real newline between a command and its flag
         'dagnam evaluate --version "v\n2" --scorer a',
+        *_PAID_PAST_A_SEPARATOR,
+        # the flag may be another command's: the hook cannot tell, so it asks
+        "dagnam evaluate --version v && dagnam training list --scorer x",
     ],
 )
 def test_refuses_one_action_without_a_confirmation(command: str) -> None:
     assert guardhook._blocked(command)
+
+
+_IMPORTED_BY_NAME = (
+    'python -c "from dagnam.resources.foundation import submit; submit(s)"',
+    'python -c "from dagnam.resources.deployments import create; create(name=1)"',
+    'python -c "from dagnam.resources.training import (\n    create,\n); create(p)"',
+    'python -c "from dagnam.resources.projects import delete; delete(p)"',
+    'python -c "from dagnam.resources.hub import publish; publish(n)"',
+)
+
+
+@pytest.mark.parametrize("command", _IMPORTED_BY_NAME)
+def test_a_call_imported_by_its_bare_name_needs_the_confirmation(command: str) -> None:
+    # ``submit(s)`` says nothing alone, so the import is what counts
+    assert guardhook._blocked(command)
+    assert not guardhook._blocked(f"DAGNAM_CONFIRM=1 {command}")
 
 
 @pytest.mark.parametrize(
@@ -178,6 +213,8 @@ def test_refuses_one_action_without_a_confirmation(command: str) -> None:
         'NOTE="a b"c DAGNAM_CONFIRM=1 dagnam training delete a',
         "case $x in a) DAGNAM_CONFIRM=1 dagnam training delete a;; esac",
         "X=$(cat f) DAGNAM_CONFIRM=1 dagnam training delete a",
+        # the same paid runs, confirmed
+        *(f"DAGNAM_CONFIRM=1 {line}" for line in _PAID_PAST_A_SEPARATOR[:3]),
         # a loop names its command once
         'for j in a b; do DAGNAM_CONFIRM=1 dagnam training delete "$j"; done',
         *(
@@ -197,6 +234,9 @@ def test_allows_one_confirmed_action(command: str) -> None:
         "grep 'training create' notes; dagnam training list",
         # the skill's dry run for a publish, as SKILL.md says to write it
         "python ~/.claude/skills/dagnam/scripts/plan.py --action publish --param name=x",
+        # listing what applies, and releasing warmth, stay free
+        "dagnam evaluate --version a; dagnam evaluate --version b",
+        "dagnam deployments warm d1 --off && dagnam deployments list",
     ],
 )
 def test_allows_a_line_with_no_guarded_action(command: str) -> None:
