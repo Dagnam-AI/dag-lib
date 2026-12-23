@@ -836,11 +836,19 @@ The hook is a safety net with limits:
   imported under another name (`from dagnam.resources import training as t`), or a quoted or
   variable word (`dagnam training "create"`, `--visibility $V`).
 - `DAGNAM_CONFIRM=1` confirms the one command it is written in front of. Each further guarded
-  command (after `&&`, `;` or `|`, on a new line, or inside `$(...)`) needs its own, and a
-  guarded line the hook cannot split, such as one with an unclosed quote, is refused.
+  command (after `&&`, `;` or `|`, on a new line, or inside `$(...)`) needs its own. A string
+  given to `bash -c`, `sh -c`, `eval` or `ssh` is read as commands: put the prefix in front of
+  each command inside it, or in front of the whole for a single one.
+- A guarded line the hook cannot read for certain is refused: an unclosed quote, a `case` or
+  nested backticks inside a substitution, strings nested very deeply.
 - One program runs under one confirmation, however much it does: a script with two calls
-  (`python -c`, a here-document), a loop, `xargs` or `find -exec`. A string given to `bash -c`,
-  `sh -c`, `eval` or `ssh` is read as commands, and one prefix in front of it covers only one.
+  (`python -c`, a here-document), a loop, `xargs`, `find -exec`, or a shell function that is
+  defined once and called many times.
+- A shell the hook does not recognise by name (`"bash" -c`, `| $SHELL`, `trap`, `parallel`,
+  `source /dev/stdin`) has its string read as one command.
+- It can ask where nothing would run: a comment or a second command that only names a guarded
+  action (`grep 'visibility: public'` after a confirmed command) needs a prefix or has to be
+  dropped, and so does a commit message passed through `$(cat <<'EOF' ... )`.
 - In Claude Code on Windows it covers only the Bash tool, with Git Bash installed. Without Git
   Bash, and for the PowerShell tool, nothing is blocked. Codex on Windows has not been tested.
 - A project whose `.claude/settings.json` sets `disableAllHooks` turns it off.

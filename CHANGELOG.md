@@ -24,9 +24,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - **One `DAGNAM_CONFIRM=1` no longer lets a whole command line through the agent guard.** It
   confirms the one command it is written in front of, so each further guarded command (after
   `&&`, `;` or `|`, on a new line, inside `$(...)`, or a second one in a `bash -c` string) needs
-  its own. A guarded line the hook cannot split, such as one with an unclosed quote, is refused.
-  One program still runs under one confirmation: a script with two calls, a loop, `xargs` or
-  `find -exec`.
+  its own. A guarded line the hook cannot read for certain, such as one with an unclosed quote,
+  is refused. One program still runs under one confirmation: a script with two calls, a loop,
+  `xargs`, `find -exec` or a shell function called many times.
 
 ## [0.26.0rc2] - 2026-12-22
 

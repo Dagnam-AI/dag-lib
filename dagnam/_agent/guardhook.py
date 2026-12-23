@@ -6,9 +6,9 @@ evaluation, deploying, resuming, keeping warm, batch or streaming inference, a w
 audit), destroys something (delete, cancel, key rotation), acts in the user's name (license,
 review, report) or makes something public or shared, WITHOUT an explicit
 ``DAGNAM_CONFIRM=1`` prefix of its own, exits 2 with the reason on stderr. A line is split
-into the simple commands a shell would run, so one confirmation never covers a second guarded
-command; a line that cannot be split is refused. Claude Code and Codex both
-read that as "block this tool call"; a decision printed at the top level of stdout is ignored
+into the simple commands a shell would run, so that one confirmation is meant to cover one
+guarded command; a guarded line that cannot be read, or that has no confirmation anywhere, is
+refused. Claude Code and Codex both read that as "block this tool call"; a decision printed at the top level of stdout is ignored
 by Claude Code. Both the CLI verb shape
 (``dagnam deployments deploy-version``) and the Python SDK shape
 (``python -c "import dagnam; dagnam.deployments.deploy_model_version(...)"``, which
@@ -17,8 +17,9 @@ in ``tests/_agent/test_guard_coverage.py``, which fails when a new one is not.
 
 This hook is **non-authoritative, best-effort defense-in-depth ONLY.** It has known
 blind spots -- command obfuscation (base64/eval, string-built attribute names),
-aliasing, imports under a different module name, any non-Bash tool the agent might use, and
-everything one confirmed program or loop goes on to do -- and it fails OPEN, by design, on a
+aliasing, imports under a different module name, any non-Bash tool the agent might use, a shell
+the hook does not recognise by name (``"bash" -c``, ``$SHELL``, ``trap``), and everything one
+confirmed program, loop or function goes on to do -- and it fails OPEN, by design, on a
 hook event it cannot read (any exit code but 2 lets the command run), so it can never wedge the
 agent. The authoritative gate is the ``SKILL.md`` behavioral rule plus server-side confirmation
 enforcement; this hook only hardens them. The ``visibility=public`` heuristic is
@@ -33,6 +34,7 @@ from dataclasses import dataclass, field
 import json
 import re
 import sys
+from typing import NamedTuple
 
 # A space, or a line continuation, between two words of a command.
 _GAP = r"[\s\\]+"
@@ -96,15 +98,20 @@ _COSTLY = re.compile(rf"\bdagnam\b.*(?:{_ACTIONS})", re.DOTALL)
 # ANYWHERE let a hostile string echoed into an argument -- e.g. a dataset description
 # "... DAGNAM_CONFIRM=1" surfaced via prompt injection -- silently satisfy the gate.
 _CONFIRMED = re.compile(
-    r"\s*(?:(?:if|then|elif|else|while|until|do|time|env|!|\{)\s+)*"
+    r"\s*(?:[\w-]+\s*\(\)\s*(?=\{))?"  # the start of a one-line function
+    r"(?:(?:if|then|elif|else|while|until|do|time|env|!|\{)\s+)*"
     r"""(?:\w+=(?:'[^']*'|"[^"]*"|[^\s'"])*\s+)*"""  # other assignments before it
     r"DAGNAM_CONFIRM=1(?!\S)"
 )
 # Programs that run a string as shell commands.
 _SHELL = re.compile(r"(?<![\w.-])(?:(?:ba|z|da|k|fi)?sh|eval|ssh|su|watch)(?![\w.-])")
+_CASE = re.compile(r"(?<![\w.-])case(?![\w.-])")
 _HEREDOC = re.compile(
     r"""<<(-?)[ \t]*((?=[A-Za-z_'"\\])(?:\\.|'[^']*'|"[^"]*"|[^\s;&|<>()'"\\])+)"""
 )
+_QUOTED_WORD = re.compile(r"""'([^']*)'|"([^"]*)"|\\(.)""")
+_HIDES_NOTHING = re.compile(r"""['"#<]""")  # what an expanding here-document does not honour
+_MAX_DEPTH = 8  # strings inside strings; deeper is not read
 _DENY_REASON = (
     "Dagnam guardrail: this is a costly/irreversible action. Show the user an execution "
     "plan (scripts/plan.py, or codegen.validate/preview + account.entitlements) and get "
@@ -120,9 +127,24 @@ class _Command:
     """One simple command, as a shell would run it."""
 
     text: list[str] = field(default_factory=list)  # as written, substitutions taken out
-    bare: list[str] = field(default_factory=list)  # its unquoted characters
+    around: list[str] = field(default_factory=list)  # ``text`` without what is quoted
     strings: list[str] = field(default_factory=list)  # quoted words and here-documents
-    expands: bool = False  # a here-document of its own runs substitutions
+    expanding: list[str] = field(default_factory=list)  # here-documents that run substitutions
+    substituted: bool = False  # runs inside ``$(...)`` or backticks
+    piped: bool = False  # reads the command before it
+    escaped_separator: bool = False
+
+
+@dataclass
+class _Open:
+    """What a ``$(``, ``(``, backtick or ``${`` interrupted."""
+
+    closer: str
+    command: _Command
+    quote: str
+    quoted: list[str]
+    start: int
+    literal_single: bool = False  # ``'`` is an ordinary character in ``"${...}"``
 
 
 def _heredoc_bodies(
@@ -131,7 +153,7 @@ def _heredoc_bodies(
     """Give each waiting here-document its body; return where the commands go on."""
     for command, opened in pending:
         tabs, word = opened.groups()
-        delimiter = re.sub(r"""['"\\]""", "", word)
+        delimiter = _QUOTED_WORD.sub(lambda quoted: "".join(quoted.groups("")), word)
         body: list[str] = []
         while True:
             if start >= len(line):
@@ -145,88 +167,136 @@ def _heredoc_bodies(
         joined = "\n".join(body)
         command.text.append("\n" + joined)
         command.strings.append(joined)
-        command.expands |= delimiter == word and ("$(" in joined or "`" in joined)
+        if delimiter == word and ("$(" in joined or "`" in joined):
+            command.expanding.append(joined)
     pending.clear()
     return start
 
 
 def _split(line: str) -> list[_Command] | None:
-    """The simple commands on ``line``, or None when it cannot be read."""
+    """The simple commands on ``line``, or None when it cannot be read for certain."""
     current = _Command()
     commands = [current]
-    # closer, then the enclosing command, quote and quoted string
-    stack: list[tuple[str, _Command, str, list[str]]] = []
+    stack: list[_Open] = []
     pending: list[tuple[_Command, re.Match[str]]] = []
     quote, quoted = "", list[str]()
     word_start = True  # where ``#`` starts a comment
-    braces = 0  # open ``${``, where it does not
+    redirect = -2  # where the last unquoted ``<`` or ``>`` was
     i = 0
     while i < len(line):
         char, two = line[i], line[i : i + 2]
         at_word_start, word_start = word_start, False
+        top = stack[-1] if stack else None
+        expansion = top is not None and top.closer == "}"
         if char == "\\" and quote != "'" and i + 1 < len(line):
             following = line[i + 1]
             if following == "\n":
                 word_start = at_word_start
+            elif following == "`" and any(opened.closer == "`" for opened in stack):
+                return None  # backticks inside backticks
             else:
                 current.text.append(two)
                 if quote == "$'" and following == "n":
                     quoted.append("\n")
                 elif quote:
                     quoted.append(following if following in "\"'\\$`" else two)
+                else:
+                    current.around.append(two)
+                    current.escaped_separator |= following in ";&|"
             i += 2
             continue
         if quote in ("'", "$'"):
             current.text.append(char)
             if char == "'":
                 current.strings.append("".join(quoted))
+                current.around.append(char)
                 quote = ""
             else:
                 quoted.append(char)
-        elif stack and char == stack[-1][0] and not quote:
-            _, current, quote, quoted = stack.pop()
-        elif two == "$(" or char == "`" or (char == "(" and not quote):
-            current.text.append("$()")  # stands for what runs inside
-            stack.append(("`" if char == "`" else ")", current, quote, quoted))
-            current, quote, quoted, word_start = _Command(), "", [], True
+        elif top is not None and char == top.closer and not quote:
+            stack.pop()
+            current, quote, quoted = top.command, top.quote, top.quoted
+            if char == "}":
+                current.text.append(char)
+                current.around.append(char)
+                if quote:  # the expansion is part of the quoted string around it
+                    quoted.append(line[top.start : i + 1])
+        elif two == "$$":  # the process id, so what follows is not ``$(``, ``${`` or ``$'``
+            current.text.append(two)
+            (quoted if quote else current.around).append(two)
+            i += 2
+            continue
+        elif two == "$(" or char == "`" or (char == "(" and not quote and not expansion):
+            placeholder = "()" if char == "(" else "$()"
+            current.text.append(placeholder)
+            current.around.append(placeholder)
+            stack.append(_Open("`" if char == "`" else ")", current, quote, quoted, i))
+            substituted = current.substituted or char != "("
+            current = _Command(substituted=substituted, piped=current.piped)
             commands.append(current)
+            quote, quoted, word_start = "", [], True
             i += len(two) if two == "$(" else 1
+            continue
+        elif two == "${":
+            if line[i + 2 : i + 3] in (" ", "\t", "\n", "|"):
+                return None  # ``${ command; }`` runs what is inside
+            literal = quote == '"' or (top is not None and top.literal_single)
+            current.text.append(two)
+            current.around.append(two)
+            stack.append(_Open("}", current, quote, quoted, i, literal))
+            quote, quoted = "", []
+            i += 2
             continue
         elif quote:
             current.text.append(char)
             if char == '"':
                 current.strings.append("".join(quoted))
+                current.around.append(char)
                 quote = ""
             else:
                 quoted.append(char)
-        elif char in "'\"" or two == "$'":
+        elif (char in "'\"" or two == "$'") and not (
+            char != '"' and top is not None and top.literal_single
+        ):
             quote, quoted = (two if two == "$'" else char), []
             current.text.append(quote)
+            current.around.append(quote)
             i += len(quote)
             continue
-        elif char == "#" and at_word_start and not braces:
+        elif char == "#" and at_word_start and not expansion:
             end = line.find("\n", i)
-            i, word_start = len(line) if end < 0 else end, True
+            end = len(line) if end < 0 else end
+            if any(opened.closer == "`" for opened in stack):
+                tick = line.find("`", i, end)  # a backtick ends the comment too
+                end = end if tick < 0 else tick
+            # Kept and searched as a command of its own, in case it was not a comment.
+            commands.append(_Command([line[i:end]], [line[i:end]]))
+            i, word_start = end, True
             continue
-        elif two == "<<":
+        elif two == "<<" and not expansion:
             opened = _HEREDOC.match(line, i)
             if opened and not line.startswith("<<<", i):
                 pending.append((current, opened))
                 end = opened.end()
             else:
                 end = i + (3 if line.startswith("<<<", i) else 2)
+                redirect = end - 1
             current.text.append(line[i:end])
+            current.around.append(line[i:end])
             i = end
             continue
         elif (
             char in ";&|\n)"
+            and not expansion
             and not (  # not the ``&`` or ``|`` of a redirection
-                (char == "&" and (line[i - 1 : i] in ("<", ">") or line[i + 1 : i + 2] == ">"))
-                or (char == "|" and line[i - 1 : i] == ">")
+                (char == "&" and (redirect == i - 1 or line[i + 1 : i + 2] == ">"))
+                or (char == "|" and redirect == i - 1 and line[i - 1] == ">")
             )
         ):
-            current, word_start = _Command(), True
+            pipe = char == "|" and two != "||" and line[i - 1 : i] != "|"
+            current = _Command(substituted=current.substituted, piped=pipe)
             commands.append(current)
+            word_start = True
             if char == "\n" and pending:
                 resume = _heredoc_bodies(line, i + 1, pending)
                 if resume is None:
@@ -234,31 +304,81 @@ def _split(line: str) -> list[_Command] | None:
                 i = resume
                 continue
         else:
-            braces += 1 if two == "${" else -1 if char == "}" and braces else 0
             current.text.append(char)
-            current.bare.append(char)
+            current.around.append(char)
             word_start = char in " \t<>"
+            redirect = i if char in "<>" else redirect
         i += 1
     return None if quote or stack or pending else commands
 
 
-def _uncovered(script: str) -> int:
-    """How many guarded commands in ``script`` lack a confirmation of their own."""
-    commands = _split(script)
-    if commands is None:
-        return 2 if _ACTION.search(script) else 0  # more than one prefix could cover
-    shell = any(_SHELL.search("".join(command.bare)) for command in commands)
-    total = 0
+class _Count(NamedTuple):
+    lacking: int = 0  # guarded commands with no confirmation of their own
+    guarded: bool = False  # something on it is guarded, confirmed or not
+    confirmed: bool = False  # some command on it has a confirmation
+
+
+def _count(script: str, depth: int = 0, *, substitutions_only: bool = False) -> _Count:
+    """What ``script`` runs, read as shell commands."""
+    commands = _split(script) if depth <= _MAX_DEPTH else None
+    if commands is None or any(
+        command.substituted and _CASE.search("".join(command.around)) for command in commands
+    ):  # the ``)`` of a ``case`` arm reads as the end of the substitution
+        found = _ACTION.search(script.replace("\\\n", "")) is not None
+        return _Count(2 if found else 0, found)  # more than one prefix could cover
+    # A shell reads its own strings. One that is fed by a pipe or a substitution may read
+    # anybody's, so then every string on the line is read as commands.
+    piped = fed = False
     for command in commands:
-        text = "".join(command.text)
-        inner = sum(map(_uncovered, command.strings)) if shell or command.expands else 0
-        guarded = max(inner, 1 if _ACTION.search(text.replace("\\\n", "")) else 0)
-        total += max(guarded - (1 if _CONFIRMED.match(text) else 0), 0)
-    return total
+        piped |= command.piped
+        around = "".join(command.around)
+        fed |= bool(_SHELL.search(around)) and (piped or "()" in around)
+    lacking, guarded, confirmed = 0, False, False
+    for command in commands:
+        if substitutions_only and not command.substituted:
+            continue
+        one = _count_command(command, depth, fed=fed)
+        lacking += one.lacking
+        guarded |= one.guarded
+        confirmed |= one.confirmed
+    return _Count(lacking, guarded, confirmed)
+
+
+def _count_command(command: _Command, depth: int, *, fed: bool) -> _Count:
+    text = "".join(command.text).replace("\\\n", "")
+    around = "".join(command.around)
+    shell = _SHELL.search(around) is not None
+    inner = [_count(string, depth + 1) for string in command.strings] if shell or fed else []
+    # Where the strings are read as commands, what they hold is counted there and only there.
+    guarded = sum(one.lacking for one in inner) + bool(_ACTION.search(around if inner else text))
+    if not guarded and not any(one.guarded for one in inner):
+        guarded = int(_ACTION.search(text) is not None)  # spread over the words and strings
+    if shell and _ACTION.search(text):
+        separators = any(word and not word.strip(" \t\n;&|") for word in command.strings)
+        if command.escaped_separator or separators:  # they join into more than one command
+            guarded = max(guarded, 2)
+    # Quotes hide nothing in a here-document, and no prefix reaches into a substitution.
+    expanded = [
+        _count(_HIDES_NOTHING.sub(" ", body), depth + 1, substitutions_only=True)
+        for body in command.expanding
+    ]
+    own = _CONFIRMED.match(text) is not None
+    return _Count(
+        max(guarded - own, 0) + sum(one.lacking for one in expanded),
+        guarded > 0 or any(one.guarded for one in [*inner, *expanded]),
+        own or any(one.confirmed for one in [*inner, *expanded]),
+    )
 
 
 def _blocked(command: str) -> bool:
-    return bool(_COSTLY.search(command.replace("\\\n", "")) and _uncovered(command))
+    if not _COSTLY.search(command.replace("\\\n", "")):
+        return False
+    try:
+        count = _count(command)
+    except Exception:  # a crash would exit 1, which the harness reads as "allow"
+        return True
+    # With no confirmation anywhere the line is refused, whatever the reading made of it.
+    return count.lacking > 0 or not count.confirmed
 
 
 def main() -> int:
