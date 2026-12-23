@@ -46,7 +46,7 @@ from dagnam.audit.cleanup_local import (
     unanswered_name,
     write_receipt,
 )
-from dagnam.audit.never_served import asked_endpoints
+from dagnam.audit.never_served import version_endpoints
 from dagnam.audit.receipt_rows import (
     ALREADY_ABSENT,
     DELETED,
@@ -259,8 +259,9 @@ def remember(state: AuditState, rows: list[dict[str, Any]], identity: str) -> No
 def still_listed_rows(
     state: AuditState, client: CleanupClient, audit_dir: Path
 ) -> list[dict[str, Any]]:
-    """A ``blocked`` row for each endpoint still listed for a create that got no answer.
+    """A ``blocked`` row for each endpoint still serving what a create that got no answer asked for.
 
+    Matched on the version, not the name: an endpoint renamed since still bills.
     For ``--unanswered-dealt-with``: a purge the platform refuses because an endpoint serves the
     version is a ``kept`` row, which fails nothing, so the delete would end with that endpoint
     billing and its only record gone. A create that cannot be looked up is a row too.
@@ -271,7 +272,7 @@ def still_listed_rows(
         if (name := unanswered_name(step)) is None:
             continue
         try:
-            found = asked_endpoints(client, name, str(state.project_id), str(step.model_version_id))
+            found = version_endpoints(client, str(state.project_id), str(step.model_version_id))
         except DagnamError as exc:
             why = (
                 f"the platform could not say whether this endpoint is still there ({exc}), so"
@@ -283,8 +284,9 @@ def still_listed_rows(
             blocked(
                 "deployment",
                 found_id,
-                "the platform still lists this endpoint, made by a create that got no answer, and"
-                f" it may be billing: run `dagnam deployments delete {found_id}`, then `{again}`",
+                "the platform still lists this endpoint, which serves the version a create that got"
+                " no answer asked for, and it may be billing: run"
+                f" `dagnam deployments delete {found_id}`, then `{again}`",
             )
             for found_id in found
         ]

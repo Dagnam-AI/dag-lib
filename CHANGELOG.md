@@ -29,6 +29,9 @@ below, and these changes made after 0.26.0rc2.
 
 ### Fixed
 
+- A license inherited from a base model with no public page is no longer answered with the page's
+  own `LICENSE`: the CLI says the terms cannot be shown and prints no accept command.
+  `LicenseAcceptanceRequiredError` has a new `inherited` flag.
 - **The async client did not say that a create may have gone through.** An error that follows a
   send with no answer now has `after_unanswered` set, as on the sync client, and a replayed
   `deploy_model_version` that came back without its body is read back.
@@ -36,7 +39,8 @@ below, and these changes made after 0.26.0rc2.
   no answer** (a Ctrl+C or a lost connection while it was being made). It may be billing and neither
   command has its id, so each now shows it as `blocked`, says how to find and delete it, and exits
   1. `audit delete` deletes nothing until you have dealt with it and pass `--unanswered-dealt-with`,
-  which first looks for the endpoint again and deletes nothing while one is listed, and which,
+  which first looks again for an endpoint serving that version, whatever it is called now, and
+  deletes nothing while one is listed, and which,
   unlike `--already-deleted`, still refuses to remove anything under a key that cannot see the
   account. The next `dagnam audit run` looks the endpoint up by name, project and version and
   takes it instead of creating a second one, and a refused attempt no longer forgets it. `audit

@@ -374,8 +374,8 @@ def delete_audit(
 
     Nothing is deleted either while an endpoint's create was never answered: it may be billing and
     no delete can name it, so each is a ``blocked`` row. ``dealt_with`` is the caller's word that
-    each was dealt with. It is checked: each is looked up by name, project and version, and nothing
-    is deleted while one is listed. It says nothing about the account, so every not-found guard
+    each was dealt with. It is checked: the project's endpoints are searched for each version, under
+    any name, and nothing is deleted while one is listed. It says nothing about the account, so every not-found guard
     stands. ``assume_gone`` does not imply it. (The CLI's earlier offer to claim resources an
     older dagnam published, if accepted, was recorded before the delete was asked and stays.)
     ``include_endpoints=True`` deletes them anyway.

@@ -43,10 +43,15 @@ class EndpointClient(Protocol):
 
 
 class ListClient(Protocol):
-    """The client method :func:`asked_endpoints` needs."""
+    """The client method :func:`asked_endpoints` and :func:`version_endpoints` need."""
 
     def list_deployments(
-        self, *, project_id: str | None = None, search: str | None = None, limit: int | None = None
+        self,
+        *,
+        project_id: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
     ) -> JsonObject:
         """``GET /v2/deployments``: one page, narrowed to a project and a name substring."""
         ...
@@ -68,6 +73,32 @@ def asked_endpoints(client: ListClient, name: str, project_id: str, version_id: 
         for row in items
         if isinstance(row, dict) and all(row.get(key) == value for key, value in asked.items())
     ]
+
+
+def version_endpoints(client: ListClient, project_id: str, version_id: str) -> list[str]:
+    """The ids of the project's endpoints that serve ``version_id``, whatever they are called now.
+
+    For the delete of an audit: an endpoint renamed since it was made still bills. Every page is
+    read, and a list that does not end is no answer.
+    """
+    found: list[str] = []
+    cursor: str | None = None
+    while True:
+        page = client.list_deployments(project_id=project_id, limit=100, cursor=cursor)
+        items = page.get("items")
+        if not isinstance(items, list):
+            raise PlatformAnswerError("the deployment list answered without its items")
+        found += [
+            str(row["id"])
+            for row in items
+            if isinstance(row, dict) and row.get("model_version_id") == version_id
+        ]
+        following = page.get("next_cursor")
+        if following is None:
+            return found
+        if not isinstance(following, str) or following == cursor:
+            raise PlatformAnswerError("the deployment list did not end")
+        cursor = following
 
 
 def pause_unconfirmed(
@@ -129,4 +160,5 @@ __all__ = [
     "asked_endpoints",
     "delete_never_served",
     "pause_unconfirmed",
+    "version_endpoints",
 ]

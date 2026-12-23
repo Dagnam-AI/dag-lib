@@ -128,16 +128,20 @@ def license_file_hint(model_id: str) -> str:
 def license_report(exc: BaseException) -> ErrorReport:
     owed = cast("LicenseAcceptanceRequiredError", exc)
     page = owed.model_id
+    # A term of a base with no public page: this page's LICENSE is another text.
+    hidden = bool(page) and owed.inherited and not owed.base_model_id and not owed.terms_url
     # The LICENSE of an inherited term is on the base model's page.
-    holder = (owed.base_model_id or page) if page else None
-    if owed.terms_url:
+    holder = (owed.base_model_id or page) if page and not hidden else None
+    if hidden:
+        terms = "cannot be shown: they come from a base model that has no public page"
+    elif owed.terms_url:
         terms = owed.terms_url
     elif holder:
         terms = license_file_hint(holder)
     else:
         terms = "no link; the accept command below shows what the platform has"
     fields = [*_detail(exc), ("License", owed.license or "-"), ("Terms", terms)]
-    tries = [("", "Read the terms. Accept them only if you agree, then retry.")]
+    tries = [] if hidden else [("", "Read the terms. Accept them only if you agree, then retry.")]
     if holder and not owed.terms_url:
         words = ["dagnam", "hub", "download", holder, "--file-id"]
         tries.append((f"{shlex.join(words)} <file-id>", "download the LICENSE file and read it"))
@@ -149,7 +153,7 @@ def license_report(exc: BaseException) -> ErrorReport:
         on = ["--version-id", owed.version_id]
     else:
         on = []
-    if on and owed.license:
+    if on and owed.license and not hidden:
         words = ["dagnam", "hub", "accept-license", *on, "--license", owed.license]
         if page and owed.terms_sha256:
             words += ["--terms-sha256", owed.terms_sha256]

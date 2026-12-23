@@ -11,11 +11,17 @@ class ListsDeployments:
     listed: list[JsonObject]
 
     def list_deployments(
-        self, *, project_id: str | None = None, search: str | None = None, limit: int | None = None
+        self,
+        *,
+        project_id: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
     ) -> JsonObject:
         items: list[JsonObject] = [
             row
             for row in getattr(self, "listed", [])
-            if row.get("project_id") == project_id and str(search) in str(row.get("name"))
+            if row.get("project_id") == project_id
+            and (search is None or search in str(row.get("name")))
         ]
         return {"items": [*items], "next_cursor": None}

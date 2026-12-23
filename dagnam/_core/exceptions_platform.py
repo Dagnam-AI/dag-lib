@@ -105,8 +105,9 @@ class LicenseAcceptanceRequiredError(PermissionDeniedError):
     where its terms are (``None`` when the platform gave no https link) and ``terms_sha256`` the
     digest of the terms that an acceptance names (empty for a license with one canonical page).
     ``base_model_id`` is the public page of the base model the license is inherited from, the one
-    holding its ``LICENSE`` file. Accept only after reading the terms. A model with several
-    licenses asks for one at a time.
+    holding its ``LICENSE`` file. ``inherited`` says the license comes from a base model; with no
+    ``base_model_id`` that base has no public page. Accept only after reading the terms. A model with
+    several licenses asks for one at a time.
     """
 
     def __init__(
@@ -120,11 +121,13 @@ class LicenseAcceptanceRequiredError(PermissionDeniedError):
         catalog_entry_id: str | None = None,
         version_id: str | None = None,
         base_model_id: str | None = None,
+        inherited: bool = False,
     ) -> None:
         self.model_id = model_id
         self.catalog_entry_id = catalog_entry_id
         self.version_id = version_id
         self.base_model_id = base_model_id
+        self.inherited = inherited
         self.license = license
         self.terms_url = terms_url
         self.terms_sha256 = terms_sha256
