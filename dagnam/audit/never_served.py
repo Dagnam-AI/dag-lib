@@ -78,8 +78,8 @@ def asked_endpoints(client: ListClient, name: str, project_id: str, version_id: 
 def version_endpoints(client: ListClient, project_id: str, version_id: str) -> list[str]:
     """The ids of the project's endpoints that serve ``version_id``, whatever they are called now.
 
-    For the delete of an audit: an endpoint renamed since it was made still bills. Every page is
-    read, and a list that does not end is no answer.
+    For the delete of an audit and the rerun of a create: an endpoint renamed since it was made
+    still bills. Every page is read, and a list that does not end is no answer.
     """
     found: list[str] = []
     cursor: str | None = None

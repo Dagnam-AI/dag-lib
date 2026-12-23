@@ -76,7 +76,6 @@ def test_the_endpoint_an_unanswered_create_made_is_taken_and_nothing_is_created(
     "row",
     [
         _row(model_version_id="mv-retired"),  # a forced rescan's lost create has the same name
-        _row(name=f"{NAME}-copy"),
         _row(project_id="proj-other"),
     ],
 )
@@ -90,6 +89,22 @@ def test_an_endpoint_that_is_not_the_one_asked_for_is_not_taken(
 
     assert ctx.step(state).deployment_id == "dep-1"
     assert len(platform.deployments) == 1
+
+
+def test_a_renamed_endpoint_of_the_version_stops_the_run_and_nothing_is_created(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform
+) -> None:
+    platform.listed = [_row(name="my-classifier")]
+    ctx = make_ctx()
+    state = _state()
+
+    with pytest.raises(DagnamError, match="already served by dep-lost"):
+        create_deployment(state, ctx)
+
+    assert ctx.step(state).deploy_status == "requested"
+    assert ctx.step(state).deployment_id is None
+    assert platform.deployments == []
+    assert "rotate_deployment_key" not in platform.call_log
 
 
 def test_two_endpoints_of_one_create_stop_the_run_with_the_marker_kept(

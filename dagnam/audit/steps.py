@@ -157,7 +157,12 @@ class PlatformClient(Protocol):
         ...
 
     def list_deployments(
-        self, *, project_id: str | None = None, search: str | None = None, limit: int | None = None
+        self,
+        *,
+        project_id: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
     ) -> JsonObject:
         """``GET /v2/deployments``: one page, narrowed to a project and a name substring."""
         ...

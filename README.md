@@ -646,8 +646,9 @@ refused) removes nothing local and exits 1; the next delete asks again.
 If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
 made), the endpoint may exist and be billing although no id of it reached this machine. The next
 `dagnam audit run` first looks for an endpoint of that name, project and model version and takes it
-(with a new key) instead of creating another; if none is listed it creates one, and until an answer
-carries an id, no refusal clears the record. `audit cancel` stops everything else, shows it as
+(with a new key) instead of creating another. If an endpoint of the project serves that version
+under another name, the run stops, names it and creates nothing. If none serves it, the run creates
+one, and until an answer carries an id, no refusal clears the record. `audit cancel` stops everything else, shows it as
 `blocked` under the name `audit-<workload>-<candidate>` and exits 1; `audit delete` deletes nothing.
 To deal with it by hand, check that `dagnam whoami` shows the account that ran the audit, then find
 it with the command the row prints (`dagnam deployments list --search <name> --project-id <id>

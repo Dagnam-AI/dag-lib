@@ -40,7 +40,12 @@ from dagnam.audit.frontier import (
     latency_of,
     replay_holdout,
 )
-from dagnam.audit.never_served import asked_endpoints, delete_never_served, pause_unconfirmed
+from dagnam.audit.never_served import (
+    asked_endpoints,
+    delete_never_served,
+    pause_unconfirmed,
+    version_endpoints,
+)
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
 from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import (
@@ -161,14 +166,28 @@ def _record(state: AuditState, ctx: StepContext, deployment_id: str) -> None:
 
 
 def _made_earlier(ctx: StepContext, name: str, project_id: str, version_id: str) -> str | None:
-    """The id of the endpoint an unanswered create made, found by everything it was asked with."""
+    """The id of the endpoint an unanswered create made, found by everything it was asked with.
+
+    Nothing under that name while an endpoint of the project serves the version: it may be that
+    one, renamed, so the run stops instead of making a second. It is not taken: it may be the
+    user's own.
+    """
     found = asked_endpoints(ctx.client, name, project_id, version_id)
     if len(found) > 1:
         raise DagnamError(
             f"{len(found)} endpoints named {name} serve this version ({', '.join(found)}): delete"
             " all but one with `dagnam deployments delete <id>`, then run `dagnam audit run` again"
         )
-    return found[0] if found else None
+    if found:
+        return found[0]
+    if others := version_endpoints(ctx.client, project_id, version_id):
+        raise DagnamError(
+            f"no endpoint is named {name}, but this version is already served by"
+            f" {', '.join(others)}, so no other is made: delete it with `dagnam deployments delete"
+            f" <id>`, or if it is the one this audit made, name it {name} again, then run"
+            " `dagnam audit run` again"
+        )
+    return None
 
 
 def _reissue_key(state: AuditState, ctx: StepContext, deployment_id: str) -> None:
