@@ -8,7 +8,8 @@ stable number (``random``) or from the dataset's own splits (``declared``).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+import functools
 from pathlib import Path
 from typing import cast
 
@@ -22,7 +23,7 @@ from dagnam.data._polars_utils import (
     materialize_feature_matrix,
     numeric_columns,
 )
-from dagnam.data.assign import in_range, part, unit
+from dagnam.data.assign import in_range, part, units
 from dagnam.data.dataset import DagnamDataset
 from dagnam.data.load import load_dataset
 from dagnam.data.loaders.archive import ensure_extracted
@@ -42,6 +43,8 @@ _ALIASES = {
 }
 #: A dataset's own splits: name to row indices, ``None`` when they cannot be used.
 Declared = dict[str, "list[int] | None"]
+#: A source's stable row numbers under a seed, in row order.
+Numbers = Callable[[int], npt.NDArray[np.float64]]
 #: Per table source: whether its input column is bound, and the columns its features hold.
 Columns = list[tuple[bool, tuple[str, ...]]]
 
@@ -291,9 +294,7 @@ def _rules(dataset: DagnamDataset) -> dict[str, dict[str, object]]:
     return rules
 
 
-def _rule_rows(
-    source: PlanSource, identities: Sequence[str], rule: Mapping[str, object]
-) -> list[int]:
+def _rule_rows(numbers: Numbers, rule: Mapping[str, object]) -> list[int]:
     seed, low, high = rule.get("seed"), rule.get("from"), rule.get("to")
     if (
         rule.get("method") != "random"
@@ -302,11 +303,7 @@ def _rule_rows(
         or not isinstance(high, int | float)
     ):
         raise DataPlanError("The dataset's split rule needs a newer dagnam.")
-    return [
-        i
-        for i, identity in enumerate(identities)
-        if in_range(unit(seed, source.dataset_id, identity), low, high)
-    ]
+    return [i for i, u in enumerate(numbers(seed).tolist()) if in_range(u, low, high)]
 
 
 def _assign(
@@ -316,12 +313,18 @@ def _assign(
     rules = _rules(dataset)
     split = source.split
     who = f"Source {source.position}"
+
+    # Each row is hashed once per seed. ``typed``: a seed of ``true`` is not the seed ``1``.
+    @functools.lru_cache(typed=True)
+    def numbers(seed: int) -> npt.NDArray[np.float64]:
+        return units(seed, source.dataset_id, identities)
+
     if not declared and not rules:
         if split.method == "declared" or split.shares is None:
             raise DataPlanError(f"{who}: the dataset has no splits of its own.")
         assigned: dict[str, list[int]] = {name: [] for name in source.parts}
-        for i, identity in enumerate(identities):
-            where = part(unit(split.seed, source.dataset_id, identity), split.shares)
+        for i, u in enumerate(numbers(split.seed).tolist()):
+            where = part(u, split.shares)
             if where in assigned:
                 assigned[where].append(i)
         return assigned
@@ -338,7 +341,7 @@ def _assign(
                 return rows
         for alias in _ALIASES[wanted]:
             if alias in rules:
-                return _rule_rows(source, identities, rules[alias])
+                return _rule_rows(numbers, rules[alias])
         return None
 
     carved: dict[str, list[int]] = {}
@@ -353,7 +356,8 @@ def _assign(
             raise DataPlanError(
                 f"{who}: the dataset ships its own splits; shares cannot be given for it."
             )
-        cut = {i for i in train if unit(split.seed, source.dataset_id, identities[i]) < share}
+        drawn = numbers(split.seed).tolist()
+        cut = {i for i in train if drawn[i] < share}
         carved = {
             "train": [i for i in train if i not in cut],
             "val": [i for i in train if i in cut],

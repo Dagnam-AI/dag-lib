@@ -13,6 +13,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   once per row. The output is unchanged.
 - Text hash tokenising writes each row's token ids into the array in one assignment, not one write
   per token. The ids are unchanged.
+- `load_sources` numbers the rows of a source in one pass per seed and reads the digests with
+  numpy, so no row is hashed twice for the same seed. Each row keeps its number and its part.
 
 ### Fixed
 
