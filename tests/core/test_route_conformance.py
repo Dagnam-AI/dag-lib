@@ -24,22 +24,10 @@ UPLOAD_STEPS = ("/{}", "/{}/parts", "/{}/complete")
 _FRAGMENTS = frozenset({"/v2/", "/v2/{}", "/v2/users/"})
 """Pieces joined or compared at run time, not routes."""
 DYNAMIC = {
-    "/v2/training/jobs/{}/{}": ("pause", "resume", "checkpoints/{}/restore"),
-    "/v2/training/jobs/{}/run/{}": (
-        "inputs",
-        "events",
-        "end",
-        "evaluation-results",
-        "checkpoints",
-        "checkpoints/{}/parts",
-        "checkpoints/{}/complete",
-        "artifacts",
-        "artifacts/{}/parts",
-        "artifacts/{}/complete",
-        "artifacts:finalize",
-    ),
+    "/v2/training/jobs/{}/{}": "_job_action",
+    "/v2/training/jobs/{}/run/{}": "_report",
 }
-"""Paths whose last word is chosen at run time, with every word the SDK passes."""
+"""Paths whose last word is chosen at run time, and the method every such word is passed to."""
 
 
 def _normalise(text: str) -> str:
@@ -129,6 +117,31 @@ def _paths(node: ast.AST, names: dict[str, str]) -> Iterator[str]:
         yield from _paths(child, names)
 
 
+def _arguments(trees: dict[str, ast.Module], method: str) -> Iterator[ast.expr]:
+    """The second argument of every ``<object>.<method>(...)`` call."""
+    for tree in trees.values():
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == method
+                and len(node.args) > 1
+            ):
+                yield node.args[1]
+
+
+def _words(trees: dict[str, ast.Module], method: str) -> set[str]:
+    """Every word passed to ``method``; an upload step's ``resource`` is each one transferred."""
+    resources = {_evaluate(node, {}) for node in _arguments(trees, "_transfer")}
+    found = {
+        _evaluate(node, {"resource": resource})
+        for node in _arguments(trees, method)
+        for resource in resources
+        if resource is not None
+    }
+    return {word for word in found if word is not None}
+
+
 def sdk_paths() -> set[str]:
     files = sorted(PACKAGE.rglob("*.py"))
     trees = {_module(path): ast.parse(path.read_text(encoding="utf-8")) for path in files}
@@ -143,10 +156,10 @@ def sdk_paths() -> set[str]:
                     names[node.targets[0].id] = value
         found.update(map(_normalise, _paths(tree, names)))
     found -= _FRAGMENTS
-    for template, words in DYNAMIC.items():
+    for template, method in DYNAMIC.items():
         assert template in found, f"{template} is no longer built: update DYNAMIC"
         found.remove(template)
-        found.update(template.removesuffix("{}") + word for word in words)
+        found.update(template.removesuffix("{}") + word for word in _words(trees, method))
     # A family that spells its own ``complete`` does not go through the shared helpers.
     for path in [p for p in found if p.endswith("/uploads")]:
         if f"{path}/{{}}/complete" not in found:

@@ -29,6 +29,14 @@ def _client() -> MagicMock:
     return client
 
 
+def _held(client: MagicMock, sha256: str, key: str = "weights") -> None:
+    """The run's registry version already holds one verified artifact."""
+    client.get_training_job.return_value = {"model_version_id": "mv"}
+    client.list_model_version_artifacts.return_value = {
+        "items": [{"logical_key": key, "sha256": sha256}]
+    }
+
+
 def test_uploads_every_file_and_finalizes(tmp_path: Path) -> None:
     first = tmp_path / "weights.safetensors"
     second = tmp_path / "config.json"
@@ -111,6 +119,7 @@ def test_a_verified_file_is_skipped_and_publishing_waits_for_the_checks(
     path.write_bytes(b"x")
     client = _client()
     client.upload_run_artifact.side_effect = TrainingStateError("dup", reason="duplicate_artifact")
+    _held(client, hashlib.sha256(b"x").hexdigest())
     client.finalize_run_artifacts.side_effect = [APIError(422, "unverified"), {"version_id": "v1"}]
     waits: list[float] = []
     monkeypatch.setattr(model_artifacts.time, "sleep", waits.append)
@@ -159,3 +168,31 @@ def test_a_file_that_was_never_pushed_is_not_waited_for(
     with pytest.raises(ModelError, match="never pushed"):
         models.push_run_artifacts(job_id="j", files=[str(path)], client=client)
     assert waits == []
+
+
+def _push_a_held_file(tmp_path: Path, client: MagicMock) -> None:
+    path = tmp_path / "model.safetensors"
+    path.write_bytes(b"x")
+    client.upload_run_artifact.side_effect = TrainingStateError("dup", reason="duplicate_artifact")
+    models.push_run_artifacts(job_id="j", files=[str(path)], client=client)
+
+
+def test_a_held_artifact_with_other_content_stops_the_publication(tmp_path: Path) -> None:
+    client = _client()
+    _held(client, "0" * 64)
+    with pytest.raises(ModelError, match="different content"):
+        _push_a_held_file(tmp_path, client)
+    client.finalize_run_artifacts.assert_not_called()
+
+
+@pytest.mark.parametrize("why", ["run_token", "no_version", "not_listed"])
+def test_a_held_artifact_that_cannot_be_compared_is_said(tmp_path: Path, why: str) -> None:
+    client = _client()
+    _held(client, "0" * 64, key="tokenizer" if why == "not_listed" else "weights")
+    if why == "run_token":
+        client.get_training_job.side_effect = APIError(403, "not for a run token")
+    elif why == "no_version":
+        client.get_training_job.return_value = {}
+    with pytest.warns(UserWarning, match="could not be compared"):
+        _push_a_held_file(tmp_path, client)
+    client.finalize_run_artifacts.assert_called_once_with("j")

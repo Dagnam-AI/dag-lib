@@ -5,7 +5,7 @@ import json
 import pytest
 
 from dagnam._core.exceptions import ResponseError
-from dagnam._core.run_wire import batches, ending, signed_parts
+from dagnam._core.run_wire import accumulate, batches, ending, signed_parts
 
 
 def test_events_go_in_batches_of_at_most_100_and_one_mebibyte() -> None:
@@ -35,3 +35,18 @@ def test_bad_parts_and_status() -> None:
         signed_parts({"parts": [{"part_number": 0}]})
     with pytest.raises(ValueError):
         ending("running", None)
+
+
+def test_a_failed_run_carries_its_exit_code() -> None:
+    assert ending("failed", None, -9)["exit_code"] == -9
+    assert ending("failed", None)["exit_code"] == 1
+    assert ending("completed", None, 3) == {"status": "completed"}
+
+
+def test_the_counts_of_every_batch_are_added_up() -> None:
+    total = accumulate({}, {"accepted": 1, "duplicates": 2})
+    assert accumulate(total, {"duplicates": 3, "dropped_metrics": 1}) == {
+        "accepted": 1,
+        "duplicates": 5,
+        "dropped_metrics": 1,
+    }

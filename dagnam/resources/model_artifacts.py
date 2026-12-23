@@ -7,10 +7,17 @@ import os
 from pathlib import Path
 import re
 import time
+import warnings
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.client.models import check_artifact_format
-from dagnam._core.exceptions import APIError, ChecksumError, ModelError, TrainingStateError
+from dagnam._core.exceptions import (
+    APIError,
+    ChecksumError,
+    DagnamError,
+    ModelError,
+    TrainingStateError,
+)
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject, ensure_json_array, ensure_json_object
 from dagnam.data.cache import compute_file_checksum
@@ -232,6 +239,39 @@ def _finalize(resolved: DagnamClient, version_id: str) -> JsonObject:
         return found
 
 
+def _check_held(resolved: DagnamClient, run_id: str, name: str, path: Path) -> None:
+    """A verified artifact counts as this push only if it holds this file.
+
+    The run token opens no read, so inside the job the two cannot be compared: that warns.
+    """
+    held: object = None
+    try:
+        version_id = resolved.get_training_job(run_id).get("model_version_id")
+        if isinstance(version_id, str):
+            rows = resolved.list_model_version_artifacts(version_id).get("items")
+            held = next(
+                (
+                    row.get("sha256")
+                    for row in map(ensure_json_object, ensure_json_array(rows))
+                    if row.get("logical_key") == name
+                ),
+                None,
+            )
+    except DagnamError:
+        held = None
+    if not isinstance(held, str):
+        warnings.warn(
+            f"The run already holds a verified {name!r}, which could not be compared with "
+            f"{path}: that earlier file is the one published.",
+            stacklevel=3,
+        )
+    elif held.lower() != compute_file_checksum(path):
+        raise ModelError(
+            f"The run already holds different content as {name!r}, and a verified file cannot "
+            "be replaced: nothing was published"
+        )
+
+
 # The platform publishes only once it has checked every file: ask again, about four minutes in all.
 _FINALIZE_WAITS = (5, 10, 20, 30, 30, 30, 30, 30, 30)
 
@@ -302,6 +342,7 @@ def push_run_artifacts(
         except TrainingStateError as exc:
             if exc.reason != "duplicate_artifact":
                 raise
+            _check_held(resolved, run_id, name, path)
 
     for wait in _FINALIZE_WAITS:
         try:

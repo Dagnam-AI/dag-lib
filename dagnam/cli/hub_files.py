@@ -130,15 +130,19 @@ def _accept_recorded(args: argparse.Namespace) -> None:
     else:
         error(f"Nothing to accept: this model asks for no '{args.license}' license.")
         return
+    recorded = item.get("terms_sha256")
+    digest = recorded if isinstance(recorded, str) else ""
+    if args.terms_sha256 and args.terms_sha256 != digest:
+        error(
+            "Not accepted: --terms-sha256 does not name the terms on record. "
+            "Run again without it to read them."
+        )
     print(f"License: {args.license}")
     print(f"Terms: {safe_https_url(item, 'terms_url') or 'no link'}")
     if text := item.get("terms_text"):
         print(sanitize_terminal_text(text))
     _confirm_license(args)
-    digest = item.get("terms_sha256")
-    dagnam.hub.accept_recorded_license(
-        args.license, terms_sha256=digest if isinstance(digest, str) else "", **on
-    )
+    dagnam.hub.accept_recorded_license(args.license, terms_sha256=digest, **on)
     print(f"Accepted the {args.license} license.")
 
 

@@ -56,9 +56,10 @@ class HTTPSink:
         if events:
             self._with_token(lambda: self._send(events))
 
-    def end(self, status: str) -> None:
-        """Tell the platform how the run ended: ``completed`` or ``failed``."""
-        self._with_token(lambda: self._client.end_run(self._job_id, status=status))
+    def end(self, status: str, exit_code: int = 0) -> None:
+        """Tell the platform how the run ended: ``completed`` or ``failed`` (with its code)."""
+        code: dict[str, int] = {"exit_code": exit_code} if exit_code else {}
+        self._with_token(lambda: self._client.end_run(self._job_id, status=status, **code))
 
     def _with_token(self, call: Callable[[], object]) -> None:
         try:

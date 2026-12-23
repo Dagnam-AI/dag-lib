@@ -6,7 +6,8 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dagnam._types import ensure_json_array, ensure_json_object
+from dagnam._core.pagination import iter_items
+from dagnam._types import ensure_json_object
 from dagnam.cli.common import error
 from dagnam.resources import harness
 
@@ -17,13 +18,17 @@ if TYPE_CHECKING:
 def cmd_harness_config(args: argparse.Namespace) -> None:
     import dagnam
 
-    page = dagnam.deployments.revisions(args.deployment_id)
-    revisions = ensure_json_array(page.get("items", []))
-    if not revisions:
+    # The one being served, on whichever page; while none is (first rollout), the newest.
+    served = None
+    for revision in iter_items(
+        lambda cursor: dagnam.deployments.revisions(args.deployment_id, cursor=cursor)
+    ):
+        if served is None or revision.get("is_active"):
+            served = revision
+        if revision.get("is_active"):
+            break
+    if served is None:
         error(f"Deployment {args.deployment_id} has no revision yet.")
-    newest_first = [ensure_json_object(revision) for revision in revisions]
-    # The one being served; while none is (first rollout), the newest.
-    served = next((r for r in newest_first if r.get("is_active")), newest_first[0])
     capabilities = ensure_json_object(served.get("capabilities", {}))
     out = Path(args.out).expanduser().resolve() if args.out else None
     files = harness.config(

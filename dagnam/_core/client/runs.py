@@ -81,8 +81,10 @@ class RunsClientMixin(RunCredential, TrainingClientMixin):
             result = accumulate(result, self._report(job_id, "events", payload))
         return result if result is not None else {"accepted": 0, "duplicates": 0}
 
-    def end_run(self, job_id: str, *, status: str, error: str | None = None) -> JsonObject:
-        return self._report(job_id, "end", ending(status, error))
+    def end_run(
+        self, job_id: str, *, status: str, error: str | None = None, exit_code: int = 1
+    ) -> JsonObject:
+        return self._report(job_id, "end", ending(status, error, exit_code))
 
     def post_evaluation_results(self, job_id: str, results: list[JsonObject]) -> JsonObject:
         return self._report(job_id, "evaluation-results", {"results": list[JsonValue](results)})

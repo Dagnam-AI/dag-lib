@@ -222,6 +222,21 @@ def test_accepting_a_recorded_license_shows_its_text_and_sends_its_digest(
     assert "the terms" in capsys.readouterr().out
 
 
+def test_a_digest_that_is_not_the_recorded_one_accepts_nothing(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    item = {"licence": "custom", "terms_text": "the terms", "terms_sha256": "ab"}
+    with (
+        mock.patch("dagnam.hub.recorded_license_terms", return_value={"items": [item]}),
+        mock.patch("dagnam.hub.accept_recorded_license") as accept,
+        pytest.raises(SystemExit),
+    ):
+        argv = ["hub", "accept-license", "--version-id", "v1", "--license", "custom", "--yes"]
+        run_cli([*argv, "--terms-sha256", "cd"])
+    accept.assert_not_called()
+    assert "does not name the terms" in capsys.readouterr().err
+
+
 def test_accept_license_names_exactly_one_model(run_cli: CliRunner) -> None:
     with pytest.raises(SystemExit):
         run_cli(["hub", "accept-license", "--license", "custom"])

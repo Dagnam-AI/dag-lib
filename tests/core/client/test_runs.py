@@ -34,10 +34,10 @@ def test_reports_use_the_run_token_not_the_account_credential(
     rmock.post(RUN + "/end", json={"status": "failed"})
     assert client.get_run_inputs("j") == {"datasets": []}
     assert client.post_evaluation_results("j", [{"value": 1}]) == {"stored": 1}
-    client.end_run("j", status="failed", error="aborted")
+    client.end_run("j", status="failed", error="aborted", exit_code=137)
     assert rmock.last_request.json() == {
         "status": "failed",
-        "exit_code": 1,
+        "exit_code": 137,
         "phase": "train",
         "output_tail": "aborted",
     }

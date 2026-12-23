@@ -232,12 +232,9 @@ def _upload_all(
                         on_file_progress(file_path, index, total, "inspecting")
                 break
             except (DagnamError, OSError) as exc:
-                if (
-                    isinstance(exc, APIError)
-                    and (not isinstance(exc, HubRuleError) or exc.code == "duplicate_file")
-                    and exc.status_code == 409
-                    and (resume or attempts)
-                ):
+                # Only a confirmed duplicate name; ``await_clean_files`` then compares the copy.
+                duplicate = isinstance(exc, HubRuleError) and exc.code == "duplicate_file"
+                if duplicate and (resume or attempts):
                     if on_file_progress is not None:
                         on_file_progress(file_path, index, total, "skipped")
                     break

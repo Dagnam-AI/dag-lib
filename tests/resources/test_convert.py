@@ -256,3 +256,34 @@ def test_a_sigterm_handler_of_the_callers_is_left_alone(tmp_path: Path, worker: 
         assert signal.getsignal(signal.SIGTERM) is mine
     finally:
         signal.signal(signal.SIGTERM, before)
+
+
+def test_a_file_made_while_converting_is_not_overwritten(
+    tmp_path: Path, monkeypatch: PytestMonkeyPatch
+) -> None:
+    source = _checkpoint(tmp_path)
+    destination = source.with_suffix(".safetensors")
+    fake = FakeWorker()
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        destination.write_bytes(b"someone else's")
+        return fake.run(command, **kwargs)
+
+    monkeypatch.setattr("subprocess.run", run)
+    with pytest.raises(FileExistsError, match="overwrite"):
+        convert_to_safetensors(source)
+    assert destination.read_bytes() == b"someone else's"
+
+
+def test_a_move_that_fails_leaves_no_placeholder(
+    tmp_path: Path, worker: FakeWorker, monkeypatch: PytestMonkeyPatch
+) -> None:
+    source = _checkpoint(tmp_path)
+
+    def refuse(_source: object, _target: object) -> None:
+        raise OSError("no space")
+
+    monkeypatch.setattr("os.replace", refuse)
+    with pytest.raises(OSError, match="no space"):
+        convert_to_safetensors(source)
+    assert [p.name for p in tmp_path.iterdir()] == [source.name]

@@ -93,16 +93,17 @@ def accumulate(previous: dict | None, result: JsonObject) -> dict:
         **result,
         **{
             key: previous.get(key, 0) + result.get(key, 0)
-            for key in ("accepted", "dropped_metrics")
+            for key in ("accepted", "duplicates", "dropped_metrics")
         },
     }
 
 
-def ending(status: str, error: str | None) -> JsonObject:
+def ending(status: str, error: str | None, exit_code: int = 1) -> JsonObject:
     if status == "completed":
         return {"status": status, "final_metrics": {}}
     if status == "failed":
-        return {"status": status, "phase": "train", "exit_code": 1, "output_tail": error or ""}
+        tail = error or ""
+        return {"status": status, "phase": "train", "exit_code": exit_code, "output_tail": tail}
     raise ValueError("Expected completed or failed")
 
 

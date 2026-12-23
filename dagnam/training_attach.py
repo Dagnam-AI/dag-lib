@@ -171,6 +171,8 @@ def run_training_attach(
     resolved_client, refresh_client = (client, None) if client else _reporting_client(job_id)
     sink = HTTPSink(resolved_client, job_id, refresh_client=refresh_client)
     process = None
+    # Read before the command starts: what it writes before the tailer opens is its own.
+    start_offset = path.stat().st_size if command and not replay and path.exists() else 0
     if command:
         env = dict(os.environ)
         env["DAGNAM_METRICS_PATH"] = str(path)
@@ -239,6 +241,8 @@ def run_training_attach(
                 job_id=job_id,
                 sink=sink,
                 should_continue=lambda: process.poll() is None,
+                replay_existing=True,
+                start_offset=start_offset,
                 poll_interval=poll_interval,
                 batch_size=batch_size,
                 retry_initial_interval=retry_initial_interval,
@@ -257,7 +261,7 @@ def run_training_attach(
         # Inside the job the platform's runner ends the run, not this process.
         if os.environ.get("DAGNAM_JOB_ID") != job_id:
             try:
-                sink.end("completed" if exit_code == 0 else "failed")
+                sink.end("completed" if exit_code == 0 else "failed", exit_code)
             except (
                 Exception
             ) as exc:  # already ended by the command's own last event, or unreachable

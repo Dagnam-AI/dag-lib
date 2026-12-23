@@ -80,8 +80,10 @@ class AsyncRunsClientMixin(RunCredential, AsyncTrainingMixin):
             result = accumulate(result, await self._report(job_id, "events", payload))
         return result if result is not None else {"accepted": 0, "duplicates": 0}
 
-    async def end_run(self, job_id: str, *, status: str, error: str | None = None) -> JsonObject:
-        return await self._report(job_id, "end", ending(status, error))
+    async def end_run(
+        self, job_id: str, *, status: str, error: str | None = None, exit_code: int = 1
+    ) -> JsonObject:
+        return await self._report(job_id, "end", ending(status, error, exit_code))
 
     async def post_evaluation_results(self, job_id: str, results: list[JsonObject]) -> JsonObject:
         return await self._report(

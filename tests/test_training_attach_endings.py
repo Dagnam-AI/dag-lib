@@ -50,14 +50,16 @@ class _Client:
         self.refusal = refusal
         self.batches: list[Events] = []
         self.endings: list[str] = []
+        self.exit_codes: list[int] = []
 
     def upload_training_events(self, _job_id: str, events: Events) -> None:
         self.batches.append(list(events))
         if self.refusal is not None:
             raise self.refusal
 
-    def end_run(self, _job_id: str, *, status: str) -> None:
+    def end_run(self, _job_id: str, *, status: str, exit_code: int = 1) -> None:
         self.endings.append(status)
+        self.exit_codes.append(exit_code)
 
 
 def _metric_writer(path: Path) -> Callable[[], object]:
@@ -129,6 +131,7 @@ def test_a_local_run_is_ended_by_the_commands_exit_code(
 
     assert _attach(path, monkeypatch, process, client) == code
     assert client.endings == [status]
+    assert client.exit_codes == ([code] if code else [1])  # not sent when it succeeded
 
 
 def test_inside_the_job_the_platform_ends_the_run(
@@ -196,3 +199,29 @@ def test_ctrl_c_kills_the_windows_process_tree(
     taskkill.assert_called_once_with(
         ["taskkill", "/F", "/T", "/PID", "1234"], capture_output=True, check=False
     )
+
+
+@pytest.mark.parametrize(("replay", "steps"), [(False, [2]), (True, [1, 2])])
+def test_what_the_command_writes_before_the_first_read_is_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay: bool, steps: list[int]
+) -> None:
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"type": "metric", "step": 1}\n', encoding="utf-8")
+
+    def popen(_command: list[str], env: dict[str, str]) -> _Process:
+        with path.open("a", encoding="utf-8") as sink:
+            sink.write('{"type": "metric", "step": 2}\n')
+        return _Process(polls=0, on_poll=lambda: None)
+
+    monkeypatch.setattr("subprocess.Popen", popen)
+    client = _Client()
+    run_training_attach(
+        job_id="job-1",
+        metrics_path=path,
+        command=["python", "train.py"],
+        replay=replay,
+        client=client,
+        poll_interval=0,
+        retry_initial_interval=0,
+    )
+    assert [event["step"] for batch in client.batches for event in batch] == steps

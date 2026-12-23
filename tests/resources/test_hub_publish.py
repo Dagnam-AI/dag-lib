@@ -4,6 +4,7 @@ resume, duplicate names, and the finalize contract."""
 from __future__ import annotations
 
 from collections.abc import Callable
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -227,7 +228,10 @@ class TestResume:
     def test_resume_skips_a_file_the_draft_already_holds(self, tmp_path: Path) -> None:
         """The platform answers 409 to a name the model already has: skipped, not a halt."""
         client, files = _client(tmp_path)
-        client.upload_model_file.side_effect = [APIError(409, "already on the model"), {"id": "f2"}]
+        client.upload_model_file.side_effect = [
+            HubRuleError(409, "taken", code="duplicate_file"),
+            {"id": "f2"},
+        ]
         states: list[str] = []
         result = _publish(
             client,
@@ -241,7 +245,10 @@ class TestResume:
 
     def test_resume_skip_needs_no_progress_callback(self, tmp_path: Path) -> None:
         client, files = _client(tmp_path)
-        client.upload_model_file.side_effect = [APIError(409, "dup"), {"id": "f2"}]
+        client.upload_model_file.side_effect = [
+            HubRuleError(409, "taken", code="duplicate_file"),
+            {"id": "f2"},
+        ]
         assert _publish(client, files, model_id="draft-1")["files"] == [{"id": "f2"}]
 
     def test_409_on_a_fresh_publish_halts_with_the_resume_hint(self, tmp_path: Path) -> None:
@@ -257,7 +264,7 @@ class TestResume:
         client, files = _client(tmp_path)
         client.upload_model_file.side_effect = [
             APIError(503, "blip"),
-            APIError(409, "already on the model"),
+            HubRuleError(409, "taken", code="duplicate_file"),
             {"id": "f2"},
         ]
         states: list[str] = []
@@ -666,7 +673,10 @@ class TestWaitBeforeFinalize:
     def test_a_resumed_file_that_is_still_pending_is_waited_for(self, tmp_path: Path) -> None:
         """The 409-skipped file was uploaded by an earlier run and may still be pending."""
         client, files = _client(tmp_path)
-        client.upload_model_file.side_effect = [APIError(409, "dup"), {"id": "f2"}]
+        client.upload_model_file.side_effect = [
+            HubRuleError(409, "taken", code="duplicate_file"),
+            {"id": "f2"},
+        ]
         client.list_hub_model_files.side_effect = [
             _files(),  # the refused-copy lookup before each file
             _files(),
@@ -766,7 +776,7 @@ class TestResumeAfterRefusal:
 
     def test_a_409_on_a_name_that_is_not_refused_is_skipped(self, tmp_path: Path) -> None:
         client, files = _client(tmp_path)
-        client.upload_model_file.side_effect = APIError(409, "dup")
+        client.upload_model_file.side_effect = HubRuleError(409, "taken", code="duplicate_file")
         clean = _entry("a", "weights.safetensors", "clean")
         client.list_hub_model_files.side_effect = [
             _files(clean, _entry("b", "other.onnx", "rejected")),
@@ -951,3 +961,47 @@ def test_a_storage_limit_during_an_upload_still_names_the_draft(tmp_path: Path) 
     client.upload_model_file.side_effect = HubModelNotFoundError("m1")
     with pytest.raises(UploadError, match=r"model_id='m1'"):
         _publish(client, files)
+
+
+class TestDuplicateIsVerified:
+    def test_a_409_without_the_duplicate_code_halts_a_resume(self, tmp_path: Path) -> None:
+        """ "A request is still in progress" says nothing about what is stored."""
+        client, files = _client(tmp_path)
+        client.upload_model_file.side_effect = APIError(409, "in progress")
+        with pytest.raises(UploadError):
+            _publish(client, files[:1], model_id="draft-1")
+        client.finalize_hub_model.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "stored",
+        [{"file_size": 2}, {"file_size": 1, "checksum": "00"}],
+        ids=["other_size", "other_checksum"],
+    )
+    def test_a_stored_file_with_other_bytes_halts(self, tmp_path: Path, stored: JsonObject) -> None:
+        client, files = _client(tmp_path)
+        client.upload_model_file.side_effect = HubRuleError(409, "taken", code="duplicate_file")
+        client.list_hub_model_files.return_value = _files(
+            _entry("a", "Weights.safetensors", "clean", **stored)
+        )
+        with pytest.raises(UploadError, match=r"delete_file\('draft-1', 'a'\)"):
+            _publish(client, files[:1], model_id="draft-1")
+        client.finalize_hub_model.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "stored",
+        [
+            {"file_size": 1, "checksum": hashlib.sha256(b"x").hexdigest().upper()},
+            {"file_size": 9, "original_format": "pt", "stored_format": "safetensors"},
+        ],
+        ids=["same_bytes", "converted"],
+    )
+    def test_a_stored_file_that_matches_or_was_converted_is_published(
+        self, tmp_path: Path, stored: JsonObject
+    ) -> None:
+        client, files = _client(tmp_path)
+        client.upload_model_file.side_effect = HubRuleError(409, "taken", code="duplicate_file")
+        client.list_hub_model_files.return_value = _files(
+            _entry("a", "weights.safetensors", "clean", **stored)
+        )
+        _publish(client, files[:1], model_id="draft-1")
+        client.finalize_hub_model.assert_called_once_with("draft-1")

@@ -161,8 +161,27 @@ def convert_checkpoint(
                 f"{sanitize_terminal_text(reply['dropped'])}",
                 stacklevel=3,
             )
-        os.replace(Path(scratch) / OUTPUT, target)
+        _publish(Path(scratch) / OUTPUT, target, overwrite=overwrite)
     return target, reply["tensors"]
+
+
+def _publish(written: Path, target: Path, *, overwrite: bool) -> None:
+    """Move ``written`` to ``target``; without ``overwrite``, never over a file made meanwhile."""
+    if overwrite:
+        os.replace(written, target)
+        return
+    # The exclusive create claims the name; a hard link would not work on every file system.
+    try:
+        os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+    except FileExistsError:
+        raise FileExistsError(
+            f"{target} exists; pass overwrite=True (--overwrite) to replace it."
+        ) from None
+    try:
+        os.replace(written, target)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
 
 
 @contextmanager

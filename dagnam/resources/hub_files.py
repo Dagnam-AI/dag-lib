@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 import time
 from typing import Optional
+import unicodedata
 from uuid import UUID
 
 from dagnam._core.client import DagnamClient
@@ -23,6 +24,7 @@ from dagnam._core.exceptions import (
 )
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject
+from dagnam.data.cache import compute_file_checksum
 
 
 def listed_files(
@@ -124,16 +126,18 @@ def await_clean_files(
         else f"version {version_id} of hub model {model_id}"
     )
     refused: list[str] = []
-    local = {stored_name(path).casefold(): (i, path) for i, path in enumerate(files, start=1)}
+    stored: list[JsonObject] = []
+    local = {_name_key(stored_name(path)): (i, path) for i, path in enumerate(files, start=1)}
     try:
         for entry in wait_for_inspection(model_id, version_id=version_id, client=resolved):
             if entry.get("scan_status") != "rejected":
+                stored.append(entry)
                 continue
             resolved.delete_hub_model_file(model_id, str(entry["id"]))
             refused.append(_refusal(entry))
             if on_file_progress is not None:
                 index, path = local.get(
-                    str(entry.get("file_name")).casefold(), (0, str(entry.get("file_name")))
+                    _name_key(str(entry.get("file_name"))), (0, str(entry.get("file_name")))
                 )
                 on_file_progress(path, index, len(files), "refused")
     except InspectionTimeoutError as exc:
@@ -151,6 +155,31 @@ def await_clean_files(
             f"Publish of {subject} halted: {'; '.join(refused)}. The refused file(s) were removed "
             f"from the draft; fix them and {advice}."
         )
+    for entry in stored:
+        named = local.get(_name_key(str(entry.get("file_name"))))
+        if named is not None and not _same_bytes(entry, Path(named[1])):
+            raise UploadError(
+                f"Publish of {subject} halted: the file stored as {entry.get('file_name')!r} "
+                f"is not {named[1]}. The draft is kept: remove that file with "
+                f"hub.delete_file({model_id!r}, {str(entry.get('id'))!r}), then {advice}."
+            )
+
+
+def _name_key(name: str) -> str:
+    """The form in which the hub takes two file names for one."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _same_bytes(entry: JsonObject, path: Path) -> bool:
+    """Whether a listed file can be ``path``, by the size and SHA-256 the platform states."""
+    if entry.get("stored_format") != entry.get("original_format"):
+        return True  # converted when stored: neither figure describes the local file
+    size, checksum = entry.get("file_size"), entry.get("checksum")
+    if isinstance(size, int) and size != path.stat().st_size:
+        return False
+    if not isinstance(checksum, str):
+        return True
+    return checksum.lower() == compute_file_checksum(path)
 
 
 def delete_file(

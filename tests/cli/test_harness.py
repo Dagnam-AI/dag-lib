@@ -78,3 +78,20 @@ def test_the_revision_being_served_is_read_not_the_newest(
     with mock.patch("dagnam.deployments.revisions", return_value={"items": [newest, served]}):
         assert run_cli(ARGS) == 0
     assert "ANTHROPIC_BASE_URL" in capsys.readouterr().out
+
+
+def test_the_served_revision_is_found_past_the_first_page(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    pages = {
+        None: {"items": [{"capabilities": {"tools": False}}], "next_cursor": "c"},
+        "c": {"items": [{"is_active": True, "capabilities": {"tools": True}}]},
+    }
+
+    def revisions(_deployment_id: str, *, cursor: str | None = None) -> object:
+        return pages[cursor]
+
+    with mock.patch("dagnam.deployments.revisions", side_effect=revisions) as listed:
+        assert run_cli(ARGS) == 0
+    assert listed.call_count == 2
+    assert "ANTHROPIC_BASE_URL" in capsys.readouterr().out
