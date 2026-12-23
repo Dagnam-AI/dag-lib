@@ -264,6 +264,10 @@ the model's input and decoded only when a batch needs it. Paths are checked: no 
 `to_pytorch_loader()` on the dataset itself, without a plan, serves no picture: with a picture
 binding it refuses, and without a binding it reads the number columns only. Pooled sources must give
 their pictures the same transform, and a table of pictures does not pool with a built-in dataset.
+A `transform=` given to the pool's `to_pytorch_loader` reaches each picture as with an image folder:
+a PIL image, already resized, and what it returns is the sample, so end it with `ToTensor()`. With
+several picture columns each is transformed on its own, so random flips or crops do not match
+between them. A table's numbers are never transformed.
 Pictures are read as RGB: the model's input needs three channels.
 
 ### Supported Dataset Formats

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+import pickle
 from typing import Any
 import zipfile
 
@@ -273,3 +274,131 @@ def test_a_picture_binding_with_no_picture_column_is_a_plan_error(
     write_pets(server_mode, A, 20, feature_schema={"columns": []})
     with pytest.raises(DataPlanError, match="no picture column there"):
         load_sources(plan(_pets(0, A, input_column=column)))
+
+
+# -- the caller's transform ----------------------------------------------------
+
+#: One part holds every row, so that a split is the whole table in its order.
+ALL_TRAIN = {"method": "random", "shares": {"train": 1}}
+PIXELS = np.random.default_rng(0).integers(0, 256, (8, 8, 3), dtype=np.uint8)
+
+
+def _write_picture(meta_dir: Path, dataset_id: str, pixels: np.ndarray[Any, Any]) -> None:
+    """A table of one picture, already the size ``RESIZE`` asks for."""
+    root = meta_dir / dataset_id
+    root.mkdir(parents=True)
+    buffer = io.BytesIO()
+    Image.fromarray(pixels).save(buffer, format="PNG")
+    with zipfile.ZipFile(root / "pets.zip", "w") as zf:
+        zf.writestr("cat.png", buffer.getvalue())
+        zf.writestr("data.csv", "image,label\ncat.png,cat\n")
+    write_sidecar(meta_dir, dataset_id, root, ["pets.zip"], feature_schema=PETS_SCHEMA)
+
+
+def _augmented(pool: Any, transform: object, split: str = "train", workers: int = 0) -> Any:
+    return pool.to_pytorch_loader(
+        split=split, batch_size=1, num_workers=workers, shuffle=False, transform=transform
+    )
+
+
+@pytest.mark.parametrize("opening", [None, "Resize", "ToPILImage"])
+def test_plain_torchvision_steps_run_over_a_table_picture(
+    server_mode: Path, opening: str | None
+) -> None:
+    """The steps an older package hands over: they take a PIL image and end in a tensor."""
+    transforms = pytest.importorskip("torchvision.transforms")
+    _write_picture(server_mode, A, PIXELS)
+    first = {
+        None: [],
+        "Resize": [transforms.Resize((8, 8))],
+        "ToPILImage": [transforms.ToPILImage()],
+    }[opening]
+    steps = transforms.Compose(
+        [*first, transforms.RandomHorizontalFlip(p=1.0), transforms.ToTensor()]
+    )
+    pool = load_sources(plan(_pets(0, A, split=ALL_TRAIN)))
+
+    x, _ = _augmented(pool, steps).dataset[0]
+
+    assert str(x.dtype) == "torch.float32"
+    assert tuple(x.shape) == (3, 8, 8)
+    np.testing.assert_allclose(np.asarray(x), PIXELS[:, ::-1].transpose(2, 0, 1) / 255.0, atol=1e-6)
+
+
+def test_a_transform_that_only_makes_a_tensor_gives_what_no_transform_gives(
+    server_mode: Path,
+) -> None:
+    transforms = pytest.importorskip("torchvision.transforms")
+    _write_picture(server_mode, A, PIXELS)
+    pool = load_sources(plan(_pets(0, A, split=ALL_TRAIN)))
+
+    ((plain, _),) = _rows(pool, "train")
+    made, _ = _augmented(pool, transforms.ToTensor()).dataset[0]
+
+    np.testing.assert_allclose(np.asarray(plain), PIXELS.transpose(2, 0, 1) / 255.0, atol=1e-6)
+    assert str(made.dtype) == "torch.float32"
+    np.testing.assert_allclose(np.asarray(made), np.asarray(plain), atol=1e-7)
+
+
+def test_each_split_of_pooled_tables_takes_its_own_transform(server_mode: Path) -> None:
+    transforms = pytest.importorskip("torchvision.transforms")
+    write_pets(server_mode, A, 100)
+    write_pets(server_mode, B, 100)
+    pool = load_sources(plan(_pets(0, A), _pets(1, B)))
+    whole = transforms.Compose([transforms.ToTensor()])
+    small = transforms.Compose([transforms.Resize((4, 4)), transforms.ToTensor()])
+
+    train = _augmented(pool, whole, "train")
+    val = _augmented(pool, small, "val")
+
+    for loader, split, size in ((train, "train", 8), (val, "val", 4)):
+        wanted = _expected(A, 100, split) + _expected(B, 100, split)
+        rows = [loader.dataset[at] for at in range(len(loader.dataset))]
+        assert [tuple(x.shape) for x, _ in rows] == [(3, size, size)] * len(wanted)
+        assert [round(float(x[0, 0, 0]) * 255) for x, _ in rows] == wanted
+        assert [int(y) for _, y in rows] == [i % 2 for i in wanted]
+
+
+@pytest.mark.parametrize("gray", [False, True])
+def test_a_one_channel_picture_arrives_as_rgb(server_mode: Path, gray: bool) -> None:
+    transforms = pytest.importorskip("torchvision.transforms")
+    _write_picture(server_mode, A, PIXELS[..., 0])
+    steps = [transforms.Grayscale(1)] if gray else []
+    pool = load_sources(plan(_pets(0, A, split=ALL_TRAIN)))
+
+    x, _ = _augmented(pool, transforms.Compose([*steps, transforms.ToTensor()])).dataset[0]
+
+    channels = 1 if gray else 3
+    assert tuple(x.shape) == (channels, 8, 8)
+    expected = np.broadcast_to(PIXELS[..., 0] / 255.0, (channels, 8, 8))
+    np.testing.assert_allclose(np.asarray(x), expected, atol=1 / 255)
+
+
+@pytest.mark.parametrize("workers", [0, 1])
+def test_a_transformed_table_still_pickles_and_batches(server_mode: Path, workers: int) -> None:
+    transforms = pytest.importorskip("torchvision.transforms")
+    write_pets(server_mode, A, 100)
+    pool = load_sources(plan(_pets(0, A)))
+    loader = _augmented(pool, transforms.ToTensor(), workers=workers)
+
+    pickle.dumps(loader.dataset)
+    x, y = next(iter(loader))
+
+    assert tuple(x.shape) == (1, 3, 8, 8)
+    assert len(y) == 1
+
+
+def _refuse(sample: object) -> object:
+    raise AssertionError(f"a row of numbers reached the transform: {sample!r}")
+
+
+@pytest.mark.parametrize("sources", [1, 2])
+def test_a_table_of_numbers_is_never_transformed(server_mode: Path, sources: int) -> None:
+    write_csv(server_mode, A, numbered(100))
+    write_csv(server_mode, B, numbered(100, start=100))
+    entries = [source(0, A), source(1, B)][:sources]
+    loader = _augmented(load_sources(plan(*entries)), _refuse)
+
+    x, _ = next(iter(loader))
+
+    assert tuple(x.shape) == (1, 1)
