@@ -64,6 +64,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `dagnam training attach` no longer loses metrics when the command rewrites its metrics file
+  instead of appending to it: the new contents are read from the start.
 - A built-in image folder dataset whose layout names no `dir` is read from the dataset's root, as
   audio folders are. Before, loading it raised `KeyError`.
 

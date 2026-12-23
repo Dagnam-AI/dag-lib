@@ -16,6 +16,7 @@ from dagnam._core.client import DagnamClient
 from dagnam._core.config import get_config_value
 
 DEFAULT_ATTACH_METRICS_PATH = "dagnam_metrics.jsonl"
+_MARK_BYTES = 64  # how much of what was last read is compared to notice a rewritten file
 
 
 class MetricsJsonlTailer:
@@ -27,8 +28,13 @@ class MetricsJsonlTailer:
         self.path = Path(path)
         self._offset = start_offset  # where a replay begins
         self._partial = b""
-        if self.path.exists() and not replay:
-            self._offset = self.path.stat().st_size
+        self._mark = b""  # the bytes just before the offset
+        if self.path.exists():
+            if not replay:
+                self._offset = self.path.stat().st_size
+            with self.path.open("rb") as fh:
+                fh.seek(max(0, self._offset - _MARK_BYTES))
+                self._mark = fh.read(min(_MARK_BYTES, self._offset))
 
     def read_available(self) -> Iterator[dict[str, Any]]:
         """Yield newly available complete JSONL object events."""
@@ -36,7 +42,13 @@ class MetricsJsonlTailer:
             return
 
         with self.path.open("rb") as fh:
-            fh.seek(self._offset)
+            size = os.fstat(fh.fileno()).st_size
+            fh.seek(max(0, self._offset - len(self._mark)))
+            # A command that opens the file with "w" leaves it shorter, or different where we
+            # had read. ponytail: a rewrite with the same last bytes is read on as an append.
+            if size < self._offset or fh.read(len(self._mark)) != self._mark:
+                self._offset, self._partial, self._mark = 0, b"", b""
+                fh.seek(0)
             data = fh.read()
 
         if not data:
@@ -78,6 +90,7 @@ class MetricsJsonlTailer:
                 )
 
         self._offset = cursor + len(self._partial)
+        self._mark = (self._mark + data)[-_MARK_BYTES:]
 
 
 def resolve_attach_metrics_path(
