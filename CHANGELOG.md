@@ -19,6 +19,16 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `dagnam.foundation.list_scorers` says which scorers apply to a model on a dataset split.
 - The agent guard also asks for confirmation before `dagnam.foundation.submit`, which starts a paid
   fine-tune.
+- The agent guard now asks for confirmation before every command and SDK call that charges credits,
+  destroys something, publishes or acts in your name. New: `audit run`, `audit cancel` and
+  `audit delete`; inference (`run`, `batch`, `stream`); `deployments resume` and `warm --on`, new
+  revisions and key rotation; `training cancel`; deleting datasets, hub models, files and versions,
+  registry models and project versions; `projects bulk-delete` and restoring share links; hub
+  reviews, reports and design links; `--visibility public` written with a space, and `unlisted`;
+  `agent uninstall`.
+- `dagnam evaluate` and `dagnam evaluations show`. The agent guard asks for confirmation before an
+  evaluation starts. The run id is printed before `--output` is written, and `show` says why a
+  scorer has no score.
 
 ### Changed
 

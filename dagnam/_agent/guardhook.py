@@ -1,13 +1,15 @@
 """Cross-platform PreToolUse hook: deny un-confirmed costly Dagnam commands.
 
-Reads the harness hook event (JSON on stdin) and, if the Bash command runs a costly
-Dagnam action (deploying a model version, creating or deleting a deployment, training
-create/delete, resuming, restarting or restoring a training job (each charges credits up
-front), starting an evaluation, projects delete, hub publish, or a public visibility flag) WITHOUT an
-explicit ``DAGNAM_CONFIRM=1`` prefix, emits a deny decision. Both the CLI verb shape
+Reads the harness hook event (JSON on stdin) and, if the Bash command runs a Dagnam
+action that charges credits or starts paid compute (training, fine-tuning,
+evaluation, deploying, resuming, keeping warm, inference, a workload audit),
+destroys something (delete, cancel, key rotation), acts in the user's name (license,
+review, report) or makes something public or shared, WITHOUT an explicit
+``DAGNAM_CONFIRM=1`` prefix, emits a deny decision. Both the CLI verb shape
 (``dagnam deployments deploy-version``) and the Python SDK shape
 (``python -c "import dagnam; dagnam.deployments.deploy_model_version(...)"``, which
-``SKILL.md`` recommends) are matched.
+``SKILL.md`` recommends) are matched. Every CLI command and SDK call is classified
+in ``tests/_agent/test_guard_coverage.py``, which fails when a new one is not.
 
 This hook is **non-authoritative, best-effort defense-in-depth ONLY.** It has known
 blind spots -- command obfuscation (base64/eval, string-built attribute names),
@@ -28,30 +30,65 @@ import json
 import re
 import sys
 
-# Costly actions in BOTH the CLI verb shape and the Python SDK shape. re.DOTALL so a
-# newline between ``dagnam`` and the action (a multi-line or line-continuation
-# command) cannot hide it from the deny check.
+# A space, or a line continuation, between two words of a command.
+_GAP = r"[\s\\]+"
+# CLI: each command group and its verbs that need a yes.
+_CLI_VERBS = {
+    "training": "create|delete|cancel|resume|restart|restore",
+    "deployments?": "create|delete|deploy-version|resume",
+    "projects?": rf"delete|bulk-delete|versions{_GAP}delete",
+    "dataset": "delete",
+    "hub": rf"publish|version{_GAP}create|accept-license|delete|delete-file|link-design|review|report",
+    "audit": "run|cancel|delete",
+    "inference": "run|batch|stream",
+    "agent": "uninstall",  # removes this guard with the skill
+}
+_CLI_FLAGS = (
+    r"\bevaluate\b.*--scorer",  # without --scorer the command only lists what applies
+    rf"\bdeployments?{_GAP}warm\b.*--on\b",  # --off stops the charge
+    r"--(?:keep|revoke)-share-links",  # turns public links back on, or destroys them
+)
+# SDK: a call through a resource module.
+_SDK_MODULE_CALLS = (
+    r"foundation\s*\.\s*(?:evaluate|submit)\s*\(",
+    r"deployments?\s*\.\s*(?:create|delete)",
+    r"training\s*\.\s*(?:create|delete)",
+    r"projects?\s*\.\s*delete",
+    r"hub\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
+)
+# SDK: names that say enough alone (a client method, or a function imported by name).
+_SDK_NAMES = (
+    # charges credits or starts paid compute
+    "create_training_job|create_deployment|deploy_model_version|create_foundation_run",
+    "create_evaluation|restart_training_job|resume_training_job|restore_from_checkpoint",
+    "resume_deployment|set_deployment_warm|set_warm|run_audit|replay_holdout",
+    r"(?:resume|restart|restore_checkpoint)\s*\(",
+    r"predict\w*\s*\(|stream_predict|open_inference_stream",
+    r"inference(?:_batch|_stream)?\s*\(",
+    # destroys
+    "delete_dataset|delete_deployment|delete_hub_model|delete_model_entry|delete_project",
+    "delete_training_jobs|delete_audit|bulk_delete|purge_model_version|rotate_deployment_key",
+    "cancel_training_job|cancel_audit|halt_audit",
+    # publishes, shares, or acts in the user's name
+    r"finalize_hub_model|create_hub_model\b|link_hub_model_design|revoke_share_links",
+    "add_hub_model_review|report_hub_model",
+    "accept_(?:hub_|recorded_)?license|licence-acceptance",  # also the route sent by hand
+    # any public or link-shared create/upload/update, however the value is written
+    r"visibility[\s\\=:'\"]*(?:public|unlisted)",
+)
+# re.DOTALL so a newline between ``dagnam`` (or the platform's route) and the action cannot
+# hide it from the deny check.
 _COSTLY = re.compile(
-    r"\bdagnam\b.*\b(?:"
-    r"deployments?\s+(?:create|delete|deploy-version)"  # CLI: dagnam deployments deploy-version
-    r"|training\s+(?:create|delete|resume|restart|restore)"  # resume/restart/restore charge credits
-    r"|evaluate\b.*--scorer"  # without --scorer the command only lists what applies
-    r"|foundation\s*\.\s*evaluate\s*\(|create_evaluation"  # SDK: an evaluation charges credits
-    r"|foundation\s*\.\s*submit\s*\(|create_foundation_run"  # SDK: a fine-tune charges credits
-    r"|projects?\s+delete"
-    r"|deployments?\s*\.\s*(?:create|delete|deploy_model_version)"  # SDK shape of the above
-    r"|training\s*\.\s*(?:create|delete)"  # SDK: dagnam.training.create(
-    r"|projects?\s*\.\s*delete"
-    r"|hub[\s\\]+publish"  # CLI: dagnam hub publish (public by default), also line-continued
-    r"|hub[\s\\]+accept-license|accept_(?:hub_|recorded_)?license"  # a legal agreement in the user's name
-    r"|licence-acceptance"  # the same agreement, sent to the platform's route by hand
-    r"|hub\s+version\s+create"  # CLI: dagnam hub version create (publishes a version)
-    r"|hub\s*\.\s*(?:create|publish|finalize)"  # SDK: publish to the hub / make a draft live
-    r"|(?:resume|restart|restore_checkpoint)\s*\("  # SDK: dagnam.resume(jid), restart(jid), ...
-    r"|create_training_job|create_deployment|deploy_model_version"  # client method shapes
-    r"|resume_training_job|restart_training_job|restore_from_checkpoint|finalize_hub_model"
-    r"|visibility\s*=\s*[\\'\"]*public"  # any public create/upload (quotes/escapes optional)
-    r")",
+    r"(?:\bdagnam\b.*(?:"
+    + "|".join(
+        (
+            *(rf"\b{group}{_GAP}(?:{verbs})\b" for group, verbs in _CLI_VERBS.items()),
+            *_CLI_FLAGS,
+            *(rf"\b{pattern}" for pattern in _SDK_MODULE_CALLS),
+            *_SDK_NAMES,
+        )
+    )
+    + "))",
     re.DOTALL,
 )
 # Anchor the confirm token to a command-leading env assignment (start of line,
