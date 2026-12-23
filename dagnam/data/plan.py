@@ -285,10 +285,12 @@ def _input(name: str, value: object) -> PlanInput:
         and all(isinstance(item, str) for item in cast("list[object]", columns))
     ):
         return PlanInput(name, None, tuple(cast("list[str]", columns)), transform)
-    holds = "a category" if categories else "text to tokenize, or pictures"
-    raise DataPlanError(
-        f"Data plan: the {name} field must name one column ({holds}), or list its number columns."
+    holds = (
+        "one column (a category)"
+        if categories
+        else "one column (text to tokenize, or pictures), or list its number columns"
     )
+    raise DataPlanError(f"Data plan: the {name} field must name {holds}.")
 
 
 def _require_own_columns(inputs: Sequence[PlanInput], target: object) -> None:

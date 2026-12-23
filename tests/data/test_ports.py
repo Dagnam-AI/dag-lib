@@ -122,8 +122,15 @@ def test_a_category_input_is_the_place_of_each_value_in_the_plans_list() -> None
 
 @pytest.mark.parametrize(
     ("cell", "said"),
-    [("Mars", "the value 'Mars'"), ("fr", "the value 'fr'"), (None, "an empty cell")],
-    ids=["unknown", "other case", "empty"],
+    [
+        ("Mars", "the value 'Mars'"),
+        ("fr", "the value 'fr'"),
+        (" FR", "the value ' FR'"),
+        ("", "the value ''"),
+        ("x" * 200, f"the value '{'x' * 80}'"),
+        (None, "an empty cell"),
+    ],
+    ids=["unknown", "other case", "space", "empty text", "long", "empty"],
 )
 def test_a_value_outside_the_list_is_refused_with_its_row(cell: str | None, said: str) -> None:
     frame = COUNTRIES.with_columns(pl.Series("country", ["FR", cell, "DE"], dtype=pl.String))
@@ -133,6 +140,25 @@ def test_a_value_outside_the_list_is_refused_with_its_row(cell: str | None, said
     )
     with pytest.raises(DataPlanError, match=wanted):
         input_arrays(_ports(MIXED), frame)
+
+
+def _country(*classes: str) -> PlanSource:
+    """A source whose country column is a category with these classes."""
+    transform = {"kind": "class_index", "params": {"classes": list(classes)}}
+    return _ports({"numbers": NUMBERS, "country": {"column": "country", "transform": transform}})
+
+
+def test_an_empty_cell_is_not_the_class_named_none() -> None:
+    frame = COUNTRIES.with_columns(pl.Series("country", ["None", "DE", "None"]))
+    assert input_arrays(_country("DE", "None"), frame)["country"].tolist() == [[1], [0], [1]]
+    frame = COUNTRIES.with_columns(pl.Series("country", ["None", None, "DE"]))
+    with pytest.raises(DataPlanError, match="has an empty cell in column 'country', row 2"):
+        input_arrays(_country("DE", "None"), frame)
+
+
+def test_a_whole_number_is_the_class_written_like_it() -> None:
+    frame = COUNTRIES.with_columns(pl.Series("country", [7, 10, 7]))
+    assert input_arrays(_country("10", "7"), frame)["country"].tolist() == [[1], [0], [1]]
 
 
 def test_named_inputs_load_from_a_table_file_only() -> None:
@@ -310,6 +336,21 @@ def test_a_mixed_table_gives_one_whole_number_a_row_for_its_category(server_mode
             assert place == (1 if int(price) % 2 == 0 else 0)
             seen += 1
     assert seen == 400
+
+
+def test_two_tables_pool_with_differently_named_category_columns(server_mode: Path) -> None:
+    write_products(server_mode, A, 200)
+    write_products(server_mode, B, 100, start=1000, header=("price", "weight", "colour", "label"))
+    mine = _colours("blue ball", "red box")
+    theirs = {**mine, "kind": {**mine["kind"], "column": "colour"}}
+    pool = load_sources(plan(port_source(0, A, inputs=mine), port_source(1, B, inputs=theirs)))
+    seen = 0
+    for split in SPLITS:
+        rows, _ = _rows(pool, split)
+        for (price, _), (place,) in zip(rows["numbers"], rows["kind"], strict=True):
+            assert place == (1 if int(price) % 2 == 0 else 0)
+            seen += 1
+    assert seen == 300
 
 
 def test_a_table_with_a_value_outside_the_list_is_refused_at_load(server_mode: Path) -> None:

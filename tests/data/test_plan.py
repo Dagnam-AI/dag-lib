@@ -445,8 +445,13 @@ def test_a_category_input_needs_a_list_of_different_names(params: dict[str, obje
 
 def test_a_category_input_takes_one_column_and_no_setting_this_release_does_not_know() -> None:
     listed = {"columns": ["country"], "transform": CATEGORY["transform"]}
-    with pytest.raises(DataPlanError, match=r"must name one column \(a category\)"):
+    with pytest.raises(DataPlanError, match=r"must name one column \(a category\)\.$"):
         parse_plan(plan(port_source(0, A, inputs={"numbers": NUMBERS, "country": listed})))
+    words = {"columns": ["caption"], "transform": TEXT["transform"]}
+    with pytest.raises(
+        DataPlanError, match=r"\(text to tokenize, or pictures\), or list its number"
+    ):
+        parse_plan(plan(port_source(0, A, inputs={"numbers": NUMBERS, "text": words})))
     extra = _category(classes=["DE"], other=True)
     with pytest.raises(DataPlanError, match="newer dagnam"):
         parse_plan(plan(port_source(0, A, inputs={"numbers": NUMBERS, "country": extra})))

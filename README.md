@@ -244,14 +244,16 @@ the same plan selects the same rows every time. A plan that cannot be honoured e
   binds its input column.
 
 A plan may give a model several named inputs from one table row (a text column, a list of number
-columns, a column of picture paths, a category column). Each batch of `to_pytorch_loader` is then `(inputs, target)` where `inputs`
-is a dictionary from input name to tensor, so the model is called as `model(**inputs)`. Pooled
-sources must give the same inputs, with the same transforms and the same number columns in the same
-order. A category column gives one whole number per row, the place of the row's value in the plan's
-class list, for an embedding layer; a value that is not in the list, or an empty cell, raises
-`dagnam.DataPlanError` with its row. This form loads from table files (CSV, TSV, JSON, JSONL, or a ZIP of a table and its pictures)
-and in PyTorch only; anything else
-raises `dagnam.DataPlanError`, as does a missing or infinite value in one of the number columns or in a numeric target.
+columns, a column of picture paths, a category column). Each batch of `to_pytorch_loader` is then
+`(inputs, target)` where `inputs` is a dictionary from input name to tensor, so the model is called
+as `model(**inputs)`. Pooled sources must give the same inputs, with the same transforms and the
+same number columns in the same order. A category column gives one whole number per row, the place
+of the row's value in the plan's class list, for an embedding layer; a value that is not in the
+list, or an empty cell, raises `dagnam.DataPlanError` with its row, counted from 1 without the
+header. Values are compared exactly: case and spaces count. This form loads from table files (CSV,
+TSV, JSON, JSONL, or a ZIP of a table and its pictures) and in PyTorch only; anything else raises
+`dagnam.DataPlanError`, as does a missing or infinite value in one of the number columns or in a
+numeric target.
 
 A table may carry pictures: upload one ZIP with a table file (`.csv`, `.tsv` or `.jsonl`) at its top
 level (or in the one folder that holds everything) and the pictures anywhere beside or below it, and
