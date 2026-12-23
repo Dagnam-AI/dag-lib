@@ -29,6 +29,10 @@ below, and these changes made after 0.26.0rc2.
 
 ### Fixed
 
+- **`dagnam audit cancel` and `dagnam audit delete` no longer pass over an endpoint whose create got
+  no answer** (a Ctrl+C or a lost connection while it was being made). It may be billing and neither
+  command has its id, so each now shows it as `blocked`, says how to find and delete it, and exits
+  1. `audit delete` deletes nothing until you have dealt with it and pass `--already-deleted`.
 - An audit export row holding a number too large to use no longer ends the read with a traceback:
   it is counted as a malformed row. That covers an integer no float can hold, a token count or status
   code above 2**53 either way, and an infinite value where a number is required. An outcome too

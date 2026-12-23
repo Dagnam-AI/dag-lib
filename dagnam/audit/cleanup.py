@@ -51,11 +51,13 @@ from dagnam.audit.cleanup_local import (
     live,
     mark_cancelled,
     not_created_here,
+    now_iso,
     receipt_rows,
     record_kept,
     recorded_ids,
     settle_cancel,
     unanswered,
+    unconfirmed_rows,
     write_receipt,
 )
 from dagnam.audit.cleanup_walk import (
@@ -283,6 +285,14 @@ def settle_delete(
     return full
 
 
+def with_unconfirmed(
+    receipt: Mapping[str, Any], state: AuditState, audit_dir: Path
+) -> Mapping[str, Any]:
+    """``receipt`` of a cancel, plus a row for each endpoint no cancel can name: it then exits 1."""
+    rows = unconfirmed_rows(state, audit_dir)
+    return {**receipt, "entries": [*receipt_rows(receipt), *rows]} if rows else receipt
+
+
 def cancel_audit(
     audit_dir: Path,
     client: CleanupClient,
@@ -297,7 +307,7 @@ def cancel_audit(
     the platform refused to claim is stopped here. A 404 or a failure leaves everything as it
     was, with an ``audit blocked [not_answered]`` row (``on_missing`` is called on a 404, for the
     caller to say whose account that was). Unpublished: the recorded runs and endpoints are
-    stopped here.
+    stopped here. Either way an endpoint whose create was never answered is a ``blocked`` row.
 
     Raises:
         AuditDeletedError: the directory holds a deleted audit.
@@ -328,6 +338,7 @@ def cancel_audit(
             if mine := unclaimed(state) - seen:
                 extra = cancel_unpublished(state, client, only=mine)
                 receipt = {**receipt, "entries": [*receipt_rows(receipt), *receipt_rows(extra)]}
+    receipt = with_unconfirmed(receipt, state, audit_dir)
     write_receipt(audit_dir, receipt, CANCELLED_FILE)
     save_state(audit_dir, state)
     return receipt
@@ -357,7 +368,11 @@ def delete_audit(
     audit's, and those the platform refused to claim) are read before the first destructive call.
     Either way :class:`~dagnam._core.exceptions.EndpointsServingError` is raised with nothing
     deleted, no receipt written, no file removed and the deployment keys kept; this function
-    writes nothing to ``state.json`` before it. (The CLI's earlier offer to claim resources an
+    writes nothing to ``state.json`` before it.
+
+    Nothing is deleted either while an endpoint's create was never answered: it may be billing and
+    no delete can name it, so each is a ``blocked`` row. ``assume_gone`` is the caller's word that
+    it was dealt with. (The CLI's earlier offer to claim resources an
     older dagnam published, if accepted, was recorded before the delete was asked and stays.)
     ``include_endpoints=True`` deletes them anyway.
 
@@ -367,6 +382,11 @@ def delete_audit(
     state = load_state(audit_dir)
     if state.halted == DELETED_STATE:
         receipt = {**deleted_elsewhere("delete"), "entries": forget_locally(audit_dir, state)}
+        write_receipt(audit_dir, receipt)
+        return receipt
+    if not assume_gone and (rows := unconfirmed_rows(state, audit_dir)):
+        receipt: dict[str, Any] = {"schema": SCHEMA, "deleted_at": now_iso(), "entries": rows}
+        receipt["audit_status"] = "halted"
         write_receipt(audit_dir, receipt)
         return receipt
     if state.audit_id is None:
@@ -434,5 +454,6 @@ __all__ = [
     "unanswered",
     "unclaimed",
     "wait_receipt",
+    "with_unconfirmed",
     "write_receipt",
 ]

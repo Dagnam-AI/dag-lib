@@ -13,6 +13,7 @@ from contextlib import suppress
 from datetime import UTC, datetime
 import json
 from pathlib import Path
+import shlex
 from typing import Any
 
 from dagnam_contracts.audit import CANCELLED_SCHEMA, DELETED_SCHEMA
@@ -53,6 +54,9 @@ RUN_CANCELLED = "cancelled"
 DEPLOY_PAUSED = "paused"
 DEPLOY_DELETED = "deleted"
 """``StepState.deploy_status`` of an endpoint a cancel found deleted (one that never served)."""
+DEPLOY_REQUESTED = "requested"
+"""``StepState.deploy_status`` from just before the create is sent until its answer is read: left
+there, the endpoint may exist although no id of it reached this machine."""
 CANCELLED_ERROR = "cancelled: stopped by `dagnam audit cancel`"
 """``StepState.error`` on a candidate a cancel stopped; ``error_code`` reads ``cancelled``."""
 TERMINAL_RUN = RUN_SETTLED
@@ -155,6 +159,29 @@ def live(step: StepState) -> list[tuple[str, str]]:
     if step.deployment_id is not None and step.deploy_status not in (DEPLOY_PAUSED, DEPLOY_DELETED):
         found.append(("deployment", step.deployment_id))
     return found
+
+
+def unconfirmed(state: AuditState) -> list[str]:
+    """Endpoints asked for whose id never reached this machine, by the name they were asked under."""
+    return [
+        f"audit-{step.workload_id}-{step.kind.value}"
+        for step in state.all_steps()
+        if step.deploy_status == DEPLOY_REQUESTED
+        and step.deployment_id is None
+        and step.kind is not None
+    ]
+
+
+def unconfirmed_rows(state: AuditState, audit_dir: Path) -> list[dict[str, Any]]:
+    """A ``blocked`` row for each :func:`unconfirmed` endpoint: it may bill, and nothing here stops it."""
+    after = f"dagnam audit delete {shlex.quote(str(audit_dir))} --already-deleted"
+    reason = (
+        "its create was sent and no answer reached this machine, so it may exist and be billing,"
+        " and without its id dagnam cannot stop it: find the endpoint of this name with `dagnam"
+        " deployments list`, then run `dagnam deployments delete <its id>`. Once no endpoint of"
+        f" this name is listed, `{after}` deletes the rest"
+    )
+    return [blocked("deployment", name, reason) for name in unconfirmed(state)]
 
 
 def mark_cancelled(state: AuditState, stopped: Collection[str], gone: Collection[str] = ()) -> None:
@@ -318,6 +345,7 @@ __all__ = [
     "DELETED_FILE",
     "DEPLOY_DELETED",
     "DEPLOY_PAUSED",
+    "DEPLOY_REQUESTED",
     "GONE",
     "LOCAL_KEYS",
     "LOCAL_WORKLOADS",
@@ -333,5 +361,7 @@ __all__ = [
     "recorded_ids",
     "settle_cancel",
     "unanswered",
+    "unconfirmed",
+    "unconfirmed_rows",
     "write_receipt",
 ]

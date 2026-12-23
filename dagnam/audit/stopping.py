@@ -32,6 +32,7 @@ from dagnam.audit.cleanup_local import (
     mark_cancelled,
     receipt_rows,
     settle_cancel,
+    unconfirmed,
 )
 from dagnam.audit.cleanup_walk import unclaimed
 from dagnam.audit.never_served import (
@@ -44,7 +45,6 @@ from dagnam.audit.publish import CANCELLED, DELETED, Publisher
 from dagnam.audit.receipt_rows import NOT_CREATED_HERE, Verdict, decide
 from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import PlatformClient, required
-from dagnam.audit.steps_serve import DEPLOY_REQUESTED
 
 NOT_FOUND_HALT = "audit_not_found"
 """``halted`` when the platform answers 404 for the audit: this key cannot see it. NOT the deleted
@@ -80,32 +80,38 @@ def _named(kind: str, made: str) -> str:
 
 
 def _unconfirmed(state: AuditState) -> list[str]:
-    """Endpoints asked for whose id never reached this machine, by the name they were asked under."""
+    """Each :func:`~dagnam.audit.cleanup_local.unconfirmed` endpoint, with how to stop it by hand."""
     return [
-        f"endpoint audit-{step.workload_id}-{step.kind.value}, if its create reached the platform"
-        " (find it with `dagnam deployments list`)"
-        for step in state.all_steps()
-        if step.deploy_status == DEPLOY_REQUESTED
-        and step.deployment_id is None
-        and step.kind is not None
+        f"endpoint {name}, if its create reached the platform (find it with `dagnam deployments"
+        " list`, then `dagnam deployments delete <its id>`)"
+        for name in unconfirmed(state)
     ]
 
 
-def still_live(state: AuditState) -> list[str]:
-    """What may still be billing, each with the command that stops it."""
-    found = [
+def _stoppable(state: AuditState) -> list[str]:
+    """What ``dagnam audit cancel`` can stop: live ids this directory holds."""
+    return [
         _command(kind, made)
         for step in state.all_steps()
         for kind, made in live(step)
         if made not in state.kept_ids
     ]
+
+
+def _by_hand(state: AuditState) -> list[str]:
+    """What may be billing under no id: a run with no job, an endpoint whose create got no answer."""
     # A run whose create named no job cannot be cancelled by id: it is named by its run.
-    found += [
+    runs = [
         f"training run {step.run_id} (cancel it in the web app)"
         for step in state.all_steps()
         if step.run_id and step.training_job_id is None and step.run_status not in TERMINAL_RUN
     ]
-    return found + _unconfirmed(state)
+    return runs + _unconfirmed(state)
+
+
+def still_live(state: AuditState) -> list[str]:
+    """What may still be billing, each with the command that stops it."""
+    return _stoppable(state) + _by_hand(state)
 
 
 def _stop_job(client: PlatformClient, job_id: str) -> Outcome:
@@ -236,13 +242,15 @@ def guarded(
     """
 
     def name() -> None:
-        found = still_live(state)
-        if not found:
+        stoppable, by_hand = _stoppable(state), _by_hand(state)
+        parts: list[str] = []
+        if stoppable:
+            parts.append(f"{', '.join(stoppable)}; `dagnam audit cancel {audit_dir}` stops them")
+        if by_hand:
+            parts.append(f"to stop by hand: {', '.join(by_hand)}")
+        if not parts:
             return
-        said = (
-            f"still live, and may be billing: {', '.join(found)}; `dagnam audit cancel {audit_dir}`"
-            " stops them"
-        )
+        said = f"still live, and may be billing: {'; '.join(parts)}"
         notice(said)
         halted = state.halted
         if halted and halted["reason"] in ("error", "publish_failed"):

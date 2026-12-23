@@ -643,6 +643,13 @@ older platform answering a repeat delete with 404), `dagnam audit delete ./audit
 --already-deleted` removes the local files; that cannot be undone, so check `dagnam whoami` first. A delete the platform reports `halted` (something was
 refused) removes nothing local and exits 1; the next delete asks again.
 
+If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
+made), the endpoint may exist and be billing although no id of it reached this machine. `audit
+cancel` stops everything else, shows it as `blocked` under the name `audit-<workload>-<candidate>`
+and exits 1; `audit delete` deletes nothing. Find it with `dagnam deployments list`, run `dagnam
+deployments delete <id>`, and once no endpoint of that name is listed run `dagnam audit delete
+./audit --already-deleted`.
+
 For a `--local-only` audit this machine does the stopping itself. An endpoint still on its first
 deployment cannot be paused, so `dagnam audit cancel` deletes it, and so does a run whose wait for
 it times out: it has never served, and would otherwise come up and be billed.

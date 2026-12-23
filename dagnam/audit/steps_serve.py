@@ -33,7 +33,7 @@ from dagnam._core.exceptions import (
 from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject
 from dagnam.audit.claims import ClaimError, claim_created
-from dagnam.audit.cleanup_local import DEPLOY_DELETED
+from dagnam.audit.cleanup_local import DEPLOY_DELETED, DEPLOY_REQUESTED
 from dagnam.audit.frontier import (
     Endpoint,
     EndpointNotStartedError,
@@ -58,10 +58,6 @@ from dagnam.audit.workspace import open_append, read_regular, write_atomic
 
 DEPLOY_RUNNING = "running"
 """``StepState.deploy_status`` once ``wait_active`` saw the revision go live."""
-
-DEPLOY_REQUESTED = "requested"
-"""``StepState.deploy_status`` from just before the create is sent until its answer is read: left
-there, the endpoint may exist although no id of it reached this machine."""
 
 type HoldoutRow = tuple[list[dict[str, str]], str]
 
