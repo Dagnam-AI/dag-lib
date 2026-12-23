@@ -260,12 +260,15 @@ def _require_own_columns(inputs: Sequence[PlanInput], target: object) -> None:
 
 
 def _require_same_inputs(sources: Sequence[PlanSource]) -> None:
-    """Refuse pooled sources whose inputs would meet in the wrong place."""
-    shapes = {tuple((field.name, field.columns) for field in source.inputs) for source in sources}
-    if len(shapes) > 1:
+    """Refuse pooled sources whose inputs would meet in the wrong place or be read differently."""
+    first, *rest = (
+        [(field.name, field.columns, field.transform) for field in source.inputs]
+        for source in sources
+    )
+    if any(shape != first for shape in rest):
         raise DataPlanError(
-            "Data plan: every source must give the same inputs, and the same number columns "
-            "in the same order."
+            "Data plan: every source must give the same inputs, with the same transforms and "
+            "the same number columns in the same order."
         )
 
 

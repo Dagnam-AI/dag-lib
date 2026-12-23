@@ -288,3 +288,12 @@ def test_pooled_sources_give_the_same_inputs_and_number_columns() -> None:
     # A text input may be named differently in each source: the plan says which column it is.
     renamed = {"numbers": NUMBERS, "text": {**TEXT, "column": "review"}}
     assert len(parse_plan(plan(port_source(0, A), port_source(1, B, inputs=renamed)))) == 2
+
+
+@pytest.mark.parametrize("param", ["vocab_size", "sequence_length"])
+def test_pooled_sources_give_the_same_transform_for_each_input(param: str) -> None:
+    other: dict[str, Any] = copy.deepcopy(dict(TEXT))
+    other["transform"]["params"][param] += 1
+    second = port_source(1, B, inputs={"numbers": NUMBERS, "text": other})
+    with pytest.raises(DataPlanError, match="same inputs"):
+        parse_plan(plan(port_source(0, A), second))
