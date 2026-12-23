@@ -193,18 +193,18 @@ def pad_sequences(
     bounds = np.iinfo(np.int32)
     result = np.zeros((len(sequences), maxlen), dtype=np.int32)
     for row_index, sequence in enumerate(sequences):
-        head = sequence[:maxlen]
+        # The whole row, not its first ``maxlen`` items: a bad item past them still raises.
         try:
-            ids = np.asarray(head)
-        except ValueError:  # a ragged row: the loop below raises the error it always did
+            ids = np.asarray(sequence)
+        except (OverflowError, ValueError):  # ragged and the like: the loop below decides
             ids = np.empty(0, dtype=object)
         if ids.ndim == 1 and ids.dtype.kind == "i":
-            ids = np.where(ids < num_words, ids, 0)
+            ids = np.where(ids < num_words, ids, 0)[:maxlen]
             # An array assignment would wrap an id no int32 holds, where the loop below raises.
             if bounds.min <= ids.min(initial=0) and ids.max(initial=0) <= bounds.max:
                 result[row_index, : ids.size] = ids
                 continue
         # Anything but a flat run of int32 ids: floats, huge ints and the like, one at a time.
-        kept = [w if w < num_words else 0 for w in head]
+        kept = [w if w < num_words else 0 for w in sequence][:maxlen]
         result[row_index, : len(kept)] = kept
     return result

@@ -380,6 +380,9 @@ def test_pad_sequences_is_the_long_way(
         [np.array([-(2**40)])],
         [np.array([2**63], dtype=np.uint64)],
         [np.array([1.5, 3.0])],
+        [[1, 2, 3, 2**40]],  # an id no int32 holds, past the length
+        [[1, 2, 3, 1.5]],
+        [[10**400, 1.5]],
     ],
 )
 def test_pad_sequences_on_rows_numpy_and_python_read_differently(
@@ -393,6 +396,9 @@ def test_pad_sequences_refuses_what_is_not_an_id_as_before(row: list[Any]) -> No
     _pads_like_the_long_way([row])
 
 
-def test_pad_sequences_does_not_read_past_the_length() -> None:
-    padded = DagnamDataset._pad_sequences([[1, 2, cast("int", None)]], maxlen=2)
-    assert padded.tolist() == [[1, 2]]
+@pytest.mark.parametrize("bad", [None, "a", [4]])
+def test_pad_sequences_refuses_a_bad_item_past_the_length(bad: object) -> None:
+    row = [1, 2, cast("int", bad)]
+    with pytest.raises(TypeError):
+        DagnamDataset._pad_sequences([row], maxlen=2)
+    _pads_like_the_long_way([row], maxlen=2)

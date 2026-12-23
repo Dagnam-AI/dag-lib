@@ -15,9 +15,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   per token. The ids are unchanged.
 - `load_sources` numbers the rows of a source in one pass per seed and reads the digests with
   numpy, so no row is hashed twice for the same seed. Each row keeps its number and its part.
-- Padding the integer sequences of a built-in sequence dataset cuts each row to the length first and
-  drops the out-of-vocabulary ids with a numpy mask. The padded array is unchanged. An item that is
-  not an id and sits past the length is no longer read.
+- Padding the integer sequences of a built-in sequence dataset drops the out-of-vocabulary ids with a
+  numpy mask. The padded array and the errors are unchanged.
 - `compute_file_checksum` hashes a file with `hashlib.file_digest` instead of its own 8 KB read loop.
   The digest is unchanged.
 - An audit scan estimates the tokens of a row's messages only when their byte count could take the
