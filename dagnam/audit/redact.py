@@ -54,8 +54,8 @@ def redact_built_row(row: dict[str, Any]) -> tuple[dict[str, Any], RedactStats]:
     on every row is read once: the contract redacts each string of a row on its own. Every other row
     goes to :func:`redact_rows` whole. A row that needs no change is returned as the same object.
     """
-    messages: list[dict[str, Any]] = row.get("messages") or []
-    head = messages[0] if messages else {}
+    messages: list[Any] = row.get("messages") or []
+    head = messages[0] if messages and isinstance(messages[0], dict) else {}
     content = head.get("content")
     # Only a bare ``role``/``content`` message: any other member of it would go unread.
     if (
@@ -115,7 +115,11 @@ def redact_records(records: Sequence[TraceRecord]) -> tuple[list[TraceRecord], R
 
 @functools.lru_cache(maxsize=1_024)
 def _system(system: str) -> tuple[str, tuple[tuple[str, int], ...]]:
-    """One system prompt redacted, and what was found in it."""
+    """One system prompt redacted, and what was found in it.
+
+    A prompt with identifiers takes two cache entries (raw from the first pass, redacted from the
+    last one), a clean one takes one.
+    """
     (row,), stats = redact_rows([{"system": system}])
     return str(row["system"]), tuple(stats.counts.items())
 

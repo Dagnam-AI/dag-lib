@@ -161,6 +161,18 @@ def _as_whole_row(row: dict[str, Any]) -> tuple[dict[str, Any], RedactStats]:
             {"messages": [{"role": "system", "content": "x", "password": "hunter2"}]},
             id="system-message-with-another-member",
         ),
+        pytest.param(
+            {
+                "id": _EMAIL,
+                "messages": [
+                    {"content": _ALL_THREE, "role": "system"},
+                    {"role": "system", "content": _PHONE},
+                ],
+                "password": "hunter2",
+            },
+            id="other-columns-and-a-second-system-message",
+        ),
+        pytest.param({"messages": [_EMAIL, _PHONE]}, id="plain-string-messages"),
     ],
 )
 def test_one_built_row_is_redacted_as_the_whole_row_pass_redacts_it(row: dict[str, Any]) -> None:
@@ -214,7 +226,7 @@ def test_the_cache_of_system_prompts_is_bounded() -> None:
 
     info = _system.cache_info()
     assert info.maxsize == 1_024
-    assert info.currsize <= 1_024
+    assert info.currsize == 1_024
 
 
 def test_a_repeated_system_prompt_is_read_by_the_contract_once(
