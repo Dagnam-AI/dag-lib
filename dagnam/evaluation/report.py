@@ -1,0 +1,90 @@
+"""``evaluation_report.json``: the file a run leaves for its scores to be recorded from."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+import json
+import math
+import os
+from pathlib import Path
+import tempfile
+from typing import Any
+
+from dagnam.evaluation._base import DETAIL_MAX, Score
+
+SCHEMA = 2
+ROLES = ("subject", "baseline")
+RESULTS_MAX = 40
+REPORT_MAX = 262_144
+"""Most bytes the report file may take."""
+
+
+def _row(role: str, score: Score) -> dict[str, Any]:
+    if not math.isfinite(score.value):
+        raise ValueError(f"{score.key}: the value is not finite")
+    row: dict[str, Any] = {
+        "role": role,
+        "scorer_key": score.key,
+        "value": score.value,
+        "sample_count": score.sample_count,
+    }
+    if score.interval is not None:
+        row["interval"] = list(score.interval)
+    if score.detail is not None:
+        row["detail"] = score.detail
+        if len(json.dumps(score.detail)) > DETAIL_MAX:
+            _drop_detail(row)
+    return row
+
+
+def _drop_detail(row: dict[str, Any]) -> None:
+    del row["detail"]
+    row["detail_dropped"] = True
+
+
+def write_report(
+    path: str | os.PathLike[str], results: Mapping[str, Sequence[Score]], sample_count: int
+) -> None:
+    """Write the scores of the ``subject`` and, when compared, the ``baseline``.
+
+    The file appears whole or not at all. A score's ``detail`` is for display, so one
+    over :data:`~dagnam.evaluation._base.DETAIL_MAX` bytes is left out and flagged
+    ``detail_dropped`` rather than failing the run; so are the largest ones while the
+    file would be over :data:`REPORT_MAX` bytes.
+
+    Args:
+        path: The file to write; its folder must exist.
+        results: The scores by role, ``"subject"`` or ``"baseline"``.
+        sample_count: The examples the run scored.
+
+    Raises:
+        ValueError: an unknown role, more than 40 results, or a number that is not finite.
+    """
+    unknown = sorted(set(results) - set(ROLES))
+    if unknown:
+        raise ValueError(f"unknown role(s): {', '.join(unknown)}")
+    rows = [_row(role, score) for role in ROLES for score in results.get(role, ())]
+    if len(rows) > RESULTS_MAX:
+        raise ValueError(f"a report holds at most {RESULTS_MAX} results, not {len(rows)}")
+    document = {"schema": SCHEMA, "sample_count": sample_count, "results": rows}
+    # The dump is ASCII, so its length is its size in bytes.
+    text = json.dumps(document, allow_nan=False)
+    while len(text) > REPORT_MAX:
+        _drop_detail(
+            max(
+                (row for row in rows if "detail" in row),
+                key=lambda row: len(json.dumps(row["detail"])),
+            )
+        )
+        text = json.dumps(document, allow_nan=False)
+
+    target = Path(path)
+    descriptor, temporary = tempfile.mkstemp(
+        dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)

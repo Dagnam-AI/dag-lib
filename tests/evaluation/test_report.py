@@ -1,0 +1,122 @@
+"""The report file, and the scorer table as data."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+import sys
+from typing import Any
+
+import pytest
+
+from dagnam.evaluation import Score, _registry, report, write_report
+
+CONTRACT = Path(__file__).with_name("contract_scorers.json")
+
+
+def contract_param(param: _registry.Param) -> dict[str, Any]:
+    """A param as the file states it: a float's bound of zero is exclusive, ``null`` is none."""
+    minimum, maximum = param.minimum, param.maximum
+    return {
+        "name": param.name,
+        "kind": param.kind,
+        "default": param.default,
+        "min": 0.0 if param.kind == "float" and minimum <= sys.float_info.min else minimum,
+        "max": None if math.isinf(maximum) else maximum,
+    }
+
+
+def test_the_registry_equals_the_contract_file() -> None:
+    rows = [
+        {
+            "key": key,
+            "output": spec.output,
+            "needs": list(spec.needs),
+            "params": [contract_param(param) for param in spec.params],
+        }
+        for key, spec in sorted(_registry.SCORERS.items())
+    ]
+    assert rows == json.loads(CONTRACT.read_text(encoding="utf-8"))
+
+
+def written(tmp_path: Path, results: dict[str, list[Score]]) -> dict[str, Any]:
+    path = tmp_path / "evaluation_report.json"
+    write_report(path, results, 100)
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.stat().st_size <= report.REPORT_MAX
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_report_round_trips(tmp_path: Path) -> None:
+    subject = Score("accuracy@1", 0.91, 100, (0.891, 0.927), {"majority_class": 0.52})
+    baseline = Score("mae@1", 0.5, 100)
+    # The subject is listed first however the mapping is ordered.
+    assert written(tmp_path, {"baseline": [baseline], "subject": [subject]}) == {
+        "schema": 2,
+        "sample_count": 100,
+        "results": [
+            {
+                "role": "subject",
+                "scorer_key": "accuracy@1",
+                "value": 0.91,
+                "sample_count": 100,
+                "interval": [0.891, 0.927],
+                "detail": {"majority_class": 0.52},
+            },
+            {"role": "baseline", "scorer_key": "mae@1", "value": 0.5, "sample_count": 100},
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("results", "message"),
+    [
+        ({"subject": [Score("mae@1", math.nan, 1)]}, "mae@1: the value is not finite"),
+        ({"subject": [Score("mae@1", math.inf, 1)]}, "not finite"),
+        ({"subject": [Score("mae@1", 1.0, 1, (0.0, math.inf))]}, "not JSON compliant"),
+        ({"subject": [Score("mae@1", 1.0, 1, detail={"x": math.nan})]}, "not JSON compliant"),
+        ({"teacher": []}, "unknown role.*teacher"),
+        ({"subject": [Score("mae@1", 1.0, 1)] * 41}, "at most 40 results, not 41"),
+        (
+            {"subject": [Score("mae@1", 1.0, 1)] * 21, "baseline": [Score("mae@1", 1.0, 1)] * 20},
+            "at most 40",
+        ),
+    ],
+)
+def test_non_finite_unknown_role_and_too_many_results_raise(
+    tmp_path: Path, results: dict[str, list[Score]], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        write_report(tmp_path / "evaluation_report.json", results, 1)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_oversized_detail_is_dropped_and_flagged(tmp_path: Path) -> None:
+    big = Score("macro-f1@1", 0.5, 100, detail={"per_class": "x" * 16_384})
+    (row,) = written(tmp_path, {"subject": [big]})["results"]
+    assert row["detail_dropped"] is True
+    assert "detail" not in row
+
+
+def test_the_largest_details_go_while_the_file_is_too_large(tmp_path: Path) -> None:
+    large = [Score("macro-f1@1", 0.5, 100, detail={"rows": "x" * 16_000})] * 20
+    small = Score("accuracy@1", 0.5, 100, detail={"majority_class": 0.5})
+    rows = written(tmp_path, {"subject": [small, *large], "baseline": [small]})["results"]
+    assert len(rows) == 22
+    assert any(row.get("detail_dropped") for row in rows)
+    assert rows[0]["detail"] == rows[-1]["detail"] == {"majority_class": 0.5}
+
+
+def test_the_write_is_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "evaluation_report.json"
+    path.write_text("old", encoding="utf-8")
+
+    def refuse(_source: str, _target: Path) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(report.os, "replace", refuse)
+    with pytest.raises(OSError, match="disk full"):
+        write_report(path, {"subject": [Score("mae@1", 1.0, 1)]}, 1)
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_text(encoding="utf-8") == "old"

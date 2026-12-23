@@ -27,5 +27,6 @@ from __future__ import annotations
 
 from dagnam.evaluation._base import Score, Scorer
 from dagnam.evaluation._registry import keys, score, scorer
+from dagnam.evaluation.report import write_report
 
-__all__ = ["Score", "Scorer", "keys", "score", "scorer"]
+__all__ = ["Score", "Scorer", "keys", "score", "scorer", "write_report"]
