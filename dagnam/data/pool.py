@@ -17,6 +17,7 @@ import numpy.typing as npt
 
 from dagnam._core.exceptions import DataPlanError
 from dagnam._types import IndexedDataset, NativeSplit, TensorflowDataset
+from dagnam.data import ports
 from dagnam.data.dataset import DagnamDataset
 from dagnam.data.dataset.hooks import _with_collate, _wrap_collate
 from dagnam.data.dataset.to_pytorch import audio_binding_options
@@ -27,7 +28,6 @@ from dagnam.data.loaders import (
     image_folder,
     tf as tf_loader,
 )
-from dagnam.data.ports import Named
 from dagnam.training import report_data
 
 if TYPE_CHECKING:
@@ -58,7 +58,7 @@ class LoadedSource:
     samples: list[tuple[Path, int]] | None = None
     native: list[NativeRow] | None = None
     #: The inputs by name, and the labels.
-    named: tuple[Named, npt.NDArray[np.generic]] | None = None
+    named: tuple[ports.Named, npt.NDArray[np.generic]] | None = None
 
 
 class _PooledRows:
@@ -130,6 +130,24 @@ class DataPool:
         return features, labels
 
     @staticmethod
+    def _named(
+        taken: list[tuple[LoadedSource, list[int]]],
+    ) -> tuple[ports.Named, npt.NDArray[np.generic]]:
+        pairs = [
+            (s.named, np.array(rows, dtype=np.intp)) for s, rows in taken if s.named is not None
+        ]
+        inputs = {
+            name: np.concatenate([named[0][name][rows] for named, rows in pairs])
+            for name in pairs[0][0][0]
+        }
+        return inputs, np.concatenate([named[1][rows] for named, rows in pairs])
+
+    def _require_one_input(self) -> None:
+        """Refuse named inputs in a converter that would read them as one."""
+        if self._kind == "ports":
+            raise DataPlanError("Several inputs load in PyTorch only for now.")
+
+    @staticmethod
     def _samples(taken: list[tuple[LoadedSource, list[int]]]) -> list[tuple[Path, int]]:
         return [s.samples[i] for s, rows in taken if s.samples is not None for i in rows]
 
@@ -162,7 +180,10 @@ class DataPool:
         spectrogram_transform: Callable[[object], object] | None = None,
         vocab_size: int | None = None,
     ) -> DataLoader[object]:
-        """A PyTorch DataLoader over every source's ``split`` rows (see ``DagnamDataset``)."""
+        """A PyTorch DataLoader over every source's ``split`` rows (see ``DagnamDataset``).
+
+        With named inputs each batch is ``({name: tensor}, target)``.
+        """
         taken = self._take(split)
         shuffle = split == "train" if shuffle is None else shuffle
         first = self._sources[0]
@@ -182,6 +203,12 @@ class DataPool:
                 batch_transform=batch_transform,
                 vocab_size=vocab_size,
             )
+        if self._kind == "ports":
+            inputs, labels = self._named(taken)
+            loader = ports.create_pytorch_loader(
+                inputs, labels, split, batch_size, num_workers, shuffle
+            )
+            return _with_collate(loader, collate_fn, batch_transform)
         if self._kind == "table":
             loader = csv_loader.create_pytorch_loader(
                 first.dataset,
@@ -236,6 +263,7 @@ class DataPool:
         sequence_length: int | None = None,
     ) -> TensorflowDataset:
         """A ``tf.data.Dataset`` over every source's ``split`` rows."""
+        self._require_one_input()
         taken = self._take(split)
         shuffle = split == "train" if shuffle is None else shuffle
         first = self._sources[0].dataset
@@ -299,6 +327,7 @@ class DataPool:
         sequence_length: int | None = None,
     ) -> list[FlaxBatch]:
         """Flax batches over every source's ``split`` rows."""
+        self._require_one_input()
         taken = self._take(split)
         shuffle = split == "train" if shuffle is None else shuffle
         first = self._sources[0].dataset

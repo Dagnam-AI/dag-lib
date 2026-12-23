@@ -24,6 +24,7 @@ from dagnam import DataPlanError, load_sources
 from dagnam.data._polars_utils import tokenize_text
 from dagnam.data.plan import PlanSource, parse_plan
 from dagnam.data.ports import input_arrays, require_table
+from dagnam.data.sources import DataPool
 
 FRAME = pl.DataFrame(
     {
@@ -113,3 +114,91 @@ def test_sources_whose_targets_differ_in_shape_are_refused(server_mode: Path) ->
     binding["fields"]["target"]["transform"] = {"kind": "numeric", "params": {}}
     with pytest.raises(DataPlanError, match="same shape"):
         load_sources(plan(classes, numbers))
+
+
+SPLITS = ("train", "val", "test")
+EVEN = tokenize_text(["red box"], maxlen=4, num_words=50)[0].tolist()
+ODD = tokenize_text(["blue ball"], maxlen=4, num_words=50)[0].tolist()
+
+
+def _rows(pool: DataPool, split: str) -> tuple[dict[str, list[Any]], list[int]]:
+    """Every row of a split, the last partial batch included (the train loader drops it)."""
+    loader: Any = pool.to_pytorch_loader(split=split, batch_size=64, num_workers=0, shuffle=False)
+    items = [loader.dataset[i] for i in range(len(loader.dataset))]
+    names = list(items[0][0]) if items else []
+    inputs = {name: [x[name].tolist() for x, _ in items] for name in names}
+    return inputs, [int(y) for _, y in items]
+
+
+def test_a_two_input_table_gives_dictionary_batches(server_mode: Path) -> None:
+    write_products(server_mode, A, 400)
+    pool = load_sources(plan(port_source(0, A)))
+    loader: Any = pool.to_pytorch_loader(split="train", batch_size=4, num_workers=0, shuffle=False)
+    inputs, target = next(iter(loader))
+    assert list(inputs) == ["numbers", "text"]
+    assert tuple(inputs["numbers"].shape) == (4, 2)
+    assert tuple(inputs["text"].shape) == (4, 4)
+    assert str(inputs["numbers"].dtype) == "torch.float32"
+    assert str(inputs["text"].dtype) == "torch.int64"
+    assert tuple(target.shape) == (4,)
+    assert str(target.dtype) == "torch.int64"
+
+
+def test_every_input_of_a_row_stays_on_that_row(server_mode: Path) -> None:
+    write_products(server_mode, A, 400)
+    pool = load_sources(plan(port_source(0, A)))
+    seen: list[int] = []
+    for split in SPLITS:
+        inputs, targets = _rows(pool, split)
+        for (price, weight), tokens, target in zip(
+            inputs["numbers"], inputs["text"], targets, strict=True
+        ):
+            row = int(price)
+            even = row % 2 == 0
+            assert weight == 2.0 * row
+            assert tokens == (EVEN if even else ODD)
+            assert target == (0 if even else 1)
+            seen.append(row)
+    assert sorted(seen) == list(range(400))
+
+
+def test_two_tables_pool_with_differently_named_text_columns(server_mode: Path) -> None:
+    write_products(server_mode, A, 200)
+    write_products(server_mode, B, 100, start=1000, header=("price", "weight", "review", "label"))
+    renamed = {"numbers": NUMBERS, "text": {**TEXT, "column": "review"}}
+    pool = load_sources(plan(port_source(0, A), port_source(1, B, inputs=renamed)))
+    prices = [price for split in SPLITS for price, _ in _rows(pool, split)[0]["numbers"]]
+    assert sorted(prices) == [float(i) for i in [*range(200), *range(1000, 1100)]]
+
+
+def test_the_batch_hook_sees_the_dictionary(server_mode: Path) -> None:
+    write_products(server_mode, A, 400)
+    seen: list[list[str]] = []
+
+    def look(batch: Any) -> Any:
+        seen.append(list(batch[0]))
+        return batch
+
+    loader: Any = load_sources(plan(port_source(0, A))).to_pytorch_loader(
+        split="train", batch_size=8, num_workers=0, batch_transform=look
+    )
+    next(iter(loader))
+    assert seen == [["numbers", "text"]]
+
+
+def test_tensorflow_and_flax_refuse_several_inputs_before_anything_is_recorded(
+    server_mode: Path,
+) -> None:
+    write_products(server_mode, A, 400)
+    pool = load_sources(plan(port_source(0, A)))
+    with pytest.raises(DataPlanError, match="PyTorch only"):
+        pool.to_tensorflow_dataset(split="train")
+    with pytest.raises(DataPlanError, match="PyTorch only"):
+        pool.to_flax_dataset(split="train")
+    assert not (server_mode.parent / "metrics.jsonl").exists()
+
+
+def test_a_class_folder_with_named_inputs_is_refused_at_load(server_mode: Path) -> None:
+    write_products(server_mode, A, 4, format="image_folder", dataset_type="image")
+    with pytest.raises(DataPlanError, match="from a table only"):
+        load_sources(plan(port_source(0, A)))

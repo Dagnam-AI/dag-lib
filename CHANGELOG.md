@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `dagnam.load_sources(plan)` reads a plan with several named inputs per row. For a table source,
+  `to_pytorch_loader` then gives `({name: tensor}, target)` batches. Class folders, built-in
+  datasets, TensorFlow and Flax refuse such a plan with `DataPlanError`.
+
 ## [0.26.0] - unreleased
 
 The first final release that speaks API v2 only. It holds everything in 0.26.0rc1 and 0.26.0rc2
