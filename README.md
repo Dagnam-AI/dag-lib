@@ -654,13 +654,19 @@ A run of that version **without this audit's id** may be one you started yoursel
 takes, cancels or deletes it; it only names it. `audit run` then stops there, `audit cancel` shows
 it as `blocked`, and `audit delete` deletes nothing until you either delete the run yourself
 (`dagnam training cancel <id>`, `dagnam training delete <id>`) or pass `--unanswered-dealt-with`,
-which deletes the rest and leaves the run as it is, with the dataset it reads (and, for a
-`--local-only` audit, the project); a published audit then stays, with that dataset, until you
-delete the run. `--already-deleted` leaves them too. If something else kept the delete from
-finishing, the next one removes them once the run is gone; after a finished delete they are yours
-to remove. A `--local-only` audit's runs carry no id, so all of them are only named. If
+which deletes the rest and leaves the run as it is; a published audit then stays, with the dataset
+the run reads, until you delete the run. `--already-deleted` leaves it too. A `--local-only`
+audit's runs carry no id, so all of them are only named. If
 `audit cancel` finds no run listed yet, it says so and exits 1: run it again in a minute; if none
 is listed after a few minutes, nothing was started.
+
+**A run that is not the audit's.** Whatever `audit delete` removes itself (everything of a
+`--local-only` audit; for a published one, what the platform declined to claim), it first lists the
+runs that read each dataset and belong to the project. One the audit did not record, such as a run
+you started by hand on its data, keeps that dataset or project: the receipt shows it as `kept
+[read_by_other_run]` and names the run, the command does not fail for it, and the directory is not
+marked deleted, so `audit delete` after you delete that run removes what was kept. A run list that
+cannot be read is a `blocked` row and nothing it covers is deleted: run the delete again.
 
 If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
 made), the endpoint may exist and be billing although no id of it reached this machine. The next

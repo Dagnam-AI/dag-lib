@@ -82,8 +82,7 @@ def recorded_ids(state: AuditState) -> dict[str, list[str]]:
                 ids[kind].append(value)
     if state.project_id is not None:
         ids["project"].append(state.project_id)
-    left_alone = state.held_ids.union(state.kept_ids)
-    return {kind: [i for i in found if i not in left_alone] for kind, found in ids.items()}
+    return {kind: [i for i in found if i not in state.kept_ids] for kind, found in ids.items()}
 
 
 def write_receipt(audit_dir: Path, receipt: Mapping[str, Any], name: str = DELETED_FILE) -> Path:

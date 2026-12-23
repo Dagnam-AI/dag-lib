@@ -10,9 +10,10 @@ it, and it answers the status, the charge and the pushed version.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any, Protocol
 
-from dagnam._core.exceptions import DagnamError
+from dagnam._core.exceptions import APIError, DagnamError, DatasetNotFoundError
 from dagnam._core.pagination import iter_items
 from dagnam._types import JsonObject, JsonValue, QueryValue
 from dagnam.audit.receipt_rows import KEPT, NOT_ANSWERED, blocked
@@ -20,6 +21,7 @@ from dagnam.audit.state import AuditState, StepState
 
 RUN_REQUESTED = "requested"
 """``StepState.run_status`` from just before the create is sent until its answer is read."""
+NOT_FOUND = 404
 
 
 class JobListClient(Protocol):
@@ -31,6 +33,14 @@ class JobListClient(Protocol):
 
     def get_audit(self, audit_id: str) -> JsonObject:
         """``GET /v2/audits/{id}``: its ``status`` and workloads; the uniform 404 once deleted."""
+        ...
+
+
+class RunListClient(JobListClient, Protocol):
+    """The client methods that say which runs read a dataset or a project."""
+
+    def list_dataset_runs(self, dataset_id: str, *, cursor: str | None = None) -> JsonObject:
+        """``GET /v2/datasets/{id}/runs``, one page: every run that read it, by ``job_id``."""
         ...
 
 
@@ -50,11 +60,7 @@ def lost_jobs(
     (``step.run_tagged``) a job without it cannot be the lost one, and ``others`` is empty.
     """
     taken = {other.training_job_id for other in state.all_steps()}
-    listed = iter_items(
-        lambda cursor: client.list_training_jobs(
-            project_id=str(state.project_id), kind="foundation", cursor=cursor, limit=100
-        )
-    )
+    listed = _project_jobs(client, str(state.project_id), kind="foundation")
     own: list[JsonObject] = []
     others: list[JsonObject] = []
     for job in listed:
@@ -69,6 +75,24 @@ def lost_jobs(
         elsewhere = _named_elsewhere(client.get_audit(str(state.audit_id)), step)
         own = [job for job in own if job.get("id") not in elsewhere]
     return own, others
+
+
+def _project_jobs(
+    client: JobListClient, project_id: str, **filters: QueryValue
+) -> list[JsonObject]:
+    """The project's training jobs; none for a project the platform does not find."""
+    try:
+        return list(
+            iter_items(
+                lambda cursor: client.list_training_jobs(
+                    project_id=project_id, cursor=cursor, limit=100, **filters
+                )
+            )
+        )
+    except APIError as exc:
+        if exc.status_code != NOT_FOUND:
+            raise
+        return []
 
 
 def _reads(job: JsonObject, version_id: str) -> bool:
@@ -141,27 +165,50 @@ NOT_LISTED_YET = (
 
 READ_BY_OTHER_RUN = "read_by_other_run"
 """The ``code`` of a dataset or project left in place for a run that is not this audit's."""
+RUNS_UNREAD = "runs_unread"
+"""The ``code`` of a dataset or project left because the runs that read it could not be listed."""
+WAITS_FOR_RUNS = frozenset({READ_BY_OTHER_RUN, RUNS_UNREAD})
+"""A row with one of these keeps the directory out of the deleted state: a later delete asks again."""
 
 
-def _keep_for_other_run(state: AuditState, step: StepState) -> list[dict[str, Any]]:
-    """Keep what a run the caller is leaving reads: deleting either would end it."""
-    held = [("dataset", step.dataset_id), ("project", state.project_id)]
-    rows: list[dict[str, Any]] = []
-    for kind, item_id in held:
-        if item_id is None:
-            continue
-        state.held_ids.add(item_id)
-        reason = "a training run that does not carry this audit's id reads it, and is left as it is"
-        rows.append(
-            {
-                "kind": kind,
-                "id": item_id,
-                "status": KEPT,
-                "code": READ_BY_OTHER_RUN,
-                "reason": reason,
-            }
+def other_run_row(
+    client: RunListClient, kind: str, item_id: str, own: Collection[str]
+) -> dict[str, Any] | None:
+    """The row that keeps a dataset or project (``kind``) that a run not in ``own`` uses.
+
+    ``own`` holds the job ids the audit records as its own. A run list that cannot be read is a
+    ``blocked`` row: nothing is deleted that is not shown to be unused. A dataset or project the
+    platform does not find has no run to protect.
+    """
+    try:
+        if kind == "project":
+            runs = [job.get("id") for job in _project_jobs(client, item_id)]
+        else:
+            listed = iter_items(lambda cursor: client.list_dataset_runs(item_id, cursor=cursor))
+            runs = [run.get("job_id") for run in listed]
+    except DatasetNotFoundError:
+        return None
+    except DagnamError as exc:
+        reason = (
+            f"the runs that use it could not be listed ({exc}), so it was not deleted: run the"
+            " delete again"
         )
-    return rows
+        return blocked(kind, item_id, reason, RUNS_UNREAD)
+    others = [str(run) for run in runs if run not in own]
+    if not others:
+        return None
+    reason = (
+        f"used by a training run that is not this audit's ({', '.join(others)}), so it is left in"
+        " place. To remove it, delete that run (`dagnam training cancel <id>`, `dagnam training"
+        " delete <id>`), then run `dagnam audit delete` again"
+    )
+    return {
+        "kind": kind,
+        "id": item_id,
+        "status": KEPT,
+        "code": READ_BY_OTHER_RUN,
+        "reason": reason,
+    }
 
 
 def adopt_lost_runs(
@@ -171,10 +218,8 @@ def adopt_lost_runs(
 
     Returns the ``blocked`` rows of what it cannot name as its own. ``cancelling`` also reports a
     run that is not listed yet; ``dealt_with`` is the caller's word about the runs without this
-    audit's id, which are then left alone: their dataset and project join ``held_ids``, with a
-    ``kept`` row each when the audit is local-only (a published one's are the platform's to
-    refuse). Several runs that all carry the id need no row: the platform's own cancel and delete
-    take each.
+    audit's id, which are then left alone (a delete keeps what they use: :func:`other_run_row`).
+    Several runs that all carry the id need no row: the platform's own cancel and delete take each.
     """
     rows: list[dict[str, Any]] = []
     for step in state.all_steps():
@@ -191,12 +236,8 @@ def adopt_lost_runs(
             continue
         if len(own) == 1:
             adopt_job(step, own[0])
-        elif own:
+        elif own or (others and dealt_with):
             continue
-        elif others and dealt_with:
-            kept = _keep_for_other_run(state, step)
-            if state.audit_id is None:
-                rows += [row for row in kept if row not in rows]
         elif others:
             rows += [
                 blocked("training_job", job.get("id"), not_this_audits([job])) for job in others
@@ -209,12 +250,16 @@ def adopt_lost_runs(
 __all__ = [
     "NOT_LISTED_YET",
     "READ_BY_OTHER_RUN",
+    "RUNS_UNREAD",
     "RUN_REQUESTED",
+    "WAITS_FOR_RUNS",
     "JobListClient",
+    "RunListClient",
     "adopt_job",
     "adopt_lost_runs",
     "is_lost",
     "lost_jobs",
     "not_this_audits",
+    "other_run_row",
     "several_runs",
 ]

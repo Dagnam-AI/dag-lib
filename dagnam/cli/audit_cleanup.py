@@ -298,6 +298,7 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
     """
     from dagnam._core.exceptions import EndpointsServingError
     from dagnam.audit.cleanup import DELETED_FILE, delete_audit, receipt_rows
+    from dagnam.audit.lost_run import READ_BY_OTHER_RUN
     from dagnam.audit.receipt_rows import DEPLOYMENT_ADOPTED, KEPT
     from dagnam.audit.state import AuditBusyError, lock_audit
     from dagnam.audit.workspace import UnsafeWorkloadsError
@@ -380,6 +381,12 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
         )
     else:
         print("Everything the audit created is deleted.", file=sys.stderr)
+    if any(row.get("code") == READ_BY_OTHER_RUN for row in receipt_rows(receipt)):
+        print(
+            "What is kept for a run that is not this audit's stays in this directory's record:"
+            f" delete that run, then `dagnam audit delete {shlex.quote(str(audit_dir))}` removes it.",
+            file=sys.stderr,
+        )
     retained_keys_note(audit_dir)
 
 

@@ -20,7 +20,16 @@ class ListsDeployments:
             job
             for job in getattr(self, "jobs", [])
             if job.get("project_id") == filters.get("project_id")
-            and job.get("kind") == filters.get("kind")
+            and filters.get("kind") in (None, job.get("kind"))
+        ]
+        return {"items": [*items], "next_cursor": None}
+
+    def list_dataset_runs(self, dataset_id: str, *, cursor: str | None = None) -> JsonObject:
+        """The jobs whose inputs name a version of the dataset (``<dataset id>-v<n>``)."""
+        items: list[JsonObject] = [
+            {"job_id": job["id"]}
+            for job in getattr(self, "jobs", [])
+            if f"'{dataset_id}-v" in str(job.get("inputs"))
         ]
         return {"items": [*items], "next_cursor": None}
 

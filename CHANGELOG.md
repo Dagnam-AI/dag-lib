@@ -38,14 +38,19 @@ below, and these changes made after 0.26.0rc2.
 - **The async client did not say that a create may have gone through.** An error that follows a
   send with no answer now has `after_unanswered` set, as on the sync client, and a replayed
   `deploy_model_version` that came back without its body is read back.
+- **`dagnam audit delete` no longer deletes a dataset or project that a run of yours is using.**
+  Before it removes one itself (a `--local-only` audit's, or what the platform declined to claim),
+  it lists the runs that use it. One used by a run the audit did not record is kept, with the run
+  named, and a delete after that run is gone removes it. A run list that cannot be read deletes
+  nothing it covers: run the delete again.
 - **A training run whose create got no answer is no longer lost to an audit.** `dagnam audit run`
   marks the candidate before it submits, and a marked one takes the job its project lists for that
   dataset version with this audit's id, instead of submitting a second paid run (a rerun more than
   a day later used to). `audit cancel` and `audit delete` find that job too and stop or delete it.
   A run without this audit's id (your own, or any run of a `--local-only` audit) is never cancelled
   or deleted: it is named, and `audit delete` deletes nothing until you delete it yourself or pass
-  `--unanswered-dealt-with`, which leaves it, with the dataset it reads (`--already-deleted`
-  leaves them too); a published audit then stays until the run is deleted. A directory written by an older version has no mark:
+  `--unanswered-dealt-with`, which leaves it (`--already-deleted` leaves it too); a published audit
+  then stays until the run is deleted. A directory written by an older version has no mark:
   look at the project's training runs before you rerun or delete such an audit.
 - **`dagnam audit cancel` and `dagnam audit delete` no longer pass over an endpoint whose create got
   no answer** (a Ctrl+C or a lost connection while it was being made). It may be billing and neither

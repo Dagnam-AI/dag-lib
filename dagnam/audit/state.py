@@ -159,9 +159,6 @@ class AuditState:
     unpublished walk never deletes them. The platform decides about a published audit's resources
     and this client never acts on them, so this is a record of the decision, not a guard.
     """
-    held_ids: set[str] = field(default_factory=set, compare=False)
-    """Ids this delete leaves alone because a run that is not the audit's reads them. Never saved:
-    once that run is gone, the next delete takes them."""
     price_table_version: str | None = None
     workloads: dict[str, dict[CandidateKind, StepState]] = field(default_factory=dict)
     halted: dict[str, JsonValue] | None = None
