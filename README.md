@@ -848,8 +848,10 @@ Its limits:
   `echo "DAGNAM_CONFIRM=1 is needed"; dagnam training delete a`, or a `--description` that starts
   with the token in front of a later command, from a confirmation you wrote. Only one after the
   action is ignored.
-- **Loops count once.** A loop, `xargs`, `find -exec` or a function that runs one named command
-  many times runs under one confirmation.
+- **Loops count once.** A loop, `map`, `xargs`, `find -exec` or a function that runs one named
+  command many times runs under one confirmation. A paid SDK call counts when it is written,
+  called or passed on (`map(dagnam.restart, ids)`); `resume` and `restart` passed on need
+  `dagnam.`, `training.` or `deployments.` in front, or an import from `dagnam`.
 - **Scripts are not seen.** It does not see what a script file runs, a request sent straight to
   the API (only the license acceptance route is checked), a resource module imported under
   another name (`from dagnam.resources import training as t`), a command or value held in a

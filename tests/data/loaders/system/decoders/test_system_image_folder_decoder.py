@@ -50,6 +50,7 @@ def test_system_image_folder_class_number_is_the_place_in_sorted_name_order(
         tmp_path, {"image": {"ext": [".png"]}, "label": {"from": "subdir"}}, "train"
     )
 
+    assert store.class_names == tuple(sorted(colours))
     for i in range(2):
         name = sorted(colours)[int(store.column("label")[i])]
         assert tuple(store.column("image")[i][0, 0]) == colours[name]

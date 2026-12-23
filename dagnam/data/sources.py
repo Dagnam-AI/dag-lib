@@ -225,7 +225,7 @@ def _load_native(source: PlanSource, dataset: DagnamDataset) -> LoadedSource:
     test = cast("IndexedDataset | None", dataset.native_test)
     lookup: npt.NDArray[np.int64] | None = None
     if source.label_map is not None:
-        class_names = _class_names(source, dataset)
+        class_names = _native_class_names(source, dataset, train)
         if not class_names:
             raise DataPlanError(
                 f"Source {source.position}: the dataset has no class names to match."
@@ -253,10 +253,36 @@ def _load_native(source: PlanSource, dataset: DagnamDataset) -> LoadedSource:
     )
 
 
-def _class_names(source: PlanSource, dataset: DagnamDataset) -> list[str]:
+def _native_class_names(
+    source: PlanSource, dataset: DagnamDataset, train: IndexedDataset
+) -> list[str]:
     """A built-in dataset's class names; native class ``i`` is entry ``i``.
 
-    The platform's rule, so both sides number alike: the dataset's own list, else the values
+    A folder decoder numbers its own folders, so their names are the answer, and a list naming
+    other classes is refused rather than guessed at. Otherwise the listed names must be as many
+    as the dataset's classes.
+    """
+    listed = _class_names(source, dataset)
+    numbered = list(cast("tuple[str, ...]", getattr(train, "class_names", ())))
+    who = f"Source {source.position}"
+    if numbered:
+        if listed and set(listed) != set(numbered):
+            differ = sorted(set(listed) ^ set(numbered))[:5]
+            raise DataPlanError(
+                f"{who}: the dataset's class list differs from its class folders: {differ}."
+            )
+        return numbered
+    if listed and dataset.num_classes and len(listed) != dataset.num_classes:
+        raise DataPlanError(
+            f"{who}: the dataset lists {len(listed)} class names for {dataset.num_classes} classes."
+        )
+    return listed
+
+
+def _class_names(source: PlanSource, dataset: DagnamDataset) -> list[str]:
+    """The class names a dataset lists.
+
+    The platform's rule, so both sides list alike: the dataset's own list, else the values
     analysis read from the target column, else its class folders (unless they are split folders),
     else the values its ``columns`` declare for the target.
     """

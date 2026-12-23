@@ -37,13 +37,16 @@ below, and these changes made after 0.26.0rc2.
   NaN already did. An export where more than 5% of the rows are malformed is refused whole.
 - A Ctrl+C that arrives while an audit replay is writing down an answer no longer loses it, so a
   rerun does not pay for that row again. `replay_holdout` reports such a row a second time, so an
-  `on_result` callback must accept the same row twice. The same now holds for a Ctrl+C that lands
-  just as a call is sent, and for a second Ctrl+C while the replay waits for the calls in flight.
+  `on_result` callback must accept the same row twice. Answers are also kept when a second Ctrl+C
+  arrives during the wait for the calls in flight, and when one arrives between a call being
+  handed to a worker and the replay taking note of it.
 - A wrong value for a flag with fixed choices (`--optimizer-state weights`) is reported as that
   flag's value, not as an unknown subcommand.
 - `dagnam.load_sources` pools a built-in dataset with a `label_map` when its class names are listed
   only in the analysis of its target column or as its class folders, instead of refusing it or
-  numbering the classes by the declared column values.
+  numbering the classes by the declared column values. A built-in dataset stored as class folders
+  takes its class names from those folders. With a `label_map`, a class list that differs from the
+  folders, or that does not hold one name per class, is now refused.
 
 ### Security
 
@@ -58,7 +61,9 @@ below, and these changes made after 0.26.0rc2.
   `evaluations`, `deployments`, `training`, `projects`, `project_versions`, `hub`,
   `hub_publish`, `hub_lineage` or `hub_files` resource module asks too, and so do the calls
   those modules hold that spend, destroy or publish (`evaluations.evaluate`,
-  `hub_files.delete_file`). A loop counts once, and what a script runs is still not seen.
+  `hub_files.delete_file`). A paid call also counts when it is passed on instead of called
+  (`map(dagnam.restart, ids)`) or imported under another name (`from dagnam import restart as
+  again`). A loop counts once, and what a script runs is still not seen.
 
 ## [0.26.0rc2] - 2026-12-22
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import tarfile
 from typing import Any, cast
 import zipfile
 
@@ -265,6 +266,69 @@ def test_audio_folders_pool(server_mode: Path) -> None:
         _flax_items(pool.to_flax_dataset("test")),
     ):
         assert [int(y) for _, y in items] == [0, 1, 1]
+
+
+def _system_wavs(meta_dir: Path, dataset_id: str, folders: list[str], listed: list[str]) -> None:
+    """A built-in audio dataset: the decoder numbers its folders, ``listed`` is what it declares."""
+    import soundfile
+
+    root = meta_dir / dataset_id
+    tarball = root / "clips.tar.gz"
+    for name in folders:
+        (root / name).mkdir(parents=True)
+        soundfile.write(root / name / "0.wav", np.full(8, 0.5, dtype=np.float32), 16000)
+    with tarfile.open(tarball, "w:gz") as archive:
+        for name in folders:
+            archive.add(root / name, arcname=name)
+    write_sidecar(
+        meta_dir,
+        dataset_id,
+        root,
+        [],
+        format="audio_folder",
+        source_type="system",
+        file_path=str(tarball),
+        layout={"audio": {"ext": [".wav"]}, "label": {"from": "subdir"}},
+        columns=[{"name": "audio"}, {"name": "label"}],
+        feature_schema={"classes": listed},
+    )
+
+
+def _built_in_sound(label_map: dict[str, int]) -> dict[str, object]:
+    return plan(
+        source(
+            0,
+            A,
+            roles=["training"],
+            split=DECLARED,
+            input_column="audio",
+            input_transform=SOUND,
+            label_map=label_map,
+        )
+    )
+
+
+def test_a_built_in_folder_dataset_is_numbered_by_the_folders_its_decoder_read(
+    server_mode: Path,
+) -> None:
+    _system_wavs(server_mode, A, ["dog", "cat"], ["dog", "cat"])
+    pool = load_sources(_built_in_sound({"cat": 5, "dog": 3}))
+    items = _torch_items(pool.to_pytorch_loader("train", shuffle=False, num_workers=0))
+    assert sorted(int(y) for _, y in items) == [3, 5]
+
+
+def test_a_built_in_folder_list_that_differs_from_the_decoders_is_refused(
+    server_mode: Path,
+) -> None:
+    _system_wavs(server_mode, A, ["_noise_", "cat"], ["_noise_", "cat"])
+    with pytest.raises(DataPlanError, match="differs from its class folders"):
+        load_sources(_built_in_sound({"_noise_": 0, "cat": 1}))
+
+
+def test_a_built_in_class_list_of_the_wrong_length_is_refused(server_mode: Path) -> None:
+    _system(server_mode, A, [0, 1], [0], class_names=["cat", "dog", "eel"], num_classes=2)
+    with pytest.raises(DataPlanError, match="3 class names for 2 classes"):
+        load_sources(plan(source(0, A, split=DECLARED, roles=["training"])))
 
 
 def test_built_in_datasets_pool_and_keep_their_own_train_and_test(server_mode: Path) -> None:

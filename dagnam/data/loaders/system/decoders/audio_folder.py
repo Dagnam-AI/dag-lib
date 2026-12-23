@@ -85,5 +85,6 @@ class AudioFolderDecoder:
             {
                 "audio": Column.lazy(paths, read_wav),
                 "label": Column.eager(np.asarray(labels, dtype=np.int64)),
-            }
+            },
+            class_names=tuple(item.name for item in classes),
         )

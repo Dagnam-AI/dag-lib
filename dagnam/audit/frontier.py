@@ -209,9 +209,10 @@ def replay_holdout(
     ``on_result(index, answer, ms)`` hears each row the moment it lands, so a
     caller can keep what an interrupted replay already paid for; an interrupt
     cancels the rows not yet sent, hears those already sent, and propagates. A second
-    interrupt ends that wait early; every answer that has arrived is still reported.
-    A row whose report raised is reported once more, since an interrupt may have cut
-    it short, so ``on_result`` must take the same row twice. Every call goes through one
+    interrupt does not end that wait, as the pool still joins its workers; a third does,
+    and loses the answers still on the way. Those that arrived are reported as the
+    replay is left. A row whose report raised is reported once more, since an interrupt
+    may have cut it short, so ``on_result`` must take the same row twice. Every call goes through one
     keep-alive pool of ``concurrency`` connections, so a call's time is
     the model's and the gateway's, not a fresh TCP and TLS handshake.
     """
@@ -281,8 +282,9 @@ def replay_holdout(
                         hear(future)
                 raise
     finally:
-        # The pool has waited for its workers. This takes what the loops above could not reach:
-        # a call interrupted before its future was kept, or a wait a second Ctrl+C cut short.
+        # The pool has waited for its workers, unless a third Ctrl+C cut that short. This takes what
+        # the loops above did not reach: a call interrupted before its future was kept, and the
+        # answers that landed after a second Ctrl+C left the loop over them.
         for index in sorted(answers):
             with contextlib.suppress(Exception):
                 report(index)

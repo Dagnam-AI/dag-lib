@@ -173,6 +173,29 @@ _IMPORTED_BY_NAME = (
 )
 
 
+_PASSED_OR_ALIASED = (
+    'python -c "import dagnam; list(pool.map(dagnam.foundation.submit, specs))"',
+    'python -c "import dagnam; partial(dagnam.restart, job)()"',
+    'python -c "from dagnam import training; map(training.resume, ids)"',
+    'python -c "from dagnam import restart as again; again(job)"',
+    'python -c "from dagnam import (\n    resume as go,\n); go(job)"',
+    'python -c "from dagnam.resources.inference import inference_batch as batch; batch(d, rows)"',
+)
+
+
+@pytest.mark.parametrize("command", _PASSED_OR_ALIASED)
+def test_a_paid_name_passed_on_or_renamed_needs_the_confirmation(command: str) -> None:
+    assert guardhook._blocked(command)
+    assert not guardhook._blocked(f"DAGNAM_CONFIRM=1 {command}")
+
+
+def test_a_confirmed_evaluation_may_import_the_class_that_names_its_model() -> None:
+    body = "dagnam.foundation.evaluate(subject=VersionRef(v))"
+    command = f'python -c "from dagnam.resources.evaluations import VersionRef; {body}"'
+    assert guardhook._blocked(command)
+    assert not guardhook._blocked(f"DAGNAM_CONFIRM=1 {command}")
+
+
 @pytest.mark.parametrize("command", _IMPORTED_BY_NAME)
 def test_a_call_imported_by_its_bare_name_needs_the_confirmation(command: str) -> None:
     # ``submit(s)`` says nothing alone, so the import is what counts

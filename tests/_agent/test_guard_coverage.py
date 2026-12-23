@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import inspect
+import pkgutil
 from typing import TYPE_CHECKING
 
 import pytest
@@ -115,7 +116,8 @@ GUARDED_SDK = """
     training.restart training.restore_checkpoint training.resume
 
     evaluations.evaluate
-    hub_files.delete_file hub_files.link_design hub_files.replace_refused_copy
+    hub_files.await_clean_files hub_files.delete_file hub_files.link_design
+    hub_files.replace_refused_copy
     hub_lineage.delete_version hub_lineage.finalize_version
     hub_publish.finalize hub_publish.publish hub_publish.publish_version
     project_versions.delete_version
@@ -194,24 +196,21 @@ FREE_SDK = """
     training.training_logs training.training_metrics training.training_metrics_summary
 
     evaluations.evaluation_compute_options
-    hub_files.add_file_from_training hub_files.await_clean_files hub_files.stored_name
+    hub_files.add_file_from_training hub_files.stored_name
     hub_files.wait_for_inspection
     hub_lineage.derivatives hub_lineage.use_in_studio
     hub_publish.base_fields hub_publish.create_payload hub_publish.normalize_stage
     hub_publish.split_architecture hub_publish.stored_name
     project_versions.compare_versions project_versions.latest_version
     project_versions.restore_version
+
+    compute.format_option compute.pick
+    deployment_operations.accepted
+    harness.bundled_codex_entry harness.config
+    model_artifacts.continue_push model_artifacts.push model_artifacts.push_run_artifacts
+    training_config.build_training_config
+    training_follow.follow_training
 """
-
-
-# Not in ``resources.__all__``, but importable on their own and holding guarded calls.
-_SPLIT_MODULES = (
-    "evaluations",
-    "hub_files",
-    "hub_lineage",
-    "hub_publish",
-    "project_versions",
-)
 
 
 def _leaves(
@@ -250,13 +249,11 @@ def _sdk_surface() -> set[str]:
         ("dagnam", _public_functions(dagnam)),
         ("audit", _public_functions(audit)),
     ]
-    for module_name in (*resources.__all__, *_SPLIT_MODULES):
-        module = getattr(resources, module_name, None) or importlib.import_module(
-            f"dagnam.resources.{module_name}"
-        )
-        # ``datasets_upload`` is another name for ``datasets``, listed once under the latter.
-        if module.__name__.endswith(f".{module_name}"):
-            surfaces.append((module_name, _public_functions(module)))
+    # Every public module on disk, not only ``resources.__all__``: each is importable on its own.
+    for info in pkgutil.iter_modules(resources.__path__):
+        if not info.name.startswith("_"):
+            module = importlib.import_module(f"dagnam.resources.{info.name}")
+            surfaces.append((info.name, _public_functions(module)))
     return {
         f"{prefix}.{name}"
         for prefix, names in surfaces
@@ -349,6 +346,8 @@ def test_every_sdk_call_is_classified() -> None:
 def test_a_costly_call_is_denied(qualified: str) -> None:
     assert _denied(_call(qualified))
     assert not _denied(f"DAGNAM_CONFIRM=1 {_call(qualified)}")  # one action, not two
+    passed_on = _call(qualified).replace("(x)", "").replace("dagnam; ", "dagnam; map(") + "  # ids"
+    assert _denied(passed_on), passed_on
 
 
 @pytest.mark.parametrize("qualified", FREE_SDK.split())
