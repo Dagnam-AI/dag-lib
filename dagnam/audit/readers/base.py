@@ -45,6 +45,11 @@ UNKNOWN_MODEL = "unknown"
 _FIRST_MALFORMED_KEPT = 3
 _MAX_COUNT = 2**53
 """No real count is larger; far larger ones add up to integers no float holds, so pricing raises."""
+_MAX_FIGURE = 1e12
+"""The largest cost (USD) or latency (ms) of one call, either sign. No real call is near it:
+1e12 ms is 31 years, more than any two plausible timestamps are apart. No file holds 2**63
+rows, so a sum stays under 1e31, a month's figure (at most 30 times it, before any
+``sample_rate``) under 3e32 and a percentile's interpolation under 1e14: a float holds 1.8e308."""
 EARLIEST_TS = datetime(2020, 1, 1, tzinfo=UTC)
 """No trace of a hosted chat model predates this; an earlier time is a zeroed or bogus field."""
 CLOCK_SKEW = timedelta(days=1)
@@ -222,6 +227,8 @@ def _records(path: Path, source: str, reader: Reader, stats: ReadStats) -> Itera
             shape_checked = True
         try:
             record = reader.to_record(row)
+            if record is not None:
+                _check_figures(record)
         except (ValueError, LookupError, TypeError, AttributeError, RecursionError):
             # Any shape the reader did not expect (an empty ``choices`` list, a
             # stream chunk's ``delta``) is this row's problem, not the export's:
@@ -234,6 +241,16 @@ def _records(path: Path, source: str, reader: Reader, stats: ReadStats) -> Itera
         yield record
     if stats.rows_seen and stats.rows_malformed / stats.rows_seen > MALFORMED_FATAL_SHARE:
         raise MalformedExportError(source, stats)
+
+
+def _check_figures(record: TraceRecord) -> None:
+    """Refuse a cost or latency beyond :data:`_MAX_FIGURE`.
+
+    Judged on the finished record, so after every reader's unit conversion.
+    """
+    for figure in (record.cost_usd, record.latency_ms):
+        if figure is not None and abs(figure) > _MAX_FIGURE:
+            raise MalformedRowError(f"implausible cost or latency: {figure}")
 
 
 # ---- field helpers shared by the source readers ----------------------------------

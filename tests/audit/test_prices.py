@@ -175,6 +175,49 @@ def test_malformed_table_names_the_defect(tmp_path: Path, text: str, why: str) -
         PriceTable.load(path)
 
 
+@pytest.mark.parametrize("field", ["input_per_m", "output_per_m", "cached_input_per_m"])
+@pytest.mark.parametrize(
+    "price", ["-1", "-0.01", "NaN", "Infinity", "-Infinity", "1e400", "1" * 400]
+)
+def test_a_price_that_is_not_a_finite_number_of_0_or_more_is_refused(
+    tmp_path: Path, field: str, price: str
+) -> None:
+    prices = {"input_per_m": "1", "output_per_m": "2", "cached_input_per_m": "0.5", field: price}
+    fields = ", ".join(f'"{name}": {value}' for name, value in prices.items())
+    path = tmp_path / "bad.json"
+    path.write_text(
+        '{"version": "x", "as_of": "2026-09-06", "rows": {"m": {'
+        + fields
+        + ', "cheaper_variant": null}}}'
+    )
+    with pytest.raises(PriceTableError, match="row m has a price that is not a finite number"):
+        PriceTable.load(path)
+
+
+@pytest.mark.parametrize("field", ["input_per_m", "output_per_m", "cached_input_per_m"])
+@pytest.mark.parametrize("price", ["true", "false"])
+def test_a_boolean_price_is_refused(tmp_path: Path, field: str, price: str) -> None:
+    prices = {"input_per_m": "1", "output_per_m": "2", "cached_input_per_m": "0.5", field: price}
+    fields = ", ".join(f'"{name}": {value}' for name, value in prices.items())
+    path = tmp_path / "bad.json"
+    path.write_text(
+        '{"version": "x", "as_of": "2026-09-06", "rows": {"m": {'
+        + fields
+        + ', "cheaper_variant": null}}}'
+    )
+    with pytest.raises(PriceTableError, match="row m has a mistyped field"):
+        PriceTable.load(path)
+
+
+def test_a_price_of_0_is_accepted(tmp_path: Path) -> None:
+    path = tmp_path / "t.json"
+    path.write_text(
+        '{"version": "x", "as_of": "2026-09-06", "rows": {"m": {"input_per_m": 0,'
+        ' "output_per_m": 0.0, "cached_input_per_m": null, "cheaper_variant": null}}}'
+    )
+    assert PriceTable.load(path).rows["m"] == PriceRow("m", 0.0, 0.0, None, None)
+
+
 def test_optional_row_fields_are_optional(tmp_path: Path) -> None:
     path = tmp_path / "t.json"
     path.write_text(

@@ -3,9 +3,10 @@
 A training row is redacted twice, and the second pass is the one that counts. The first
 (:func:`redact_records`) runs on the whole record before anything is cut, so a cut to the
 character budget can never land inside an identifier and ship the tail of it. The second
-(:func:`redact_rows`) runs on the row exactly as it will be uploaded -- cut to length, case
-folded -- and is never followed by a cut: whatever the first pass left, and any text a cut joined,
-is redacted last, so the uploaded row scans clean. A row already redacted is returned unchanged.
+(:func:`redact_rows`, or :func:`redact_built_row` for one built row) runs on the row exactly as
+it will be uploaded -- cut to length, case folded -- and is never followed by a cut: whatever the
+first pass left, and any text a cut joined, is redacted last, so the uploaded row scans clean. A row
+already redacted is returned unchanged.
 """
 
 from __future__ import annotations
@@ -44,6 +45,34 @@ def redact_rows(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], Redac
     redacted, counts = contract_redact_rows(rows)
     changed = sum(new is not old for new, old in zip(redacted, rows, strict=True))
     return redacted, RedactStats(counts=counts, pass_list=PII_CODES, rows_changed=changed)
+
+
+def redact_built_row(row: dict[str, Any]) -> tuple[dict[str, Any], RedactStats]:
+    """``redact_rows([row])`` for one built training row: the same row, counts and ``rows_changed``.
+
+    A leading system message is redacted through the cache of system prompts, so a prompt repeated
+    on every row is read once: the contract redacts each string of a row on its own. Every other row
+    goes to :func:`redact_rows` whole. A row that needs no change is returned as the same object.
+    """
+    messages: list[Any] = row.get("messages") or []
+    head = messages[0] if messages and isinstance(messages[0], dict) else {}
+    content = head.get("content")
+    # Only a bare ``role``/``content`` message: any other member of it would go unread.
+    if (
+        head.keys() != {"role", "content"}
+        or head["role"] != "system"
+        or not isinstance(content, str)
+    ):
+        (whole,), stats = redact_rows([row])
+        return whole, stats
+    system, found = _system(content)
+    (rest,), stats = redact_rows([{**row, "messages": messages[1:]}])
+    counts = Counter(stats.counts)
+    counts.update(dict(found))
+    changed = bool(stats.rows_changed) or any(n for _, n in found)
+    if changed:
+        row = {**rest, "messages": [{**head, "content": system}, *rest["messages"]]}
+    return row, RedactStats(dict(counts), stats.pass_list, rows_changed=int(changed))
 
 
 def redact_records(records: Sequence[TraceRecord]) -> tuple[list[TraceRecord], RedactStats]:
@@ -86,9 +115,13 @@ def redact_records(records: Sequence[TraceRecord]) -> tuple[list[TraceRecord], R
 
 @functools.lru_cache(maxsize=1_024)
 def _system(system: str) -> tuple[str, tuple[tuple[str, int], ...]]:
-    """One system prompt redacted, and what was found in it."""
+    """One system prompt redacted, and what was found in it.
+
+    A prompt with identifiers takes two cache entries (raw from the first pass, redacted from the
+    last one), a clean one takes one.
+    """
     (row,), stats = redact_rows([{"system": system}])
     return str(row["system"]), tuple(stats.counts.items())
 
 
-__all__ = ["PII_POLICY", "RedactStats", "redact_records", "redact_rows"]
+__all__ = ["PII_POLICY", "RedactStats", "redact_built_row", "redact_records", "redact_rows"]

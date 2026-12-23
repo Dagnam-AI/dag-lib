@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from tests.data._plan_helpers import (
@@ -21,7 +22,7 @@ from tests.data._plan_helpers import (
 
 import dagnam
 from dagnam import DataPlanError, load_sources
-from dagnam.data.assign import in_range, part, unit
+from dagnam.data.assign import in_range, part, unit, units
 from dagnam.data.sources import DataPool
 
 SHARES = {"train": 0.8, "val": 0.1, "test": 0.1}
@@ -136,6 +137,39 @@ def test_a_rule_row_selects_its_range(server_mode: Path) -> None:
         low, high = ranges[name]
         expected = [float(i) for i in range(50) if in_range(unit(9, A, str(i)), low, high)]
         assert _features(pool, split) == expected, split
+
+
+@pytest.mark.parametrize(
+    "seeds",
+    [
+        (9, 9, 9),
+        (9, 10, 9),
+        # A seed of ``true`` is not the seed ``1``, though the two compare equal.
+        (1, True, 1),
+    ],
+)
+def test_rows_are_numbered_once_per_seed(server_mode: Path, seeds: tuple[int, ...]) -> None:
+    names = ("train", "validation", "test")
+    # Narrow ranges: no row falls in two of them under any of these seed sets.
+    ranges = ((0.95, 1.0), (0.5, 0.55), (0.0, 0.2))
+    splits = [
+        {"split_name": name, "rule": {"method": "random", "seed": seed, "from": low, "to": high}}
+        for name, seed, (low, high) in zip(names, seeds, ranges, strict=True)
+    ]
+    write_csv(server_mode, A, numbered(50), splits=splits)
+    with patch("dagnam.data.sources.units", wraps=units) as spy:
+        pool = load_sources(plan(source(0, A, split=DECLARED)))
+    assert spy.call_count == len({str(seed) for seed in seeds})
+    for split, seed, (low, high) in zip(("train", "val", "test"), seeds, ranges, strict=True):
+        expected = [float(i) for i in range(50) if in_range(unit(seed, A, str(i)), low, high)]
+        assert _features(pool, split) == expected, split
+
+
+def test_random_shares_number_the_rows_in_one_pass(server_mode: Path) -> None:
+    write_csv(server_mode, A, numbered(50))
+    with patch("dagnam.data.sources.units", wraps=units) as spy:
+        load_sources(plan(source(0, A)))
+    assert spy.call_count == 1
 
 
 TRAIN_TEST = [

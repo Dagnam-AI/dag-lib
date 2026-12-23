@@ -5,6 +5,7 @@ The adversarial text is assembled here from pieces -- nothing in this file is a 
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 import json
 from typing import Any
@@ -13,9 +14,10 @@ from dagnam_contracts.hygiene import PII_CODES, scan_rows
 from dagnam_contracts.prompts import render_chat_prompt
 import pytest
 
+from dagnam.audit import derive
 from dagnam.audit.derive import _BUILDERS, build_dataset
 from dagnam.audit.record import Message, TraceRecord
-from dagnam.audit.redact import redact_records, redact_rows
+from dagnam.audit.redact import RedactStats, redact_records, redact_rows
 
 
 def _luhn_tail(prefix: str) -> str:
@@ -141,6 +143,33 @@ def test_the_counts_and_the_changed_truths_are_those_of_the_whole_record() -> No
     assert data.stats["redact"]["counts"]["PII_EMAIL"] == 2  # in the prompt and in the answer
     assert data.stats["redact"]["rows_changed"] == 1
     assert data.stats["redact"]["truths_changed"] == 1
+
+
+def test_the_cached_last_pass_derives_what_a_whole_row_pass_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ident = IDENTIFIERS["email"]
+    system = f"Answer as {ident} would."
+    records = [
+        replace(_record((f"mail {ident}",), response=ident), system=system),
+        replace(_record(("plain",), response="refund"), system=system),
+    ]
+    cached = build_dataset(records, structure_class="free_text", max_seq_length=4_096)
+    calls: list[dict[str, Any]] = []
+
+    def whole_row(row: dict[str, Any]) -> tuple[dict[str, Any], RedactStats]:
+        calls.append(row)
+        (new,), stats = redact_rows([row])
+        return new, stats
+
+    monkeypatch.setattr(derive, "redact_built_row", whole_row)
+    whole = build_dataset(records, structure_class="free_text", max_seq_length=4_096)
+
+    assert calls
+    assert cached.rows == whole.rows
+    assert cached.stats == whole.stats  # the counts and rows_changed among them
+    assert cached.stats["redact"]["counts"]["PII_EMAIL"] == 4
+    assert cached.stats["redact"]["rows_changed"] == 2
 
 
 def _glued(first: str, second: str) -> list[tuple[str, int]]:
