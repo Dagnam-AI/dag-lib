@@ -13,11 +13,13 @@ and this project follows [Semantic Versioning](https://semver.org/).
   loads; it stopped the load before. In a JSON table such a column keeps its decimals; they were cut
   off without an error.
 - `to_tensorflow_dataset` on an image folder gives pixels from 0 to 1, as PyTorch and Flax do, where
-  it gave 0 to 255, so your own code must no longer divide by 255, and a TensorFlow model trained on
-  an image folder before this release sees other numbers when it is scored or trained further.
+  it gave 0 to 255: stop dividing by 255 yourself, and multiply by 255 for a model or a
+  `preprocess_input` that expects 0 to 255. A TensorFlow model trained on an image folder before this
+  release sees other numbers when it is scored or trained further.
 - `to_flax_dataset` on an image folder gives pictures of the height and width asked for, where a size
-  that is not square came out with the two swapped, so a Flax model trained at such a size sees
-  other inputs when it is scored or trained further.
+  that is not square came out with the two swapped. Code that passed them swapped to get round this
+  must stop. A Flax model trained at such a size sees other inputs when it is scored or trained
+  further; pass the two swapped to score it on inputs like those it was trained on.
 
 ### Added
 

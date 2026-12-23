@@ -473,4 +473,4 @@ def test_tensorflow_unsplit_unknown_cardinality_runs_filter_closures(
     rows = list(cast("Iterable[object]", result))
     # _drop_index returns the payload for kept indices, and its pixels are scaled.
     assert rows
-    assert {cast("tuple[float, int]", row)[0] for row in rows} <= {1.0, 0.0, 0.2}
+    assert {cast("tuple[float, int]", row)[0] for row in rows} == {1.0, 0.0, 0.2}

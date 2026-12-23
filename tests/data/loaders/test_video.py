@@ -21,6 +21,17 @@ def test_resize_frames_resizes_each_frame_independently() -> None:
     assert bool(np.all(out[:, :4, :4, :] > 0))
 
 
+def test_resize_frames_keeps_height_and_width() -> None:
+    clip = np.zeros((3, 2, 12, 3), dtype=np.uint8)
+    clip[:, 0] = 255  # the top row of every frame white, the bottom row black
+
+    out = resize_frames(clip, (2, 6))
+
+    assert out.shape == (3, 2, 6, 3)
+    np.testing.assert_allclose(out[:, 0], 255.0)
+    np.testing.assert_allclose(out[:, 1], 0.0)
+
+
 def test_resize_frames_preserves_frame_count_for_grayscale_clips() -> None:
     clip = np.zeros((3, 10, 10), dtype=np.uint8)
 

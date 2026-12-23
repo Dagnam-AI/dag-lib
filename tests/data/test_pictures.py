@@ -225,6 +225,28 @@ def test_a_picture_is_the_same_through_a_table_and_a_class_folder(server_mode: P
     np.testing.assert_allclose(found[0], found[1], atol=1e-6)
 
 
+def test_a_table_picture_keeps_height_and_width(server_mode: Path) -> None:
+    pixels = np.zeros((2, 12, 3), np.uint8)
+    pixels[0] = 255  # the top row white, the bottom row black
+    buffer = io.BytesIO()
+    Image.fromarray(pixels).save(buffer, format="PNG")
+    table = server_mode / A
+    table.mkdir(parents=True)
+    with zipfile.ZipFile(table / "pets.zip", "w") as zf:
+        zf.writestr("cat.png", buffer.getvalue())
+        zf.writestr("data.csv", "image,label\ncat.png,cat\n")
+    write_sidecar(server_mode, A, table, ["pets.zip"], feature_schema=PETS_SCHEMA)
+    size = {"kind": "image_resize", "params": {"size": [2, 6]}}
+    entry = _pets(0, A, split={"method": "random", "shares": {"train": 1}}, input_transform=size)
+
+    ((x, _),) = _rows(load_sources(plan(entry)), "train")
+
+    seen = np.asarray(x)
+    assert seen.shape == (3, 2, 6)
+    np.testing.assert_allclose(seen[:, 0], 1.0)
+    np.testing.assert_allclose(seen[:, 1], 0.0)
+
+
 @pytest.mark.parametrize("size", [8, [8], [8, 0], [8, 6.5]])
 def test_a_size_that_is_not_two_whole_numbers_is_refused_at_load(
     server_mode: Path, size: object
