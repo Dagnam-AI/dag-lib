@@ -14,6 +14,7 @@ from typing import Any, cast
 _MESSAGE_LIMIT = 5000
 _TEXT_LIMITS = {"category": 80, "technical_summary": 500, "level": 20}
 _METRIC_NAME_LIMIT = 100
+_METRICS_PER_EVENT = 256
 _COUNTERS = ("epoch", "step", "total_epochs", "total_steps")  # never negative
 _BYTE_COUNTS = ("gpu_memory_used", "gpu_memory_total", "memory_used", "memory_total")
 _PERCENTS = ("gpu_utilization", "cpu_percent")
@@ -42,10 +43,11 @@ def wire_events(event: dict[str, Any]) -> list[dict[str, Any]]:
         if value is None:
             continue
         number = _finite(value)
-        if number is None or (key in _COUNTERS and number < 0):
+        top = 100 if key in _PERCENTS else math.inf
+        if number is None or not 0 <= number <= top:
             notes.append(("warning", f"{key}={wire.pop(key)} could not be sent"))
-        elif key not in _PERCENTS and not isinstance(value, int):
-            wire[key] = int(number)
+        elif not isinstance(value, int):
+            wire[key] = number if key in _PERCENTS else int(number)
     for key, limit in _TEXT_LIMITS.items():
         if wire.get(key) is not None:
             wire[key] = str(wire[key])[:limit]
@@ -66,6 +68,12 @@ def wire_events(event: dict[str, Any]) -> list[dict[str, Any]]:
             lost = {key: event.get(key) for key in ("epoch", "step", "metrics")}
             notes.append(("warning", f"metric event could not be sent: {lost}"))
             sent = []
+        else:
+            names = list(sendable)
+            sent = [
+                {**wire, "metrics": {n: sendable[n] for n in names[i : i + _METRICS_PER_EVENT]}}
+                for i in range(0, len(names), _METRICS_PER_EVENT)
+            ]
     elif wire.get("type") == "log" and wire.get("message") is not None:
         sent = [{**wire, "message": part} for part in _chunks(str(wire["message"]))]
 

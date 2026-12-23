@@ -32,6 +32,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `create_training_job` and `estimate_resources` with `validation_dataset_id` or
   `test_dataset_id` are no longer refused: each dataset is now sent with the role name the API
   accepts (`training`, `validation`, `testing`).
+- One unusual reading no longer stops live metrics for the rest of a run. A percent outside 0 to
+  100 or a negative byte count is left out and noted in the run's log, and a metric report with
+  more than 256 values is sent in parts.
 
 
 ## [0.26.0rc1] - 2026-12-22
