@@ -220,12 +220,13 @@ def cmd_training_create(args: argparse.Namespace) -> None:
                 error(str(exc))
             if args.gpu:
                 compute = {"class": row["class"], "gpu_count": row["gpu_count"]}
-            rate = row.get("rate_id")
+            # A quoted rate is sent as it is: the server refuses it if the price changed.
+            rate = args.rate_id or row.get("rate_id")
             if not isinstance(rate, str):
                 error("No current rate. Run training options again.")
             print(sanitize_terminal_text(format_option(row)), file=sys.stderr, flush=True)
-        elif args.gpu:
-            error("--gpu requires platform execution.")
+        elif args.gpu or args.rate_id:
+            error("--gpu and --rate-id require platform execution.")
         result = dagnam.create_training_job(
             args.project_id,
             framework=args.framework,

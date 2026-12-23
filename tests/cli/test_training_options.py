@@ -177,3 +177,21 @@ def test_options_refuses_design_run_flags_with_a_base(
         run_cli([*FOUNDATION, "--dataset-version", "v", *extra])
     priced.assert_not_called()
     assert extra[0] in capsys.readouterr().err
+
+
+def test_create_at_a_quoted_rate_sends_that_rate_not_the_current_one(run_cli: CliRunner) -> None:
+    with (
+        mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS),
+        mock.patch("dagnam.create_training_job", return_value={"id": "j"}) as create,
+    ):
+        run_cli(["training", "create", "p", "--rate-id", "quoted"])
+    assert create.call_args.kwargs["rate_id"] == "quoted"
+    assert create.call_args.kwargs["compute"] is None
+
+
+def test_a_quoted_rate_is_refused_for_a_local_run(run_cli: CliRunner, capsys: StrCapture) -> None:
+    argv = ["training", "create", "p", "--execution-mode", "local", "--rate-id", "quoted"]
+    with mock.patch("dagnam.create_training_job") as create, pytest.raises(SystemExit):
+        run_cli(argv)
+    create.assert_not_called()
+    assert "platform execution" in capsys.readouterr().err

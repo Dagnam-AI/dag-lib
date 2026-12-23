@@ -83,6 +83,11 @@ def register_training(subparsers: SubParsersAction) -> None:
             parser.add_argument("--execution-mode", choices=("local", "platform"))
             parser.add_argument("--audit-id")
             parser.add_argument("--gpu", metavar="CLASS[:COUNT]")
+            parser.add_argument(
+                "--rate-id",
+                help="Create at this quoted price (rate_id of a `training options --json` row); "
+                "refused if the price changed.",
+            )
             parser.add_argument("--confirm-resource-warning", action="store_true", default=None)
         else:
             add_collection_output_args(parser)
