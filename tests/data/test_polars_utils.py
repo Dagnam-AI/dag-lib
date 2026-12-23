@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+import zlib
+
+from hypothesis import given, settings, strategies as st
+import numpy as np
+import numpy.typing as npt
 import polars as pl
 import pytest
 
@@ -144,3 +150,80 @@ class TestEncodeText:
     def test_one_string_is_refused_rather_than_read_letter_by_letter(self) -> None:
         with pytest.raises(TypeError, match="list of strings"):
             dagnam.encode_text("card", 50, 6)
+
+
+def _tokenize_one_write_per_token(
+    texts: Sequence[object], maxlen: int, num_words: int
+) -> npt.NDArray[np.int32]:
+    """The tokenising rule written the long way: one array write per token."""
+    vocab = max(2, num_words)
+    result = np.zeros((len(texts), maxlen), dtype=np.int32)
+    for row_index, text in enumerate(texts):
+        for token_index, token in enumerate(str(text).split()[:maxlen]):
+            result[row_index, token_index] = zlib.crc32(token.encode("utf-8")) % (vocab - 1) + 1
+    return result
+
+
+def _outcome(call: Callable[[], npt.NDArray[np.int32]]) -> tuple[object, ...]:
+    """What a tokeniser did: its array's dtype, shape and bytes, or its error."""
+    try:
+        ids = call()
+    except (OverflowError, UnicodeEncodeError) as exc:
+        return (type(exc), str(exc))
+    return (ids.dtype, ids.shape, ids.tobytes())
+
+
+def _same_as_long_way(texts: Sequence[object], maxlen: int, num_words: int) -> None:
+    assert _outcome(lambda: tokenize_text(texts, maxlen, num_words)) == _outcome(
+        lambda: _tokenize_one_write_per_token(texts, maxlen, num_words)
+    )
+
+
+# Every character ``str.split()`` splits on.
+_SEPARATORS = (
+    "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+    "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+_TEXTS = st.text(
+    alphabet=st.one_of(st.sampled_from(_SEPARATORS), st.characters(exclude_categories=("Cs",))),
+    max_size=80,
+)
+
+
+class TestTokenizeTextAgainstTheLongWay:
+    @settings(max_examples=200, deadline=None)
+    @given(
+        texts=st.lists(st.one_of(_TEXTS, st.none(), st.integers(), st.floats()), max_size=6),
+        maxlen=st.integers(0, 8),
+        num_words=st.integers(-3, 50),
+    )
+    def test_same_ids_shape_and_dtype(
+        self, texts: list[object], maxlen: int, num_words: int
+    ) -> None:
+        _same_as_long_way(texts, maxlen, num_words)
+
+    def test_the_separator_list_is_the_interpreters(self) -> None:
+        assert [c for c in map(chr, range(0x110000)) if c.isspace()] == list(_SEPARATORS)
+
+    @pytest.mark.parametrize(
+        "texts",
+        [
+            [],
+            [""],
+            ["one"],
+            ["a b c d e f g", "a", "", "héllo wörld 漢字 🙂"],
+            [f"x{_SEPARATORS}y"],
+        ],
+    )
+    def test_edge_rows(self, texts: list[str]) -> None:
+        _same_as_long_way(texts, 3, 20000)
+        _same_as_long_way(texts, 0, 20000)
+
+    @pytest.mark.parametrize("num_words", [2**31, 2**31 + 1, 2**40, 2**70])
+    def test_an_id_too_large_for_int32_overflows_the_same_way(self, num_words: int) -> None:
+        # crc32("a") is above 2**31, so a vocabulary this large gives an id no int32 holds.
+        _same_as_long_way(["x a"], 4, num_words)
+
+    @pytest.mark.parametrize("maxlen", [1, 2])
+    def test_a_lone_surrogate_raises_only_inside_the_length(self, maxlen: int) -> None:
+        _same_as_long_way(["ok \ud800"], maxlen, 20000)

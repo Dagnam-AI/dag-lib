@@ -11,6 +11,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 - The last redaction pass of an audit scan reads a system prompt that repeats on every row once, not
   once per row. The output is unchanged.
+- Text hash tokenising writes each row's token ids into the array in one assignment, not one write
+  per token. The ids are unchanged.
 
 ### Fixed
 

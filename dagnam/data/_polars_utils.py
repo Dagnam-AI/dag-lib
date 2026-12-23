@@ -45,9 +45,11 @@ def tokenize_text(
     vocab = max(2, num_words)
     result = np.zeros((len(texts), maxlen), dtype=np.int32)
     for row_index, text in enumerate(texts):
-        tokens = str(text).split()[:maxlen]
-        for token_index, token in enumerate(tokens):
-            result[row_index, token_index] = zlib.crc32(token.encode("utf-8")) % (vocab - 1) + 1
+        ids = [
+            zlib.crc32(token.encode("utf-8")) % (vocab - 1) + 1
+            for token in str(text).split()[:maxlen]
+        ]
+        result[row_index, : len(ids)] = ids  # one numpy write per row, not one per token
     return result
 
 
