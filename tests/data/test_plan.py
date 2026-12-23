@@ -10,7 +10,7 @@ import pytest
 from tests.data._plan_helpers import NUMBERS, TEXT, A, B, plan, port_source, source
 
 from dagnam import DataPlanError
-from dagnam.data.plan import parse_plan
+from dagnam.data.plan import MAX_INPUTS, parse_plan
 
 Mutation = Callable[[dict[str, Any]], object]
 
@@ -406,3 +406,11 @@ def test_sources_whose_inputs_differ_are_refused_by_the_input_name(
     theirs = port_source(1, B, inputs=other)
     with pytest.raises(DataPlanError, match=f"input '{named}' differs"):
         parse_plan(plan(mine, theirs))
+
+
+def test_generated_code_tells_this_release_by_the_name_max_inputs() -> None:
+    """Generated training code imports ``MAX_INPUTS`` to check that named inputs are read.
+
+    Renaming or moving it makes that code refuse this release.
+    """
+    assert MAX_INPUTS == 8
