@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -m dagnam._agent.guardhook"
+            "command": "python -c \"import sys; sys.path.pop(0); from dagnam._agent.guardhook import main; sys.exit(main())\""
           }
         ]
       }

@@ -700,19 +700,24 @@ It is idempotent and reversible — re-running updates in place, and
   harness's auto-discovered skills directory (`~/.claude/skills/dagnam`,
   `~/.agents/skills/dagnam`). Versions are stamped to match the installed SDK, so the
   skill never drifts from the CLI/SDK it documents.
-- **Claude Code:** a plugin under `~/.claude/plugins/dagnam` providing the
-  `dagnam-runner` subagent (drives long train→watch→deploy loops in an isolated
-  context) and a `PreToolUse` guard hook.
-- **Codex:** skill metadata (`openai.yaml`) plus an idempotent merge of the guard hook
-  into `~/.codex/hooks.json` (existing hooks are preserved).
+- **Claude Code:** the `PreToolUse` guard hook, added to `~/.claude/settings.json`, and a
+  copy of the plugin (the `dagnam-runner` subagent, which drives long train→watch→deploy
+  loops in an isolated context) under `~/.claude/plugins/dagnam`. Claude Code does not load
+  that folder by itself; for the subagent, use the marketplace below.
+- **Codex:** skill metadata (`openai.yaml`) plus the guard hook, added to
+  `~/.codex/hooks.json`. **Codex does not run a new hook until you trust it:** approve it
+  when Codex asks at its next start.
+
+The hook is merged in: your other settings and hooks are kept, and a file that cannot be read
+as JSON hook configuration is left untouched and the install stops.
 
 **Dry-run / preview-by-default guardrail.** Read, build, generate, and preview actions
 run freely. Anything that **spends money, is irreversible, or is public** — creating a
 training job or deployment, deleting a project/job/deployment, or publishing to the hub
 — is gated: the agent must show an execution plan and get your explicit confirmation
 first. This is enforced behaviorally by the skill and hardened by a cross-platform
-`PreToolUse` deny hook (`python -m dagnam._agent.guardhook`), which is **fail-open** so
-it can never wedge the agent.
+`PreToolUse` hook (`python -m dagnam._agent.guardhook`), which blocks with exit code 2 and
+is **fail-open**, so it can never wedge the agent.
 
 **Second door (Claude plugin marketplace).** The repository also exposes a
 `.claude-plugin/marketplace.json`, so Claude Code users can `/plugin install` the

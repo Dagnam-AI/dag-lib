@@ -14,32 +14,38 @@ import json
 from pathlib import Path
 import shutil
 import sys
+from typing import cast
 
 Harness = str  # "claude" | "codex"
 
 # The guard hook must run under the SAME interpreter that has ``dagnam``
 # installed. A bare ``python`` on PATH may resolve to a different interpreter
 # (pipx / uv-tool / venv installs), where ``-m dagnam._agent.guardhook`` raises
-# ModuleNotFoundError and breaks every matched tool call. Pin ``sys.executable``.
-_GUARD_HOOK_MODULE_ARGS = ["-m", "dagnam._agent.guardhook"]
+# ModuleNotFoundError and the guard never runs. Pin ``sys.executable``.
+_GUARD_MODULE = "dagnam._agent.guardhook"
 
 
-def _guard_hook_entry() -> dict[str, object]:
-    """The Codex ``hooks.json`` guard entry, pinned to the current interpreter."""
-    return {"command": [sys.executable, *_GUARD_HOOK_MODULE_ARGS]}
+def _guard_command() -> str:
+    """The guard's shell command, the same for both harnesses.
 
-
-def _is_guard_hook_entry(entry: object) -> bool:
-    """True if ``entry`` is our guard hook.
-
-    Matches regardless of which interpreter path it was written with, so
-    re-install stays idempotent and uninstall can find it even if the
-    interpreter moved.
+    Double-quoted so an interpreter path with spaces survives the shell. ``-P`` keeps the
+    project directory, where the hook runs, off ``sys.path``.
     """
-    if not isinstance(entry, dict):
+    return f'"{sys.executable}" -P -m {_GUARD_MODULE}'
+
+
+def _is_guard_hook(hook: object) -> bool:
+    """True if ``hook`` runs our guard.
+
+    Matches whatever interpreter it was written with, and the argument list earlier releases
+    wrote for Codex, so re-install replaces it and uninstall finds it.
+    """
+    if not isinstance(hook, dict):
         return False
-    command = entry.get("command")
-    return isinstance(command, list) and command[-2:] == _GUARD_HOOK_MODULE_ARGS
+    command = cast("dict[str, object]", hook).get("command")
+    if isinstance(command, list):
+        return cast("list[object]", command)[-1:] == [_GUARD_MODULE]
+    return isinstance(command, str) and command.endswith(f"-m {_GUARD_MODULE}")
 
 
 @dataclass(frozen=True)
@@ -104,11 +110,9 @@ def _claude_plugin_dir() -> Path:
 
 def plan_for(harness: Harness) -> InstallPlan:
     """Describe the install destinations for a harness without writing anything."""
-    extra: tuple[Path, ...]
+    extra: tuple[Path, ...] = (_hook_config(harness),)
     if harness == "claude":
-        extra = (_claude_plugin_dir(),)
-    else:
-        extra = (_home() / ".codex" / "hooks.json",)
+        extra = (_claude_plugin_dir(), *extra)
     return InstallPlan(harness=harness, skill_dest=_skill_dest(harness), extra_dests=extra)
 
 
@@ -155,34 +159,93 @@ def _stamp_version(path: Path, key: str = "version") -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def _merge_codex_hook(wrote: list[Path]) -> None:
-    """Idempotently merge the guard hook into ``~/.codex/hooks.json``, preserving other entries."""
-    codex = _home() / ".codex"
-    codex.mkdir(parents=True, exist_ok=True)
-    hooks_path = codex / "hooks.json"
-    data: dict[str, object] = {}
-    if hooks_path.exists():
+def _hook_config(harness: Harness) -> Path:
+    """The user file each harness reads hooks from."""
+    if harness == "claude":
+        return _home() / ".claude" / "settings.json"
+    return _home() / ".codex" / "hooks.json"
+
+
+def _read_hook_config(path: Path) -> tuple[dict[str, object], dict[str, object], list[object]]:
+    """``path`` as (the whole file, its ``hooks``, its ``PreToolUse``); empty if there is none.
+
+    Raises ``ValueError`` for any other content: it is the user's file and is never replaced.
+    """
+    data: object = {}
+    if path.exists():
         try:
-            loaded = json.loads(hooks_path.read_text(encoding="utf-8"))
-            data = loaded if isinstance(loaded, dict) else {}
-        except json.JSONDecodeError:
-            data = {}
-    hooks = data.setdefault("hooks", {})
-    if not isinstance(hooks, dict):
-        hooks = {}
-        data["hooks"] = hooks
-    pre = hooks.setdefault("PreToolUse", [])
-    if not isinstance(pre, list):
-        pre = []
-        hooks["PreToolUse"] = pre
-    if not any(_is_guard_hook_entry(entry) for entry in pre):
-        pre.append(_guard_hook_entry())
-    hooks_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    wrote.append(hooks_path)
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            data = None
+    if isinstance(data, dict):
+        config = cast("dict[str, object]", data)
+        hooks = config.setdefault("hooks", {})
+        if isinstance(hooks, dict):
+            events = cast("dict[str, object]", hooks)
+            pre = events.setdefault("PreToolUse", [])
+            if isinstance(pre, list):
+                return config, events, cast("list[object]", pre)
+    raise ValueError(
+        f"{path} is not a hook configuration this can read, so the Dagnam guard was not added. "
+        "Fix the file and run `dagnam agent install` again."
+    )
+
+
+def _without_guard(groups: list[object]) -> list[object]:
+    """``PreToolUse`` without our guard; every other hook stays, also one sharing its group."""
+    kept: list[object] = []
+    for group in groups:
+        if _is_guard_hook(group):  # the bare entry earlier releases wrote for Codex
+            continue
+        if isinstance(group, dict):
+            entry = cast("dict[str, object]", group)
+            handlers = entry.get("hooks")
+            if isinstance(handlers, list):
+                before = cast("list[object]", handlers)
+                rest = [hook for hook in before if not _is_guard_hook(hook)]
+                if len(rest) != len(before):
+                    if rest:
+                        kept.append({**entry, "hooks": rest})
+                    continue
+        kept.append(cast("object", group))
+    return kept
+
+
+def _write_hook_config(path: Path, config: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _add_guard_hook(harness: Harness) -> Path:
+    """Put the guard in the harness's hook config, once, keeping every other setting."""
+    path = _hook_config(harness)
+    config, hooks, pre = _read_hook_config(path)
+    handler = {"type": "command", "command": _guard_command()}
+    hooks["PreToolUse"] = [*_without_guard(pre), {"matcher": "Bash", "hooks": [handler]}]
+    _write_hook_config(path, config)
+    return path
+
+
+def _remove_guard_hook(harness: Harness) -> list[Path]:
+    """Take the guard out of the harness's hook config; returns the file if it changed.
+
+    So an uninstall does not leave a hook firing against a module that is about to go.
+    """
+    path = _hook_config(harness)
+    try:
+        config, hooks, pre = _read_hook_config(path)
+    except ValueError:
+        return []
+    kept = _without_guard(pre)
+    if kept == pre:
+        return []
+    hooks["PreToolUse"] = kept
+    _write_hook_config(path, config)
+    return [path]
 
 
 def _install_codex_extras(wrote: list[Path]) -> None:
-    """Place + version-stamp the Codex skill metadata, then merge the guard hook."""
+    """Place + version-stamp the Codex skill metadata."""
     dest_agents = _skill_dest("codex") / "agents"
     dest_agents.mkdir(parents=True, exist_ok=True)
     src_yaml = _assets_root() / "codex" / "agents" / "openai.yaml"
@@ -192,19 +255,22 @@ def _install_codex_extras(wrote: list[Path]) -> None:
     yaml_path = dest_agents / "openai.yaml"
     yaml_path.write_text(yaml_text, encoding="utf-8")
     wrote.append(yaml_path)
-    _merge_codex_hook(wrote)
 
 
 def install_harness(harness: Harness, *, method: str = "copy") -> InstallResult:
-    """Install the skill (and adapter files) for one harness. Idempotent."""
+    """Install the skill, the adapter files and the guard hook for one harness. Idempotent.
+
+    Raises ``ValueError``, with nothing installed, if the harness's hook config cannot be read.
+    """
+    config = _add_guard_hook(harness)  # first, so a refusal leaves nothing half installed
     dest = _skill_dest(harness)
     used = _place_skill(method, dest)
-    wrote = [dest]
+    wrote = [config, dest]
     if harness == "claude":
         plugin_dir = _claude_plugin_dir()
         _copy_tree(_assets_root() / "claude", plugin_dir)
-        _stamp_version(plugin_dir / "plugin.json")
-        _stamp_claude_guard_interpreter(plugin_dir / "hooks" / "guard.json")
+        _stamp_version(plugin_dir / ".claude-plugin" / "plugin.json")
+        _stamp_claude_guard_interpreter(plugin_dir / "hooks" / "hooks.json")
         wrote.append(plugin_dir)
     else:  # codex
         _install_codex_extras(wrote)
@@ -212,50 +278,14 @@ def install_harness(harness: Harness, *, method: str = "copy") -> InstallResult:
 
 
 def _stamp_claude_guard_interpreter(guard_path: Path) -> None:
-    """Rewrite the copied Claude guard hook to invoke the current interpreter.
+    """Pin the copied plugin's guard hook to the current interpreter.
 
-    The bundled asset ships a bare ``python`` command; pin it to
-    ``sys.executable`` (double-quoted so a path with spaces survives the shell)
-    for the same reason as the Codex entry — a different PATH ``python`` cannot
-    import ``dagnam``.
+    The bundled asset runs whatever ``python`` is on PATH (the marketplace install has nothing
+    better); this copy uses the same command as the user's hook config.
     """
     data = json.loads(guard_path.read_text(encoding="utf-8"))
-    command = f'"{sys.executable}" ' + " ".join(_GUARD_HOOK_MODULE_ARGS)
-    for group in data.get("hooks", {}).get("PreToolUse", []):
-        for hook in group.get("hooks", []):
-            if isinstance(hook, dict) and "-m dagnam._agent.guardhook" in str(hook.get("command")):
-                hook["command"] = command
+    data["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = _guard_command()
     guard_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-
-def _unmerge_codex_hook() -> list[Path]:
-    """Remove our guard entry from ``~/.codex/hooks.json``, leaving others intact.
-
-    Mirrors ``_merge_codex_hook`` so a codex uninstall — or a plain
-    ``pip uninstall dagnam`` follow-up — doesn't leave the hook firing against a
-    now-missing module.
-    """
-    hooks_path = _home() / ".codex" / "hooks.json"
-    if not hooks_path.exists():
-        return []
-    try:
-        data = json.loads(hooks_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return []
-    if not isinstance(data, dict):
-        return []
-    hooks = data.get("hooks")
-    if not isinstance(hooks, dict):
-        return []
-    pre = hooks.get("PreToolUse")
-    if not isinstance(pre, list):
-        return []
-    kept = [entry for entry in pre if not _is_guard_hook_entry(entry)]
-    if len(kept) == len(pre):
-        return []
-    hooks["PreToolUse"] = kept
-    hooks_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    return [hooks_path]
 
 
 def uninstall_harness(harness: Harness) -> list[Path]:
@@ -269,6 +299,5 @@ def uninstall_harness(harness: Harness) -> list[Path]:
         if plugin_dir.exists():
             shutil.rmtree(plugin_dir)
             removed.append(plugin_dir)
-    else:  # codex
-        removed.extend(_unmerge_codex_hook())
+    removed.extend(_remove_guard_hook(harness))
     return removed
