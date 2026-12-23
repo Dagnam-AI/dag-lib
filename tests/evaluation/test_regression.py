@@ -27,8 +27,8 @@ def test_mae_mse_rmse_r2_mape_match(case: dict[str, Any]) -> None:
 
 
 def test_r2_can_be_negative() -> None:
-    # Residuals 4 + 4, spread 1 + 1.
-    assert score("r2@1", [3.0, 0.0], [1.0, 2.0]).value == pytest.approx(-3.0)
+    # Squared residuals 4 + 4 over a spread of 0.25 + 0.25.
+    assert score("r2@1", [3.0, 0.0], [1.0, 2.0]).value == pytest.approx(-15.0)
 
 
 @pytest.mark.parametrize("target", [[0.1, 0.1, 0.1], [5.0]])
