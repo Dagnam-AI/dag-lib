@@ -97,9 +97,9 @@ def build_training_config(
     separate = validation_dataset_id is not None or test_dataset_id is not None
     sources: list[JsonValue] = []
     for role, dataset in (
-        ("train", training_dataset_id),
-        ("val", validation_dataset_id),
-        ("test", test_dataset_id),
+        ("training", training_dataset_id),
+        ("validation", validation_dataset_id),
+        ("testing", test_dataset_id),
     ):
         if dataset is not None:
             source: JsonObject = {"dataset_id": str(dataset)}

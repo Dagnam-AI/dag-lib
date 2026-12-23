@@ -77,8 +77,8 @@ def test_estimate_resources_builds_config_and_delegates() -> None:
     assert config["optimizer"] == "sgd"
     assert config["logging_config"] == {"log_frequency": 5}
     assert config["data"]["sources"] == [
-        {"dataset_id": "ds_1", "roles": ["train"]},
-        {"dataset_id": "ds_val", "roles": ["val"]},
+        {"dataset_id": "ds_1", "roles": ["training"]},
+        {"dataset_id": "ds_val", "roles": ["validation"]},
     ]
 
 

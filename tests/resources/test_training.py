@@ -185,9 +185,9 @@ class TestCreateTrainingJob:
         assert config["logging_config"] == {"log_frequency": 5}
         assert config["data"] == {
             "sources": [
-                {"dataset_id": "ds_1", "roles": ["train"]},
-                {"dataset_id": "ds_val", "roles": ["val"]},
-                {"dataset_id": "ds_test", "roles": ["test"]},
+                {"dataset_id": "ds_1", "roles": ["training"]},
+                {"dataset_id": "ds_val", "roles": ["validation"]},
+                {"dataset_id": "ds_test", "roles": ["testing"]},
             ],
             "splits": {"train": 0.7, "val": 0.2, "test": 0.1},
         }

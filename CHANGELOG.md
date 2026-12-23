@@ -27,6 +27,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `baseline_version_id=` still work.
 - A request the API rejects (HTTP 400 or 422) prints its error code.
 
+### Fixed
+
+- `create_training_job` and `estimate_resources` with `validation_dataset_id` or
+  `test_dataset_id` are no longer refused: each dataset is now sent with the role name the API
+  accepts (`training`, `validation`, `testing`).
+
 
 ## [0.26.0rc1] - 2026-12-22
 
