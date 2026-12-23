@@ -43,6 +43,8 @@ MALFORMED_FATAL_SHARE = 0.05
 BATCH_ROWS = 1_000
 UNKNOWN_MODEL = "unknown"
 _FIRST_MALFORMED_KEPT = 3
+_MAX_COUNT = 2**53
+"""No real count is larger; far larger ones add up to integers no float holds, so pricing raises."""
 EARLIEST_TS = datetime(2020, 1, 1, tzinfo=UTC)
 """No trace of a hosted chat model predates this; an earlier time is a zeroed or bogus field."""
 CLOCK_SKEW = timedelta(days=1)
@@ -381,15 +383,18 @@ def as_float(value: object) -> float:
         raise MalformedRowError(f"not a number: {value!r}")
     try:
         number = float(value)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:  # text that is no number, or an integer too large
         raise MalformedRowError(str(exc)) from exc
-    if math.isnan(number):
-        raise MalformedRowError("not a number: nan")
+    if not math.isfinite(number):  # nan, or an infinity, which is what "1e400" parses to
+        raise MalformedRowError(f"not a finite number: {number}")
     return number
 
 
 def as_int(value: object) -> int:
-    return int(as_float(value))
+    count = int(as_float(value))
+    if abs(count) > _MAX_COUNT:
+        raise MalformedRowError("count above 2**53")
+    return count
 
 
 def optional_float(value: object) -> float | None:
@@ -419,7 +424,7 @@ def optional_outcome(value: object) -> float | None:
         return None
     try:
         number = float(value)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
 

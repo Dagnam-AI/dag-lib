@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- An audit export row holding a number too large to use no longer ends the read with a traceback:
+  it is counted as a malformed row. That covers an integer no float can hold, a token or status
+  count above 2**53 either way, and an infinite value where a number is required. An outcome too
+  large for a float is read as no outcome.
+- An infinite cost or latency in an export used to be accepted and now makes its row malformed, as
+  NaN already did. An export where more than 5% of the rows are malformed is refused whole.
+
 ## [0.26.0] - unreleased
 
 The first final release that speaks API v2 only. It holds everything in 0.26.0rc1 and 0.26.0rc2
