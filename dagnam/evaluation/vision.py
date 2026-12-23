@@ -1,8 +1,9 @@
 """Segmentation and image reconstruction metrics.
 
-Masks are integer class maps of equal shape, one element per pixel. A pixel whose
-reference is ``ignore_index`` is dropped, and that class is left out of a class
-mean, as is a class found in neither side.
+Masks are integer class maps ``[images, ...]`` of equal shape, one element per
+pixel. A pixel whose reference is ``ignore_index`` is dropped, and that class is
+left out of a class mean, as is a class found in neither side. ``sample_count``
+is the number of images.
 
 Reconstructions are arrays ``[images, ...]`` of equal shape; ``ssim@1`` needs
 ``[images, channels, height, width]``. ``data_range`` is the distance between the
@@ -41,13 +42,14 @@ MaskMetric = Callable[[Counts, Counts, Counts, NDArray[np.bool_]], float]
 
 
 class _Masks:
-    """Accumulates, per class, the pixels hit, referenced and predicted."""
+    """Accumulates, per class, the pixels hit, referenced and predicted, and the images."""
 
     def __init__(self, key: str, derive: MaskMetric, ignore_index: int | None) -> None:
         self._key = key
         self._derive = derive
         self._ignore = ignore_index
         self._counts: Counts = np.zeros((3, 0), dtype=np.int64)
+        self._images = 0
 
     def update(self, predictions: Any, references: Any) -> None:
         """Add one batch."""
@@ -57,6 +59,9 @@ class _Masks:
             raise ValueError(
                 f"predictions have shape {predicted.shape} but references {truth.shape}"
             )
+        if not truth.ndim:
+            raise ValueError("a batch of masks must be [images, ...]")
+        images = len(truth)
         keep = np.ones(truth.shape, dtype=bool) if self._ignore is None else truth != self._ignore
         predicted, truth = predicted[keep], truth[keep]
         both = np.concatenate([predicted, truth])
@@ -72,18 +77,18 @@ class _Masks:
         )
         batch[:, :seen] += self._counts
         self._counts = batch
+        self._images += images
 
     def result(self) -> Score:
         """The metric over every batch."""
         hits, truth, predicted = self._counts
-        pixels = int(truth.sum())
-        if not pixels:
+        if not truth.sum():
             raise no_samples(self._key)
         scored = (truth + predicted) > 0
         if self._ignore is not None and self._ignore < len(scored):
             scored[self._ignore] = False
         value = self._derive(hits, truth, predicted, scored)
-        return finite_score(self._key, (value, pixels, None, None))
+        return finite_score(self._key, (value, self._images, None, None))
 
 
 def _mean_iou(hits: Counts, truth: Counts, predicted: Counts, scored: NDArray[np.bool_]) -> float:

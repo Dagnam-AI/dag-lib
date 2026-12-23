@@ -10,6 +10,7 @@ import pytest
 
 from dagnam.cli import _parser
 from dagnam.cli.common import DOCS_URL
+from dagnam.cli.main import build_parser
 
 
 class TestSuggest:
@@ -130,6 +131,14 @@ class TestParserErrors:
         err = capsys.readouterr().err  # type: ignore[attr-defined]
         assert "unknown option '--verboze'" in err
         assert "Did you mean '--verbose'?" in err
+
+    def test_a_shortened_flag_is_refused_on_a_subcommand(self, capsys: object) -> None:
+        # ``--sc`` for ``--scorer`` would start a paid run the agent guard does not see.
+        argv = ["evaluate", "--version", "v", "--dataset-version", "d", "--sc", "accuracy@1"]
+        with pytest.raises(SystemExit) as exc:
+            build_parser().parse_args(argv)
+        assert exc.value.code == 2  # type: ignore[union-attr]
+        assert "unknown option '--sc'" in capsys.readouterr().err  # type: ignore[attr-defined]
 
     def test_other_error_falls_through(self, capsys: object) -> None:
         parser = _parser.DagnamArgumentParser(prog="dagnam")

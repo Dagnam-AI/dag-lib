@@ -15,6 +15,8 @@ from dagnam.evaluation._base import DETAIL_MAX, Score
 SCHEMA = 2
 ROLES = ("subject", "baseline")
 RESULTS_MAX = 40
+SAMPLE_COUNT_MAX = 999_999_999
+"""Most units the platform records for one score; a larger count is reported as this."""
 REPORT_MAX = 262_144
 """Most bytes the report file may take."""
 REASON_MAX = 500
@@ -28,7 +30,7 @@ def _row(role: str, score: Score) -> dict[str, Any]:
         "role": role,
         "scorer_key": score.key,
         "value": score.value,
-        "sample_count": score.sample_count,
+        "sample_count": min(score.sample_count, SAMPLE_COUNT_MAX),
     }
     if score.interval is not None:
         row["interval"] = list(score.interval)
@@ -55,7 +57,8 @@ def write_report(
     The file appears whole or not at all. A score's ``detail`` is for display, so one
     over :data:`~dagnam.evaluation._base.DETAIL_MAX` bytes is left out and flagged
     ``detail_dropped`` rather than failing the run; so are the largest ones while the
-    file would be over :data:`REPORT_MAX` bytes.
+    file would be over :data:`REPORT_MAX` bytes. A score's ``sample_count`` over
+    :data:`SAMPLE_COUNT_MAX` (tokens of a very large split) is written as that.
 
     Args:
         path: The file to write; its folder must exist.

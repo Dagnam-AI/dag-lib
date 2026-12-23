@@ -10,7 +10,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `dagnam.evaluation` scores predictions on your machine with the platform's metrics:
-  `dagnam.evaluation.score`, `scorer`, `keys` and `write_report`.
+  `dagnam.evaluation.score`, `scorer`, `keys` and `write_report`. The mask scorers count images,
+  and a report states at most 999,999,999 samples for a score, the most the platform records.
 - `dagnam.foundation.evaluate` scores a catalogue base model or a completed training run of a design
   as well as a registry version (`VersionRef`, `CatalogueRef`, `RunRef`), can score the first rows
   only (`max_examples`), and takes the compute choice and rate that
@@ -19,13 +20,16 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - The agent guard also asks for confirmation before `dagnam.foundation.submit`, which starts a paid
   fine-tune.
 - `dagnam evaluate` and `dagnam evaluations show`. The agent guard asks for confirmation before an
-  evaluation starts.
+  evaluation starts. The run id is printed before `--output` is written, and `show` says why a
+  scorer has no score.
 
 ### Changed
 
 - `dagnam.foundation.evaluate` names the model as `subject`; `subject_version_id=` and
   `baseline_version_id=` still work.
 - A request the API rejects (HTTP 400 or 422) prints its error code.
+- The command line takes flags only in full (`--scorer`, not `--sc`), so that a shortened flag
+  cannot start a paid action the agent guard does not see.
 
 ### Fixed
 

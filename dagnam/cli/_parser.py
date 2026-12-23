@@ -191,10 +191,12 @@ class DagnamArgumentParser(argparse.ArgumentParser):
     automatically, so the suggestion behavior applies at every command level.
     ``add_parser(..., docs_url=...)`` points a command's own ``--help`` footer
     at the docs section that explains it; without one the footer is the docs root.
+    Flags must be written in full: the agent guard matches a paid command by its
+    flags, and a shortened one (``--sc`` for ``--scorer``) would slip past it.
     """
 
     def __init__(self, *args: Any, docs_url: str | None = None, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
+        super().__init__(*args, **{**kwargs, "allow_abbrev": False})
         self.docs_url = docs_url or DOCS_URL
 
     @override

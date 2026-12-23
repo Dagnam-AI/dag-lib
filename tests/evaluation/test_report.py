@@ -70,6 +70,13 @@ def test_report_round_trips(tmp_path: Path) -> None:
     }
 
 
+def test_a_count_above_what_is_recorded_is_capped(tmp_path: Path) -> None:
+    # Token scorers count tokens, which a large split has more of than a report may state.
+    scores = [Score("perplexity@1", 2.0, 999_999_999), Score("bits-per-byte@1", 1.0, 1_200_000_000)]
+    rows = written(tmp_path, {"subject": scores})["results"]
+    assert [row["sample_count"] for row in rows] == [999_999_999, 999_999_999]
+
+
 def test_a_scorer_without_a_value_is_listed_with_its_reason(tmp_path: Path) -> None:
     path = tmp_path / "evaluation_report.json"
     built = scorer("r2@1")

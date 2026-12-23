@@ -39,11 +39,14 @@ def _render_scorers(result: object) -> str:
         lines.append(f"  {row.get('key')}" + (f"  ({params})" if params else ""))
     refused = _objects(data.get("not_offered"))
     if refused:
-        lines.append("Not offered, for want of data:")
+        lines.append("Not offered:")
         for row in refused:
             missing = row.get("missing")
-            needs = ", ".join(map(str, missing)) if isinstance(missing, list) else "-"
-            lines.append(f"  {row.get('key')}  needs {needs}")
+            if isinstance(missing, list) and missing:
+                why = f"needs {', '.join(map(str, missing))}"
+            else:
+                why = str(row.get("reason") or "-")
+            lines.append(f"  {row.get('key')}  {why}")
     if offered:
         lines.append("To score, add --project ID and --scorer KEY (repeatable).")
     return sanitize_terminal_text("\n".join(lines))
@@ -71,8 +74,13 @@ def _render_run(result: object) -> str:
                 "interval": "-" if low is None else f"{_number(low)} to {_number(high)}",
             }
         )
+    skipped = [
+        f"  {item.get('key')}  {item.get('reason')}"
+        for item in _objects(data.get("scorers_absent"))
+    ]
+    absent = sanitize_terminal_text("\n".join(["\nNot scored:", *skipped])) if skipped else ""
     if not rows:
-        return f"{head}\nNo scores yet."
+        return f"{head}\nNo scores{'' if skipped else ' yet'}.{absent}"
     table = render_table(
         (
             Column("Role", "role", 8),
@@ -83,7 +91,7 @@ def _render_run(result: object) -> str:
         ),
         rows,
     )
-    return f"{head}\n{table}"
+    return f"{head}\n{table}{absent}"
 
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
@@ -118,9 +126,10 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         error("No current rate. Run the command again.")
     confirm_or_abort("Start this evaluation at the price above?", assume_yes=args.yes)
     result = foundation.evaluate(**request, rate_id=rate)
+    # Printed first: the run is started and charged, and the write can fail.
+    print_json(result)
     if args.output:
         write_json_file(args.output, result)
-    print_json(result)
     print_next_step(f"dagnam evaluations show {result.get('run_id') or '<run-id>'}")
 
 

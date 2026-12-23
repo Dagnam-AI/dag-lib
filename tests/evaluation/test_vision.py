@@ -97,9 +97,9 @@ def test_malformed_reconstructions_raise(predictions: Any, references: Any, mess
 
 
 def test_ignore_index_is_dropped() -> None:
-    result = score("pixel-accuracy@1", [1, 0, 1], [1, 255, 0], {"ignore_index": 255})
+    result = score("pixel-accuracy@1", [[1, 0, 1]], [[1, 255, 0]], {"ignore_index": 255})
     assert result.value == 0.5
-    assert result.sample_count == 2
+    assert result.sample_count == 1
 
 
 def test_the_ignored_class_is_left_out_even_when_predicted() -> None:
@@ -120,6 +120,19 @@ def test_batches_may_bring_new_classes_and_any_size() -> None:
     built.update([0], [0])
     # Class 0: 3 of 4; class 1: 1 of 2; class 3: 1 of 1.
     assert built.result().value == pytest.approx((3 / 4 + 1 / 2 + 1) / 3)
+
+
+@pytest.mark.parametrize("key", ["mean-iou@1", "dice@1", "pixel-accuracy@1"])
+def test_mask_scorers_count_images_not_pixels(key: str) -> None:
+    built = scorer(key)
+    built.update(np.zeros((2, 8, 8), int), np.zeros((2, 8, 8), int))
+    built.update(np.zeros((3, 4, 4), int), np.zeros((3, 4, 4), int))
+    assert built.result().sample_count == 5
+
+
+def test_a_mask_batch_without_an_image_axis_is_refused() -> None:
+    with pytest.raises(ValueError, match=r"\[images, ...\]"):
+        score("dice@1", 1, 1)
 
 
 def test_every_pixel_ignored_is_no_sample() -> None:

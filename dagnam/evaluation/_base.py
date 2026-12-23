@@ -24,7 +24,7 @@ class Score:
     Attributes:
         key: The scorer's ``name@version``.
         value: The metric, always finite.
-        sample_count: The units the value was computed over (rows, tokens or pixels).
+        sample_count: The units the value was computed over (rows, tokens or images).
         interval: A 95% Wilson interval, for proportions of independent rows only.
         detail: JSON-safe extras, at most :data:`DETAIL_MAX` bytes when dumped.
     """

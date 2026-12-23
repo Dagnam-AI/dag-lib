@@ -22,7 +22,10 @@ LISTING: dict[str, Any] = {
         {"key": "accuracy@1", "params": []},
         {"key": "top-k-accuracy@1", "params": [{"name": "k", "default": 5}]},
     ],
-    "not_offered": [{"key": "bleu@1", "missing": ["reference"]}],
+    "not_offered": [
+        {"key": "bleu@1", "missing": ["reference"]},
+        {"key": "fid@1", "missing": [], "reason": "not available yet"},
+    ],
 }
 OPTIONS: dict[str, Any] = {
     "default": {"class": "a10g", "gpu_count": 1},
@@ -79,6 +82,7 @@ def test_without_a_scorer_the_offered_ones_are_listed(
     assert "  accuracy@1\n" in out
     assert "  top-k-accuracy@1  (k=5)\n" in out
     assert "  bleu@1  needs reference\n" in out
+    assert "  fid@1  not available yet\n" in out
     assert "--scorer KEY" in out
 
 
@@ -90,7 +94,7 @@ def test_a_listing_with_nothing_offered_says_so(
     assert api.list_scorers.call_args.args[2] == "validation"
     out = capsys.readouterr().out
     assert "No scorer can score this model on this split." in out
-    assert "mae@1  needs -" in out
+    assert "  mae@1  -" in out
     assert "--scorer KEY" not in out
 
 
@@ -232,6 +236,36 @@ def test_show_prints_each_result(
     assert "0.891 to 0.927" in out
     assert "accuracy@1" in out
     assert "mae@1" in out
+
+
+def test_an_output_that_cannot_be_written_still_shows_the_started_run(
+    run_cli: CliRunner, capsys: StrCapture, api: mock.MagicMock, tmp_path: Path
+) -> None:
+    missing = tmp_path / "missing" / "run.json"
+    assert run_cli([*SCORE, "--yes", "--output", str(missing)]) == 1
+    assert json.loads(capsys.readouterr().out)["run_id"] == "e1"
+
+
+@pytest.mark.parametrize(
+    ("results", "first"),
+    [([], "No scores."), ([{"scorer_key": "mae@1", "value": 1, "sample_count": 2}], "mae@1")],
+)
+def test_show_says_why_a_scorer_was_skipped(
+    run_cli: CliRunner,
+    capsys: StrCapture,
+    api: mock.MagicMock,
+    results: list[dict[str, object]],
+    first: str,
+) -> None:
+    api.get_evaluation.return_value = {
+        "run_id": "e1",
+        "results": results,
+        "scorers_absent": [{"key": "roc-auc@1", "reason": "one class only"}],
+    }
+    assert run_cli(["evaluations", "show", "e1"]) == 0
+    out = capsys.readouterr().out
+    assert first in out
+    assert "Not scored:\n  roc-auc@1  one class only\n" in out
 
 
 def test_show_says_when_there_are_no_scores_yet(
