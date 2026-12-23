@@ -96,7 +96,7 @@ pytorch = ["torch>=2.15.0", "torchvision>=0.19"]
 # SoundFile decodes uploaded WAV/FLAC/MP3 files without a machine-global FFmpeg
 # shared-library install. Torchaudio remains the framework transform dependency
 # for generated MFCC/Mel nodes; TorchCodec is deliberately not a loader dep.
-audio = ["torch>=2.15.0", "torchaudio>=2.0", "soundfile>=0.13"]
+audio = ["torch>=2.15.0", "torchaudio>=2.11.1", "soundfile>=0.13"]
 # TensorFlow added Python 3.12 support in 2.16 (2.12 tops out at 3.11), so the
 # floor must be >=2.16 to be installable on the supported interpreters.
 # keras is TensorFlow's own dependency (tensorflow declares only keras>=3.12.0),
@@ -120,7 +120,7 @@ convert = ["safetensors>=0.4", "torch>=2.15.0"]
 all = [
     "torch>=2.15.0",
     "torchvision>=0.19",
-    "torchaudio>=2.0",
+    "torchaudio>=2.11.1",
     "soundfile>=0.13",
     "tensorflow>=2.16",
     # Security floor, mirrors the `tensorflow` extra above.

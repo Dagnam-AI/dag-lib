@@ -154,6 +154,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `dagnam[audio]` on Linux could install a `torch` and `torchaudio` pair that failed on import.
+  `torchaudio` 2.11.1 or newer is now required.
 - `dagnam.evaluation.write_report` leaves out a score the platform cannot store (not a number, or
   over 1e300 in size, such as the perplexity of a diverged model) and says why under
   `scorers_absent`, so the platform no longer refuses the whole report.
