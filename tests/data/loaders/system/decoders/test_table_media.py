@@ -53,6 +53,7 @@ def test_each_cell_is_the_file_it_names(tmp_path: Path) -> None:
         "cats\\1.png",
         "C:/cats/1.png",
         "C:1.png",
+        "cats/C:1.png",
         "cats//1.png",
         "./cats/1.png",
         "cats/./1.png",
@@ -218,7 +219,8 @@ def test_a_truncated_picture_names_its_row_and_column(
 
 
 @pytest.mark.parametrize(
-    "error", [EOFError, IndexError, KeyError, TypeError, ValueError, SyntaxError, struct.error]
+    "error",
+    [EOFError, IndexError, KeyError, OSError, TypeError, ValueError, SyntaxError, struct.error],
 )
 def test_whatever_a_reader_raises_is_the_same_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
@@ -245,3 +247,14 @@ def test_running_out_of_memory_is_not_a_damaged_picture(
     monkeypatch.setattr(table_media, "read_rgb", full)
     with pytest.raises(MemoryError):
         read_picture(_picture(tmp_path / "a.png"))
+
+
+def test_a_file_gone_after_the_column_was_built_is_not_a_bad_picture(tmp_path: Path) -> None:
+    path = _picture(tmp_path / "a.png")
+    column = picture_column(tmp_path, ["a.png"], column="image")
+    path.unlink()
+    with pytest.raises(
+        DecodeError, match=r"Row 1 of column 'image': The file could not be read \("
+    ) as caught:
+        _ = column[0]
+    assert "a.png" not in str(caught.value)

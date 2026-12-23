@@ -35,14 +35,15 @@ _PATH_MAX_BYTES = 4096
 
 def _plain(cell: str) -> bool:
     """Whether ``cell`` is a plain relative path, by the server's rule."""
-    # In bytes, as the server counts and looks: its drive-letter test is on the second byte.
-    raw = cell.encode(errors="replace")
+    # In bytes, as the server counts and looks: a colon second in any name is a drive letter.
     return (
-        len(raw) <= _PATH_MAX_BYTES
-        and raw[1:2] != b":"
+        len(cell.encode(errors="replace")) <= _PATH_MAX_BYTES
         # Cc is a control character; Cs is half a surrogate pair, which names no file.
         and not any(ch == "\\" or unicodedata.category(ch) in ("Cc", "Cs") for ch in cell)
-        and all(name not in ("", ".", "..") for name in cell.split("/"))
+        and all(
+            name not in ("", ".", "..") and name.encode(errors="replace")[1:2] != b":"
+            for name in cell.split("/")
+        )
     )
 
 
@@ -91,17 +92,21 @@ def read_picture(path: Path) -> npt.NDArray[np.uint8]:
     """Decode one picture as RGB, trying only :data:`PICTURE_FORMATS`.
 
     Raises:
-        DecodeError: the file is not one of those formats, is damaged, or is too
-            large to decode safely.
+        DecodeError: the file cannot be read, is not one of those formats, is
+            damaged, or is too large to decode safely.
     """
     try:
         return read_rgb(path, formats=PICTURE_FORMATS)
     except (DecodeError, MemoryError):
         # The pixel limit's own refusal, and a machine out of memory: neither is a damaged file.
         raise
-    except Exception:
+    except Exception as exc:
         # Pillow's readers raise many types for damaged bytes (OSError, EOFError, IndexError,
         # SyntaxError, struct.error among them). Its message holds the file's name: not chained.
+        if isinstance(exc, OSError) and exc.errno is not None:
+            # Gone or unreadable since the column was built. Its damaged-bytes errors have no
+            # errno, and ``strerror`` names no file.
+            raise DecodeError(f"The file could not be read ({os.strerror(exc.errno)}).") from None
         raise DecodeError(
             "The file is not a picture this dagnam reads (JPEG, PNG, WebP, BMP or GIF)."
         ) from None
