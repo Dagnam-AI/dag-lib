@@ -168,6 +168,8 @@ def create(
 ) -> JsonObject:
     """Create a new model in the hub.
 
+    A public (the default) or unlisted page: Class names from your data may be downloadable with this model.
+
     >>> dagnam.hub.create(
     ...     name="my-model", description="...", task_type="classification", framework="pytorch"
     ... )
@@ -194,7 +196,10 @@ def update(
     api_url: Optional[str] = None,
     **kwargs: object,
 ) -> JsonObject:
-    """Update mutable model fields."""
+    """Update mutable model fields.
+
+    With ``visibility`` public or unlisted: Class names from your data may be downloadable with this model.
+    """
     resolved = resolve_client(client, api_key, api_url)
     payload: JsonObject = {key: _json_payload_value(key, value) for key, value in kwargs.items()}
     return resolved.update_hub_model(str(model_id), payload)

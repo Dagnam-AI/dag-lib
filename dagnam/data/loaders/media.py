@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     )
 
 # Standard split folder names recognized by the discovery logic.
-_SPLIT_NAMES = frozenset({"train", "val", "validation", "test", "dev"})
+SPLIT_NAMES = frozenset({"train", "val", "validation", "test", "dev"})
 
 # Image extensions recognized during folder scanning.
 IMAGE_EXTENSIONS = frozenset(
@@ -91,7 +91,7 @@ def discover_class_folders(root: Path) -> FolderLayout:
     subdirs = sorted(d.name for d in root.iterdir() if d.is_dir() and not d.name.startswith("."))
 
     # Normalize split names for matching
-    split_dirs = [d for d in subdirs if d.lower() in _SPLIT_NAMES]
+    split_dirs = [d for d in subdirs if d.lower() in SPLIT_NAMES]
 
     if split_dirs:
         # Verify at least one split dir has class subdirectories
@@ -119,7 +119,7 @@ def discover_class_folders(root: Path) -> FolderLayout:
     class_dirs = sorted(
         d.name
         for d in root.iterdir()
-        if d.is_dir() and not d.name.startswith(".") and d.name.lower() not in _SPLIT_NAMES
+        if d.is_dir() and not d.name.startswith(".") and d.name.lower() not in SPLIT_NAMES
     )
 
     # Verify these are actual class folders (contain files, not just subdirs)

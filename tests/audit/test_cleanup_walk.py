@@ -17,7 +17,12 @@ from dagnam.audit.cleanup_kinds import IN_USE_ELSEWHERE
 from dagnam.audit.cleanup_walk import remember
 from dagnam.audit.receipt_rows import exit_status
 from dagnam.audit.secrets import SecretStore
-from dagnam.audit.state import DELETED_STATE, load_state, save_state
+from dagnam.audit.state import (
+    DELETE_WAITING_STATE,
+    DELETED_STATE,
+    load_state,
+    save_state,
+)
 
 
 @pytest.fixture
@@ -328,7 +333,7 @@ KEPT_ROW = {
 
 
 class TestWeightsAnEndpointServes:
-    def test_the_purge_refusal_is_kept_not_blocked_and_the_delete_finishes(
+    def test_the_purge_refusal_is_kept_not_blocked_and_the_delete_waits_for_it(
         self, local: Path, platform: FakeCleanup
     ) -> None:
         platform.purge_errors = {"mv-1": VersionKeptError(KEPT_ROW)}
@@ -346,7 +351,8 @@ class TestWeightsAnEndpointServes:
         assert rows[("project", "proj-1")]["code"] == "project_held"  # the weights live in it
         assert "mv-1" in platform.present["model"]
         assert _exit(receipt) == 0
-        assert load_state(local).halted == DELETED_STATE
+        assert load_state(local).halted == DELETE_WAITING_STATE
+        assert load_state(local).kept_ids == []
 
     def test_a_refusal_with_no_words_of_its_own_is_still_named_by_its_code(
         self, local: Path, platform: FakeCleanup

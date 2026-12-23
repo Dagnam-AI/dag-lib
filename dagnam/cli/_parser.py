@@ -216,6 +216,21 @@ class DagnamArgumentParser(argparse.ArgumentParser):
         choice = _INVALID_CHOICE.search(message)
         if choice is not None:
             kind = "command" if is_root else "subcommand"
+            named = message[: choice.start()].removeprefix("argument ").removesuffix(": ")
+            # A plain ``choices=`` argument takes a value; only a subparsers action takes a command.
+            value_of = next(
+                (
+                    action.choices
+                    for action in self._actions
+                    if action.choices is not None
+                    and not isinstance(action.choices, dict)
+                    and named in ("/".join(action.option_strings), action.metavar, action.dest)
+                ),
+                None,
+            )
+            if value_of is not None:
+                candidates = [str(value) for value in value_of]
+                return self._suggestion_block(choice.group("bad"), f"{named} value", candidates)
             candidates = self._choice_candidates(choice.group("choices"))
             return self._suggestion_block(choice.group("bad"), kind, candidates)
         unrecognized = _UNRECOGNIZED.search(message)

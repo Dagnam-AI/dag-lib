@@ -55,7 +55,10 @@ def test_a_sign_in_whose_account_cannot_be_read_still_says_signed_in() -> None:
 def test_a_license_refusal_names_the_command_only_when_it_can(
     owed: dict[str, str], command: str | None
 ) -> None:
-    report = license_report(LicenseAcceptanceRequiredError("accept it", **owed))
+    refusal = LicenseAcceptanceRequiredError(
+        "accept it", version_id=owed.get("version_id"), license=owed.get("license")
+    )
+    report = license_report(refusal)
     said = " ".join(part for row in report.tries for part in row)
     assert ("accept-license" in said) is (command is not None)
     assert command is None or command in said

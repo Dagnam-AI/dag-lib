@@ -70,26 +70,48 @@ def parse_map_pair(value: str) -> str:
     return value
 
 
+UNANSWERED = "unanswered_create"
+"""The kind of a retired endpoint whose create got no answer: its "id" is the name it asked for."""
+UNANSWERED_RUN = "unanswered_run"
+"""The kind of a retired run whose create got no answer: its "id" is its dataset version."""
+
+
 def retired_live(state: AuditState) -> list[tuple[str, str]]:
     """``(kind, id)`` of every run and endpoint a forced rescan retired while it was still going.
 
     Retiring a candidate takes it out of the audit, not off the platform: a
     run among them trains -- and bills -- to its recipe's time bound, and an
-    endpoint stays up, until ``dagnam audit cancel`` stops them.
+    endpoint stays up, until ``dagnam audit cancel`` stops them. An endpoint whose create got no
+    answer is listed too (:data:`UNANSWERED`), by name.
     """
     from dagnam.audit.cleanup import live
+    from dagnam.audit.cleanup_local import unanswered_name
+    from dagnam.audit.lost_run import is_lost
 
-    return list(dict.fromkeys(pair for step in state.retired for pair in live(step)))
+    pairs = [pair for step in state.retired for pair in live(step)]
+    pairs += [(UNANSWERED_RUN, str(step.version_id)) for step in state.retired if is_lost(step)]
+    pairs += [(UNANSWERED, name) for step in state.retired if (name := unanswered_name(step))]
+    return list(dict.fromkeys(pairs))
 
 
 def retired_notice(pairs: Sequence[tuple[str, str]], audit_dir: Path) -> list[str]:
     """What is still going among the retired candidates, and the command that stops it."""
     if not pairs:
         return []
+    unsure = any(kind in (UNANSWERED, UNANSWERED_RUN) for kind, _ in pairs)
+    state = "may be live and billed" if unsure else "are still live and still billed"
     return [
-        f"warning: {len(pairs)} retired run(s) or endpoint(s) are still live and still billed:",
-        *(f"  {kind} {item_id}" for kind, item_id in pairs),
+        f"warning: {len(pairs)} retired run(s) or endpoint(s) {state}:",
+        *(
+            f"  {kind}{' of dataset version' if kind == UNANSWERED_RUN else ''} {item_id}"
+            for kind, item_id in pairs
+        ),
         f"Stop them: dagnam audit cancel {audit_dir}",
+        *(
+            ["An unanswered create has no id here: that cancel says how to find and delete it."]
+            if any(kind == UNANSWERED for kind, _ in pairs)
+            else []
+        ),
     ]
 
 
@@ -136,7 +158,7 @@ def cmd_audit_scan(args: argparse.Namespace) -> None:
     from dagnam.audit import NoTracesError, scan_export
     from dagnam.audit.readers import MAPPABLE_SOURCES, ExportInputError
     from dagnam.audit.scan_report import SupersededRunError, write_scan
-    from dagnam.audit.state import AuditBusyError, load_state, lock_audit
+    from dagnam.audit.state import AuditBusyError, AuditDeletedError, load_state, lock_audit
     from dagnam.audit.workspace import UnsafeWorkloadsError
 
     # An audit directory named through a link (a temp or home directory often is one) is the
@@ -184,7 +206,7 @@ def cmd_audit_scan(args: argparse.Namespace) -> None:
                 price_table=scan.table,
                 force=args.force,
             )
-    except (AuditBusyError, SupersededRunError, UnsafeWorkloadsError) as exc:
+    except (AuditBusyError, AuditDeletedError, SupersededRunError, UnsafeWorkloadsError) as exc:
         fail(args, str(exc))
     emit_result(report.to_json(), output=None, json_stdout=args.json, render_human=_render_scan)
     for line in retired_notice(retired_live(load_state(out)), out):

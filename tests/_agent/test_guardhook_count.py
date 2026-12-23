@@ -165,7 +165,35 @@ _IMPORTED_BY_NAME = (
     'python -c "from dagnam.resources.training import (\n    create,\n); create(p)"',
     'python -c "from dagnam.resources.projects import delete; delete(p)"',
     'python -c "from dagnam.resources.hub import publish; publish(n)"',
+    'python -c "from dagnam.resources.evaluations import evaluate; evaluate(project_id=p)"',
+    'python -c "from dagnam.resources.hub_publish import publish; publish(n)"',
+    'python -c "from dagnam.resources.hub_lineage import delete_version; delete_version(v)"',
+    'python -c "from dagnam.resources.hub_files import delete_file; delete_file(m, f)"',
+    'python -c "from dagnam.resources.project_versions import delete_version as d; d(p, v)"',
 )
+
+
+_PASSED_OR_ALIASED = (
+    'python -c "import dagnam; list(pool.map(dagnam.foundation.submit, specs))"',
+    'python -c "import dagnam; partial(dagnam.restart, job)()"',
+    'python -c "from dagnam import training; map(training.resume, ids)"',
+    'python -c "from dagnam import restart as again; again(job)"',
+    'python -c "from dagnam import (\n    resume as go,\n); go(job)"',
+    'python -c "from dagnam.resources.inference import inference_batch as batch; batch(d, rows)"',
+)
+
+
+@pytest.mark.parametrize("command", _PASSED_OR_ALIASED)
+def test_a_paid_name_passed_on_or_renamed_needs_the_confirmation(command: str) -> None:
+    assert guardhook._blocked(command)
+    assert not guardhook._blocked(f"DAGNAM_CONFIRM=1 {command}")
+
+
+def test_a_confirmed_evaluation_may_import_the_class_that_names_its_model() -> None:
+    body = "dagnam.foundation.evaluate(subject=VersionRef(v))"
+    command = f'python -c "from dagnam.resources.evaluations import VersionRef; {body}"'
+    assert guardhook._blocked(command)
+    assert not guardhook._blocked(f"DAGNAM_CONFIRM=1 {command}")
 
 
 @pytest.mark.parametrize("command", _IMPORTED_BY_NAME)

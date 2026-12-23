@@ -9,6 +9,9 @@ which still deletes a whole registry entry is caught doing it.
 
 from __future__ import annotations
 
+from typing import override
+
+from tests.audit._platform_list import ListsDeployments
 from tests.audit._teardown_world import MISSING, SDK, TeardownPlatform, World
 
 from dagnam._core.exceptions import (
@@ -20,6 +23,7 @@ from dagnam._core.exceptions import (
     ProjectNotFoundError,
     TrainingJobNotFoundError,
     TrainingStateError,
+    VersionKeptError,
 )
 from dagnam._types import JsonArray, JsonObject
 from dagnam.audit.cleanup_kinds import CleanupClient
@@ -27,7 +31,7 @@ from dagnam.audit.cleanup_kinds import CleanupClient
 CLAIM_MAX = 200
 
 
-class WorldClient:
+class WorldClient(ListsDeployments):
     """Implements :class:`CleanupClient` over a :class:`World`."""
 
     api_url = "https://x"
@@ -171,12 +175,15 @@ class WorldClient:
         found = self.world.res.get(version_id)
         if found is None or found.kind != "model_version" or not found.alive:
             raise ModelNotFoundError(version_id)
+        if found.served_by:  # the platform refuses a version an endpoint serves
+            raise VersionKeptError({"status": "kept", "code": "weights_served"})
         found.revoked = True
         if found.bytes:
             found.bytes = False
             self.world.destroyed.append((SDK, "weights", version_id))
         return {"kind": "model_version", "id": version_id, "status": "deleted", "code": "deleted"}
 
+    @override
     def get_training_job(self, job_id: str) -> JsonObject:
         if not self._owned("training_job", job_id):
             raise TrainingJobNotFoundError(job_id)

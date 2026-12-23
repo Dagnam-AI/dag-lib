@@ -113,6 +113,7 @@ def test_system_audio_folder_excludes_background_noise_dir(tmp_path: Path) -> No
 
     assert len(store) == 2
     assert sorted(int(store.column("label")[i]) for i in range(2)) == [0, 1]
+    assert store.class_names == ("no", "yes")
 
 
 def test_system_audio_folder_rejects_traversal_dir(tmp_path: Path) -> None:

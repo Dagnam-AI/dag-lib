@@ -14,9 +14,10 @@ from collections.abc import Mapping, Sequence
 from importlib.metadata import version
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 from tests.audit._platform_cancel import cancel_walk, endpoint_status, halt_status
+from tests.audit._platform_list import ListsDeployments
 
 from dagnam._core.exceptions import APIError, DeploymentStateError
 from dagnam._types import JsonArray, JsonObject, JsonValue
@@ -48,7 +49,7 @@ BASES: list[JsonObject] = [
 ]
 
 
-class FakePlatform:
+class FakePlatform(ListsDeployments):
     """The scripted platform; every knob is a plain attribute a test sets before running."""
 
     api_url = "https://x"
@@ -427,6 +428,7 @@ class FakePlatform:
         if self.audit_deleted:
             raise APIError(404, "Audit not found")
 
+    @override
     def get_audit(self, audit_id: str) -> JsonObject:
         self._publish("get_audit")
         self._gone()

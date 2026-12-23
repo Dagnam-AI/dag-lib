@@ -29,7 +29,13 @@ from dagnam._core.exceptions import (
     VersionKeptError,
 )
 from dagnam._types import JsonObject
-from dagnam.audit.never_served import EndpointClient, delete_never_served, pause_unconfirmed
+from dagnam.audit.lost_run import RunListClient
+from dagnam.audit.never_served import (
+    EndpointClient,
+    ListClient,
+    delete_never_served,
+    pause_unconfirmed,
+)
 from dagnam.audit.receipt_rows import ALREADY_STOPPED, NOT_ANSWERED, PLATFORM_ONLY, blocked
 from dagnam.audit.steps import CONFLICT_STATUS
 
@@ -54,7 +60,7 @@ class PlatformOnlyError(CleanupBlockedError):
     """The platform has no route this client can use for it; only the platform can remove it."""
 
 
-class CleanupClient(EndpointClient, Protocol):
+class CleanupClient(EndpointClient, ListClient, RunListClient, Protocol):
     """The ``DagnamClient`` methods deletion drives; a fake implements these and no more."""
 
     @property
@@ -89,7 +95,8 @@ class CleanupClient(EndpointClient, Protocol):
     def purge_model_version(self, version_id: str) -> JsonObject | None:
         """``DELETE /v2/registry/versions/{id}``: this one version's weights, never its entry.
 
-        Idempotent; answers one receipt row, refuses (409) a version a deployment serves.
+        Idempotent; answers one receipt row, refuses (409) a version a deployment or a
+        training run uses.
         """
         ...
 
@@ -138,16 +145,17 @@ def _purge_version(client: CleanupClient, version_id: str) -> JsonObject | None:
             raise
         _read_version(client, version_id)  # gone: raises its not-found, which says so
         raise PlatformOnlyError(
-            f"this platform has no route to remove version {version_id}: remove it on the website"
+            f"this platform has no route to remove version {version_id}: ask support to remove it"
+            " (https://dagnam.ai/support)"
         ) from None
 
 
 def _kept_row(version_id: str, detail: Mapping[str, object]) -> JsonObject:
-    """The ``kept`` row for a purge the platform refused because a live endpoint serves the version.
+    """The ``kept`` row for a purge the platform refused because the version is in use.
 
     ``detail`` is the platform's own decision (``status: kept``, read from the response by the
     client): the version is not this audit's to remove, so it is ``kept`` -- never ``blocked`` --
-    and an unpublished delete finishes around it.
+    and a delete waits for it (:func:`~dagnam.audit.cleanup_walk.waits_on`).
     """
     reason = _words(str(detail.get("message") or detail.get("reason") or WEIGHTS_SERVED))
     code = short_error_text(str(detail.get("code") or detail.get("error") or WEIGHTS_SERVED))
@@ -197,7 +205,7 @@ GONE_STATUSES = frozenset({"deleted", "already_absent"})
 IN_USE_ELSEWHERE = "in_use_elsewhere"
 """The ``code`` of a dataset left alone because a project this directory did not create uses it."""
 WEIGHTS_SERVED = "weights_served"
-"""The ``code`` of a version a live endpoint serves: the purge refuses (409) and keeps it."""
+"""The ``code`` of a version a deployment or a training run uses: the purge refuses (409) it."""
 type Get = Callable[[CleanupClient, str], JsonObject]
 type Stop = Callable[[CleanupClient, str], dict[str, Any]]
 

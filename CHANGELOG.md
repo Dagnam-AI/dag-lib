@@ -42,6 +42,9 @@ below, and these changes made after 0.26.0rc2.
 
 ### Added
 
+- `dagnam models push`, `dagnam hub publish` and `dagnam hub update` say, when they make a model
+  public or unlisted: "Class names from your data may be downloadable with this model."
+  The docstrings of the matching methods say it too.
 - Hub publishing accepts the `qwen` and `qwen-research` (no commercial use) licences.
 - A Hub report takes the reason `intimate_image`, for an intimate image shared without consent.
 - `dagnam.resume` and `dagnam.restore_checkpoint` take `optimizer_state`, and `dagnam training
@@ -57,9 +60,65 @@ below, and these changes made after 0.26.0rc2.
 
 ### Fixed
 
+- A license inherited from a base model with no public page is no longer answered with the page's
+  own `LICENSE`: the CLI says the terms cannot be shown and prints no accept command.
+  `LicenseAcceptanceRequiredError` has a new `inherited` flag.
+- **The async client did not say that a create may have gone through.** An error that follows a
+  send with no answer now has `after_unanswered` set, as on the sync client, and a replayed
+  `deploy_model_version` that came back without its body is read back.
+- **`dagnam audit delete` no longer deletes a dataset or project that a run of yours is using.**
+  Before it removes one itself (a `--local-only` audit's, or what the platform declined to claim),
+  it lists the runs that use it. One used by a run the audit did not record is kept, with the run
+  named, and a delete after that run is gone removes it; until then `audit run` and `audit cancel`
+  refuse the directory. A run list that cannot be read deletes nothing it covers: run the delete
+  again.
+- **`dagnam audit delete` now comes back for weights that were in use.** A model version the
+  platform keeps because a deployment or a training run uses it (`kept [weights_served]`) no longer
+  ends the delete for good: the directory waits, and a later `audit delete` removes the version once
+  nothing uses it, for published and `--local-only` audits. `--keep-served-weights`
+  (`keep_served_weights=True`) finishes the delete and leaves a version that is still in use. A
+  removal that fails is tried again with the flag too, and so is a version that an unfinished delete
+  by an earlier release recorded as kept.
+  `audit scan` refuses a directory that waits: scan into a new `--out`.
+- **A training run whose create got no answer is no longer lost to an audit.** `dagnam audit run`
+  marks the candidate before it submits, and a marked one takes the job its project lists for that
+  dataset version with this audit's id, instead of submitting a second paid run (a rerun more than
+  a day later used to). `audit cancel` and `audit delete` find that job too and stop or delete it.
+  A run without this audit's id (your own, or any run of a `--local-only` audit) is never cancelled
+  or deleted: it is named, and `audit delete` deletes nothing until you delete it yourself or pass
+  `--unanswered-dealt-with`, which leaves it (`--already-deleted` leaves it too); a published audit
+  then stays until the run is deleted. A `--local-only` delete that finds no run listed yet deletes
+  nothing until you pass `--unanswered-dealt-with`. A directory written by an older version has no mark:
+  look at the project's training runs before you rerun or delete such an audit.
+- **`dagnam audit cancel` and `dagnam audit delete` no longer pass over an endpoint whose create got
+  no answer** (a Ctrl+C or a lost connection while it was being made). It may be billing and neither
+  command has its id, so each now shows it as `blocked`, says how to find and delete it, and exits
+  1. `audit delete` deletes nothing until you have dealt with it and pass `--unanswered-dealt-with`,
+  which first looks again for an endpoint serving that version, whatever it is called now, and
+  deletes nothing while one is listed, and which,
+  unlike `--already-deleted`, still refuses to remove anything under a key that cannot see the
+  account. The next `dagnam audit run` looks the endpoint up by name, project and version and
+  takes it instead of creating a second one (under another name it is not taken: the run stops,
+  names it and creates nothing), and a refused attempt no longer forgets it. `audit
+  status` and the warning of `audit scan --force` name it for a retired candidate too.
+- An audit export row holding a number too large to use no longer ends the read with a traceback:
+  it is counted as a malformed row. That covers an integer no float can hold, a token count or status
+  code above 2**53 either way, and an infinite value where a number is required. An outcome too
+  large for a float is read as no outcome.
+- An infinite cost or latency in an export used to be accepted and now makes its row malformed, as
+  NaN already did. An export where more than 5% of the rows are malformed is refused whole.
 - A Ctrl+C that arrives while an audit replay is writing down an answer no longer loses it, so a
   rerun does not pay for that row again. `replay_holdout` reports such a row a second time, so an
-  `on_result` callback must accept the same row twice.
+  `on_result` callback must accept the same row twice. Answers are also kept when a second Ctrl+C
+  arrives during the wait for the calls in flight, and when one arrives between a call being
+  handed to a worker and the replay taking note of it.
+- A wrong value for a flag with fixed choices (`--optimizer-state weights`) is reported as that
+  flag's value, not as an unknown subcommand.
+- `dagnam.load_sources` pools a built-in dataset with a `label_map` when its class names are listed
+  only in the analysis of its target column or as its class folders, instead of refusing it or
+  numbering the classes by the declared column values. A built-in dataset stored as class folders
+  takes its class names from those folders. With a `label_map`, a class list that differs from the
+  folders, or that does not hold one name per class, is now refused.
 
 ### Security
 
@@ -71,8 +130,12 @@ below, and these changes made after 0.26.0rc2.
   `\n` inside a string (`python -c $'...'`). `evaluate` and `deployments warm` count when
   `--scorer` or `--on` comes anywhere after them, so a flag behind a `;` or `&&` inside an
   argument no longer runs a paid command unasked. Any import from the `foundation`,
-  `deployments`, `training`, `projects` or `hub` resource module asks too. A loop counts once,
-  and what a script runs is still not seen.
+  `evaluations`, `deployments`, `training`, `projects`, `project_versions`, `hub`,
+  `hub_publish`, `hub_lineage` or `hub_files` resource module asks too, and so do the calls
+  those modules hold that spend, destroy or publish (`evaluations.evaluate`,
+  `hub_files.delete_file`). A paid call also counts when it is passed on instead of called
+  (`map(dagnam.restart, ids)`) or imported under another name (`from dagnam import restart as
+  again`). A loop counts once, and what a script runs is still not seen.
 
 ## [0.26.0rc2] - 2026-12-22
 

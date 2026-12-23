@@ -117,6 +117,17 @@ class TestParserErrors:
         assert "unknown subcommand 'lst'" in err
         assert "Did you mean 'list'?" in err
 
+    def test_a_bad_flag_value_is_not_called_a_subcommand(self, capsys: object) -> None:
+        parser = _parser.DagnamArgumentParser(prog="dagnam training resume")
+        parser.add_argument("--optimizer-state", choices=("required", "weights_only"))
+        with pytest.raises(SystemExit) as exc:
+            parser.parse_args(["--optimizer-state", "weights"])
+        assert exc.value.code == 2  # type: ignore[union-attr]
+        err = capsys.readouterr().err  # type: ignore[attr-defined]
+        assert "unknown --optimizer-state value 'weights'" in err
+        assert "Did you mean 'weights_only'?" in err
+        assert "subcommand" not in err
+
     def test_unknown_command_no_close_match_omits_suggestion(self, capsys: object) -> None:
         parser = _root()
         with pytest.raises(SystemExit):

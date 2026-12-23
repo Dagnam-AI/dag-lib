@@ -165,6 +165,7 @@ def test_hub_publish_calls_orchestrator_and_prints_progress(
     captured = capsys.readouterr()
     assert "[1/1]" in captured.err
     assert "weights.onnx" in captured.err
+    assert "Class names from your data may be downloadable with this model." in captured.err
     assert json.loads(captured.out)["model"]["id"] == "m1"
 
 
@@ -440,3 +441,14 @@ def test_hub_report_needs_details_and_the_good_faith_statement(
         run_cli(["hub", "report", "m1", "--reason", "spam", *given])
     assert raised.value.code == 2
     m.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("visibility", "told"), [("public", True), ("unlisted", True), ("private", False)]
+)
+def test_hub_update_says_what_a_shown_model_may_expose(
+    run_cli: CliRunner, capsys: StrCapture, visibility: str, told: bool
+) -> None:
+    with mock.patch("dagnam.hub.update", return_value={"id": "m1"}):
+        assert run_cli(["hub", "update", "m1", "--visibility", visibility]) == 0
+    assert ("Class names from your data may be downloadable" in capsys.readouterr().err) is told

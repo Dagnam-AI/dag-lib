@@ -300,6 +300,13 @@ def test_an_audit_deleted_during_a_live_run_stops_it(
     assert "get_foundation_run" not in platform.call_log
 
 
+def test_the_default_ceiling_counts_a_lost_run_once(audit_dir: Path) -> None:
+    """Its ceiling is in what was spent; adding it again asked the user to confirm 400, not 200."""
+    state = AuditState()
+    state.candidate("w1", HEAD).run_status = "requested"
+    assert plan_credits(audit_dir, [("w1", StructureClass.ENUM_LABEL)], state) == 200
+
+
 def test_the_default_ceiling_counts_what_the_audit_already_spent(audit_dir: Path) -> None:
     """`--workloads w1` spent 150; `--workloads w2` was then told a 200 ceiling and halted."""
     state = AuditState()

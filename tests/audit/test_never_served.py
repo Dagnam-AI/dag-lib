@@ -5,13 +5,14 @@ from __future__ import annotations
 import pytest
 from tests.audit._cleanup import FakeCleanup
 
-from dagnam._core.exceptions import APIError, DeploymentNotFoundError
+from dagnam._core.exceptions import APIError, DeploymentNotFoundError, PlatformAnswerError
 from dagnam._types import JsonObject
 from dagnam.audit.never_served import (
     PAUSE_READS,
     PAUSE_UNCONFIRMED,
     delete_never_served,
     pause_unconfirmed,
+    version_endpoints,
 )
 
 
@@ -101,6 +102,46 @@ def test_a_pause_nobody_can_read_back_is_unconfirmed(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(platform, "get_deployment", down)
     assert pause_unconfirmed(platform, "d1", _no_wait) == PAUSE_UNCONFIRMED
+
+
+class _Pages:
+    """A deployment list answered page by page, by cursor."""
+
+    def __init__(self, pages: dict[str | None, JsonObject]) -> None:
+        self.pages = pages
+
+    def list_deployments(
+        self,
+        *,
+        project_id: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> JsonObject:
+        assert (project_id, search) == ("p", None)
+        return self.pages[cursor]
+
+
+def test_a_renamed_endpoint_is_found_by_its_version_on_any_page() -> None:
+    lost: JsonObject = {"id": "d1", "name": "renamed", "model_version_id": "v"}
+    other: JsonObject = {"id": "d2", "name": "audit-w1-head_tune", "model_version_id": "w"}
+    pages = _Pages(
+        {
+            None: {"items": [other], "next_cursor": "c1"},
+            "c1": {"items": [lost], "next_cursor": None},
+        }
+    )
+
+    assert version_endpoints(pages, "p", "v") == ["d1"]
+
+
+@pytest.mark.parametrize(
+    "page",
+    [{"next_cursor": None}, {"items": [], "next_cursor": 1}, {"items": [], "next_cursor": "c1"}],
+)
+def test_a_version_list_that_does_not_end_is_no_answer(page: JsonObject) -> None:
+    with pytest.raises(PlatformAnswerError):
+        version_endpoints(_Pages({None: page, "c1": page}), "p", "v")
 
 
 def _no_wait(_seconds: float) -> None:

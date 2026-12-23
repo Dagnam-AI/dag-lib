@@ -10,7 +10,7 @@ import sys
 from typing import TYPE_CHECKING, NoReturn
 
 from dagnam._types import ensure_json_object
-from dagnam.cli.common import load_json_arg, print_json, print_next_step
+from dagnam.cli.common import load_json_arg, note_class_names, print_json, print_next_step
 from dagnam.cli.errors import render_message
 from dagnam.resources.hub_publish import LICENSES
 
@@ -95,6 +95,7 @@ def cmd_hub_publish(args: argparse.Namespace) -> None:
             on_file_progress=_progress,
         )
     print_json(result)
+    note_class_names(args.visibility)
     model = result.get("model")
     model_id = model.get("id") if isinstance(model, dict) else None
     print_next_step(f"dagnam hub get {model_id or '<model-id>'}")

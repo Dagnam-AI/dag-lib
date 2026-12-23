@@ -421,6 +421,16 @@ def test_an_inherited_license_points_at_the_base_models_files() -> None:
     assert "dagnam hub files b1" in errors_mod.render_error(exc)
 
 
+def test_an_inherited_license_with_no_base_page_cannot_be_shown_or_accepted_here() -> None:
+    exc = LicenseAcceptanceRequiredError(
+        "Accept it", model_id="m1", license="custom", inherited=True
+    )
+    text = errors_mod.render_error(exc)
+    assert "cannot be shown" in text
+    assert "hub files" not in text
+    assert "accept-license" not in text
+
+
 def test_a_note_on_an_sdk_error_is_shown() -> None:
     exc = DagnamError("the upload failed")
     exc.add_note("draft version v1 is kept")

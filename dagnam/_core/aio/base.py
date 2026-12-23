@@ -29,7 +29,7 @@ from dagnam._core.client.base_download import (
 )
 from dagnam._core.client.common import bearer_headers
 from dagnam._core.client.rejections import annotate_api_error, register_api_prefix
-from dagnam._core.exceptions import APIError, DownloadTooLargeError
+from dagnam._core.exceptions import APIError, DagnamError, DownloadTooLargeError
 from dagnam._core.files import replacing
 from dagnam._core.transfer import is_safe_target
 from dagnam._core.wire import USER_AGENT
@@ -157,7 +157,9 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
                 ) from None
             return resp
 
-        async def _attempt() -> httpx.Response:
+        unanswered = False  # an attempt so far may have been carried out
+
+        async def _once() -> httpx.Response:
             nonlocal refreshed
             resp = await _send()
             if (
@@ -184,6 +186,16 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
                         exc.retry_after_cap = UNAVAILABLE_WAIT_CAP
                     raise
             return resp
+
+        async def _attempt() -> httpx.Response:
+            nonlocal unanswered
+            try:
+                return await _once()
+            except DagnamError as exc:
+                exc.after_unanswered = unanswered
+                if isinstance(exc, APIError) and not 400 <= exc.status_code < 500:
+                    unanswered = True
+                raise
 
         return await run_with_retry_async(
             _attempt,

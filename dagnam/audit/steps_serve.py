@@ -33,14 +33,19 @@ from dagnam._core.exceptions import (
 from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject
 from dagnam.audit.claims import ClaimError, claim_created
-from dagnam.audit.cleanup_local import DEPLOY_DELETED
+from dagnam.audit.cleanup_local import DEPLOY_DELETED, DEPLOY_REQUESTED
 from dagnam.audit.frontier import (
     Endpoint,
     EndpointNotStartedError,
     latency_of,
     replay_holdout,
 )
-from dagnam.audit.never_served import delete_never_served, pause_unconfirmed
+from dagnam.audit.never_served import (
+    asked_endpoints,
+    delete_never_served,
+    pause_unconfirmed,
+    version_endpoints,
+)
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
 from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import (
@@ -58,10 +63,6 @@ from dagnam.audit.workspace import open_append, read_regular, write_atomic
 
 DEPLOY_RUNNING = "running"
 """``StepState.deploy_status`` once ``wait_active`` saw the revision go live."""
-
-DEPLOY_REQUESTED = "requested"
-"""``StepState.deploy_status`` from just before the create is sent until its answer is read: left
-there, the endpoint may exist although no id of it reached this machine."""
 
 type HoldoutRow = tuple[list[dict[str, str]], str]
 
@@ -101,6 +102,10 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
     deploying twice; a deployment deleted since is not replayed, so the run deploys again. The
     route takes no audit id, so a published audit claims the
     deployment right away (:func:`~dagnam.audit.claims.claim_created`).
+
+    A create that got no answer leaves its mark, and a rerun first looks for what it made
+    (:func:`_made_earlier`): the platform forgets the key after a day. While the mark stands,
+    no refusal removes it.
     """
     step = ctx.step(state)
     if step.deployment_id is not None:
@@ -109,12 +114,18 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
         return state
     version_id = required(step.model_version_id, "model_version_id")
     project_id = required(state.project_id, "project_id")
+    name = f"audit-{ctx.workload_id}-{ctx.spec.kind.value}"
+    unanswered = step.deploy_status == DEPLOY_REQUESTED  # an earlier run's create
+    if unanswered and (found := _made_earlier(ctx, name, project_id, version_id)) is not None:
+        _record(state, ctx, found)
+        _reissue_key(state, ctx, found)
+        return state
     step.deploy_status = DEPLOY_REQUESTED
     save_state(ctx.audit_dir, state)
     try:
         created = ctx.client.deploy_model_version(
             version_id,
-            name=f"audit-{ctx.workload_id}-{ctx.spec.kind.value}",
+            name=name,
             project_id=project_id,
             idempotency_key=f"audit-{project_id}-{ctx.label}-{version_id}",
         )
@@ -127,21 +138,56 @@ def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
             claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep, ctx.notice)
         raise
     except DagnamError as exc:
-        # A refusal says nothing was made. No answer, a server error, a request still in
-        # progress and a key another body already used do not.
+        # A refusal says that this send made nothing, so it clears the mark only when no
+        # earlier one is open. No answer, a server error, a request still in progress and a
+        # key another body already used clear nothing.
         if not (
-            isinstance(exc, APIError)
-            and (create_may_stand(exc) or exc.code == "idempotency_mismatch")
+            unanswered
+            or exc.after_unanswered
+            or (
+                isinstance(exc, APIError)
+                and (create_may_stand(exc) or exc.code == "idempotency_mismatch")
+            )
         ):
             step.deploy_status = None
         raise
-    step.deployment_id = answer_field(created, "id", "the deployment create")
-    step.deploy_status = None
-    # On disk, and owed a claim, before the keychain, which may stop to ask.
-    state.claim_pending = state.claim_pending or state.audit_id is not None
-    save_state(ctx.audit_dir, state)
+    _record(state, ctx, answer_field(created, "id", "the deployment create"))
     _keep_key(state, ctx, created)
     return state
+
+
+def _record(state: AuditState, ctx: StepContext, deployment_id: str) -> None:
+    """The endpoint's id on disk, and owed a claim, before the keychain, which may stop to ask."""
+    step = ctx.step(state)
+    step.deployment_id = deployment_id
+    step.deploy_status = None
+    state.claim_pending = state.claim_pending or state.audit_id is not None
+    save_state(ctx.audit_dir, state)
+
+
+def _made_earlier(ctx: StepContext, name: str, project_id: str, version_id: str) -> str | None:
+    """The id of the endpoint an unanswered create made, found by everything it was asked with.
+
+    Nothing under that name while an endpoint of the project serves the version: it may be that
+    one, renamed, so the run stops instead of making a second. It is not taken: it may be the
+    user's own.
+    """
+    found = asked_endpoints(ctx.client, name, project_id, version_id)
+    if len(found) > 1:
+        raise DagnamError(
+            f"{len(found)} endpoints named {name} serve this version ({', '.join(found)}): delete"
+            " all but one with `dagnam deployments delete <id>`, then run `dagnam audit run` again"
+        )
+    if found:
+        return found[0]
+    if others := version_endpoints(ctx.client, project_id, version_id):
+        raise DagnamError(
+            f"no endpoint is named {name}, but this version is already served by"
+            f" {', '.join(others)}, so no other is made: delete it with `dagnam deployments delete"
+            f" <id>`, or if it is the one this audit made, name it {name} again, then run"
+            " `dagnam audit run` again"
+        )
+    return None
 
 
 def _reissue_key(state: AuditState, ctx: StepContext, deployment_id: str) -> None:

@@ -236,3 +236,27 @@ def test_a_state_file_that_cannot_be_used_is_named_and_nothing_is_touched(
     assert "unexpected error" not in err
     assert fake.call_log == []
     assert (root / "state.json").read_text(encoding="utf-8") == text
+
+
+def test_a_delete_that_keeps_things_for_your_run_says_how_to_get_them_removed(
+    run_cli: CliRunner, tmp_path: Path, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    fake = _platform(monkeypatch, platform_with_everything())
+    fake.jobs = [
+        {"id": "job-hand", "project_id": "proj-1", "inputs": [{"dataset_version_id": "ds-1-v1"}]}
+    ]
+    root = tmp_path / "audit"
+    save_state(root, cli_state())
+
+    run_cli(["audit", "delete", str(root), "--yes"])
+
+    err = " ".join(capsys.readouterr().err.split())
+    assert "except 2 items kept while a run or an endpoint uses them" in err
+    assert "once that run or endpoint is gone" in err
+    assert "--keep-served-weights" not in err
+    assert "--unanswered-dealt-with" not in err
+    assert "Everything the audit created" not in err
+
+    run_cli(["audit", "delete", str(root), "--yes", "--unanswered-dealt-with"])
+
+    assert "--unanswered-dealt-with` removes them" in " ".join(capsys.readouterr().err.split())

@@ -11,6 +11,7 @@ the same winner from the same points.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 import contextlib
@@ -207,9 +208,11 @@ def replay_holdout(
     so the replay never becomes a load test of a serverless replica.
     ``on_result(index, answer, ms)`` hears each row the moment it lands, so a
     caller can keep what an interrupted replay already paid for; an interrupt
-    cancels the rows not yet sent, hears those already sent, and propagates. A row
-    whose report raised is reported once more, since an interrupt may have cut it
-    short, so ``on_result`` must take the same row twice. Every call goes through one
+    cancels the rows not yet sent, hears those already sent, and propagates. A second
+    interrupt does not end that wait, as the pool still joins its workers; a third does,
+    and loses the answers still on the way. Those that arrived are reported as the
+    replay is left. A row whose report raised is reported once more, since an interrupt
+    may have cut it short, so ``on_result`` must take the same row twice. Every call goes through one
     keep-alive pool of ``concurrency`` connections, so a call's time is
     the model's and the gateway's, not a fresh TCP and TLS handshake.
     """
@@ -221,53 +224,73 @@ def replay_holdout(
     stop = threading.Event()
     refusal: InsufficientCreditsError | EndpointNotStartedError | None = None
 
-    def call(row: Mapping[str, Any]) -> Answer | None:
-        return _completion(session, endpoint, row["messages"], timeout, stop)
+    # Written by the worker itself: an interrupt can leave a sent call without its future below.
+    answers: dict[int, Answer] = {}
+    reports: Counter[int] = Counter()  # attempts at a row's report; 2 is the last
+    reported: set[int] = set()
 
-    results: list[Answer] = [(None, 0.0)] * len(rows)
-    with session, ThreadPoolExecutor(max_workers=workers) as pool:
-        futures: dict[Future[Answer | None], int] = {}
-        heard: set[Future[Answer | None]] = set()
+    def call(index: int, row: Mapping[str, Any]) -> None:
+        answer = _completion(session, endpoint, row["messages"], timeout, stop)
+        if answer is not None:
+            answers[index] = answer
 
-        def hear(future: Future[Answer | None]) -> None:
-            nonlocal refusal
+    def report(index: int) -> None:
+        if index not in answers or index in reported or reports[index] > 1:
+            return
+        reports[index] += 1
+        if on_result is not None:
+            on_result(index, *answers[index])
+        reported.add(index)  # after: a report Ctrl+C cut short is made again
+
+    try:
+        with session, ThreadPoolExecutor(max_workers=workers) as pool:
+            futures: dict[Future[None], int] = {}
+
+            def hear(future: Future[None]) -> None:
+                nonlocal refusal
+                try:
+                    future.result()
+                except (InsufficientCreditsError, EndpointNotStartedError) as exc:
+                    refusal = exc  # keep draining: the calls still in flight were paid for
+                    return
+                report(futures[future])
+
             try:
-                answer = future.result()
-            except (InsufficientCreditsError, EndpointNotStartedError) as exc:
-                refusal = exc  # keep draining: the calls still in flight were paid for
-                return
-            if answer is None:
-                return
-            index = futures[future]
-            results[index] = answer
-            if on_result is not None:
-                on_result(index, *answer)
-
-        try:
-            for index, row in enumerate(rows):
-                futures[pool.submit(call, row)] = index
-            for future in as_completed(futures):
-                hear(future)
-                heard.add(future)  # after: a report Ctrl+C cut short is made again below
-        except BaseException as exc:
-            stop.set()  # no call waiting out a refusal asks again
-            if isinstance(exc, KeyboardInterrupt):
-                warnings.warn(
-                    "Interrupted: waiting for the replay calls already sent, "
-                    "which can take several minutes.",
-                    stacklevel=2,
-                )
-            pool.shutdown(wait=False, cancel_futures=True)
-            # The calls already sent are paid for: hand each answer over before going on.
-            # Cancelled ones are left out, as ``as_completed`` would wait on them for ever.
-            for future in as_completed(
-                [sent for sent in futures if sent not in heard and not sent.cancelled()]
-            ):
-                with contextlib.suppress(Exception):  # the interrupt is what propagates
+                for index, row in enumerate(rows):
+                    futures[pool.submit(call, index, row)] = index
+                for future in as_completed(futures):
                     hear(future)
-            raise
+            except BaseException as exc:
+                stop.set()  # no call waiting out a refusal asks again
+                if isinstance(exc, KeyboardInterrupt):
+                    warnings.warn(
+                        "Interrupted: waiting for the replay calls already sent, "
+                        "which can take several minutes.",
+                        stacklevel=2,
+                    )
+                pool.shutdown(wait=False, cancel_futures=True)
+                # The calls already sent are paid for: hand each answer over as it lands.
+                # Cancelled ones are left out, as ``as_completed`` would wait on them for ever.
+                for future in as_completed(
+                    [
+                        sent
+                        for sent, index in futures.items()
+                        if index not in reported and not sent.cancelled()
+                    ]
+                ):
+                    with contextlib.suppress(Exception):  # the interrupt is what propagates
+                        hear(future)
+                raise
+    finally:
+        # The pool has waited for its workers, unless a third Ctrl+C cut that short. This takes what
+        # the loops above did not reach: a call interrupted before its future was kept, and the
+        # answers that landed after a second Ctrl+C left the loop over them.
+        for index in sorted(answers):
+            with contextlib.suppress(Exception):
+                report(index)
     if refusal is not None:
         raise refusal
+    results = [answers.get(index, (None, 0.0)) for index in range(len(rows))]
     return [content for content, _ in results], latency_of(results)
 
 

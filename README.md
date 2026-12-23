@@ -667,6 +667,73 @@ older platform answering a repeat delete with 404), `dagnam audit delete ./audit
 --already-deleted` removes the local files; that cannot be undone, so check `dagnam whoami` first. A delete the platform reports `halted` (something was
 refused) removes nothing local and exits 1; the next delete asks again.
 
+If a training run's create was never answered (a Ctrl+C or a lost connection while it was being
+submitted), the run may exist and be billing although no id of it reached this machine. The next
+`dagnam audit run` looks in the audit's project for a fine-tuning job on that candidate's dataset
+version. It follows the job that carries this audit's id instead of submitting again, however long
+ago it was asked, and it submits only when no run of that version is listed. `audit cancel` and
+`audit delete` find that job the same way and stop or delete it with the rest.
+
+A run of that version **without this audit's id** may be one you started yourself, so dagnam never
+takes, cancels or deletes it; it only names it. `audit run` then stops there, `audit cancel` shows
+it as `blocked`, and `audit delete` deletes nothing until you either delete the run yourself
+(`dagnam training cancel <id>`, `dagnam training delete <id>`) or pass `--unanswered-dealt-with`,
+which deletes the rest and leaves the run as it is; a published audit then stays, with the dataset
+the run reads, until you delete the run. `--already-deleted` leaves it too. A `--local-only`
+audit's runs carry no id, so all of them are only named. A `--local-only` `audit delete` that finds
+no run listed yet deletes nothing, because the run may still appear: wait a few minutes, and if the
+project still lists none, pass `--unanswered-dealt-with`. If
+`audit cancel` finds no run listed yet, it says so and exits 1: run it again in a minute; if none
+is listed after a few minutes, nothing was started.
+
+**A run that is not the audit's.** Whatever `audit delete` removes itself (everything of a
+`--local-only` audit; for a published one, what the platform declined to claim), it first lists the
+runs that read each dataset and belong to the project. One the audit did not record, such as a run
+you started by hand on its data, keeps that dataset or project: the receipt shows it as `kept
+[read_by_other_run]` and the command does not fail for it. The exit status and the receipt's
+`audit_status` do not cover such rows: the item is still there. The directory is not marked deleted
+but waiting (`delete_waiting`): `audit run`, `audit cancel` and `audit scan` refuse it (scan into a
+new `--out`), and `audit delete` after you delete that run removes what was kept. A run list that
+cannot be read is a `blocked` row and nothing it covers is deleted: run the delete again.
+
+**Weights that are in use.** The platform does not remove a model version that a deployment or a
+training run uses: the receipt shows it as `kept [weights_served]`, and the command does not fail for
+it. A run ends and an endpoint can be deleted, so the delete waits for this too, for a published
+audit as for a `--local-only` one: the directory is marked waiting, and each later `audit delete`
+tries the version again and removes it once nothing uses it. If you mean to keep what uses it, run
+`dagnam audit delete ./audit --keep-served-weights` (`keep_served_weights=True` in Python): a version
+that nothing uses is still removed, one in use stays in your account with the project around it, and
+the directory is finished, so a later `audit delete` does not come back to it. For a published audit
+the model entry and the project that the platform kept around the version stay too. The website has
+no button to delete a model version or a model entry, and `dagnam models` has no delete. Once
+nothing uses the version and you no longer need it, remove it, then its entry, with the library, and
+delete the project on the website:
+
+```python
+import dagnam
+
+client = dagnam.DagnamClient(dagnam.get_api_url(), dagnam.get_api_key())
+client.purge_model_version("<version id>")  # DELETE /v2/registry/versions/{id}
+client.delete_model_entry("<entry id>")  # DELETE /v2/registry/models/{id}
+```
+
+If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
+made), the endpoint may exist and be billing although no id of it reached this machine. The next
+`dagnam audit run` first looks for an endpoint of that name, project and model version and takes it
+(with a new key) instead of creating another. If an endpoint of the project serves that version
+under another name, the run stops, names it and creates nothing. If none serves it, the run creates
+one, and until an answer carries an id, no refusal clears the record. `audit cancel` stops everything else, shows it as
+`blocked` under the name `audit-<workload>-<candidate>` and exits 1; `audit delete` deletes nothing.
+To deal with it by hand, check that `dagnam whoami` shows the account that ran the audit, then find
+it with the command the row prints (`dagnam deployments list --search <name> --project-id <id>
+--json`; the plain table cuts long names), run `dagnam deployments delete <id>` for the one whose
+`model_version_id` the row names (a forced rescan leaves an older endpoint of the same name), and
+once that search lists none of that version run `dagnam audit delete ./audit
+--unanswered-dealt-with`. The flag does not take your word alone: the project's endpoints are first
+searched for that version, under any name (a renamed endpoint still bills), and nothing is deleted
+while one is listed or the list cannot be read. It says nothing about the
+account: `--already-deleted` is still a separate word.
+
 For a `--local-only` audit this machine does the stopping itself. An endpoint still on its first
 deployment cannot be paused, so `dagnam audit cancel` deletes it, and so does a run whose wait for
 it times out: it has never served, and would otherwise come up and be billed.
@@ -695,8 +762,9 @@ An audit that was never published (`--local-only`, or a run that never reached `
 no platform record, so `state.json`'s own ids -- only what this directory created -- are stopped
 and deleted from here, each re-read to confirm it is gone; a registry version is purged through its
 own route (`DELETE /v2/registry/versions/{id}`), never by deleting its registry entry, and one the
-platform cannot purge is reported `blocked [platform_only]`; one a live endpoint serves is refused
-by the platform and shown as `kept [weights_served]` (the delete finishes around it). A dataset a
+platform cannot purge is reported `blocked [platform_only]`; one a deployment or a training run uses
+is refused by the platform and shown as `kept [weights_served]` (the delete waits for it, see
+above). A dataset a
 project this directory did not create has linked (a deleted project you can still restore counts)
 is `kept [in_use_elsewhere]`, never deleted, and
 recorded in `state.json` so no later walk or cancel touches it; if the owner's projects cannot be
@@ -872,8 +940,10 @@ Its limits:
   `echo "DAGNAM_CONFIRM=1 is needed"; dagnam training delete a`, or a `--description` that starts
   with the token in front of a later command, from a confirmation you wrote. Only one after the
   action is ignored.
-- **Loops count once.** A loop, `xargs`, `find -exec` or a function that runs one named command
-  many times runs under one confirmation.
+- **Loops count once.** A loop, `map`, `xargs`, `find -exec` or a function that runs one named
+  command many times runs under one confirmation. A paid SDK call counts when it is written,
+  called or passed on (`map(dagnam.restart, ids)`); `resume` and `restart` passed on need
+  `dagnam.`, `training.` or `deployments.` in front, or an import from `dagnam`.
 - **Scripts are not seen.** It does not see what a script file runs, a request sent straight to
   the API (only the license acceptance route is checked), a resource module imported under
   another name (`from dagnam.resources import training as t`), a command or value held in a
@@ -885,9 +955,12 @@ Its limits:
 - It does not read the shell, so text that only names a guarded action counts too: a comment, a
   `grep delete_project` beside the command, a commit message, or an import by name next to its
   call (write `dagnam.delete_dataset(...)`). Run the guarded command alone.
-- Any import from the `foundation`, `deployments`, `training`, `projects` or `hub` resource
-  module (`from dagnam.resources.hub import get`) asks, because a function called by its bare
-  name (`submit`, `create`, `delete`) cannot be told from a free one.
+- Any import from the `foundation`, `evaluations`, `deployments`, `training`, `projects`,
+  `project_versions`, `hub`, `hub_publish`, `hub_lineage` or `hub_files` resource module
+  (`from dagnam.resources.hub import get`) asks, because a function called by its bare name
+  (`submit`, `create`, `delete`) cannot be told from a free one. Two such imports in one call are
+  refused even with the confirmation, harmless ones too: import one per call, or write the call
+  through the module (`dagnam.hub.get(...)`).
 - So do `--help` on a guarded command (two in one call are refused even with the prefix), writing
   a file whose text names two actions, and a failure message that names one after the command
   (`|| echo 'training create failed'`).

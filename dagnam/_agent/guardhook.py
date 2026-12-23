@@ -60,13 +60,19 @@ _MODIFIERS = (
 )
 # SDK: a call through a resource module.
 _SDK_MODULE_CALLS = (
-    r"foundation\s*\.\s*(?:evaluate|submit)\s*\(",
+    r"(?:foundation|evaluations)\s*\.\s*(?:evaluate|submit)\b",  # called or only passed on
     r"deployments?\s*\.\s*(?:create|delete)",
     r"training\s*\.\s*(?:create|delete)",
-    r"projects?\s*\.\s*delete",
-    r"hub\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
+    # ``resume`` and ``restart`` are plain words, so passed on they need the module in front
+    r"(?:dagnam|training|deployments?)\s*\.\s*(?:resume|restart)\b",
+    r"(?:projects?|project_versions)\s*\.\s*delete",
+    r"hub(?:_lineage|_files)?\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
+    r"hub_publish\s*\.\s*(?:publish|finalize)",  # its ``create_payload`` only builds a dict
     # a function imported from one of these by its bare name says nothing where it is called
-    r"resources\s*\.\s*(?:foundation|deployments|training|projects|hub)\s+import\b",
+    r"resources\s*\.\s*(?:foundation|evaluations|deployments|training|projects|project_versions"
+    r"|hub|hub_publish|hub_lineage|hub_files)\s+import\b"
+    # the classes that only name a model to score call nothing
+    r"(?!\s+(?:(?:VersionRef|CatalogueRef|RunRef)[ \t]*,?[ \t]*)+(?:[;\n]|$))",
 )
 # SDK: names that say enough alone (a client method, or a function imported by name).
 _SDK_NAMES = (
@@ -74,12 +80,15 @@ _SDK_NAMES = (
     "create_training_job|create_deployment|deploy_model_version|create_foundation_run",
     "create_evaluation|restart_training_job|resume_training_job|restore_from_checkpoint",
     "resume_deployment|set_deployment_warm|set_warm|run_audit|replay_holdout",
-    r"(?:resume|restart|restore_checkpoint)\s*\(",
-    r"predict_(?:batch|stream)\s*\(|stream_predict|open_inference_stream",
-    r"inference_(?:batch|stream)\s*\(",
+    r"(?:resume|restart)\s*\(|restore_checkpoint\b",
+    # ``from dagnam import restart as again``: looked ahead at, so it swallows no other name
+    r"dagnam\s+import\s+(?=(?:\([\w\s,]*?|[\w, \t]*?)\b(?:resume|restart)\b)",
+    r"predict_(?:batch|stream)\b|stream_predict|open_inference_stream",
+    r"inference_(?:batch|stream)\b",
     # destroys
     "delete_dataset|delete_deployment|delete_hub_model|delete_model_entry|delete_project",
     "delete_training_jobs|delete_audit|bulk_delete|purge_model_version|rotate_deployment_key",
+    "replace_refused_copy|await_clean_files",  # both delete refused uploads
     "cancel_training_job|cancel_audit|halt_audit",
     # publishes, shares, or acts in the user's name
     r"finalize_hub_model|create_hub_model\b|link_hub_model_design",
@@ -135,7 +144,8 @@ def _mentions(text: str) -> int:
     if not start:
         return 0
     count, end, after_command = 0, 0, False
-    for found in _ACTION.finditer(text, start.end()):
+    # from ``dagnam`` itself: ``dagnam.restart`` and ``dagnam import restart`` begin there
+    for found in _ACTION.finditer(text, start.start()):
         modifier = found.lastgroup == "modifier"
         # ``--visibility public`` is part of the command named just before it.
         if not (modifier and after_command and not _NEXT_COMMAND.search(text, end, found.start())):

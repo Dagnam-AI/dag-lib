@@ -23,6 +23,7 @@ from dagnam._core.exceptions import PlatformAnswerError
 from dagnam._core.lro import LongRunningOperation
 from dagnam._types import JsonArray, JsonMapping, JsonObject
 from dagnam.audit.candidates import CandidateKind, CandidateSpec
+from dagnam.audit.lost_run import JobListClient
 from dagnam.audit.secrets import SecretStore
 from dagnam.audit.state import AuditState, StepState
 from dagnam.audit.structure import StructureClass
@@ -48,7 +49,7 @@ TASK_SUCCESS = frozenset({"succeeded", "rejected"})
 TASK_FAILURE = frozenset({"failed"})
 
 
-class PlatformClient(Protocol):
+class PlatformClient(JobListClient, Protocol):
     """The ``DagnamClient`` methods the audit drives; a fake implements these and no more."""
 
     api_url: str
@@ -123,6 +124,10 @@ class PlatformClient(Protocol):
         """``GET /v2/training/foundation-runs/{id}``."""
         ...
 
+    def get_training_job(self, job_id: str) -> JsonObject:
+        """``GET /v2/training/jobs/{id}``."""
+        ...
+
     def deploy_model_version(
         self,
         model_version_id: str,
@@ -154,6 +159,17 @@ class PlatformClient(Protocol):
 
     def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
         """``POST /v2/deployments/{id}/rotate-key`` -> the new ``api_key``, once."""
+        ...
+
+    def list_deployments(
+        self,
+        *,
+        project_id: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> JsonObject:
+        """``GET /v2/deployments``: one page, narrowed to a project and a name substring."""
         ...
 
     def cancel_audit(self, audit_id: str) -> JsonObject:
@@ -189,10 +205,6 @@ class PlatformClient(Protocol):
         self, audit_id: str, candidate_id: str, payload: JsonObject
     ) -> JsonObject:
         """``PATCH /v2/audits/{id}/candidates/{cid}``: one step of a candidate."""
-        ...
-
-    def get_audit(self, audit_id: str) -> JsonObject:
-        """``GET /v2/audits/{id}``: its ``status``; the uniform 404 once it is deleted."""
         ...
 
     def get_project(self, project_id: str) -> JsonObject:

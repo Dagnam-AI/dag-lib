@@ -47,5 +47,6 @@ class ImageFolderDecoder:
             {
                 "image": Column.lazy(image_paths, read_rgb),
                 "label": Column.eager(np.asarray(labels, dtype=np.int64)),
-            }
+            },
+            class_names=tuple(item.name for item in classes),
         )

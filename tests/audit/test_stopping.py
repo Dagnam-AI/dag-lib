@@ -344,6 +344,29 @@ def test_an_endpoint_asked_for_but_never_answered_is_named(
     assert "audit-w1-head_tune" in still_live(state)[0]
 
 
+def test_audit_cancel_is_not_said_to_stop_an_endpoint_it_holds_no_id_for(
+    audit_dir: Path, platform: FakePlatform
+) -> None:
+    state = _state(training_job_id="job-1")
+    state.workloads["w2"] = {
+        CandidateKind.HEAD_TUNE: StepState(
+            deploy_status="requested", workload_id="w2", kind=CandidateKind.HEAD_TUNE
+        )
+    }
+    said: list[str] = []
+
+    with (
+        pytest.raises(KeyboardInterrupt),
+        guarded(audit_dir, state, platform, None, said.append, lambda _s: None),
+    ):
+        raise KeyboardInterrupt
+
+    stops, by_hand = said[0].split("stops them")
+    assert "job-1" in stops
+    assert "audit-w2-head_tune" not in stops
+    assert "to stop by hand: endpoint audit-w2-head_tune" in by_hand
+
+
 def test_a_pause_still_running_is_not_recorded_as_paused(
     audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -358,3 +381,13 @@ def test_a_pause_still_running_is_not_recorded_as_paused(
     assert _step(state).deploy_status != "paused"
     assert "may be billing" in said
     assert "dagnam deployments delete dep-1" in said
+
+
+@pytest.mark.parametrize("reason", [CANCELLED, DELETED])
+def test_a_run_whose_create_got_no_answer_is_named_by_the_live_runs_stop(
+    audit_dir: Path, platform: FakePlatform, reason: str
+) -> None:
+    state = _state()
+    _step(state).run_status = "requested"
+
+    assert "create got no answer" in _stop(audit_dir, state, platform, reason)
