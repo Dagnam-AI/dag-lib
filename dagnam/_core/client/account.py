@@ -1,11 +1,54 @@
 """Account and usage requests."""
 
+from dagnam._core.auth import get_web_url
 from dagnam._core.client.base import DEFAULT_TIMEOUT, APIError, requests
 from dagnam._core.client.base_download import ALLOW_REDIRECTS
 from dagnam._core.client.common import raise_for_generic, response_json_object
+from dagnam._core.client.rejections import annotate_api_error
 from dagnam._core.client.workspaces import WorkspacesMixin
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, ResponseLike
+
+SIGNUP_PLACE_REQUIRED = (
+    "Could not start the sign-up from here. Create your account at dagnam.ai,"
+    " then sign in with `dagnam login`."
+)
+
+
+def place_url(api_url: str) -> str | None:
+    """Where the website says where a sign-up comes from; None with no known website."""
+    web = get_web_url(api_url)
+    return f"{web}/place" if web else None
+
+
+def place_of(body: object) -> str | None:
+    """The signed place in the website's answer, or None when it holds none."""
+    place = body.get("place") if isinstance(body, dict) else None
+    return place if isinstance(place, str) else None
+
+
+def raise_for_register(resp: ResponseLike) -> None:
+    """``raise_for_generic``, saying what to do when the platform needs a place it was not sent."""
+    try:
+        raise_for_generic(resp)
+    except APIError as exc:
+        annotate_api_error(exc, resp)
+        if exc.code != "place_confirmation_required":
+            raise
+        raise APIError(
+            exc.status_code, SIGNUP_PLACE_REQUIRED, code=exc.code, request_id=exc.request_id
+        ) from exc
+
+
+def _signup_place(api_url: str) -> str | None:
+    url = place_url(api_url)
+    if url is None:
+        return None
+    try:
+        resp = requests.get(url, timeout=DEFAULT_TIMEOUT, allow_redirects=ALLOW_REDIRECTS)
+        return place_of(resp.json()) if resp.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        return None
 
 
 def storage_quota(snapshot: JsonObject) -> JsonObject:
@@ -41,13 +84,22 @@ class AccountClientMixin(WorkspacesMixin):
         """Create an account without sending a credential.
 
         ``age_16_or_older`` is the person's own confirmation; the platform refuses without it.
+        The platform may refuse a sign-up by country.
         """
         url = f"{self.api_url}/v2/auth/register"
+        body: JsonObject = {
+            "email": email,
+            "password": password,
+            "age_16_or_older": age_16_or_older,
+        }
+        place = _signup_place(self.api_url)
+        if place is not None:
+            body["place"] = place
         try:
             resp = requests.request(
                 "POST",
                 url,
-                json={"email": email, "password": password, "age_16_or_older": age_16_or_older},
+                json=body,
                 timeout=DEFAULT_TIMEOUT,
                 allow_redirects=ALLOW_REDIRECTS,
             )
@@ -56,7 +108,7 @@ class AccountClientMixin(WorkspacesMixin):
         except requests.Timeout as exc:
             raise APIError(0, f"Request timed out: {exc}") from exc
 
-        raise_for_generic(resp)
+        raise_for_register(resp)
         return response_json_object(resp)
 
     def _account_get(self, path: str, params: dict[str, str] | None = None) -> JsonObject:

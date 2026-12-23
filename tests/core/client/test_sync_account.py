@@ -8,10 +8,11 @@ import pytest
 import requests
 
 from dagnam._core.client import DagnamClient
+from dagnam._core.client.account import SIGNUP_PLACE_REQUIRED
 from dagnam._core.exceptions import APIError, ResponseError
 
 if TYPE_CHECKING:
-    from tests.typing_helpers import RequestsMocker
+    from tests.typing_helpers import PytestMonkeyPatch, RequestsMocker
 
 API = "https://api.test"
 
@@ -199,3 +200,91 @@ def test_a_redirect_off_the_platform_is_refused(
     with pytest.raises(APIError, match="unexpected address"):
         client.get_public_profile("old")
     assert rmock.call_count == 1
+
+
+WEB = "https://web.test"
+REGISTER = f"{API}/v2/auth/register"
+PROBLEM = {"Content-Type": "application/problem+json"}
+
+
+def _register(client: DagnamClient) -> object:
+    return client.register("a@b.c", "Secret123!", age_16_or_older=True)
+
+
+def test_register_sends_the_place_the_website_gives(
+    client: DagnamClient, rmock: RequestsMocker, monkeypatch: PytestMonkeyPatch
+) -> None:
+    monkeypatch.setenv("DAGNAM_WEB_URL", WEB)
+    rmock.get(f"{WEB}/place", json={"place": "v1.US.CA.1.sig"})
+    rmock.post(REGISTER, status_code=201, json={"id": "u1"})
+    _register(client)
+    assert rmock.request_history[0].url == f"{WEB}/place"
+    assert "Authorization" not in rmock.request_history[0].headers
+    assert rmock.last_request.json()["place"] == "v1.US.CA.1.sig"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"status_code": 503, "text": "no key"},
+        {"status_code": 200, "text": "<html></html>"},
+        {"status_code": 200, "json": {"place": 7}},
+        {"status_code": 200, "json": ["v1"]},
+        {"exc": requests.ConnectionError("down")},
+    ],
+)
+def test_register_without_a_place_when_the_website_gives_none(
+    client: DagnamClient,
+    rmock: RequestsMocker,
+    monkeypatch: PytestMonkeyPatch,
+    answer: dict[str, object],
+) -> None:
+    monkeypatch.setenv("DAGNAM_WEB_URL", WEB)
+    rmock.get(f"{WEB}/place", **answer)
+    rmock.post(REGISTER, status_code=201, json={"id": "u1"})
+    _register(client)
+    assert "place" not in rmock.last_request.json()
+
+
+def test_register_says_what_to_do_when_the_platform_needs_a_place(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.post(
+        REGISTER,
+        status_code=422,
+        json={"code": "place_confirmation_required", "detail": "site sentence"},
+        headers=PROBLEM,
+    )
+    with pytest.raises(APIError) as caught:
+        _register(client)
+    assert caught.value.message == SIGNUP_PLACE_REQUIRED
+    assert caught.value.code == "place_confirmation_required"
+    assert caught.value.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "sentence"),
+    [
+        (403, "signup_place_blocked", "Dagnam is not available where you are."),
+        (
+            403,
+            "signup_place_closed",
+            "The platform's sentence for a place that is closed to new accounts.",
+        ),
+        (
+            422,
+            "signup_place_unknown",
+            "We could not tell which country you are in. Turn off any VPN or proxy and try again.",
+        ),
+    ],
+)
+def test_register_says_the_platforms_sentence_for_a_refused_place(
+    client: DagnamClient, rmock: RequestsMocker, status: int, code: str, sentence: str
+) -> None:
+    rmock.post(
+        REGISTER, status_code=status, json={"code": code, "detail": sentence}, headers=PROBLEM
+    )
+    with pytest.raises(APIError) as caught:
+        _register(client)
+    assert (caught.value.status_code, caught.value.message) == (status, sentence)
+    assert caught.value.code == code
