@@ -35,9 +35,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `to_pytorch_loader` gives it as a `[3, H, W]` tensor per row, decoded per batch. A picture that
   cannot be decoded names its row and its column.
 - `transform=` of a pool's `to_pytorch_loader` runs over such a table's pictures as over an image
-  folder's: it gets a PIL image, already resized as the plan says, and its result is the sample.
-  Steps that open with `ToPILImage` work too. With several picture inputs each is transformed on its
-  own draw; number, text and category inputs never see it.
+  folder's: it gets a PIL image, already resized as the plan says, and its result is the sample. With
+  several picture inputs each is transformed on its own draw; number, text and category inputs never
+  see it.
 - A named input of a plan can be a category column. `to_pytorch_loader` gives it as one whole
   number per row, the place of the row's value in the plan's class list, ready for an embedding
   layer. A value that is not in the list, or an empty cell, is refused with its row.

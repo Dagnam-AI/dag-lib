@@ -295,30 +295,49 @@ def _write_picture(meta_dir: Path, dataset_id: str, pixels: np.ndarray[Any, Any]
     write_sidecar(meta_dir, dataset_id, root, ["pets.zip"], feature_schema=PETS_SCHEMA)
 
 
-def _augmented(pool: Any, transform: object, split: str = "train", workers: int = 0) -> Any:
+def _augmented(
+    pool: Any,
+    transform: object,
+    split: str = "train",
+    workers: int = 0,
+    target_transform: object = None,
+) -> Any:
     return pool.to_pytorch_loader(
-        split=split, batch_size=1, num_workers=workers, shuffle=False, transform=transform
+        split=split,
+        batch_size=1,
+        num_workers=workers,
+        shuffle=False,
+        transform=transform,
+        target_transform=target_transform,
     )
 
 
-@pytest.mark.parametrize("opening", [None, "Resize", "ToPILImage"])
-def test_plain_torchvision_steps_run_over_a_table_picture(
-    server_mode: Path, opening: str | None
-) -> None:
+class _Held:
+    """A caller's own transform, which keeps its steps under the name ``Compose`` uses."""
+
+    def __init__(self, steps: Any) -> None:
+        self.transforms = steps
+
+    def __call__(self, image: object) -> object:
+        return self.transforms(image)
+
+
+def _shifted(target: Any) -> int:
+    return int(target) + 10
+
+
+@pytest.mark.parametrize("form", ["plain", "Resize", "held"])
+def test_plain_torchvision_steps_run_over_a_table_picture(server_mode: Path, form: str) -> None:
     """The steps an older package hands over: they take a PIL image and end in a tensor."""
     transforms = pytest.importorskip("torchvision.transforms")
     _write_picture(server_mode, A, PIXELS)
-    first = {
-        None: [],
-        "Resize": [transforms.Resize((8, 8))],
-        "ToPILImage": [transforms.ToPILImage()],
-    }[opening]
+    first = [transforms.Resize((8, 8))] if form == "Resize" else []
     steps = transforms.Compose(
         [*first, transforms.RandomHorizontalFlip(p=1.0), transforms.ToTensor()]
     )
     pool = load_sources(plan(_pets(0, A, split=ALL_TRAIN)))
 
-    x, _ = _augmented(pool, steps).dataset[0]
+    x, _ = _augmented(pool, _Held(steps) if form == "held" else steps).dataset[0]
 
     assert str(x.dtype) == "torch.float32"
     assert tuple(x.shape) == (3, 8, 8)
@@ -348,15 +367,15 @@ def test_each_split_of_pooled_tables_takes_its_own_transform(server_mode: Path) 
     whole = transforms.Compose([transforms.ToTensor()])
     small = transforms.Compose([transforms.Resize((4, 4)), transforms.ToTensor()])
 
-    train = _augmented(pool, whole, "train")
+    train = _augmented(pool, whole, "train", target_transform=_shifted)
     val = _augmented(pool, small, "val")
 
-    for loader, split, size in ((train, "train", 8), (val, "val", 4)):
+    for loader, split, size, shift in ((train, "train", 8, 10), (val, "val", 4, 0)):
         wanted = _expected(A, 100, split) + _expected(B, 100, split)
         rows = [loader.dataset[at] for at in range(len(loader.dataset))]
         assert [tuple(x.shape) for x, _ in rows] == [(3, size, size)] * len(wanted)
         assert [round(float(x[0, 0, 0]) * 255) for x, _ in rows] == wanted
-        assert [int(y) for _, y in rows] == [i % 2 for i in wanted]
+        assert [int(y) for _, y in rows] == [i % 2 + shift for i in wanted]
 
 
 @pytest.mark.parametrize("gray", [False, True])

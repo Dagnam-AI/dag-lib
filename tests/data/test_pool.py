@@ -436,3 +436,20 @@ def test_built_in_targets_that_need_no_numbering_pool_without_a_label_map(
         pool = load_sources(plan(*entries))
         items = _torch_items(pool.to_pytorch_loader(shuffle=False, num_workers=0, batch_size=1))
         assert [int(y) for _, y in items] == [3, 5]
+
+
+def test_a_built_in_dataset_hands_its_transform_the_array(server_mode: Path) -> None:
+    _system(server_mode, A, [0, 1], [1], class_names=["cat", "dog"])
+    seen: list[type] = []
+
+    def look(sample: object) -> object:
+        seen.append(type(sample))
+        return sample
+
+    entry = source(0, A, split=DECLARED, roles=["training", "testing"], input_column="x")
+    loader: Any = load_sources(plan(entry)).to_pytorch_loader(
+        "test", batch_size=1, num_workers=0, transform=look
+    )
+    x, _ = loader.dataset[0]
+    # Only a table's pictures become PIL images.
+    assert (seen, x.tolist()) == ([np.ndarray], [100])

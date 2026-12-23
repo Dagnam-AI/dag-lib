@@ -8,11 +8,11 @@ loaded, then decoded and resized when a batch asks for it, never all at once.
 from __future__ import annotations
 
 from collections.abc import Callable
-from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
+from PIL import Image
 
 from dagnam._core.exceptions import DataPlanError
 from dagnam.data.dataset import DagnamDataset
@@ -36,14 +36,10 @@ def transform_picture(
     """``transform`` over one table picture, as it runs over an image folder's.
 
     ``pixels`` is the resized picture, ``[H, W, 3]`` in 0..1. The transform gets it as a PIL
-    image and its result is taken as it is. Steps that open with ``ToPILImage``, which refuses
-    a PIL image, get the array it takes.
+    image and its result is taken as it is.
     """
     array = np.rint(np.asarray(pixels, dtype=np.float32) * 255).astype(np.uint8)
-    steps = cast("list[object]", getattr(transform, "transforms", [transform]))
-    if [type(step).__name__ for step in steps[:1]] == ["ToPILImage"]:
-        return transform(array)
-    return transform(import_module("PIL.Image").fromarray(array))
+    return transform(Image.fromarray(array))
 
 
 def _picture_columns(dataset: DagnamDataset) -> list[object]:
