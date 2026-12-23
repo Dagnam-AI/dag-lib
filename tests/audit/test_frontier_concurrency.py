@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import import_module
+from itertools import count
 import json
 import sys
 import threading
@@ -208,17 +209,47 @@ def test_a_replay_call_gives_up_connecting_long_before_the_hold(
     assert requests_mock.request_history[-1].timeout == (30, CHAT_TIMEOUT_SECONDS)
 
 
-def test_an_interrupt_still_hears_the_calls_already_sent(monkeypatch: PytestMonkeyPatch) -> None:
-    """A call in flight at Ctrl+C is billed, so its answer must reach the caller."""
+@pytest.mark.parametrize("third_row_sent", [True, False])
+def test_an_interrupt_still_hears_the_calls_already_sent(
+    monkeypatch: PytestMonkeyPatch, stop_seen: threading.Event, third_row_sent: bool
+) -> None:
+    """A call in flight at Ctrl+C is billed, so it is heard; no call starts after it.
+
+    The worker ``q0`` frees takes ``q2`` while ``q0`` is still being heard, so ``q2`` may or may
+    not be on the wire at Ctrl+C. Both orders are forced here, never left to the scheduler.
+    """
     second_sent = threading.Event()
-    interrupted = threading.Event()
+    third_reached = threading.Event()  # ``q2`` is on the wire, or its worker is about to ask
+    checks = count(1)
+
+    class _HeldThirdSend(_StopSeen):
+        @override
+        def is_set(self) -> bool:
+            if next(checks) == 3:  # the check in front of the third send
+                third_reached.set()
+                stop_seen.wait(timeout=30.0)
+            return super().is_set()
+
+    if not third_row_sent:
+        monkeypatch.setattr(
+            sys.modules["dagnam.audit.frontier"],
+            "threading",
+            SimpleNamespace(Event=_HeldThirdSend),
+        )
+    sent: list[str] = []
 
     def post(_session: requests.Session, _url: str, **kwargs: Any) -> Any:
-        if kwargs["json"]["messages"][-1]["content"] == "q0":
-            assert second_sent.wait(5)
+        content = kwargs["json"]["messages"][-1]["content"]
+        sent.append(content)
+        if content == "q0":
+            assert second_sent.wait(timeout=30.0)
         else:
-            second_sent.set()
-            assert interrupted.wait(5)
+            if content == "q1":
+                second_sent.set()
+            else:
+                third_reached.set()
+            # Answered only once the replay has stopped, so no worker is free before that.
+            assert stop_seen.wait(timeout=30.0)
         body = {"choices": [{"message": {"content": "ok"}}]}
         return SimpleNamespace(status_code=200, json=lambda: body, raise_for_status=lambda: None)
 
@@ -227,13 +258,15 @@ def test_an_interrupt_still_hears_the_calls_already_sent(monkeypatch: PytestMonk
     def on_result(index: int, _answer: str | None, _ms: float) -> None:
         landed.append(index)
         if index == 0:
-            interrupted.set()
+            assert third_reached.wait(timeout=30.0)
             raise KeyboardInterrupt
 
     monkeypatch.setattr(requests.Session, "post", post)
-    with pytest.raises(KeyboardInterrupt):
-        replay_holdout(ENDPOINT, _rows(3), concurrency=2, on_result=on_result)
-    assert landed[:2] == [0, 1]
+    with pytest.warns(UserWarning, match="Interrupted"), pytest.raises(KeyboardInterrupt):
+        replay_holdout(ENDPOINT, _rows(4), concurrency=2, on_result=on_result)
+    paid = [0, 1, 2] if third_row_sent else [0, 1]
+    assert sorted(sent) == [f"q{i}" for i in paid]
+    assert sorted(landed) == paid
 
 
 def test_a_failing_result_callback_stops_the_replay_without_an_interrupt_notice(

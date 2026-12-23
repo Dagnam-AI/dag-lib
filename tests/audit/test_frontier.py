@@ -123,10 +123,9 @@ def test_an_interrupted_replay_raises_after_reporting_what_already_landed(
     landed: list[int] = []
     with pytest.raises(KeyboardInterrupt):
         replay_holdout(
-            ENDPOINT, _rows(3), concurrency=1, on_result=lambda i, _a, _ms: landed.append(i)
+            ENDPOINT, _rows(2), concurrency=1, on_result=lambda i, _a, _ms: landed.append(i)
         )
-    assert landed[0] == 0
-    assert 1 not in landed  # the interrupted call itself has no answer to keep
+    assert landed == [0]  # the interrupted call itself has no answer to keep
 
 
 def test_latency_is_over_the_answered_calls_only() -> None:
