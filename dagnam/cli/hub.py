@@ -140,7 +140,11 @@ def cmd_hub_drafts(args: argparse.Namespace) -> None:
 def cmd_hub_report(args: argparse.Namespace) -> None:
     import dagnam
 
-    print_json(dagnam.hub.report(args.model_id, args.reason, details=args.details))
+    print_json(
+        dagnam.hub.report(
+            args.model_id, args.reason, details=args.details, good_faith=args.good_faith
+        )
+    )
 
 
 def cmd_hub_trending(args: argparse.Namespace) -> None:
@@ -292,9 +296,25 @@ def register_hub(subparsers: SubParsersAction) -> None:
     hub_report.add_argument(
         "--reason",
         required=True,
-        choices=("malicious", "licence", "impersonation", "illegal", "spam", "other"),
+        choices=(
+            "malicious",
+            "licence",
+            "impersonation",
+            "illegal",
+            "spam",
+            "intimate_image",
+            "other",
+        ),
     )
-    hub_report.add_argument("--details", help="What is wrong (at most 2,000 characters).")
+    hub_report.add_argument(
+        "--details", required=True, help="What is wrong (at most 2,000 characters)."
+    )
+    hub_report.add_argument(
+        "--good-faith",
+        action="store_true",
+        required=True,
+        help="Confirm that you believe in good faith this report is accurate and complete.",
+    )
     hub_report.set_defaults(func=cmd_hub_report)
     hub_trending = hub_sub.add_parser(
         "trending", help="List trending models.", description="List trending hub models."

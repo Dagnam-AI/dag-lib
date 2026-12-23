@@ -10,7 +10,7 @@ from dagnam._core.aio.base import redirect_location, refuse_second_redirect
 from dagnam._core.aio.base_stream import aread_error_prefix
 from dagnam._core.aio.dataset_upload import AsyncDatasetUploadMixin
 from dagnam._core.client.common import raise_for_hub, response_json_object
-from dagnam._core.client.dataset_upload import FileSource, fields
+from dagnam._core.client.dataset_upload import FileSource
 from dagnam._core.client.hub import (
     TERMS_CHANGED,
     check_format,
@@ -258,12 +258,12 @@ class AsyncHubMixin(AsyncDatasetUploadMixin):
         return await self._hub("GET", v2("/hub/models/drafts"), params=page_params(limit, cursor))
 
     async def report_hub_model(
-        self, model_id: str, reason: str, *, details: str | None = None
+        self, model_id: str, reason: str, *, details: str, good_faith: bool
     ) -> JsonObject:
         return await self._hub(
             "POST",
             model(model_id) + "/report",
             model_id,
-            body=fields(reason=reason, details=details),
+            body={"reason": reason, "details": details, "good_faith": good_faith},
             keyed=True,
         )

@@ -280,8 +280,9 @@ def test_drafts_and_report(client: DagnamClient, rmock: RequestsMocker) -> None:
     rmock.get(ROOT + "/drafts?cursor=c", status_code=200, json={"items": []})
     assert client.list_hub_drafts(cursor="c") == {"items": []}
     rmock.post(ROOT + "/m/report", status_code=201, json={"id": "r"})
-    assert client.report_hub_model("m", "spam") == {"id": "r"}
-    assert rmock.last_request.json() == {"reason": "spam"}
+    sent = client.report_hub_model("m", "spam", details="d", good_faith=True)
+    assert sent == {"id": "r"}
+    assert rmock.last_request.json() == {"reason": "spam", "details": "d", "good_faith": True}
 
 
 def test_boolean_filters_are_sent_lower_case(client: DagnamClient, rmock: RequestsMocker) -> None:
@@ -334,7 +335,11 @@ def test_a_refusal_is_the_typed_error(
         ("", lambda c: c.create_hub_model({}), True),
         ("/m/versions", lambda c: c.create_hub_model_version("m", {"version": "1.0.0"}), True),
         ("/m/use-in-studio", lambda c: c.use_hub_model_in_studio("m"), True),
-        ("/m/report", lambda c: c.report_hub_model("m", "spam"), True),
+        (
+            "/m/report",
+            lambda c: c.report_hub_model("m", "spam", details="d", good_faith=True),
+            True,
+        ),
         ("/m/finalize", lambda c: c.finalize_hub_model("m"), False),
         ("/m/files/from-training", lambda c: c.add_file_from_training("m", "j"), False),
     ],

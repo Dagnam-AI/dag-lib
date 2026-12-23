@@ -427,5 +427,16 @@ def test_hub_all_walks_every_page(run_cli: CliRunner, capsys: StrCapture) -> Non
 
 def test_hub_report(run_cli: CliRunner) -> None:
     with mock.patch("dagnam.hub.report", return_value={"id": "r"}) as m:
-        assert run_cli(["hub", "report", "m1", "--reason", "spam"]) == 0
-    m.assert_called_once_with("m1", "spam", details=None)
+        argv = ["hub", "report", "m1", "--reason", "intimate_image", "--details", "d"]
+        assert run_cli([*argv, "--good-faith"]) == 0
+    m.assert_called_once_with("m1", "intimate_image", details="d", good_faith=True)
+
+
+@pytest.mark.parametrize("given", [["--details", "d"], ["--good-faith"]], ids=["faith", "details"])
+def test_hub_report_needs_details_and_the_good_faith_statement(
+    run_cli: CliRunner, given: list[str]
+) -> None:
+    with mock.patch("dagnam.hub.report") as m, pytest.raises(SystemExit) as raised:
+        run_cli(["hub", "report", "m1", "--reason", "spam", *given])
+    assert raised.value.code == 2
+    m.assert_not_called()

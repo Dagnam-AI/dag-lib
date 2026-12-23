@@ -401,12 +401,12 @@ class HubClientMixin(DatasetUploadMixin):
         return self._hub("GET", v2("/hub/models/drafts"), params=page_params(limit, cursor))
 
     def report_hub_model(
-        self, model_id: str, reason: str, *, details: str | None = None
+        self, model_id: str, reason: str, *, details: str, good_faith: bool
     ) -> JsonObject:
         return self._hub(
             "POST",
             model(model_id) + "/report",
             model_id,
-            body=fields(reason=reason, details=details),
+            body={"reason": reason, "details": details, "good_faith": good_faith},
             keyed=True,
         )

@@ -177,6 +177,11 @@ class TestLicence:
         payload = _sent(client)
         assert (payload["license"], payload["license_name"]) == ("gemma", "Gemma terms")
 
+    def test_the_qwen_research_licence_is_sent(self, tmp_path: Path) -> None:
+        client, files = client_and_files(tmp_path)
+        _design(client, files=files, license="qwen-research")
+        assert _sent(client)["license"] == "qwen-research"
+
     def test_an_unknown_licence_is_refused_and_lists_the_known_ones(self, tmp_path: Path) -> None:
         client, files = client_and_files(tmp_path)
         with pytest.raises(ValueError, match=r"cc-by-2\.0.*mit, apache2"):

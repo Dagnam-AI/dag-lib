@@ -416,18 +416,22 @@ def report(
     model_id: str,
     reason: str,
     *,
-    details: Optional[str] = None,
+    details: str,
+    good_faith: bool,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
     """Report a model to staff.
 
-    ``reason`` is ``malicious``, ``licence``, ``impersonation``, ``illegal``, ``spam`` or
-    ``other``. The platform takes a report from a signed-in session, not an API key.
+    ``reason`` is ``malicious``, ``licence``, ``impersonation``, ``illegal``, ``spam``,
+    ``intimate_image`` or ``other``; ``details`` says what is wrong (required, at most 2,000
+    characters). ``good_faith=True`` is the reporter's own confirmation of a good-faith belief
+    that the report is accurate and complete; the platform refuses a report without it. The
+    platform takes a report from a signed-in session, not an API key.
     """
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.report_hub_model(str(model_id), reason, details=details)
+    return resolved.report_hub_model(str(model_id), reason, details=details, good_faith=good_faith)
 
 
 def add_review(

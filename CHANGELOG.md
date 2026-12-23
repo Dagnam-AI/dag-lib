@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Hub publishing accepts the `qwen-research` licence (no commercial use).
+- A Hub report takes the reason `intimate_image`, for an intimate image shared without consent.
+
+### Changed
+
+- **A Hub report needs details and a good-faith confirmation.** `dagnam.hub.report` and
+  `report_hub_model` on both clients take required `details` and `good_faith` arguments, with no
+  defaults, and `dagnam hub report` takes `--details` and `--good-faith`. The platform refuses a
+  report without them.
+
 ## [0.26.0rc2] - 2026-12-22
 
 ### Added

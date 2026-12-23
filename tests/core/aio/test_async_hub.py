@@ -299,8 +299,13 @@ async def test_drafts_and_report(client: AsyncDagnamClient, mock: RespxMockRoute
     mock.get(ROOT + "/drafts?cursor=c").mock(return_value=httpx.Response(200, json={"items": []}))
     assert await client.list_hub_drafts(cursor="c") == {"items": []}
     route = mock.post(ROOT + "/m/report").mock(return_value=httpx.Response(201, json={"id": "r"}))
-    assert await client.report_hub_model("m", "spam") == {"id": "r"}
-    assert json.loads(route.calls[-1].request.content) == {"reason": "spam"}
+    sent = await client.report_hub_model("m", "spam", details="d", good_faith=True)
+    assert sent == {"id": "r"}
+    assert json.loads(route.calls[-1].request.content) == {
+        "reason": "spam",
+        "details": "d",
+        "good_faith": True,
+    }
 
 
 def _one_file(mock: RespxMockRouter, checksum: str | None = None) -> None:
