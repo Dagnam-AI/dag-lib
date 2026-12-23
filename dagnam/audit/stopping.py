@@ -111,7 +111,7 @@ def _by_hand(state: AuditState) -> list[str]:
     ]
     runs += [
         "a training run whose create got no answer, if it reached the platform (`dagnam audit"
-        " cancel` finds and stops it)"
+        " cancel` stops it if it carries this audit's id, and names any other)"
         for step in state.all_steps()
         if is_lost(step)
     ]

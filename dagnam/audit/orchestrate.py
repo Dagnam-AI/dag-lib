@@ -27,6 +27,7 @@ import uuid
 
 from dagnam.audit.candidates import CANDIDATES
 from dagnam.audit.claims import ClaimError, claim_halt_detail, claim_recorded
+from dagnam.audit.lost_run import is_lost
 from dagnam.audit.preflight import PlatformTooOldError, check_platform
 from dagnam.audit.publish import Publisher, installed_version, silent
 from dagnam.audit.secrets import SecretStore
@@ -196,9 +197,9 @@ def plan_credits(
             step = state.workloads.get(workload_id, {}).get(spec.kind, StepState())
             if step.scored or step.error is not None:
                 continue
-            total += replay + (
-                spec.training_credits_max if step.run_id is step.training_job_id is None else 0
-            )
+            # A lost run is already counted at its ceiling in what was spent.
+            unsent = step.run_id is step.training_job_id is None and not is_lost(step)
+            total += replay + (spec.training_credits_max if unsent else 0)
     return math.ceil(total / PLAN_ROUNDING) * PLAN_ROUNDING
 
 

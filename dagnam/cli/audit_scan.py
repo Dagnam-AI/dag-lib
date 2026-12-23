@@ -98,9 +98,14 @@ def retired_notice(pairs: Sequence[tuple[str, str]], audit_dir: Path) -> list[st
     """What is still going among the retired candidates, and the command that stops it."""
     if not pairs:
         return []
+    unsure = any(kind in (UNANSWERED, UNANSWERED_RUN) for kind, _ in pairs)
+    state = "may be live and billed" if unsure else "are still live and still billed"
     return [
-        f"warning: {len(pairs)} retired run(s) or endpoint(s) are still live and still billed:",
-        *(f"  {kind} {item_id}" for kind, item_id in pairs),
+        f"warning: {len(pairs)} retired run(s) or endpoint(s) {state}:",
+        *(
+            f"  {kind}{' of dataset version' if kind == UNANSWERED_RUN else ''} {item_id}"
+            for kind, item_id in pairs
+        ),
         f"Stop them: dagnam audit cancel {audit_dir}",
         *(
             ["An unanswered create has no id here: that cancel says how to find and delete it."]

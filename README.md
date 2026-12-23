@@ -646,10 +646,17 @@ refused) removes nothing local and exits 1; the next delete asks again.
 If a training run's create was never answered (a Ctrl+C or a lost connection while it was being
 submitted), the run may exist and be billing although no id of it reached this machine. The next
 `dagnam audit run` looks in the audit's project for a fine-tuning job on that candidate's dataset
-version and follows it instead of submitting again, however long ago it was asked; it submits only
-when none is listed. `audit cancel` and `audit delete` find the job the same way and stop or delete
-it with the rest. If more than one job matches, none is taken: each is named, and the command goes
-on once you have deleted the ones you do not want.
+version. It follows the job that carries this audit's id instead of submitting again, however long
+ago it was asked, and it submits only when no run of that version is listed. `audit cancel` and
+`audit delete` find that job the same way and stop or delete it with the rest.
+
+A run of that version **without this audit's id** may be one you started yourself, so dagnam never
+takes, cancels or deletes it; it only names it. `audit run` then stops there, `audit cancel` shows
+it as `blocked`, and `audit delete` deletes nothing until you either delete the run yourself
+(`dagnam training cancel <id>`, `dagnam training delete <id>`) or pass `--unanswered-dealt-with`,
+which deletes the rest and leaves the run as it is. A `--local-only` audit's runs carry no id, so
+all of them are only named. If `audit cancel` finds no run listed yet, it says so and exits 1: run
+it again in a minute.
 
 If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
 made), the endpoint may exist and be billing although no id of it reached this machine. The next

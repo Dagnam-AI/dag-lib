@@ -351,8 +351,9 @@ def register_audit(subparsers: SubParsersAction) -> None:
         "--unanswered-dealt-with",
         action="store_true",
         help=(
-            "You found and deleted every endpoint whose create got no answer (the delete names"
-            " them): go on with the rest. Nothing is deleted while one is still listed. Check"
+            "You dealt with every create that got no answer (the delete names them): go on with"
+            " the rest. Nothing is deleted while such an endpoint is still listed. A training run"
+            " without this audit's id is left as it is, never cancelled or deleted. Check"
             " `dagnam whoami` first."
         ),
     )

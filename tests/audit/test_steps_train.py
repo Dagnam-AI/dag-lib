@@ -118,9 +118,10 @@ def test_a_submit_interrupted_after_the_platform_took_it_makes_no_second_run(
 ) -> None:
     """Ctrl+C between the platform committing the run and ``state.json`` recording it.
 
-    The real client against the platform's own replay rule. A run the job list shows is taken
-    as that job and nothing is sent again, however long ago it was asked. One it does not show
-    yet is asked again, under the same content key, and the platform replays it.
+    The real client against the platform's own replay rule. A run the job list shows with this
+    audit's id is taken as that job and nothing is sent again, however long ago it was asked.
+    One it does not show yet is asked again, under the same content key, and the platform
+    replays it.
     """
     started: list[str | None] = []
     cache: dict[str | None, JsonObject] = {}
@@ -134,7 +135,13 @@ def test_a_submit_interrupted_after_the_platform_took_it_makes_no_second_run(
         cache[key] = {"run_id": f"run-{len(started)}", "training_job_id": "job-1"}
         raise KeyboardInterrupt  # committed, cached, and the answer never arrives
 
-    job = {"id": "job-1", "status": "running", "inputs": [{"dataset_version_id": "ds-1-v2"}]}
+    job = {
+        "id": "job-1",
+        "status": "running",
+        "audit_id": "audit-1",
+        "inputs": [{"dataset_version_id": "ds-1-v2"}],
+    }
+    requests_mock.get("https://api.test/v2/audits/audit-1", json={"workloads": []})
     requests_mock.get("https://api.test/v2/registry/foundation-catalog", json={"items": BASES})
     requests_mock.post(
         "https://api.test/v2/training/foundation-runs", status_code=201, json=submit_route
@@ -155,6 +162,7 @@ def test_a_submit_interrupted_after_the_platform_took_it_makes_no_second_run(
         return client
 
     state = _ready()
+    state.audit_id = "audit-1"
     ctx = make_ctx(client=audit_client())
     with pytest.raises(KeyboardInterrupt):
         submit(state, ctx)

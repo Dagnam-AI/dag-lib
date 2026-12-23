@@ -2,6 +2,8 @@
 
 Within a day a repeated create replays the first run, later it makes a second paid one, so a
 marked candidate is never sent again while its project lists a run of its dataset version.
+Only a job carrying this audit's own ``audit_id`` is ever recorded, and so cancelled or deleted:
+any other run of that version may be one the user started by hand, and is only named.
 The job is all a rerun, ``audit cancel`` and ``audit delete`` need: its id stops and deletes
 it, and it answers the status, the charge and the pushed version.
 """
@@ -12,7 +14,7 @@ from typing import Any, Protocol
 
 from dagnam._core.exceptions import DagnamError
 from dagnam._core.pagination import iter_items
-from dagnam._types import JsonObject, QueryValue
+from dagnam._types import JsonObject, JsonValue, QueryValue
 from dagnam.audit.receipt_rows import NOT_ANSWERED, blocked
 from dagnam.audit.state import AuditState, StepState
 
@@ -21,10 +23,14 @@ RUN_REQUESTED = "requested"
 
 
 class JobListClient(Protocol):
-    """The one client method that finds a lost run."""
+    """The client methods that find a lost run."""
 
     def list_training_jobs(self, **filters: QueryValue) -> JsonObject:
         """``GET /v2/training/jobs``, one page."""
+        ...
+
+    def get_audit(self, audit_id: str) -> JsonObject:
+        """``GET /v2/audits/{id}``: its ``status`` and workloads; the uniform 404 once deleted."""
         ...
 
 
@@ -33,17 +39,32 @@ def is_lost(step: StepState) -> bool:
     return step.run_status == RUN_REQUESTED and step.run_id is None and step.training_job_id is None
 
 
-def lost_jobs(client: JobListClient, state: AuditState, step: StepState) -> list[JsonObject]:
-    """The project's fine-tuning jobs on ``step``'s dataset version that no candidate records."""
+def lost_jobs(
+    client: JobListClient, state: AuditState, step: StepState
+) -> tuple[list[JsonObject], list[JsonObject]]:
+    """``(own, others)``: the fine-tuning jobs on ``step``'s dataset version that no candidate records.
+
+    ``own`` carry this audit's ``audit_id``, the one thing a run started by hand does not have;
+    a local-only audit has none. A tagged job the published audit names on another candidate is
+    the website's Retrain run, and is in neither list.
+    """
     taken = {other.training_job_id for other in state.all_steps()}
     listed = iter_items(
         lambda cursor: client.list_training_jobs(
             project_id=str(state.project_id), kind="foundation", cursor=cursor, limit=100
         )
     )
-    return [
-        job for job in listed if job.get("id") not in taken and _reads(job, str(step.version_id))
-    ]
+    own: list[JsonObject] = []
+    others: list[JsonObject] = []
+    for job in listed:
+        if job.get("id") in taken or not _reads(job, str(step.version_id)):
+            continue
+        tagged = state.audit_id is not None and job.get("audit_id") == state.audit_id
+        (own if tagged else others).append(job)
+    if own:
+        elsewhere = _named_elsewhere(client.get_audit(str(state.audit_id)), step)
+        own = [job for job in own if job.get("id") not in elsewhere]
+    return own, others
 
 
 def _reads(job: JsonObject, version_id: str) -> bool:
@@ -54,14 +75,23 @@ def _reads(job: JsonObject, version_id: str) -> bool:
     )
 
 
-def adopt_job(state: AuditState, step: StepState, job: JsonObject) -> None:
-    """Record ``job`` as ``step``'s run.
+def _named_elsewhere(audit: JsonObject, step: StepState) -> list[JsonValue]:
+    """The job ids the published audit names on a candidate that is not ``step``'s."""
+    workloads = audit.get("workloads")
+    named: list[JsonValue] = []
+    for workload in workloads if isinstance(workloads, list) else []:
+        candidates = workload.get("candidates") if isinstance(workload, dict) else None
+        named += [
+            candidate.get("training_job_id")
+            for candidate in (candidates if isinstance(candidates, list) else [])
+            if isinstance(candidate, dict) and candidate.get("id") != step.published_candidate_id
+        ]
+    return named
 
-    A job the platform did not tag with this audit (asked before it was published) joins
-    ``unclaimed_ids``, so ``audit cancel`` and ``audit delete`` handle it here.
-    """
-    job_id = str(job["id"])
-    step.training_job_id = job_id
+
+def adopt_job(step: StepState, job: JsonObject) -> None:
+    """Record ``job``, one of this audit's own (:func:`lost_jobs`), as ``step``'s run."""
+    step.training_job_id = str(job["id"])
     status = job.get("status")
     step.run_status = status if isinstance(status, str) else "queued"
     charged = job.get("charged_credits")
@@ -71,29 +101,56 @@ def adopt_job(state: AuditState, step: StepState, job: JsonObject) -> None:
     version = job.get("model_version_id")
     if isinstance(version, str):
         step.model_version_id = version
-    if state.audit_id is not None and job.get("audit_id") != state.audit_id:
-        state.unclaimed_ids.append(job_id)
 
 
 def several_runs(jobs: list[JsonObject]) -> str:
-    """Why none of several matching jobs is taken, and what to do about it."""
-    ids = ", ".join(str(job.get("id")) for job in jobs)
+    """Why none of several runs of this audit is taken, and what to do about it."""
     return (
         "the create of this training run got no answer and the project lists more than one run"
-        f" of its dataset version ({ids}), so dagnam cannot tell which is its own: cancel and"
-        " delete those you do not want (`dagnam training cancel <id>`, `dagnam training delete"
-        " <id>`), then run this again"
+        f" of this audit on its dataset version ({_ids(jobs)}), so dagnam cannot tell which to"
+        " follow: cancel and delete those you do not want (`dagnam training cancel <id>`,"
+        " `dagnam training delete <id>`), then run this again"
     )
 
 
-def adopt_lost_runs(client: JobListClient, state: AuditState) -> list[dict[str, Any]]:
-    """Give every lost run its job id before a cancel or a delete; the rows of those not named."""
+def not_this_audits(jobs: list[JsonObject]) -> str:
+    """Why a run without this audit's ``audit_id`` is only named, and what to do about it."""
+    return (
+        "the create of a training run got no answer, and the project lists a run of its dataset"
+        f" version that does not carry this audit's id ({_ids(jobs)}). It may be one you started"
+        " yourself, so dagnam does not take, cancel or delete it, and buys no second run while it"
+        " is listed. If you do not want it, run `dagnam training cancel <id>` and `dagnam training"
+        " delete <id>`. To keep it, `dagnam audit delete` with `--unanswered-dealt-with` deletes"
+        " the rest of the audit"
+    )
+
+
+def _ids(jobs: list[JsonObject]) -> str:
+    return ", ".join(str(job.get("id")) for job in jobs)
+
+
+NOT_LISTED_YET = (
+    "the create of a training run got no answer and no run of it is listed yet, so it may still"
+    " appear and bill: run `dagnam audit cancel` again in a minute"
+)
+
+
+def adopt_lost_runs(
+    client: JobListClient, state: AuditState, *, cancelling: bool = False, dealt_with: bool = False
+) -> list[dict[str, Any]]:
+    """Give every lost run of this audit's its job id before a cancel or a delete.
+
+    Returns the ``blocked`` rows of what it cannot name as its own. ``cancelling`` also reports a
+    run that is not listed yet; ``dealt_with`` is the caller's word about the runs without this
+    audit's id, which are then left alone and not reported. Several runs that all carry the id
+    need no row: the platform's own cancel and delete take each.
+    """
     rows: list[dict[str, Any]] = []
     for step in state.all_steps():
         if not is_lost(step):
             continue
         try:
-            found = lost_jobs(client, state, step)
+            own, others = lost_jobs(client, state, step)
         except DagnamError as exc:
             reason = (
                 "the create of a training run got no answer and the platform could not list the"
@@ -101,19 +158,28 @@ def adopt_lost_runs(client: JobListClient, state: AuditState) -> list[dict[str, 
             )
             rows.append(blocked("training_job", None, reason, NOT_ANSWERED))
             continue
-        if len(found) == 1:
-            adopt_job(state, step, found[0])
-        else:
-            rows += [blocked("training_job", job.get("id"), several_runs(found)) for job in found]
+        if len(own) == 1:
+            adopt_job(step, own[0])
+        elif own:
+            continue
+        elif others:
+            if not dealt_with:
+                rows += [
+                    blocked("training_job", job.get("id"), not_this_audits([job])) for job in others
+                ]
+        elif cancelling:
+            rows.append(blocked("training_job", None, NOT_LISTED_YET, NOT_ANSWERED))
     return rows
 
 
 __all__ = [
+    "NOT_LISTED_YET",
     "RUN_REQUESTED",
     "JobListClient",
     "adopt_job",
     "adopt_lost_runs",
     "is_lost",
     "lost_jobs",
+    "not_this_audits",
     "several_runs",
 ]

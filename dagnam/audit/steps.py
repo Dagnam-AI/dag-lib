@@ -207,10 +207,6 @@ class PlatformClient(JobListClient, Protocol):
         """``PATCH /v2/audits/{id}/candidates/{cid}``: one step of a candidate."""
         ...
 
-    def get_audit(self, audit_id: str) -> JsonObject:
-        """``GET /v2/audits/{id}``: its ``status``; the uniform 404 once it is deleted."""
-        ...
-
     def get_project(self, project_id: str) -> JsonObject:
         """``GET /v2/projects/{id}``: the project, with its ``owner_id``."""
         ...

@@ -15,11 +15,23 @@ from pathlib import Path
 
 from dagnam._core._retry import parse_retry_after
 from dagnam._core.client.deployments import create_may_stand
-from dagnam._core.exceptions import APIError, DagnamError, LROFailedError, QuotaExceededError
+from dagnam._core.exceptions import (
+    APIError,
+    AuthError,
+    DagnamError,
+    LROFailedError,
+    QuotaExceededError,
+)
 from dagnam._core.pagination import iter_items
 from dagnam._types import JsonMapping, JsonObject
 from dagnam.audit.candidates import CANDIDATES, CandidateKind
-from dagnam.audit.lost_run import RUN_REQUESTED, adopt_job, lost_jobs, several_runs
+from dagnam.audit.lost_run import (
+    RUN_REQUESTED,
+    adopt_job,
+    lost_jobs,
+    not_this_audits,
+    several_runs,
+)
 from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import (
     StepContext,
@@ -143,11 +155,23 @@ def _create_run(ctx: StepContext, payload: JsonObject) -> JsonObject:
             ctx.sleep(delay if delay is not None else CAPACITY_RETRY_DEFAULT_SECONDS)
 
 
+def _base_name(ctx: StepContext, job: JsonObject) -> str | None:
+    """The base a job trains from: its catalog name, or the id the job holds."""
+    config = job.get("config")
+    entry_id = config.get("base_catalog_entry_id") if isinstance(config, dict) else None
+    if not isinstance(entry_id, str):
+        return None
+    listed = iter_items(lambda cursor: ctx.client.list_foundation_catalog(cursor=cursor, limit=100))
+    entry = next((entry for entry in listed if entry.get("id") == entry_id), {})
+    return string_field(entry, "display_name") or entry_id
+
+
 def submit(state: AuditState, ctx: StepContext) -> AuditState:
     """Submit the recipe run for this candidate; done once it has a ``run_id`` or a job id.
 
     The candidate is marked on disk before the create is sent. A marked one with no id takes
-    the job its project lists instead of being sent again (:mod:`dagnam.audit.lost_run`).
+    the job of this audit its project lists instead of being sent again, and is not sent while
+    a run that may be it is listed (:mod:`dagnam.audit.lost_run`).
 
     Before submitting, the budget check projects this candidate at its own
     whole cost -- the most its run can charge plus its replay, one credit a
@@ -158,12 +182,13 @@ def submit(state: AuditState, ctx: StepContext) -> AuditState:
     if step.run_id is not None or step.training_job_id is not None:
         return state
     if step.run_status == RUN_REQUESTED:
-        found = lost_jobs(ctx.client, state, step)
-        if len(found) > 1:
-            raise DagnamError(several_runs(found))
-        if found:
-            adopt_job(state, step, found[0])
+        own, others = lost_jobs(ctx.client, state, step)
+        if len(own) == 1:
+            step.base = _base_name(ctx, own[0])
+            adopt_job(step, own[0])
             return state
+        if own or others:
+            raise DagnamError(several_runs(own) if own else not_this_audits(others))
         step.run_status = None  # the platform lists no run for that ask: ask again
     ceiling = _TRAINING_CEILING[ctx.spec.kind]
     if over_budget(state, ctx, ceiling + projected_replay(ctx.holdout_rows()), ctx.label):
@@ -195,9 +220,15 @@ def submit(state: AuditState, ctx: StepContext) -> AuditState:
             step.run_status = None
         state.halted = {"reason": "budget", "detail": str(exc), "next": ctx.label}
         return state
-    except APIError as exc:
-        if not create_may_stand(exc):
+    except AuthError as exc:
+        if not exc.after_unanswered:
             step.run_status = None
+        raise
+    except APIError as exc:
+        # While the create may stand, no error is recorded: a rerun has to look for the run.
+        if create_may_stand(exc):
+            raise
+        step.run_status = None
         if exc.status_code not in REJECTED_STATUS:
             raise
         step.error = f"rejected_preflight: {exc.message}"

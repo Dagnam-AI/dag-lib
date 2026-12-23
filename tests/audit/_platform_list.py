@@ -12,6 +12,8 @@ class ListsDeployments:
     listed: list[JsonObject]
     jobs: list[JsonObject]
     """The training jobs the job list answers; a fake with its own job read overrides it."""
+    candidates_named: list[JsonObject]
+    """The candidates the published audit's read names."""
 
     def list_training_jobs(self, **filters: QueryValue) -> JsonObject:
         items: list[JsonObject] = [
@@ -21,6 +23,11 @@ class ListsDeployments:
             and job.get("kind") == filters.get("kind")
         ]
         return {"items": [*items], "next_cursor": None}
+
+    def get_audit(self, audit_id: str) -> JsonObject:
+        """The published audit, naming in ``candidates`` what its workload's candidates hold."""
+        candidates: list[JsonObject] = getattr(self, "candidates_named", [])
+        return {"id": audit_id, "workloads": [{"candidates": [*candidates]}]}
 
     def get_training_job(self, job_id: str) -> JsonObject:
         for job in getattr(self, "jobs", []):

@@ -1,4 +1,4 @@
-"""A run whose create got no answer: found as a job, and never made twice."""
+"""A run whose create got no answer: found as a job, never made twice, and never anyone else's."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 from tests.audit._cleanup import FakeCleanup
 from tests.audit._platform import FakePlatform
 
-from dagnam._core.exceptions import APIError, DagnamError, QuotaExceededError
+from dagnam._core.exceptions import APIError, AuthError, DagnamError, QuotaExceededError
 from dagnam._types import JsonObject, QueryValue
 from dagnam.audit.candidates import CandidateKind
 from dagnam.audit.cleanup import cancel_audit, delete_audit
@@ -19,6 +19,7 @@ from dagnam.audit.lost_run import RUN_REQUESTED, adopt_lost_runs, is_lost
 from dagnam.audit.state import AuditState, StepState, load_state, save_state
 from dagnam.audit.steps import StepContext
 from dagnam.audit.steps_train import credits_spent, resolve_model_version, submit, wait_run
+from dagnam.cli.audit_scan import retired_notice
 
 
 def _job(job_id: str = "job-9", **fields: str | int | None) -> JsonObject:
@@ -27,6 +28,7 @@ def _job(job_id: str = "job-9", **fields: str | int | None) -> JsonObject:
         "project_id": "proj-1",
         "kind": "foundation",
         "status": "running",
+        "audit_id": "audit-1",
         "inputs": [{"dataset_version_id": "ds-1-v2"}],
         "credits_estimate_max": 100,
         "charged_credits": None,
@@ -34,7 +36,12 @@ def _job(job_id: str = "job-9", **fields: str | int | None) -> JsonObject:
     }
 
 
-def _lost(audit_id: str | None = None) -> AuditState:
+def _by_hand(job_id: str = "job-hand", **fields: str | int | None) -> JsonObject:
+    """A run the user started from the web on the audit's project and dataset version."""
+    return _job(job_id, audit_id=None, **fields)
+
+
+def _lost(audit_id: str | None = "audit-1") -> AuditState:
     state = AuditState(project_id="proj-1", audit_id=audit_id)
     state.workloads["w1"] = {
         CandidateKind.HEAD_TUNE: StepState(
@@ -51,7 +58,15 @@ def _step(state: AuditState) -> StepState:
 def test_a_rerun_takes_the_listed_job_and_follows_it_to_its_version(
     make_ctx: Callable[..., StepContext], platform: FakePlatform
 ) -> None:
-    platform.jobs = [_job(status="completed", charged_credits=7, model_version_id="mv-9")]
+    platform.jobs = [
+        _by_hand(),
+        _job(
+            status="completed",
+            charged_credits=7,
+            model_version_id="mv-9",
+        ),
+    ]
+    platform.jobs[1]["config"] = {"base_catalog_entry_id": "not-in-the-catalog"}
     ctx = make_ctx()
     state = submit(_lost(), ctx)
     state = resolve_model_version(wait_run(state, ctx), ctx)
@@ -59,6 +74,7 @@ def test_a_rerun_takes_the_listed_job_and_follows_it_to_its_version(
     assert platform.submits == 0
     assert (step.run_id, step.training_job_id, step.model_version_id) == (None, "job-9", "mv-9")
     assert step.training_cost_credits == 7.0
+    assert step.base == "not-in-the-catalog"
 
 
 def test_a_job_still_running_is_followed_by_its_job_reads(
@@ -81,12 +97,34 @@ def test_no_listed_job_means_the_run_is_asked_for_again(
     assert _step(state).run_id == "run-1"
 
 
-def test_several_listed_jobs_stop_the_run_and_nothing_is_sent(
+def test_the_websites_retrain_run_is_not_taken_as_the_candidates_own(
     make_ctx: Callable[..., StepContext], platform: FakePlatform
 ) -> None:
-    platform.jobs = [_job("job-8"), _job("job-9")]
+    client = _platform_with(_job())
+    client.candidates_named = [{"id": "cand-web", "origin": "web", "training_job_id": "job-9"}]
     state = _lost()
-    with pytest.raises(DagnamError, match="job-8, job-9"):
+    assert adopt_lost_runs(client, state) == []
+    assert is_lost(_step(state))
+
+
+@pytest.mark.parametrize(
+    ("audit_id", "jobs", "match"),
+    [
+        ("audit-1", [_job("job-8"), _job("job-9")], "job-8, job-9"),
+        ("audit-1", [_by_hand()], "may be one you started yourself"),
+        (None, [_by_hand()], "may be one you started yourself"),
+    ],
+)
+def test_a_run_that_cannot_be_told_apart_stops_the_rerun_and_nothing_is_sent(
+    make_ctx: Callable[..., StepContext],
+    platform: FakePlatform,
+    audit_id: str | None,
+    jobs: list[JsonObject],
+    match: str,
+) -> None:
+    platform.jobs = jobs
+    state = _lost(audit_id)
+    with pytest.raises(DagnamError, match=match):
         submit(state, make_ctx())
     assert platform.submits == 0
     assert is_lost(_step(state))
@@ -98,6 +136,7 @@ def test_several_listed_jobs_stop_the_run_and_nothing_is_sent(
         (APIError(500, "boom"), True),
         (APIError(422, "dataset too small"), False),
         (APIError(403, "verify your email"), False),
+        (AuthError("invalid or expired API key"), False),
         (QuotaExceededError("plan limit"), False),
     ],
 )
@@ -111,48 +150,91 @@ def test_the_mark_stays_only_when_the_create_may_stand(
     ctx = make_ctx()
     state = AuditState(project_id="proj-1")
     state.workloads["w1"] = {CandidateKind.HEAD_TUNE: StepState(version_id="ds-1-v2")}
-    with suppress(APIError):
+    with suppress(DagnamError):
         submit(state, ctx)
     assert is_lost(_step(state)) is kept
+
+
+@pytest.mark.parametrize("error", [APIError(422, "no"), AuthError("expired")])
+def test_a_refusal_after_an_unanswered_send_keeps_the_search_going(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, error: DagnamError
+) -> None:
+    error.after_unanswered = True
+    platform.submit_errors = [error]
+    ctx = make_ctx()
+    state = AuditState(project_id="proj-1")
+    state.workloads["w1"] = {CandidateKind.HEAD_TUNE: StepState(version_id="ds-1-v2")}
+    with pytest.raises(DagnamError):
+        submit(state, ctx)
+    assert is_lost(_step(state))
+    assert _step(state).error is None
 
 
 def test_a_lost_run_is_budgeted_at_its_ceiling() -> None:
     assert credits_spent(_lost()) > 0
 
 
-def _platform_with(job: JsonObject) -> FakeCleanup:
-    client = FakeCleanup(job=[str(job["id"])], dataset=["ds-1"], project=["proj-1"])
-    client.jobs = [job]
-    client.running = {str(job["id"])}
+def _platform_with(*jobs: JsonObject) -> FakeCleanup:
+    ids = [str(job["id"]) for job in jobs]
+    client = FakeCleanup(job=ids, dataset=["ds-1"], project=["proj-1"])
+    client.jobs = [*jobs]
+    client.running = set(ids)
     return client
 
 
-def test_a_cancel_stops_the_lost_run_of_an_unpublished_audit(tmp_path: Path) -> None:
-    save_state(tmp_path, _lost())
-    receipt = cancel_audit(tmp_path, _platform_with(_job()))
-    assert [(r["kind"], r["id"], r["status"]) for r in receipt["entries"]] == [
-        ("training_job", "job-9", "stopped")
+def _rows(receipt: object) -> list[tuple[str, str | None, str]]:
+    assert isinstance(receipt, dict)
+    return [(r["kind"], r["id"], r["status"]) for r in receipt["entries"]]
+
+
+def _touched(client: FakeCleanup, job_id: str) -> list[str]:
+    """The calls that stop or delete ``job_id``."""
+    return [
+        call
+        for call, ids in client.call_log
+        if call in ("cancel_training_job", "bulk_delete_training_jobs") and job_id in ids
     ]
+
+
+def test_a_cancel_records_the_audits_lost_run_and_asks_the_platform(tmp_path: Path) -> None:
+    save_state(tmp_path, _lost())
+    cancel_audit(tmp_path, _platform_with(_job()))
     assert _step(load_state(tmp_path)).training_job_id == "job-9"
 
 
-def test_a_delete_names_the_lost_run_and_removes_it(tmp_path: Path) -> None:
+@pytest.mark.parametrize("audit_id", ["audit-1", None])
+@pytest.mark.parametrize("status", ["running", "completed"])
+def test_a_run_started_by_hand_on_the_same_version_is_never_cancelled_or_deleted(
+    tmp_path: Path, audit_id: str | None, status: str
+) -> None:
+    save_state(tmp_path, _lost(audit_id))
+    client = _platform_with(_by_hand(status=status, model_version_id="mv-hand"))
+    client.present["model"] = {"mv-hand"}
+
+    assert ("training_job", "job-hand", "blocked") in _rows(cancel_audit(tmp_path, client))
+    assert _rows(delete_audit(tmp_path, client)) == [("training_job", "job-hand", "blocked")]
+    assert client.present["dataset"] == {"ds-1"}
+    delete_audit(tmp_path, client, dealt_with=True)
+
+    assert _touched(client, "job-hand") == []
+    assert client.present["job"] == {"job-hand"}
+    assert client.present["model"] == {"mv-hand"}
+
+
+def test_a_delete_of_a_published_audit_leaves_tagged_runs_to_the_platform(tmp_path: Path) -> None:
     save_state(tmp_path, _lost())
-    client = _platform_with(_job(status="completed"))
-    client.running = set()
-    receipt = delete_audit(tmp_path, client)
-    assert ("training_job", "job-9", "deleted") in [
-        (r["kind"], r["id"], r["status"]) for r in receipt["entries"]
-    ]
+    client = _platform_with(_job("job-8"), _job("job-9"), _by_hand())
+    delete_audit(tmp_path, client)
+    assert ("delete_audit", "audit-1") in client.call_log
+    assert _touched(client, "job-hand") == []
 
 
-def test_an_untagged_job_of_a_published_audit_is_this_clients_to_remove() -> None:
-    state = _lost("audit-1")
-    assert adopt_lost_runs(_platform_with(_job(audit_id=None)), state) == []
-    assert state.unclaimed_ids == ["job-9"]
-    tagged = _lost("audit-1")
-    adopt_lost_runs(_platform_with(_job(audit_id="audit-1")), tagged)
-    assert tagged.unclaimed_ids == []
+@pytest.mark.parametrize("audit_id", ["audit-1", None])
+def test_a_cancel_says_when_no_run_is_listed_yet(tmp_path: Path, audit_id: str | None) -> None:
+    save_state(tmp_path, _lost(audit_id))
+    receipt = cancel_audit(tmp_path, _platform_with())
+    assert ("training_job", None, "blocked") in _rows(receipt)
+    assert "cancel` again in a minute" in str(receipt["entries"])
 
 
 class _Unlistable(FakeCleanup):
@@ -161,10 +243,19 @@ class _Unlistable(FakeCleanup):
         raise APIError(500, "boom")
 
 
-def test_a_delete_removes_nothing_while_a_lost_run_cannot_be_named(tmp_path: Path) -> None:
+@pytest.mark.parametrize("dealt_with", [False, True])
+def test_a_delete_removes_nothing_while_the_runs_cannot_be_listed(
+    tmp_path: Path, dealt_with: bool
+) -> None:
     save_state(tmp_path, _lost())
     client = _Unlistable(dataset=["ds-1"], project=["proj-1"])
-    receipt = delete_audit(tmp_path, client)
+    receipt = delete_audit(tmp_path, client, dealt_with=dealt_with)
     assert receipt["audit_status"] == "halted"
     assert [r["status"] for r in receipt["entries"]] == ["blocked"]
     assert client.present["dataset"] == {"ds-1"}
+
+
+def test_a_retired_unanswered_run_is_not_called_billed_for_certain() -> None:
+    lines = retired_notice([("unanswered_run", "ds-1-v2")], Path("audit"))
+    assert lines[0] == "warning: 1 retired run(s) or endpoint(s) may be live and billed:"
+    assert lines[1] == "  unanswered_run of dataset version ds-1-v2"

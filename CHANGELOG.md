@@ -37,10 +37,12 @@ below, and these changes made after 0.26.0rc2.
   `deploy_model_version` that came back without its body is read back.
 - **A training run whose create got no answer is no longer lost to an audit.** `dagnam audit run`
   marks the candidate before it submits, and a marked one takes the job its project lists for that
-  dataset version instead of submitting a second paid run (a rerun more than a day later used to).
-  `audit cancel` and `audit delete` find that job too and stop or delete it; when they cannot name
-  it (several match, or the list cannot be read) they show it as `blocked`, exit 1, and `audit
-  delete` deletes nothing.
+  dataset version with this audit's id, instead of submitting a second paid run (a rerun more than
+  a day later used to). `audit cancel` and `audit delete` find that job too and stop or delete it.
+  A run without this audit's id (your own, or any run of a `--local-only` audit) is never cancelled
+  or deleted: it is named, and `audit delete` deletes nothing until you delete it yourself or pass
+  `--unanswered-dealt-with`, which leaves it. A directory written by an older version has no mark:
+  look at the project's training runs before you rerun or delete such an audit.
 - **`dagnam audit cancel` and `dagnam audit delete` no longer pass over an endpoint whose create got
   no answer** (a Ctrl+C or a lost connection while it was being made). It may be billing and neither
   command has its id, so each now shows it as `blocked`, says how to find and delete it, and exits

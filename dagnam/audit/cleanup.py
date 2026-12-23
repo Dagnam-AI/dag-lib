@@ -313,8 +313,8 @@ def cancel_audit(
     was, with an ``audit blocked [not_answered]`` row (``on_missing`` is called on a 404, for the
     caller to say whose account that was). Unpublished: the recorded runs and endpoints are
     stopped here. Either way an endpoint whose create was never answered is a ``blocked`` row,
-    and a run whose create was never answered is first looked up as a job
-    (:func:`~dagnam.audit.lost_run.adopt_lost_runs`).
+    and a run whose create was never answered is first looked up as a job: it is stopped only if
+    it carries this audit's id (:func:`~dagnam.audit.lost_run.adopt_lost_runs`).
 
     Raises:
         AuditDeletedError: the directory holds a deleted audit.
@@ -322,7 +322,7 @@ def cancel_audit(
     state = load_state(audit_dir)
     if state.halted == DELETED_STATE:
         raise AuditDeletedError(f"{audit_dir} is a deleted audit: there is nothing to cancel")
-    lost = adopt_lost_runs(client, state)
+    lost = adopt_lost_runs(client, state, cancelling=True)
     receipt: Mapping[str, Any]
     if state.audit_id is None:
         receipt = cancel_unpublished(state, client)
@@ -379,8 +379,9 @@ def delete_audit(
     deleted, no receipt written, no file removed and the deployment keys kept; this function
     writes nothing to ``state.json`` before it.
 
-    A run whose create was never answered is first looked up as a job and deleted with the rest;
-    one that cannot be named is a ``blocked`` row and nothing is deleted.
+    A run whose create was never answered is first looked up as a job; only one carrying this
+    audit's id is deleted with the rest. A run of that dataset version without it is a ``blocked``
+    row and nothing is deleted, unless ``dealt_with``, which leaves that run as it is.
 
     Nothing is deleted either while an endpoint's create was never answered: it may be billing and
     no delete can name it, so each is a ``blocked`` row. ``dealt_with`` is the caller's word that
@@ -398,7 +399,7 @@ def delete_audit(
         receipt = {**deleted_elsewhere("delete"), "entries": forget_locally(audit_dir, state)}
         write_receipt(audit_dir, receipt)
         return receipt
-    rows = [] if assume_gone else adopt_lost_runs(client, state)
+    rows = [] if assume_gone else adopt_lost_runs(client, state, dealt_with=dealt_with)
     rows += (
         still_listed_rows(state, client, audit_dir)
         if dealt_with
