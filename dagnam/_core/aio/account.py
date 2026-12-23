@@ -13,12 +13,13 @@ from dagnam._types import JsonObject
 
 
 class AsyncAccountMixin(WorkspacesMixin):
-    async def register(self, email: str, password: str) -> JsonObject:
+    async def register(self, email: str, password: str, *, age_16_or_older: bool) -> JsonObject:
+        """Create an account; ``age_16_or_older`` is the person's own confirmation."""
         return response_json_object(
             await self._request(
                 "POST",
                 "/v2/auth/register",
-                json={"email": email, "password": password},
+                json={"email": email, "password": password, "age_16_or_older": age_16_or_older},
                 headers={"Accept": "application/json"},
                 raise_for=raise_for_generic,
             )

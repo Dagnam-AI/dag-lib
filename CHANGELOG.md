@@ -33,6 +33,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Creating an account needs a confirmation that the person is 16 or older.** `register` on
+  `dagnam.account`, `DagnamClient` and `AsyncDagnamClient` takes a required `age_16_or_older`
+  argument, with no default, and sends it. `dagnam register` asks before the email, or takes
+  `--age-16-or-older`; without a terminal and without the flag it stops and sends nothing.
+
 - A built-in dataset stored as a table is read like an uploaded table: text is tokenized, class
   names are encoded, and the train, validation and test rows are separate. Before, such a dataset
   failed on its first batch and its test split held the training rows. Built-in arrays, folders

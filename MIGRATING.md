@@ -43,12 +43,14 @@ store the new ids. This includes ids written into config files, scripts and audi
 - `register` creates the account and no longer mints an API key. `login_for_bootstrap` and the
   calls that create or change API keys are removed; use Settings in the web app. Verify your email,
   then run `dagnam login`.
+- `register` needs the person's confirmation that they are 16 or older: `age_16_or_older=True` in
+  Python; `dagnam register` asks, or takes `--age-16-or-older` where it cannot ask.
 - A key reads a domain only with that domain's read scope, and works in the workspace that issued
   it.
 
 ```python
 # after
-dagnam.account.register("you@example.com", "a long password")
+dagnam.account.register("you@example.com", "a long password", age_16_or_older=True)
 ```
 
 ## Lists are pages

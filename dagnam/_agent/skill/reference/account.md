@@ -4,7 +4,7 @@ Identity, plan, usage, quota, and local config.
 
 ## CLI
 - `dagnam login [--key | --no-browser] [--api-url URL] [--training-metrics-path PATH]` — interactive: authenticate and save credentials. (Tell the user to run this themselves; never fabricate a key.)
-- `dagnam register` creates an account. Verify your email and run `dagnam login`.
+- `dagnam register [--age-16-or-older]` creates an account. It asks whether the person is 16 or older; without a terminal it needs the flag. Pass the flag only when the user has said so. Verify your email and run `dagnam login`.
 - `dagnam whoami [--json]` shows your plan, workspace, credential kind and email when available.
 - `dagnam workspace list [--json]` lists memberships. A key sees its own workspace.
 - `dagnam plans [--json]` lists public plans without credentials.
@@ -18,6 +18,7 @@ Identity, plan, usage, quota, and local config.
 - `dagnam config unset <key>` — unset a supported config value.
 
 ## SDK (`import dagnam`)
+- `dagnam.account.register(email, password, age_16_or_older=True)` creates an account. `age_16_or_older` has no default: pass `True` only when the person has confirmed it.
 - `dagnam.account.entitlements() -> dict` — plan (`plan.display_name` / `plan.code`) and `limits` (a list of `{key, current, limit}`). Use this to surface cost/quota impact in the guardrail.
 - `dagnam.account.credits()` returns available, balance, held, included and purchased credits. Use `credit_history(cursor=None, limit=None)` for the ledger and `usage(from_=None, to=None, meter=None, cursor=None, limit=None)` for metered use; both return `{items, next_cursor}`.
 - `dagnam.account.workspaces()` and `dagnam.account.plans()` return pages.

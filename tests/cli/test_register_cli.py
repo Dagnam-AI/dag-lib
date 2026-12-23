@@ -46,7 +46,9 @@ def test_register_empty_email_aborts(tmp_path: Path, monkeypatch: PytestMonkeyPa
     getpass_func, input_func = _prompts("   ", "Secret123!")
     with pytest.raises(SystemExit):
         register_mod.cmd_register(
-            argparse.Namespace(api_url=None), getpass_func=getpass_func, input_func=input_func
+            argparse.Namespace(api_url=None, age_16_or_older=True),
+            getpass_func=getpass_func,
+            input_func=input_func,
         )
 
 
@@ -55,7 +57,9 @@ def test_register_empty_password_aborts(tmp_path: Path, monkeypatch: PytestMonke
     getpass_func, input_func = _prompts("a@b.c", "")
     with pytest.raises(SystemExit):
         register_mod.cmd_register(
-            argparse.Namespace(api_url=None), getpass_func=getpass_func, input_func=input_func
+            argparse.Namespace(api_url=None, age_16_or_older=True),
+            getpass_func=getpass_func,
+            input_func=input_func,
         )
 
 
@@ -66,7 +70,9 @@ def test_register_password_mismatch_aborts_without_echoing(
     getpass_func, input_func = _prompts("a@b.c", "Secret123!", "Different456!")
     with pytest.raises(SystemExit):
         register_mod.cmd_register(
-            argparse.Namespace(api_url=None), getpass_func=getpass_func, input_func=input_func
+            argparse.Namespace(api_url=None, age_16_or_older=True),
+            getpass_func=getpass_func,
+            input_func=input_func,
         )
     captured = capsys.readouterr()
     assert "Secret123!" not in captured.out + captured.err
@@ -88,7 +94,9 @@ def test_register_400_email_exists_surfaces_clear_error(
     getpass_func, input_func = _prompts("a@b.c", "Secret123!")
     with mock.patch("dagnam.account", fake), pytest.raises(SystemExit):
         register_mod.cmd_register(
-            argparse.Namespace(api_url=None), getpass_func=getpass_func, input_func=input_func
+            argparse.Namespace(api_url=None, age_16_or_older=True),
+            getpass_func=getpass_func,
+            input_func=input_func,
         )
     err = capsys.readouterr().err
     assert "Registration failed" in err
@@ -104,7 +112,9 @@ def test_register_403_prints_email_verification_guidance(
     getpass_func, input_func = _prompts("a@b.c", "Secret123!")
     with mock.patch("dagnam.account", fake), pytest.raises(SystemExit):
         register_mod.cmd_register(
-            argparse.Namespace(api_url=None), getpass_func=getpass_func, input_func=input_func
+            argparse.Namespace(api_url=None, age_16_or_older=True),
+            getpass_func=getpass_func,
+            input_func=input_func,
         )
     err = capsys.readouterr().err
     assert "email verification" in err
@@ -124,7 +134,9 @@ def test_register_403_without_verification_surfaces_server_reason(
     getpass_func, input_func = _prompts("a@b.c", "Secret123!")
     with mock.patch("dagnam.account", fake), pytest.raises(SystemExit):
         register_mod.cmd_register(
-            argparse.Namespace(api_url=None), getpass_func=getpass_func, input_func=input_func
+            argparse.Namespace(api_url=None, age_16_or_older=True),
+            getpass_func=getpass_func,
+            input_func=input_func,
         )
     err = capsys.readouterr().err
     assert "Registration failed" in err
@@ -142,7 +154,9 @@ def test_register_401_login_autherror_surfaces_clear_error(
     getpass_func, input_func = _prompts("a@b.c", "Secret123!")
     with mock.patch("dagnam.account", fake), pytest.raises(SystemExit):
         register_mod.cmd_register(
-            argparse.Namespace(api_url=None), getpass_func=getpass_func, input_func=input_func
+            argparse.Namespace(api_url=None, age_16_or_older=True),
+            getpass_func=getpass_func,
+            input_func=input_func,
         )
     err = capsys.readouterr().err
     assert "Registration failed" in err
@@ -157,10 +171,58 @@ def test_register_wires_top_level_command(
     monkeypatch.setattr("builtins.input", input_func)
     fake = SimpleNamespace(register=mock.Mock(return_value={"id": "1"}))
     with mock.patch("dagnam.account", fake):
-        exit_code = run_cli(["register"])
+        exit_code = run_cli(["register", "--age-16-or-older"])
     assert exit_code == 0
-    fake.register.assert_called_once_with("a@b.c", "Secret123!", api_url=None)
+    fake.register.assert_called_once_with("a@b.c", "Secret123!", age_16_or_older=True, api_url=None)
     out = capsys.readouterr().out
     assert "verify" in out.lower()
     assert "dagnam login" in out
     assert not (tmp_path / ".dagnam" / "config.json").exists()
+
+
+# ------------------------------------------------------------- age confirmation
+
+
+def _terminal(monkeypatch: PytestMonkeyPatch, *, tty: bool) -> None:
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: tty))
+
+
+@pytest.mark.parametrize("answer", ["y", " YES "])
+def test_register_asks_the_age_and_sends_the_yes(
+    monkeypatch: PytestMonkeyPatch, answer: str
+) -> None:
+    _terminal(monkeypatch, tty=True)
+    prompts: list[str] = []
+    answers = iter([answer, "a@b.c"])
+
+    def _input(prompt: str) -> str:
+        prompts.append(prompt)
+        return next(answers)
+
+    fake = SimpleNamespace(register=mock.Mock(return_value={"id": "1"}))
+    with mock.patch("dagnam.account", fake):
+        register_mod.cmd_register(
+            argparse.Namespace(api_url=None, age_16_or_older=False),
+            getpass_func=lambda _prompt: "Secret123!",
+            input_func=_input,
+        )
+    assert prompts[0] == "Are you 16 or older? [y/N] "
+    fake.register.assert_called_once_with("a@b.c", "Secret123!", age_16_or_older=True, api_url=None)
+
+
+@pytest.mark.parametrize(("tty", "answer"), [(True, ""), (True, "n"), (False, "y")])
+def test_register_without_the_age_confirmation_sends_nothing(
+    monkeypatch: PytestMonkeyPatch, capsys: StrCapture, tty: bool, answer: str
+) -> None:
+    _terminal(monkeypatch, tty=tty)
+    fake = SimpleNamespace(register=mock.Mock())
+    with mock.patch("dagnam.account", fake), pytest.raises(SystemExit):
+        register_mod.cmd_register(
+            argparse.Namespace(api_url=None, age_16_or_older=False),
+            getpass_func=lambda _prompt: "Secret123!",
+            input_func=lambda _prompt: answer,
+        )
+    fake.register.assert_not_called()
+    err = capsys.readouterr().err
+    assert "Confirm that you are 16 or older to create an account." in err
+    assert ("--age-16-or-older" in err) is not tty

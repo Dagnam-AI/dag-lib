@@ -37,14 +37,17 @@ def raise_for_profile(resp: ResponseLike) -> None:
 
 
 class AccountClientMixin(WorkspacesMixin):
-    def register(self, email: str, password: str) -> JsonObject:
-        """Create an account without sending a credential."""
+    def register(self, email: str, password: str, *, age_16_or_older: bool) -> JsonObject:
+        """Create an account without sending a credential.
+
+        ``age_16_or_older`` is the person's own confirmation; the platform refuses without it.
+        """
         url = f"{self.api_url}/v2/auth/register"
         try:
             resp = requests.request(
                 "POST",
                 url,
-                json={"email": email, "password": password},
+                json={"email": email, "password": password, "age_16_or_older": age_16_or_older},
                 timeout=DEFAULT_TIMEOUT,
                 allow_redirects=ALLOW_REDIRECTS,
             )

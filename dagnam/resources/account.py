@@ -23,9 +23,15 @@ from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject, ensure_json_array, ensure_json_object
 
 
-def register(email: str, password: str, *, api_url: str | None = None) -> JsonObject:
-    """Register without signing in. Verify the email before login."""
-    return DagnamClient(get_api_url(override=api_url), "").register(email, password)
+def register(
+    email: str, password: str, *, age_16_or_older: bool, api_url: str | None = None
+) -> JsonObject:
+    """Register without signing in. Verify the email before login.
+
+    Pass ``age_16_or_older=True`` only when the person has confirmed they are 16 or older.
+    """
+    client = DagnamClient(get_api_url(override=api_url), "")
+    return client.register(email, password, age_16_or_older=age_16_or_older)
 
 
 def entitlements(
