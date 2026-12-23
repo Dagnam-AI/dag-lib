@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from tests.audit._cleanup import FakeCleanup
 
-from dagnam._core.exceptions import APIError
+from dagnam._core.exceptions import APIError, DeploymentNotFoundError
 from dagnam._types import JsonObject
 from dagnam.audit.never_served import (
     PAUSE_READS,
@@ -88,8 +88,9 @@ def test_a_pause_is_finished_only_when_the_endpoint_reads_off() -> None:
     assert len(waits) == PAUSE_READS - 1
 
 
-def test_an_endpoint_gone_after_a_pause_bills_nothing() -> None:
-    assert pause_unconfirmed(FakeCleanup(), "d1", _no_wait) is None
+def test_an_endpoint_gone_after_a_pause_is_said_gone_and_not_paused() -> None:
+    with pytest.raises(DeploymentNotFoundError):
+        pause_unconfirmed(FakeCleanup(), "d1", _no_wait)
 
 
 def test_a_pause_nobody_can_read_back_is_unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,7 +7,7 @@ from typing import override
 import pytest
 from tests.audit._cleanup import FakeCleanup, as_cleanup_client
 
-from dagnam._core.exceptions import APIError, DagnamError
+from dagnam._core.exceptions import APIError, DagnamError, DeploymentNotFoundError
 from dagnam._types import JsonObject
 from dagnam.audit import cleanup_kinds
 from dagnam.audit.cleanup_kinds import (
@@ -350,3 +350,19 @@ def test_a_pause_the_platform_only_accepted_is_not_reported_stopped(
     row = STOPS["deployment"](as_cleanup_client(platform), "d1")
 
     assert (row["status"], row["reason"]) == ("blocked", "not paused yet")
+
+
+def test_an_endpoint_deleted_while_it_was_being_paused_is_absent_not_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    platform = FakeCleanup(deployment=["d1"])
+    platform.statuses = {"d1": "running"}
+
+    def deleted(_client: object, deployment_id: str) -> str:
+        raise DeploymentNotFoundError(deployment_id)
+
+    monkeypatch.setattr(cleanup_kinds, "pause_unconfirmed", deleted)
+
+    row = STOPS["deployment"](as_cleanup_client(platform), "d1")
+
+    assert row["status"] == "already_absent"

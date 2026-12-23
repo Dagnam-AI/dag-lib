@@ -290,6 +290,26 @@ def test_wait_active_timeout_says_an_endpoint_it_could_not_shut_may_be_billing(
     assert "it may be billing" in str(step.error)
 
 
+def test_an_endpoint_deleted_while_it_was_being_paused_is_recorded_deleted(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def accepted(_deployment_id: str) -> None:
+        return None
+
+    def gone(deployment_id: str) -> None:
+        raise DeploymentNotFoundError(deployment_id)
+
+    platform.revision_final = "stuck"
+    monkeypatch.setattr(platform, "pause_deployment", accepted)
+    monkeypatch.setattr(platform, "get_deployment", gone)
+    ctx = make_ctx(deploy_timeout=5.0)
+
+    step = ctx.step(_served(_trained(), ctx))
+
+    assert step.deploy_status == "deleted"
+    assert str(step.error).endswith("it was deleted while it was being paused")
+
+
 def test_an_interrupt_at_the_keychain_leaves_the_endpoint_owed_a_claim(
     make_ctx: Callable[..., StepContext], monkeypatch: pytest.MonkeyPatch
 ) -> None:

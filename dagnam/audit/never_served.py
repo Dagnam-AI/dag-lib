@@ -47,7 +47,10 @@ def pause_unconfirmed(
     deployment_id: str,
     sleep: Callable[[float], None] = time.sleep,
 ) -> str | None:
-    """Why an accepted pause cannot be reported done; ``None`` once the endpoint is off or gone."""
+    """Why an accepted pause cannot be reported done; ``None`` once the endpoint reads off.
+
+    Raises ``DeploymentNotFoundError`` when it was deleted meanwhile: gone is not paused.
+    """
     for attempt in range(PAUSE_READS):
         if attempt:
             sleep(PAUSE_POLL)
@@ -55,7 +58,7 @@ def pause_unconfirmed(
             if client.get_deployment(deployment_id).get("status") in OFF_STATUSES:
                 return None
         except DeploymentNotFoundError:
-            return None
+            raise  # a DagnamError too, but an answer, not a failed read
         except DagnamError:
             continue
     return PAUSE_UNCONFIRMED

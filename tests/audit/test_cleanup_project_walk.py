@@ -77,12 +77,12 @@ def test_a_project_touched_during_the_walk_is_not_skipped(monkeypatch: pytest.Mo
 
 
 @pytest.mark.parametrize(
-    "totals", [[3, 2, 2], [2, 2, 3]], ids=["a project went between pages", "one came after"]
+    "totals", [[3, 2], [2, 2, 3, 3]], ids=["a project went between pages", "one came after"]
 )
 def test_a_total_that_moves_during_the_walk_raises_so_the_dataset_is_kept(
     monkeypatch: pytest.MonkeyPatch, totals: list[int]
 ) -> None:
-    """Two pages, then page 1 read again: a count that changed means one may have been missed."""
+    """Two pages, then both read again: a count that changed means one may have been missed."""
     platform = FakeCleanup()
     reads = iter(totals)
 
@@ -94,6 +94,47 @@ def test_a_total_that_moves_during_the_walk_raises_so_the_dataset_is_kept(
     monkeypatch.setattr(platform, "list_projects", list_projects)
 
     with pytest.raises(TypeError, match="changed while they were being listed"):
+        datasets_in_other_projects(as_cleanup_client(platform), None)
+
+
+def test_a_restore_and_a_delete_between_the_two_lists_raises(
+    monkeypatch: pytest.MonkeyPatch, platform: FakeCleanup
+) -> None:
+    """One project restored and another deleted leaves both counts as they were, and the
+    restored one in neither list that was read."""
+    live, gone = ["p-other"], ["p-holds-it"]
+    swapped = False
+
+    def page(ids: list[str]) -> JsonObject:
+        items: JsonArray = [{"id": i} for i in ids]
+        return {"items": items, "next_cursor": None, "total": len(ids)}
+
+    def list_projects(**_params: str | int) -> JsonObject:
+        return page(live)
+
+    def list_deleted(*, limit: int | None = None, cursor: str | None = None) -> JsonObject:
+        nonlocal swapped
+        if not swapped:
+            swapped = True
+            live[:], gone[:] = gone[:], live[:]
+        return page(gone)
+
+    monkeypatch.setattr(platform, "list_projects", list_projects)
+    monkeypatch.setattr(platform, "list_deleted_projects", list_deleted)
+
+    with pytest.raises(TypeError, match="changed while they were being listed"):
+        datasets_in_other_projects(as_cleanup_client(platform), None)
+
+
+def test_a_project_entry_that_is_not_an_object_raises(
+    monkeypatch: pytest.MonkeyPatch, platform: FakeCleanup
+) -> None:
+    def list_projects(**_params: str | int) -> JsonObject:
+        return {"items": ["p1"], "next_cursor": None, "total": 1}
+
+    monkeypatch.setattr(platform, "list_projects", list_projects)
+
+    with pytest.raises(TypeError, match="not an object"):
         datasets_in_other_projects(as_cleanup_client(platform), None)
 
 
@@ -147,7 +188,7 @@ def test_every_page_of_the_deleted_list_is_read(
     platform.project_datasets = {"gone-2": {"training": [{"id": "ds-far"}]}}
 
     assert datasets_in_other_projects(as_cleanup_client(platform), None) == {"ds-far"}
-    assert asked == [None, "2"]
+    assert asked == [None, "2", None, "2"]
 
 
 @pytest.mark.parametrize(

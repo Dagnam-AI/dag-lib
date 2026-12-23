@@ -390,7 +390,11 @@ def _stop_deployment(client: CleanupClient, deployment_id: str) -> dict[str, Any
         ):  # nothing runs: as the platform counts it
             return {**row, "status": STOPPED, "code": ALREADY_STOPPED}
         return blocked("deployment", deployment_id, _say(exc))
-    if why := pause_unconfirmed(client, deployment_id):
+    try:
+        why = pause_unconfirmed(client, deployment_id)
+    except DeploymentNotFoundError:
+        return {**row, "status": "already_absent"}
+    if why:
         return blocked("deployment", deployment_id, why)
     return {**row, "status": STOPPED}
 

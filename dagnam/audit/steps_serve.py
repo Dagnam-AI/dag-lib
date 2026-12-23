@@ -233,7 +233,11 @@ def _shut(ctx: StepContext, step: StepState, deployment_id: str) -> str:
         except DagnamError as exc:
             why = str(exc)
         else:
-            unconfirmed = pause_unconfirmed(ctx.client, deployment_id, ctx.sleep)
+            try:
+                unconfirmed = pause_unconfirmed(ctx.client, deployment_id, ctx.sleep)
+            except DeploymentNotFoundError:
+                step.deploy_status = DEPLOY_DELETED
+                return "it was deleted while it was being paused"
             if unconfirmed is None:
                 return "paused"
             return f"{unconfirmed}: run `dagnam audit cancel {ctx.audit_dir}`"

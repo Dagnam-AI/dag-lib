@@ -51,10 +51,8 @@ def _is_count(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _linked_in(
-    client: CleanupClient, own_project: str | None, *, deleted: bool
-) -> tuple[set[str], int]:
-    """The dataset ids one list's projects link (but ``own_project``'s), and that list's ``total``."""
+def _listed(client: CleanupClient, *, deleted: bool) -> tuple[set[str], int]:
+    """Every project id of one list, and that list's ``total``."""
     found: set[str] = set()
     first_total: int | None = None
     cursor: str | None = None
@@ -66,8 +64,7 @@ def _linked_in(
         for project in items:
             if not isinstance(project, dict):
                 raise TypeError("a project in the list was not an object")
-            if str(project["id"]) != own_project:
-                found |= _dataset_ids(client.get_project_datasets(str(project["id"])))
+            found.add(str(project["id"]))
         if cursor is None:
             return found, first_total
     raise TypeError(f"the owner has more than {PROJECT_PAGES} pages of projects")
@@ -82,15 +79,19 @@ def datasets_in_other_projects(client: CleanupClient, own_project: str | None) -
     :data:`PROJECT_PAGES` of each) and each one's datasets read. Whether a dataset is somebody's
     work is not a guess: any answer of the wrong shape (no ``items`` list, no ``next_cursor`` or
     integer ``total``, a role that is not a list, an entry with no id), a read that fails, a list
-    longer than the bound, and a list whose ``total`` is not the same on every page all raise, and
-    so does a live ``total`` that differs on a last read after both walks (a project was made,
-    deleted or restored meanwhile, so one may have been skipped). The caller keeps the dataset.
+    longer than the bound, and a list whose ``total`` is not the same on every page all raise.
+    Both lists are then read again: unless each holds the same projects as before, one was made,
+    deleted or restored meanwhile and may have been skipped, so that raises too. The caller keeps
+    the dataset.
     """
-    found, live_total = _linked_in(client, own_project, deleted=False)
-    in_deleted, _ = _linked_in(client, own_project, deleted=True)
-    if _project_page(client, None)[2] != live_total:
+    # ponytail: two reads are not one; only a link list on the dataset itself would be.
+    before = _listed(client, deleted=False), _listed(client, deleted=True)
+    found: set[str] = set()
+    for project_id in sorted((before[0][0] | before[1][0]) - {own_project}):
+        found |= _dataset_ids(client.get_project_datasets(project_id))
+    if (_listed(client, deleted=False), _listed(client, deleted=True)) != before:
         raise TypeError("the owner's projects changed while they were being listed")
-    return found | in_deleted
+    return found
 
 
 def _dataset_ids(grouped: JsonObject) -> set[str]:
