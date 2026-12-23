@@ -835,7 +835,12 @@ The hook is a safety net with limits:
   straight to the API (only the license acceptance route is checked), a resource module
   imported under another name (`from dagnam.resources import training as t`), or a quoted or
   variable word (`dagnam training "create"`, `--visibility $V`).
-- One `DAGNAM_CONFIRM=1` in front of any command on the line lets the whole line through.
+- `DAGNAM_CONFIRM=1` confirms the one command it is written in front of. Each further guarded
+  command (after `&&`, `;` or `|`, on a new line, or inside `$(...)`) needs its own, and a
+  guarded line the hook cannot split, such as one with an unclosed quote, is refused.
+- One program runs under one confirmation, however much it does: a script with two calls
+  (`python -c`, a here-document), a loop, `xargs` or `find -exec`. A string given to `bash -c`,
+  `sh -c`, `eval` or `ssh` is read as commands, and one prefix in front of it covers only one.
 - In Claude Code on Windows it covers only the Bash tool, with Git Bash installed. Without Git
   Bash, and for the PowerShell tool, nothing is blocked. Codex on Windows has not been tested.
 - A project whose `.claude/settings.json` sets `disableAllHooks` turns it off.

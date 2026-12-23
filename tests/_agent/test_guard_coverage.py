@@ -238,7 +238,7 @@ def _sdk_surface() -> set[str]:
 
 
 def _denied(command: str) -> bool:
-    return guardhook._COSTLY.search(command) is not None
+    return guardhook._blocked(command)
 
 
 def _call(qualified: str) -> str:
