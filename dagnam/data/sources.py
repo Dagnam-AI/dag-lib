@@ -232,14 +232,16 @@ def _load_native(source: PlanSource, dataset: DagnamDataset) -> LoadedSource:
             )
         _require_names(source, class_names)
         lookup = np.array([source.label_map[n] for n in class_names], dtype=np.int64)
-    train_count = len(train)
-    test_count = len(test) if test is not None else 0
-    rows: list[NativeRow] = [(train, i, lookup) for i in range(train_count)]
-    declared: Declared = {"train": list(range(train_count))}
-    if test is not None and test_count:
-        rows += [(test, i, lookup) for i in range(test_count)]
-        declared["test"] = list(range(train_count, train_count + test_count))
-    identities = [str(i) for i in range(train_count)] + [str(i) for i in range(test_count)]
+    rows: list[NativeRow] = []
+    declared: Declared = {}
+    identities: list[str] = []
+    val = cast("IndexedDataset | None", dataset.native_val)
+    for name, own in (("train", train), ("test", test), ("val", val)):
+        if own is None:
+            continue
+        declared[name] = list(range(len(rows), len(rows) + len(own)))
+        rows += [(own, i, lookup) for i in range(len(own))]
+        identities += [str(i) for i in range(len(own))]
     return LoadedSource(
         position=source.position,
         dataset=dataset,

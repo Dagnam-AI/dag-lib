@@ -167,19 +167,11 @@ def load_dataset(
         if table is not None:
             meta = table
         else:
-            try:
-                from dagnam.data.loaders.system import load_system_dataset
+            # No download fallback: the raw files would be split again by ratio,
+            # which mixes a dataset's published test rows into training.
+            from dagnam.data.loaders.system import load_system_dataset
 
-                return _finalize(load_system_dataset(meta, binding=binding), split)
-            except Exception as exc:
-                # Native resolution is the preferred path; if it fails (e.g. the
-                # framework library or tfds isn't installed) fall back to the
-                # server-side download below, but surface the real cause first.
-                logger.warning(
-                    "Native system-dataset load failed for %r; falling back to download: %s",
-                    dataset_id,
-                    exc,
-                )
+            return _finalize(load_system_dataset(meta, binding=binding), split)
 
     cache_dir_path: Path | None = Path(cache_dir) if cache_dir is not None else None
     cache_key = f"{dataset_id}@{version}" if version else dataset_id

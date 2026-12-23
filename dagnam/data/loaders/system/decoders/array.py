@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from dagnam.data.loaders.system.column_store import Column, ColumnStore
-from dagnam.data.loaders.system.decoders.base import DecodeError
+from dagnam.data.loaders.system.decoders.base import DecodeError, SplitNotDeclaredError
 
 
 class ArrayDecoder:
@@ -20,16 +20,18 @@ class ArrayDecoder:
         if not npz_files:
             raise DecodeError(f"array format: no .npz artifact in {artifact_dir}")
 
-        key_field = "key" if split == "train" else "test_key"
+        key_field = "key" if split == "train" else f"{split}_key"
+        specs = cast("dict[str, dict[str, Any]]", layout)
+        if split != "train" and not any(key_field in spec for spec in specs.values()):
+            raise SplitNotDeclaredError(split)
         columns: dict[str, Column] = {}
         # allow_pickle=False (the safe default): a server/author-supplied .npz is
         # untrusted, and object arrays deserialize through pickle — arbitrary code
         # execution inside np.load. Object-array columns raise ValueError on access
         # under this flag; we refuse them explicitly rather than run their pickle.
         with np.load(npz_files[0], allow_pickle=False) as data:
-            for column_name, raw_spec in layout.items():
-                spec = cast("dict[str, Any]", raw_spec)
-                key = spec.get(key_field) or spec.get("key")
+            for column_name, spec in specs.items():
+                key = spec.get(key_field)
                 if not isinstance(key, str):
                     raise DecodeError(f"array format: column {column_name!r} key {key!r} missing")
                 if spec.get("ragged"):

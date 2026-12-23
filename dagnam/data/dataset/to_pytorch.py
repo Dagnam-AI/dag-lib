@@ -15,6 +15,7 @@ from dagnam.data.dataset.hooks import (
     _with_collate,
     _wrap_collate,
 )
+from dagnam.data.dataset.native import require_split
 from dagnam.data.loaders.torch_utils import should_pin_memory
 
 if TYPE_CHECKING:
@@ -244,6 +245,7 @@ class PytorchDatasetMixin(DatasetMixinBase):
 
         native_train = self._native_train
         native_test = self._native_test
+        require_split(self.name, split, native_test)
 
         # Handle IMDB-style tuple datasets (numpy arrays)
         if isinstance(native_train, tuple):
@@ -265,7 +267,9 @@ class PytorchDatasetMixin(DatasetMixinBase):
             raise ValueError("No native PyTorch dataset is available")
 
         if split == "test":
-            ds = cast("Dataset[object]", native_test if native_test is not None else native_train)
+            ds = cast("Dataset[object]", native_test)
+        elif self.native_val is not None:
+            ds = cast("Dataset[object]", self.native_val if split == "val" else native_train)
         elif split == "val":
             train_dataset = cast("Sized", native_train)
             n_val = int(len(train_dataset) * val_ratio)

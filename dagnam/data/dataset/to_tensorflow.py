@@ -11,6 +11,7 @@ import numpy.typing as npt
 from dagnam._types import IndexedDataset, SupportsNumpy, TensorflowDataset, TensorflowModule
 from dagnam.data._polars_utils import clamp_token_ids, column_roles_from_binding
 from dagnam.data.dataset._typing import DatasetMixinBase
+from dagnam.data.dataset.native import require_split
 
 TensorflowMapFn = Callable[..., object]
 
@@ -70,6 +71,7 @@ class TensorflowDatasetMixin(DatasetMixinBase):
         native_test = self._native_test
         if native_train is None:
             raise ValueError("No native dataset is available")
+        require_split(self.name, split, native_test)
 
         if isinstance(native_train, tuple):
             # numpy tuple datasets (IMDB)
@@ -130,10 +132,16 @@ class TensorflowDatasetMixin(DatasetMixinBase):
             # only one batch is resident at a time. The binding/transform
             # ``map_fn`` still runs via ``ds.map`` below, exactly as before, and
             # the (lazy) pytorch path already worked this way.
-            source = native_test if (split == "test" and native_test is not None) else native_train
+            source = native_test if split == "test" else native_train
+            if split == "val" and self.native_val is not None:
+                source = self.native_val
             source_dataset = cast("IndexedDataset", source)
             total = len(source_dataset)
-            if split in ("train", "val") and native_test is not None:
+            # A val cut takes its rows out of train, with or without a test part.
+            cut = self.native_val is None and (
+                split == "val" or (split == "train" and val_ratio > 0)
+            )
+            if cut:
                 n_val = int(total * val_ratio)
                 rng = np.random.default_rng(seed)
                 order = rng.permutation(total)
@@ -223,8 +231,9 @@ class TensorflowDatasetMixin(DatasetMixinBase):
         native_train_tf = self.native_train_tf
         native_test_tf = self.native_test_tf
 
+        require_split(self.name, split, native_test_tf)
         if split == "test":
-            ds = native_test_tf if native_test_tf is not None else native_train_tf
+            ds = cast("TensorflowDataset", native_test_tf)
         elif split == "val":
             if native_train_tf is None:
                 raise ValueError("No native TF dataset available for 'val' split")
@@ -248,9 +257,6 @@ class TensorflowDatasetMixin(DatasetMixinBase):
                 cardinality = sum(1 for _ in native_train_tf)
             n_val = max(1, int(cardinality * val_ratio))
             ds = native_train_tf.skip(n_val)
-
-        if ds is None:
-            raise ValueError(f"No native TF dataset for split '{split}'")
 
         # Tokenize raw-text features: tfds text datasets (imdb_reviews,
         # wikitext) yield a tf.data of (string, label); an integer Embedding can't

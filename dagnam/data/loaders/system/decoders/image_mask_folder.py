@@ -12,6 +12,7 @@ from dagnam.data.loaders.system.decoders._helpers import (
     read_rgb,
     safe_subpath,
     spec_dict,
+    split_members,
     unpack_tar_once,
 )
 from dagnam.data.loaders.system.decoders.base import DecodeError
@@ -28,7 +29,6 @@ class ImageMaskFolderDecoder:
     """Decode paired image and mask files by matching basename."""
 
     def decode(self, artifact_dir: Path, layout: dict[str, object], split: str) -> ColumnStore:
-        del split
         root = _artifact_root(artifact_dir)
         image_spec = spec_dict(layout, "image")
         mask_name = next((name for name in layout if name != "image"), None)
@@ -60,6 +60,10 @@ class ImageMaskFolderDecoder:
 
         if not image_paths:
             raise DecodeError(f"image_mask_folder: no paired image/mask files under {root}")
+        names = [path.relative_to(image_dir).as_posix() for path in image_paths]
+        members = split_members(root, image_spec, names, split)
+        image_paths = [image_paths[i] for i in members]
+        mask_paths = [mask_paths[i] for i in members]
         return ColumnStore(
             {
                 "image": Column.lazy(image_paths, read_rgb),

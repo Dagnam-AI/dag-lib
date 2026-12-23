@@ -11,6 +11,7 @@ import numpy.typing as npt
 from dagnam._types import IndexedDataset, SupportsNumpy
 from dagnam.data._polars_utils import clamp_token_ids, column_roles_from_binding
 from dagnam.data.dataset._typing import DatasetMixinBase
+from dagnam.data.dataset.native import require_split
 
 if TYPE_CHECKING:
     import jax
@@ -83,6 +84,7 @@ class FlaxDatasetMixin(DatasetMixinBase):
         native_test = self._native_test
         if native_train is None:
             raise ValueError("No native dataset is available")
+        require_split(self.name, split, native_test)
 
         if isinstance(native_train, tuple):
             x_train, y_train = native_train
@@ -139,10 +141,16 @@ class FlaxDatasetMixin(DatasetMixinBase):
             # dataset length and shuffle the cheap index array; the per-batch
             # builder decodes only ``batch_size`` samples on access. Re-iterable,
             # so multi-epoch training works.
-            source = native_test if (split == "test" and native_test is not None) else native_train
+            source = native_test if split == "test" else native_train
+            if split == "val" and self.native_val is not None:
+                source = self.native_val
             source_dataset = cast("IndexedDataset", source)
             total = len(source_dataset)
-            if split in ("train", "val") and native_test is not None:
+            # A val cut takes its rows out of train, with or without a test part.
+            cut = self.native_val is None and (
+                split == "val" or (split == "train" and val_ratio > 0)
+            )
+            if cut:
                 n_val = int(total * val_ratio)
                 order = np.random.default_rng(seed).permutation(total)
                 indices = order[:n_val] if split == "val" else order[n_val:]
@@ -238,14 +246,13 @@ class FlaxDatasetMixin(DatasetMixinBase):
         native_train_flax = self.native_train_flax
         native_test_flax = self.native_test_flax
 
-        if split == "test" and native_test_flax is not None:
+        require_split(self.name, split, native_test_flax)
+        if split == "test":
             source_batches = native_test_flax
-        elif split in ("train", "val"):
+        else:
             if native_train_flax is None:
                 raise ValueError(f"No native FLAX dataset for split '{split}'")
             source_batches = native_train_flax
-        else:
-            source_batches = native_train_flax or []
 
         if not source_batches:
             return []
