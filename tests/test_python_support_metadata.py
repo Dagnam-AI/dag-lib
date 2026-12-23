@@ -101,7 +101,7 @@ def test_ml_extras_have_installable_floors() -> None:
     # dependency.
     assert optional_dependencies["audio"] == [
         "torch>=2.15.0",
-        "torchaudio>=2.0",
+        "torchaudio>=2.11.1",
         "soundfile>=0.13",
     ]
     # TF 2.12 cannot install on Python 3.12; 2.16 is the first 3.12-capable release.
