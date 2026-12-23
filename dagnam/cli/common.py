@@ -437,6 +437,12 @@ def print_version_banner(
     print(f"\ndagnam {resolve_version()}")
 
 
+def note_class_names(visibility: str | None) -> None:
+    """Say on stderr, after a command made a model public or unlisted, what that may expose."""
+    if visibility in ("public", "unlisted"):
+        print("Class names from your data may be downloadable with this model.", file=sys.stderr)
+
+
 def mask_key(key: str) -> str:
     """Mask a secret, revealing only a short prefix and suffix.
 

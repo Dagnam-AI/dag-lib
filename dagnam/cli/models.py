@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING
 
 from dagnam._core.pagination import iter_items
 from dagnam._types import JsonObject
-from dagnam.cli.common import add_collection_output_args, human_size, print_json
+from dagnam.cli.common import (
+    add_collection_output_args,
+    human_size,
+    note_class_names,
+    print_json,
+)
 from dagnam.cli.presentation import Column, emit_result, render_table
 from dagnam.resources import models
 
@@ -27,6 +32,7 @@ def cmd_models_push(args: argparse.Namespace) -> None:
         visibility=args.visibility,
     )
     print_json(result)
+    note_class_names(args.visibility)
 
 
 def cmd_models_get(args: argparse.Namespace) -> None:

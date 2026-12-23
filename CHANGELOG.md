@@ -14,6 +14,9 @@ below, and these changes made after 0.26.0rc2.
 
 ### Added
 
+- `dagnam models push`, `dagnam hub publish` and `dagnam hub update` say, when they make a model
+  public or unlisted: "Class names from your data may be downloadable with this model."
+  The docstrings of the matching methods say it too.
 - Hub publishing accepts the `qwen` and `qwen-research` (no commercial use) licences.
 - A Hub report takes the reason `intimate_image`, for an intimate image shared without consent.
 - `dagnam.resume` and `dagnam.restore_checkpoint` take `optimizer_state`, and `dagnam training

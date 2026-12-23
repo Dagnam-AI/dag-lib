@@ -11,6 +11,7 @@ from dagnam.cli.common import (
     add_collection_output_args,
     confirm_destructive,
     error,
+    note_class_names,
     print_json,
 )
 from dagnam.cli.hub_files import register_hub_files
@@ -196,6 +197,7 @@ def cmd_hub_update(args: argparse.Namespace) -> None:
     # dict value to update()'s reserved keyword params (client/api_key/api_url).
     result = dagnam.hub.update(args.model_id, **cast("dict[str, Any]", fields))
     print_json(result)
+    note_class_names(args.visibility)
 
 
 def cmd_hub_delete(args: argparse.Namespace) -> None:

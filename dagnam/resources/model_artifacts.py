@@ -99,6 +99,8 @@ def push(
     verify them, and finalizes the version. Returns the finalized version
     (``status == "ready"``).
 
+    With ``visibility="public"``: Class names from your data may be downloadable with this model.
+
     Raises:
         FileNotFoundError: a path in ``files`` does not exist. Checked, like the
             formats, names and sizes, before any request, so a typo never leaves

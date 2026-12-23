@@ -286,6 +286,8 @@ def publish(
 ) -> JsonObject:
     """Publish a model to the hub: create -> upload files -> finalize.
 
+    A public (the default) or unlisted page: Class names from your data may be downloadable with this model.
+
     ``architecture`` publishes a design with no weights: a Studio ``{diagram_state,
     architecture_config}`` object or a codegen ``dag.json`` object. ``project_id`` (with
     ``architecture_version_id``) takes the design from one of your Studio projects instead.
