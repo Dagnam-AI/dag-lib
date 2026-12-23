@@ -35,6 +35,24 @@ jobs:
           tests/core/test_credential_store.py tests/core/test_auth.py tests/cli/test_login.py
           tests/core/client/test_base_request.py tests/core/aio/test_async_base.py
 
+  engine:
+    # The compiled engine is a different binary on each system; these tests fail, not skip,
+    # where it is missing.
+    name: Compiled engine (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - run: uv sync --locked --dev
+      - run: >-
+          uv run --no-sync pytest tests/data/test_engine.py tests/data/test_engine_differential.py
+          tests/data/test_shared_vectors.py tests/data/test_assign.py
+
   quality:
     name: Lint, type, build, and audit (Python 3.12)
     runs-on: ubuntu-latest

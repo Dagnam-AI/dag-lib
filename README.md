@@ -24,6 +24,12 @@ pip install dagnam
 
 Requires Python 3.12 or newer. The test suite runs on Python 3.12.
 
+Text hash tokenising and row splitting use the compiled `dagnam-core` package, installed as a
+dependency. It has native wheels for Linux (x86_64 and aarch64, glibc 2.17 or musl 1.2), macOS
+(x86_64 and arm64) and Windows (x86_64). Elsewhere (Windows on Arm, free-threaded Python 3.13,
+PyPy, older glibc) it installs without compiled code and `dagnam` does the same work in Python,
+with the same results.
+
 Optional framework extras:
 
 ```bash

@@ -42,6 +42,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
   The digest is unchanged.
 - An audit scan estimates the tokens of a row's messages other than the system prompt only when
   their byte count could take the row over the training budget. Which rows are over it is unchanged.
+- Text hash tokenising and row splitting run in the compiled engine of `dagnam-core` (a new
+  dependency) where there is a native wheel for the platform, and in Python elsewhere. The ids and
+  the split of every row are unchanged.
 
 ### Fixed
 

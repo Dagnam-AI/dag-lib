@@ -35,7 +35,9 @@ classifiers = [
     # License classifier intentionally omitted - PEP 639 SPDX expression
     # in `license = "Apache-2.0"` is the canonical source of truth and
     # newer setuptools/hatchling reject duplicate `License ::` classifiers.
-    "Operating System :: OS Independent",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
@@ -80,6 +82,9 @@ dependencies = [
     # floor let a new contract reach an already published SDK whose platform
     # still ran the old one, and every audit stopped at its PII check.
     "dagnam-contracts>=0.5.0,<0.6",
+    # The compiled engine for hash tokenising and row splitting. A platform with no native
+    # wheel gets its stub wheel, and the same work then runs in Python.
+    "dagnam-core>=0.3.0,<0.4",
 ]
 
 [project.optional-dependencies]

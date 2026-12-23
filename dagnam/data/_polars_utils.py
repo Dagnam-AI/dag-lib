@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 import zlib
 
 import numpy as np
 import numpy.typing as npt
+
+from dagnam.data import _engine
 
 if TYPE_CHECKING:
     import polars as pl
@@ -41,13 +44,25 @@ def tokenize_text(
     maxlen: int = 200,
     num_words: int = 20000,
 ) -> npt.NDArray[np.int32]:
-    """Hash-tokenize strings deterministically with zero reserved for padding."""
+    """Hash-tokenize strings deterministically with zero reserved for padding.
+
+    The compiled engine does it when there is one; the loop here is the reference.
+    """
     vocab = max(2, num_words)
+    # Zeros: the loop writes only the ids, and this also refuses a bad ``maxlen``.
     result = np.zeros((len(texts), maxlen), dtype=np.int32)
-    for row_index, text in enumerate(texts):
+    strings = [str(text) for text in texts]
+    engine = _engine.active()
+    # Only a plain ``int`` goes to the engine: a float or numpy vocabulary keeps the loop's answer.
+    if engine is not None and type(vocab) is int and vocab <= 2**31:
+        # A lone surrogate: the engine cannot read it, the loop skips it past ``maxlen`` or raises.
+        with suppress(UnicodeEncodeError):
+            engine.encode_text_into(strings, vocab, result.shape[1], result)
+            return result
+        result = np.zeros_like(result)  # the engine may have written some of the rows
+    for row_index, text in enumerate(strings):
         ids = [
-            zlib.crc32(token.encode("utf-8")) % (vocab - 1) + 1
-            for token in str(text).split()[:maxlen]
+            zlib.crc32(token.encode("utf-8")) % (vocab - 1) + 1 for token in text.split()[:maxlen]
         ]
         result[row_index, : len(ids)] = ids  # one numpy write per row, not one per token
     return result
