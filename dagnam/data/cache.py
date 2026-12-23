@@ -372,12 +372,6 @@ def save_checksum(dataset_id: str, checksum: str, base_dir: Path | None = None) 
 
 
 def compute_file_checksum(file_path: Path) -> str:
-    """SHA256 of file, read in 8KB chunks. Returns hex digest."""
-    sha256 = hashlib.sha256()
+    """SHA256 of file, read in blocks. Returns hex digest."""
     with open(file_path, "rb") as f:
-        while True:
-            chunk = f.read(8192)
-            if not chunk:
-                break
-            sha256.update(chunk)
-    return sha256.hexdigest()
+        return hashlib.file_digest(f, "sha256").hexdigest()

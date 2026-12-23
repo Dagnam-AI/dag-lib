@@ -18,6 +18,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Padding the integer sequences of a built-in sequence dataset cuts each row to the length first and
   drops the out-of-vocabulary ids with a numpy mask. The padded array is unchanged. An item that is
   not an id and sits past the length is no longer read.
+- `compute_file_checksum` hashes a file with `hashlib.file_digest` instead of its own 8 KB read loop.
+  The digest is unchanged.
 
 ### Fixed
 
