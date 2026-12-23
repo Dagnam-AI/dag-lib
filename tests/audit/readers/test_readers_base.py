@@ -199,6 +199,30 @@ def test_an_outcome_too_large_for_a_float_is_no_outcome() -> None:
     assert base.optional_outcome(10**400) is None
 
 
+@pytest.mark.parametrize("suffix", ["jsonl", "csv", "parquet"])
+@pytest.mark.parametrize("target", ["cost_usd", "latency_ms"])
+@pytest.mark.parametrize("sign", [1.0, -1.0], ids=["positive", "negative"])
+def test_a_cost_or_latency_beyond_the_bound_is_a_malformed_row(
+    tmp_path: Path, suffix: str, target: str, sign: float
+) -> None:
+    rows = [{**ROW, "trace_id": str(i), "cost_usd": 0.5, "latency_ms": 10.0} for i in range(TOTAL)]
+    rows[0][target] = sign * 1e12  # at the bound: kept
+    rows[1][target] = sign * 1.000001e12
+    path = tmp_path / f"a.{suffix}"
+    if suffix == "jsonl":
+        _write(path, [*rows])
+    elif suffix == "csv":
+        pl.DataFrame(rows).write_csv(path)
+    else:
+        pl.DataFrame(rows).write_parquet(path)
+
+    records, stats = read_traces(path, source="csv" if suffix == "csv" else "jsonl")
+    kept = list(records)
+
+    assert (stats.rows_malformed, stats.rows_kept) == (1, TOTAL - 1)
+    assert getattr(kept[0], target) == sign * 1e12
+
+
 def test_text_stringifies_containers() -> None:
     assert base.text({"a": [1, "b"]}) == '{"a": [1, "b"]}'
     assert base.text(None) == ""

@@ -20,6 +20,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
   large for a float is read as no outcome.
 - An infinite cost or latency in an export used to be accepted and now makes its row malformed, as
   NaN already did. An export where more than 5% of the rows are malformed is refused whole.
+- A finite but absurd cost or latency, beyond 1e12 USD or 1e12 milliseconds for one call with
+  either sign, now makes its row malformed too. Such values could put `Infinity` in
+  `scan-report.json`, which is not valid JSON.
 
 ## [0.26.0] - unreleased
 
