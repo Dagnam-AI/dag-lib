@@ -143,6 +143,7 @@ if TYPE_CHECKING:
     # Declared for type checkers and ``__all__``; loaded lazily at runtime via
     # ``__getattr__`` (see ``_LAZY_EXPORTS``) to keep import time low.
     from dagnam._core.aio import AsyncDagnamClient
+    from dagnam.data._polars_utils import encode_text
     from dagnam.data.dataset import DagnamDataset
     from dagnam.data.load import load_dataset
     from dagnam.data.sources import load_sources
@@ -152,6 +153,7 @@ _LAZY_EXPORTS = {
     "DagnamDataset": ("dagnam.data.dataset", "DagnamDataset"),
     "load_dataset": ("dagnam.data.load", "load_dataset"),
     "load_sources": ("dagnam.data.sources", "load_sources"),
+    "encode_text": ("dagnam.data._polars_utils", "encode_text"),
 }
 
 __all__ = [
@@ -224,6 +226,7 @@ __all__ = [
     "download_dag",
     "download_project_thumbnail",
     "enable_debug_logging",
+    "encode_text",
     "estimate_resources",
     "evict_lru",
     "foundation",

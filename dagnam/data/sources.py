@@ -27,7 +27,7 @@ from dagnam.data.dataset import DagnamDataset
 from dagnam.data.load import load_dataset
 from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import collect_audio_files
-from dagnam.data.loaders.csv import FEATURE_ROLES
+from dagnam.data.loaders.csv import FEATURE_ROLES, TARGET_ROLES
 from dagnam.data.loaders.media import discover_class_folders, scan_class_samples
 from dagnam.data.plan import PlanSource, parse_plan
 from dagnam.data.pool import DataPool, LoadedSource, NativeRow
@@ -225,12 +225,13 @@ def _load_native(source: PlanSource, dataset: DagnamDataset) -> LoadedSource:
     test = cast("IndexedDataset | None", dataset.native_test)
     lookup: npt.NDArray[np.int64] | None = None
     if source.label_map is not None:
-        if not dataset.class_names:
+        class_names = dataset.class_names or _declared_classes(source, dataset)
+        if not class_names:
             raise DataPlanError(
                 f"Source {source.position}: the dataset has no class names to match."
             )
-        _require_names(source, dataset.class_names)
-        lookup = np.array([source.label_map[n] for n in dataset.class_names], dtype=np.int64)
+        _require_names(source, class_names)
+        lookup = np.array([source.label_map[n] for n in class_names], dtype=np.int64)
     train_count = len(train)
     test_count = len(test) if test is not None else 0
     rows: list[NativeRow] = [(train, i, lookup) for i in range(train_count)]
@@ -248,6 +249,23 @@ def _load_native(source: PlanSource, dataset: DagnamDataset) -> LoadedSource:
         parts=_assign(source, dataset, identities, declared),
         native=rows,
     )
+
+
+def _declared_classes(source: PlanSource, dataset: DagnamDataset) -> list[str]:
+    """The ``values`` the dataset declares for its target column: native class ``i`` is entry ``i``."""
+    raw_columns = dataset.raw_meta.get("columns")
+    entries = raw_columns if isinstance(raw_columns, list) else []
+    values = {
+        str(entry.get("name")): entry.get("values") for entry in entries if isinstance(entry, dict)
+    }
+    target = str(source.binding.get("target_column"))
+    if target not in values:
+        # The binding may carry a generic name; the dataset's column roles say which is the target.
+        raw_roles = dataset.raw_meta.get("column_roles")
+        roles = raw_roles if isinstance(raw_roles, dict) else {}
+        target = next((name for name, role in roles.items() if role in TARGET_ROLES), "")
+    found = values.get(target)
+    return [str(value) for value in found] if isinstance(found, list) else []
 
 
 # -- which rows go where ------------------------------------------------------

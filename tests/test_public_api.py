@@ -115,6 +115,7 @@ EXPECTED_ALL = sorted(
         "load_dataset",
         "load_metadata",
         "load_sources",
+        "encode_text",
         "models",
         "preview_dataset",
         "projects",

@@ -117,7 +117,7 @@ class TestSystemDatasetRouting:
                 "next_cursor": None,
             },
         )
-        meta = {**SYSTEM_META, "id": SYSTEM_ID, "source_type": "system"}
+        meta = {**SYSTEM_META, "id": SYSTEM_ID, "source_type": "system", "format": "array"}
         requests_mock.get(f"http://localhost/v2/datasets/{SYSTEM_ID}/meta", json=meta)
         mock_native_ds = MagicMock(spec=DagnamDataset)
 

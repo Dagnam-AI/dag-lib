@@ -22,7 +22,6 @@ from dagnam.data.loaders.system.decoders.audio_folder import AudioFolderDecoder,
 from dagnam.data.loaders.system.decoders.base import DecodeError
 from dagnam.data.loaders.system.decoders.image_folder import ImageFolderDecoder
 from dagnam.data.loaders.system.decoders.image_mask_folder import ImageMaskFolderDecoder
-from dagnam.data.loaders.system.decoders.tabular import TabularDecoder
 from dagnam.data.loaders.system.decoders.text import TextDecoder
 from dagnam.data.loaders.system.transform_executor import apply_transform
 
@@ -180,13 +179,7 @@ def test_image_mask_decoder_error_paths_and_cached_unpack(tmp_path: Path) -> Non
     assert len(decoder.decode(tmp_path, layout, "train")) == 1
 
 
-def test_tabular_and_text_decoder_error_paths(tmp_path: Path) -> None:
-    with pytest.raises(DecodeError, match="no csv/parquet"):
-        TabularDecoder().decode(tmp_path, {"x": {"column": "x"}}, "train")
-    (tmp_path / "d.csv").write_text("x\n1\n", encoding="utf-8")
-    with pytest.raises(DecodeError, match="missing"):
-        TabularDecoder().decode(tmp_path, {"y": {"column": "y"}}, "train")
-
+def test_text_decoder_error_paths(tmp_path: Path) -> None:
     text_decoder = TextDecoder()
     with pytest.raises(DecodeError, match="requires text layout"):
         text_decoder.decode(tmp_path, {}, "train")

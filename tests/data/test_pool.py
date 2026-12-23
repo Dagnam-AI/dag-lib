@@ -77,6 +77,7 @@ def _system(
     labels: list[int],
     test_labels: list[int],
     class_names: list[str] | None = None,
+    **meta: object,
 ) -> None:
     root = meta_dir / dataset_id
     root.mkdir()
@@ -97,6 +98,7 @@ def _system(
         file_path=str(root / "data.npz"),
         layout={"x": {"key": "x", "test_key": "xt"}, "label": {"key": "y", "test_key": "yt"}},
         class_names=class_names,
+        **meta,
     )
 
 
@@ -323,6 +325,32 @@ def test_a_built_in_dataset_needs_class_names_for_a_label_map(server_mode: Path)
     _system(server_mode, B, [0, 1], [0], class_names=["cat", "eel"])
     with pytest.raises(DataPlanError, match="eel"):
         load_sources(plan(source(0, B, split=DECLARED, roles=["training"])))
+
+
+@pytest.mark.parametrize("target", ["label", "a_generic_name"])
+def test_a_built_in_dataset_is_matched_by_the_values_its_target_column_declares(
+    server_mode: Path, target: str
+) -> None:
+    _system(
+        server_mode,
+        A,
+        [0, 1],
+        [1, 0],
+        columns=[{"name": "x"}, {"name": "label", "values": ["cat", "dog"]}],
+        column_roles={"label": "target"},
+    )
+    entry = source(
+        0,
+        A,
+        split=DECLARED,
+        roles=["testing"],
+        input_column="x",
+        target_column=target,
+        label_map={"cat": 5, "dog": 3},
+    )
+    pool = load_sources(plan(entry))
+    for items in _all_frameworks(pool, "test"):
+        assert [int(y) for _, y in items] == [3, 5]
 
 
 def test_sources_stored_differently_cannot_pool(server_mode: Path) -> None:

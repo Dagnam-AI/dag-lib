@@ -1,0 +1,82 @@
+{
+  "name": "Palmer Penguins",
+  "format": "tabular",
+  "dataset_type": "tabular",
+  "num_samples": 200,
+  "num_classes": 3,
+  "columns": [
+    {
+      "name": "island",
+      "type": "categorical"
+    },
+    {
+      "name": "bill_length_mm",
+      "type": "numeric"
+    },
+    {
+      "name": "bill_depth_mm",
+      "type": "numeric"
+    },
+    {
+      "name": "flipper_length_mm",
+      "type": "numeric"
+    },
+    {
+      "name": "body_mass_g",
+      "type": "numeric"
+    },
+    {
+      "name": "sex",
+      "type": "categorical"
+    },
+    {
+      "name": "year",
+      "type": "numeric"
+    },
+    {
+      "name": "label",
+      "type": "categorical",
+      "values": [
+        "Adelie",
+        "Chinstrap",
+        "Gentoo"
+      ]
+    }
+  ],
+  "layout": {
+    "island": {
+      "column": "island"
+    },
+    "bill_length_mm": {
+      "column": "bill_length_mm"
+    },
+    "bill_depth_mm": {
+      "column": "bill_depth_mm"
+    },
+    "flipper_length_mm": {
+      "column": "flipper_length_mm"
+    },
+    "body_mass_g": {
+      "column": "body_mass_g"
+    },
+    "sex": {
+      "column": "sex"
+    },
+    "year": {
+      "column": "year"
+    },
+    "label": {
+      "column": "label"
+    }
+  },
+  "column_roles": {
+    "island": "feature",
+    "bill_length_mm": "feature",
+    "bill_depth_mm": "feature",
+    "flipper_length_mm": "feature",
+    "body_mass_g": "feature",
+    "sex": "feature",
+    "year": "feature",
+    "label": "target"
+  }
+}

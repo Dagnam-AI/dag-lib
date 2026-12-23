@@ -163,19 +163,23 @@ def load_dataset(
     meta = client.get_dataset_meta(dataset_id, version=version)
 
     if meta.get("source_type") == "system":
-        try:
-            from dagnam.data.loaders.system import load_system_dataset
+        table = _table_meta(meta)
+        if table is not None:
+            meta = table
+        else:
+            try:
+                from dagnam.data.loaders.system import load_system_dataset
 
-            return _finalize(load_system_dataset(meta, binding=binding), split)
-        except Exception as exc:
-            # Native resolution is the preferred path; if it fails (e.g. the
-            # framework library or tfds isn't installed) fall back to the
-            # server-side download below, but surface the real cause first.
-            logger.warning(
-                "Native system-dataset load failed for %r; falling back to download: %s",
-                dataset_id,
-                exc,
-            )
+                return _finalize(load_system_dataset(meta, binding=binding), split)
+            except Exception as exc:
+                # Native resolution is the preferred path; if it fails (e.g. the
+                # framework library or tfds isn't installed) fall back to the
+                # server-side download below, but surface the real cause first.
+                logger.warning(
+                    "Native system-dataset load failed for %r; falling back to download: %s",
+                    dataset_id,
+                    exc,
+                )
 
     cache_dir_path: Path | None = Path(cache_dir) if cache_dir is not None else None
     cache_key = f"{dataset_id}@{version}" if version else dataset_id
@@ -296,13 +300,16 @@ def _load_internal(
     meta = ensure_json_object(json.loads(meta_path.read_text(encoding="utf-8")))
 
     if meta.get("source_type") == "system":
-        # A system dataset is always resolved via its framework-native loader;
-        # its sidecar carries no real on-disk file (the relative file_path is a
-        # codegen placeholder), so let any loader error propagate with its real
-        # cause rather than masking it as a FileNotFoundError below.
-        from dagnam.data.loaders.system import load_system_dataset
+        table = _table_meta(meta)
+        if table is None:
+            # A native loader's sidecar need carry no real on-disk file (the
+            # relative file_path is a codegen placeholder), so let any loader
+            # error propagate with its real cause rather than masking it as a
+            # FileNotFoundError below.
+            from dagnam.data.loaders.system import load_system_dataset
 
-        return load_system_dataset(meta, binding=binding)
+            return load_system_dataset(meta, binding=binding)
+        meta = table
 
     root, files = meta.get("root"), meta.get("files")
     if isinstance(root, str) and root and isinstance(files, list) and files:
@@ -324,6 +331,27 @@ _TABLE_SUFFIXES = {
     "json": (".json", ".jsonl"),
     "jsonl": (".jsonl",),
 }
+
+
+def _table_meta(meta: JsonObject) -> JsonObject | None:
+    """Return what a built-in table is loaded by, or ``None`` for a natively decoded dataset.
+
+    A built-in dataset is loaded natively only when its ``format`` has a decoder.
+    Any other is a table file, read like an upload: its ``format`` becomes the
+    file's suffix.
+    """
+    from dagnam.data.loaders.system.decoders import DECODERS
+
+    if str(meta.get("format")) in DECODERS:
+        return None
+    files = meta.get("files")
+    entries = files if isinstance(files, list) else []
+    listed = [entry.get("path") for entry in entries if isinstance(entry, dict)]
+    for name in (*listed, meta.get("filename"), meta.get("file_path")):
+        suffix = Path(name).suffix.lower().removeprefix(".") if isinstance(name, str) else ""
+        if suffix in _TABLE_SUFFIXES:
+            return {**meta, "format": suffix}
+    return meta
 
 
 def _listed_view(dataset_id: str, fmt: object, root: Path, files: Sequence[object]) -> Path:

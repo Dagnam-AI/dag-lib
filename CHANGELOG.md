@@ -23,9 +23,20 @@ and this project follows [Semantic Versioning](https://semver.org/).
   <run_id>` save an evaluation run's predictions, checked against their SHA-256 (also
   `download_evaluation_predictions` on both clients).
 - `dagnam dataset list --scope workspace` lists every member's datasets in your workspace.
+- `dagnam.encode_text(texts, vocab, length)` turns raw text into the token ids a model trained
+  on text takes, by the same rule a training run uses.
+- A binding's class target may carry the run's ordered class list
+  (`target_transform.params.classes`). Tables are then numbered by that list, in every framework
+  and data plan, and a value that is not in it is an error.
 
 ### Changed
 
+- A built-in dataset stored as a table is read like an uploaded table: text is tokenized, class
+  names are encoded, and the train, validation and test rows are separate. Before, such a dataset
+  failed on its first batch and its test split held the training rows. Built-in arrays, folders
+  and text corpora load as before.
+- A data plan matches a built-in dataset without class names by the values its target column
+  declares.
 - The agent guard no longer asks before a single prediction (`dagnam inference run`,
   `dagnam.inference`, `predict`). Batch and streaming inference still ask.
 - Cleaning up an unpublished audit asks each dataset which projects link it, instead of reading

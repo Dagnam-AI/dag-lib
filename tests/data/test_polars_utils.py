@@ -5,10 +5,13 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+import dagnam
 from dagnam.data._polars_utils import (
     encode_label_series,
+    encode_target_series,
     factorize,
     materialize_feature_matrix,
+    tokenize_text,
 )
 
 
@@ -103,3 +106,41 @@ class TestMaterializeFeatureMatrixNumericPath:
         matrix = materialize_feature_matrix(frame, ["a", "b"], None)
         assert matrix.shape == (2, 2)
         assert matrix.dtype.name == "float32"
+
+
+def _classes(*names: object) -> dict[str, object]:
+    return {"target_transform": {"kind": "class_index", "params": {"classes": list(names)}}}
+
+
+class TestBindingClasses:
+    def test_the_binding_list_numbers_the_classes_not_the_rows_or_class_names(self) -> None:
+        series = pl.Series(["dog", "cat", "dog"])
+        binding = _classes("eel", "cat", "dog")
+        for class_names in (None, ["dog", "cat"]):
+            assert encode_target_series(series, class_names, binding).tolist() == [2, 1, 2]
+
+    def test_number_valued_labels_are_matched_as_text(self) -> None:
+        series = pl.Series([2, 10])
+        assert encode_target_series(series, None, _classes("10", "2")).tolist() == [1, 0]
+
+    def test_an_unlisted_value_raises(self) -> None:
+        with pytest.raises(ValueError, match="'eel' is not in class_names"):
+            encode_target_series(pl.Series(["cat", "eel"]), None, _classes("cat"))
+
+    def test_no_list_behaves_as_before(self) -> None:
+        series = pl.Series(["dog", "cat"])
+        assert encode_target_series(series, ["cat", "dog"], _classes()).tolist() == [1, 0]
+        assert encode_target_series(series, None, _classes()).tolist() == [0, 1]
+
+
+class TestEncodeText:
+    def test_it_is_the_training_rule_with_the_models_two_numbers(self) -> None:
+        texts = ["Where is my card?", ""]
+        ids = dagnam.encode_text(texts, 50, 6)
+        assert ids.shape == (2, 6)
+        assert ids.tolist() == tokenize_text(texts, maxlen=6, num_words=50).tolist()
+        assert ids[1].tolist() == [0] * 6
+
+    def test_one_string_is_refused_rather_than_read_letter_by_letter(self) -> None:
+        with pytest.raises(TypeError, match="list of strings"):
+            dagnam.encode_text("card", 50, 6)

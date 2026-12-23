@@ -146,3 +146,18 @@ def test_system_audio_folder_unpacks_again_after_failing_part_way(
     with pytest.raises(OSError, match="disk full"):
         get_decoder("audio_folder").decode(tmp_path, _LAYOUT_NO_DIR, "train")
     assert len(get_decoder("audio_folder").decode(tmp_path, _LAYOUT_NO_DIR, "train")) == 2
+
+
+def test_system_audio_folder_class_number_is_the_place_in_sorted_name_order(
+    tmp_path: Path,
+) -> None:
+    """A catalogue that names the classes must list them in this order."""
+    _write_wav(tmp_path / "yes" / "0.wav")
+    _write_wav(tmp_path / "no" / "0.wav")
+
+    store = get_decoder("audio_folder").decode(tmp_path, _LAYOUT_NO_DIR, "train")
+
+    assert [int(store.column("label")[i]) for i in range(2)] == [0, 1]
+    paths = store.column("audio")
+    assert paths._paths is not None  # pyright: ignore[reportPrivateUsage]
+    assert [path.parent.name for path in paths._paths] == ["no", "yes"]  # pyright: ignore[reportPrivateUsage]

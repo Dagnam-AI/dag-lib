@@ -35,3 +35,21 @@ def test_system_image_folder_rejects_traversal_dir(tmp_path: Path) -> None:
             {"image": {"dir": "../../../etc", "ext": [".png"]}, "label": {"from": "subdir"}},
             "train",
         )
+
+
+def test_system_image_folder_class_number_is_the_place_in_sorted_name_order(
+    tmp_path: Path,
+) -> None:
+    """A catalogue that names the classes must list them in this order."""
+    colours = {"yes": (255, 0, 0), "no": (0, 0, 255)}
+    for cls, colour in colours.items():
+        (tmp_path / cls).mkdir()
+        PIL_Image.new("RGB", (4, 4), color=colour).save(tmp_path / cls / "0.png")
+
+    store = get_decoder("image_folder").decode(
+        tmp_path, {"image": {"ext": [".png"]}, "label": {"from": "subdir"}}, "train"
+    )
+
+    for i in range(2):
+        name = sorted(colours)[int(store.column("label")[i])]
+        assert tuple(store.column("image")[i][0, 0]) == colours[name]

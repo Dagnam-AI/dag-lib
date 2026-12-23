@@ -126,7 +126,7 @@ class TestInternalMode:
         meta = {
             "id": "mnist-digits",
             "name": "MNIST",
-            "format": "csv",
+            "format": "array",
             "dataset_type": "image",
             "num_samples": 1,
             "num_classes": 10,
@@ -151,7 +151,7 @@ class TestInternalMode:
         meta = {
             "id": "mnist-digits",
             "name": "MNIST",
-            "format": "csv",
+            "format": "array",
             "dataset_type": "image",
             "num_samples": 1,
             "num_classes": 10,
@@ -228,6 +228,7 @@ class TestSystemDownloadPath:
             "id": system_id,
             "checksum": f"sha256:{checksum}",
             "source_type": "system",
+            "format": "array",
         }
 
         def _fake_download(_ds_id: str, output_dir: Path, **_kwargs: object) -> Path:

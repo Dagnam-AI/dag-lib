@@ -51,6 +51,19 @@ def tokenize_text(
     return result
 
 
+def encode_text(texts: Sequence[object], vocab: int, length: int) -> npt.NDArray[np.int32]:
+    """Encode raw text into the token ids a model trained on text takes.
+
+    The stateless rule a training run uses: a token is a run of non-space
+    characters as written, its id is ``crc32(utf-8 token) % (vocab - 1) + 1``,
+    0 pads, and each row is cut or padded to ``length``. ``vocab`` and ``length``
+    are the model's vocabulary size and input length. Returns ``(rows, length)``.
+    """
+    if isinstance(texts, str):
+        raise TypeError("texts must be a list of strings, not one string")
+    return tokenize_text(texts, maxlen=length, num_words=vocab)
+
+
 def materialize_feature_matrix(
     df: pl.DataFrame,
     candidates: list[str],
@@ -154,8 +167,16 @@ def encode_target_series(
     Classification remains the default for backward compatibility. A numeric
     target transform is the explicit regression contract and produces
     ``[samples, 1]`` float32 values to match a one-unit regression head.
+
+    A transform that carries ``params.classes``, the run's ordered class list,
+    decides the class numbers in place of ``class_names``.
     """
     raw_transform = binding.get("target_transform") if binding is not None else None
-    if isinstance(raw_transform, dict) and raw_transform.get("kind") == "numeric":
-        return np.asarray(series.to_numpy(), dtype=np.float32).reshape(-1, 1)
+    if isinstance(raw_transform, dict):
+        if raw_transform.get("kind") == "numeric":
+            return np.asarray(series.to_numpy(), dtype=np.float32).reshape(-1, 1)
+        params = raw_transform.get("params")
+        classes = params.get("classes") if isinstance(params, dict) else None
+        if isinstance(classes, list) and classes:
+            class_names = [str(name) for name in classes]
     return encode_label_series(series, class_names)
