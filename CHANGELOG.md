@@ -7,6 +7,22 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **The agent guard did not block in releases up to 0.25.0.** Claude Code ignores the answer the
+  hook printed, `dagnam agent install` did not add the hook to any file Claude Code loads, and
+  the entry it wrote for Codex was in a form Codex does not run. So an agent could start paid
+  compute or delete things without `DAGNAM_CONFIRM=1`; only the skill's written rule applied.
+  The hook now blocks with exit code 2, and `dagnam agent install` adds it to
+  `~/.claude/settings.json` and `~/.codex/hooks.json`. **You must run `dagnam agent install`
+  again**, and in Codex approve the new hook when asked: it does not run until you trust it.
+- The guard now runs with the project directory off the Python import path, so a file in a
+  project cannot run in its place.
+- `dagnam agent install` no longer replaces a `hooks.json` it cannot read; it leaves the file
+  as it is and says so.
+- The Claude plugin's manifest and hook file moved to `.claude-plugin/plugin.json` and
+  `hooks/hooks.json`, where Claude Code loads them.
+
 ## [0.25.0] - 2026-12-05
 
 ### Added

@@ -80,6 +80,35 @@ def test_install_no_harness_detected_errors(monkeypatch: PytestMonkeyPatch) -> N
         )
 
 
+def test_install_names_every_file_and_says_codex_must_trust_the_hook(
+    monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    monkeypatch.setattr(install_mod, "detect_harnesses", lambda: ["codex"])
+    _record_installs(monkeypatch)
+    agent_cli.cmd_agent_install(_ns(all=True, yes=True, claude=False, codex=False, symlink=False))
+    out = capsys.readouterr().out
+    assert str(install_mod.plan_for("codex").extra_dests[0]) in out
+    assert "until you trust it" in out
+
+
+def test_install_reports_a_guard_it_could_not_add(
+    monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    monkeypatch.setattr(install_mod, "detect_harnesses", lambda: ["claude"])
+
+    def refuse(harness: str, *, method: str = "copy") -> None:
+        raise ValueError("the guard was not added")
+
+    monkeypatch.setattr(install_mod, "install_harness", refuse)
+    with pytest.raises(SystemExit):
+        agent_cli.cmd_agent_install(
+            _ns(all=True, yes=True, claude=False, codex=False, symlink=False)
+        )
+    captured = capsys.readouterr()
+    assert "the guard was not added" in captured.err
+    assert "Installed" not in captured.out
+
+
 # --- uninstall --------------------------------------------------------------
 
 

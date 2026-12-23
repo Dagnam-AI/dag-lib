@@ -92,7 +92,9 @@ def test_scripts_present() -> None:
 
 def test_claude_plugin_and_codex_yaml_version_placeholders() -> None:
     """Adapter files ship with the 0.0.0 placeholder the installer stamps at install time."""
-    plugin = json.loads((_ASSETS / "claude" / "plugin.json").read_text(encoding="utf-8"))
+    plugin = json.loads(
+        (_ASSETS / "claude" / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")
+    )
     assert plugin["version"] == "0.0.0"
     assert "version: 0.0.0" in (_ASSETS / "codex" / "agents" / "openai.yaml").read_text(
         encoding="utf-8"

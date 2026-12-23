@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 from typing import TYPE_CHECKING
 
@@ -74,7 +75,10 @@ def test_package_version_falls_back_for_source_checkout(monkeypatch: PytestMonke
 def test_plan_for_claude_targets_skills_dir(fake_home: Path) -> None:
     plan = install.plan_for("claude")
     assert plan.skill_dest == fake_home / ".claude" / "skills" / "dagnam"
-    assert plan.extra_dests == (fake_home / ".claude" / "plugins" / "dagnam",)
+    assert plan.extra_dests == (
+        fake_home / ".claude" / "plugins" / "dagnam",
+        fake_home / ".claude" / "settings.json",
+    )
 
 
 def test_plan_for_codex_targets_agents_dir(fake_home: Path) -> None:
@@ -91,7 +95,7 @@ def test_install_claude_copies_skill_and_stamps_version(fake_home: Path) -> None
     dest = fake_home / ".claude" / "skills" / "dagnam"
     assert (dest / "SKILL.md").exists()
     assert (dest / "scripts" / "plan.py").exists()
-    stamped = _read_json(install._claude_plugin_dir() / "plugin.json")
+    stamped = _read_json(install._claude_plugin_dir() / ".claude-plugin" / "plugin.json")
     assert stamped["version"] == install.package_version()
     assert result.method == "copy"
 
@@ -164,43 +168,30 @@ def test_codex_hook_merge_preserves_existing(fake_home: Path) -> None:
     assert "PreToolUse" in hooks  # added
 
 
-def test_codex_hook_merge_tolerates_corrupt_json(fake_home: Path) -> None:
-    _seed_codex_hooks(fake_home, "{ this is not json")
-    install.install_harness("codex", method="copy")
-    merged = _read_json(fake_home / ".codex" / "hooks.json")
-    assert "PreToolUse" in merged["hooks"]  # type: ignore[index]
-
-
-def test_codex_hook_merge_tolerates_non_dict_root(fake_home: Path) -> None:
-    _seed_codex_hooks(fake_home, "[]")
-    install.install_harness("codex", method="copy")
-    merged = _read_json(fake_home / ".codex" / "hooks.json")
-    assert "PreToolUse" in merged["hooks"]  # type: ignore[index]
-
-
-def test_codex_hook_merge_tolerates_non_dict_hooks(fake_home: Path) -> None:
-    _seed_codex_hooks(fake_home, json.dumps({"hooks": "oops"}))
-    install.install_harness("codex", method="copy")
-    merged = _read_json(fake_home / ".codex" / "hooks.json")
-    hooks = merged["hooks"]
-    assert isinstance(hooks, dict)
-    assert "PreToolUse" in hooks
-
-
-def test_codex_hook_merge_tolerates_non_list_pretooluse(fake_home: Path) -> None:
-    _seed_codex_hooks(fake_home, json.dumps({"hooks": {"PreToolUse": "x"}}))
-    install.install_harness("codex", method="copy")
-    merged = _read_json(fake_home / ".codex" / "hooks.json")
-    pre = merged["hooks"]["PreToolUse"]  # type: ignore[index]
-    assert isinstance(pre, list)
-    assert any(install._is_guard_hook_entry(entry) for entry in pre)
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+@pytest.mark.parametrize(
+    "text",
+    ["{ this is not json", "[]", '{"hooks": "oops"}', '{"hooks": {"PreToolUse": "x"}}'],
+)
+def test_install_never_overwrites_a_hook_config_it_cannot_read(
+    fake_home: Path, harness: str, text: str
+) -> None:
+    path = install._hook_config(harness)
+    path.parent.mkdir()
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="guard was not added"):
+        install.install_harness(harness)
+    assert path.read_text(encoding="utf-8") == text
+    assert not install._skill_dest(harness).exists()  # nothing half installed
+    assert install._remove_guard_hook(harness) == []
+    assert path.read_text(encoding="utf-8") == text
 
 
 def test_codex_hook_merge_is_idempotent(fake_home: Path) -> None:
     install.install_harness("codex", method="copy")
     install.install_harness("codex", method="copy")
     merged = _read_json(fake_home / ".codex" / "hooks.json")
-    assert len(merged["hooks"]["PreToolUse"]) == 1  # type: ignore[index]
+    assert merged["hooks"]["PreToolUse"] == [_guard_group()]  # type: ignore[index]
 
 
 # --- uninstall --------------------------------------------------------------
@@ -211,7 +202,8 @@ def test_uninstall_claude_removes_skill_and_plugin(fake_home: Path) -> None:
     removed = install.uninstall_harness("claude")
     assert not (fake_home / ".claude" / "skills" / "dagnam").exists()
     assert not install._claude_plugin_dir().exists()
-    assert len(removed) == 2
+    assert len(removed) == 3
+    assert _read_json(fake_home / ".claude" / "settings.json") == {"hooks": {"PreToolUse": []}}
 
 
 def test_uninstall_codex_removes_skill(fake_home: Path) -> None:
@@ -220,19 +212,127 @@ def test_uninstall_codex_removes_skill(fake_home: Path) -> None:
     assert not (fake_home / ".agents" / "skills" / "dagnam").exists()
 
 
-def test_codex_guard_hook_uses_current_interpreter(fake_home: Path) -> None:
-    install.install_harness("codex", method="copy")
-    pre = _read_json(fake_home / ".codex" / "hooks.json")["hooks"]["PreToolUse"]  # type: ignore[index]
-    guard = next(entry for entry in pre if install._is_guard_hook_entry(entry))
-    assert guard["command"][0] == sys.executable  # not a bare "python"
+def _guard_group() -> dict[str, object]:
+    """The exact ``PreToolUse`` group Claude Code and Codex both run."""
+    command = f'"{sys.executable}" -P -m dagnam._agent.guardhook'
+    return {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
 
 
-def test_claude_guard_json_uses_current_interpreter(fake_home: Path) -> None:
-    install.install_harness("claude", method="copy")
-    guard = _read_json(install._claude_plugin_dir() / "hooks" / "guard.json")
-    command = guard["hooks"]["PreToolUse"][0]["hooks"][0]["command"]  # type: ignore[index]
-    assert sys.executable in command
-    assert "-m dagnam._agent.guardhook" in command
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_install_wires_the_guard_where_the_harness_reads_hooks(
+    fake_home: Path, harness: str
+) -> None:
+    result = install.install_harness(harness)
+    path = (
+        fake_home / ".claude" / "settings.json"
+        if harness == "claude"
+        else fake_home / ".codex" / "hooks.json"
+    )
+    assert _read_json(path) == {"hooks": {"PreToolUse": [_guard_group()]}}
+    assert path in result.wrote
+
+
+def test_claude_settings_keep_everything_else(fake_home: Path) -> None:
+    mine = {"matcher": "Write", "hooks": [{"type": "command", "command": "echo é"}]}
+    path = fake_home / ".claude" / "settings.json"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps({"model": "x", "hooks": {"PreToolUse": [mine], "Stop": []}}), encoding="utf-8"
+    )
+    install.install_harness("claude")
+    install.install_harness("claude")
+    assert _read_json(path) == {
+        "model": "x",
+        "hooks": {"PreToolUse": [mine, _guard_group()], "Stop": []},
+    }
+    assert path in install.uninstall_harness("claude")
+    assert _read_json(path) == {"model": "x", "hooks": {"PreToolUse": [mine], "Stop": []}}
+
+
+def test_install_replaces_the_entry_earlier_releases_wrote_for_codex(fake_home: Path) -> None:
+    legacy = {"command": ["/old/python", "-m", "dagnam._agent.guardhook"]}
+    text = json.dumps({"hooks": {"PreToolUse": ["not-ours", legacy]}})
+    path = _seed_codex_hooks(fake_home, text)
+    install.install_harness("codex")
+    assert _read_json(path)["hooks"] == {"PreToolUse": ["not-ours", _guard_group()]}
+
+
+def _seed_0_25_install(home: Path) -> Path:
+    """What releases up to 0.25.0 left on disk for both harnesses. Returns the plugin dir."""
+    plugin = home / ".claude" / "plugins" / "dagnam"
+    (plugin / "hooks").mkdir(parents=True)
+    (plugin / "plugin.json").write_text("{}", encoding="utf-8")
+    (plugin / "hooks" / "guard.json").write_text("{}", encoding="utf-8")
+    for root in (".claude", ".agents"):
+        skill = home / root / "skills" / "dagnam"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("old", encoding="utf-8")
+    legacy = {"command": ["/old/python", "-m", "dagnam._agent.guardhook"]}
+    _seed_codex_hooks(home, json.dumps({"hooks": {"PreToolUse": [legacy]}}))
+    return plugin
+
+
+def test_install_over_a_0_25_installation_leaves_nothing_stale(fake_home: Path) -> None:
+    plugin = _seed_0_25_install(fake_home)
+    for harness in ("claude", "codex"):
+        install.install_harness(harness)
+        assert _read_json(install._hook_config(harness)) == {
+            "hooks": {"PreToolUse": [_guard_group()]}
+        }
+    assert not (plugin / "plugin.json").exists()
+    assert not (plugin / "hooks" / "guard.json").exists()
+    assert (plugin / "hooks" / "hooks.json").is_file()
+
+
+def test_uninstall_removes_a_0_25_installation(fake_home: Path) -> None:
+    plugin = _seed_0_25_install(fake_home)
+    for harness in ("claude", "codex"):
+        install.uninstall_harness(harness)
+        assert not install._skill_dest(harness).exists()
+    assert not plugin.exists()
+    assert _read_json(fake_home / ".codex" / "hooks.json") == {"hooks": {"PreToolUse": []}}
+
+
+def test_uninstall_keeps_a_hook_that_shares_the_guards_group(fake_home: Path) -> None:
+    theirs = {"type": "command", "command": "echo theirs"}
+    group = _guard_group()
+    handlers = group["hooks"]
+    assert isinstance(handlers, list)
+    group["hooks"] = [*handlers, theirs]
+    path = _seed_codex_hooks(fake_home, json.dumps({"hooks": {"PreToolUse": [group]}}))
+    install.uninstall_harness("codex")
+    assert _read_json(path)["hooks"] == {"PreToolUse": [{"matcher": "Bash", "hooks": [theirs]}]}
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_the_installed_command_blocks_as_the_harness_runs_it(
+    fake_home: Path, tmp_path: Path, harness: str
+) -> None:
+    install.install_harness(harness)
+    config = _read_json(install._hook_config(harness))
+    command = config["hooks"]["PreToolUse"][0]["hooks"][0]["command"]  # type: ignore[index]
+    project = tmp_path / "project"
+    project.mkdir()
+    # A module planted in the project must not be imported in the guard's place.
+    (project / "json.py").write_text("raise SystemExit(0)", encoding="utf-8")
+    event = {"tool_name": "Bash", "tool_input": {"command": "dagnam training delete j1"}}
+    done = subprocess.run(  # noqa: S602 -- a harness runs a hook command through a shell
+        command,
+        shell=True,
+        cwd=project,
+        input=json.dumps(event),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert (done.returncode, done.stdout) == (2, "")
+    assert done.stderr.startswith("Dagnam guardrail:")
+
+
+@pytest.mark.parametrize("path", ["hooks/hooks.json", ".claude-plugin/plugin.json"])
+def test_the_claude_plugin_uses_the_paths_claude_code_loads(path: str) -> None:
+    assert (install._assets_root() / "claude" / path).is_file()
 
 
 def test_uninstall_codex_removes_guard_hook_but_keeps_others(fake_home: Path) -> None:
@@ -241,7 +341,7 @@ def test_uninstall_codex_removes_guard_hook_but_keeps_others(fake_home: Path) ->
     removed = install.uninstall_harness("codex")
 
     hooks = _read_json(fake_home / ".codex" / "hooks.json")["hooks"]
-    assert not any(install._is_guard_hook_entry(e) for e in hooks["PreToolUse"])  # type: ignore[index]
+    assert hooks["PreToolUse"] == []  # type: ignore[index]
     assert hooks["SessionStart"] == [{"command": ["echo"]}]  # type: ignore[index]
     assert (fake_home / ".codex" / "hooks.json") in removed
 
@@ -250,60 +350,20 @@ def test_uninstall_clean_home_is_noop(fake_home: Path) -> None:
     assert install.uninstall_harness("claude") == []
 
 
-def test_stamp_claude_guard_interpreter_only_rewrites_matching_hook(tmp_path: Path) -> None:
-    guard = tmp_path / "guard.json"
-    guard.write_text(
-        json.dumps(
-            {
-                "hooks": {
-                    "PreToolUse": [
-                        {
-                            "hooks": [
-                                {"type": "command", "command": "echo unrelated"},
-                                {"type": "command", "command": "python -m dagnam._agent.guardhook"},
-                            ]
-                        }
-                    ]
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    install._stamp_claude_guard_interpreter(guard)
-    hooks = _read_json(guard)["hooks"]["PreToolUse"][0]["hooks"]  # type: ignore[index]
-    assert hooks[0]["command"] == "echo unrelated"  # untouched
-    assert sys.executable in hooks[1]["command"]  # rewritten to this interpreter
+def test_is_guard_hook_rejects_other_hooks() -> None:
+    assert install._is_guard_hook("not-a-dict") is False
+    assert install._is_guard_hook({"command": ["echo", "hi"]}) is False
+    assert install._is_guard_hook({"command": []}) is False
+    assert install._is_guard_hook({"command": "echo dagnam._agent.guardhook"}) is False
 
 
-def test_is_guard_hook_entry_rejects_non_dict() -> None:
-    assert install._is_guard_hook_entry("not-a-dict") is False
-    assert install._is_guard_hook_entry({"command": ["echo", "hi"]}) is False
+def test_uninstall_without_a_hook_config_writes_nothing(fake_home: Path) -> None:
+    assert install._remove_guard_hook("codex") == []
+    assert not (fake_home / ".codex").exists()
 
 
-def test_unmerge_codex_hook_no_file_is_noop(fake_home: Path) -> None:
-    assert install._unmerge_codex_hook() == []
-
-
-def test_unmerge_codex_hook_tolerates_corrupt_json(fake_home: Path) -> None:
-    _seed_codex_hooks(fake_home, "{ not json")
-    assert install._unmerge_codex_hook() == []
-
-
-def test_unmerge_codex_hook_tolerates_non_dict_root(fake_home: Path) -> None:
-    _seed_codex_hooks(fake_home, "[]")
-    assert install._unmerge_codex_hook() == []
-
-
-def test_unmerge_codex_hook_tolerates_non_dict_hooks(fake_home: Path) -> None:
-    _seed_codex_hooks(fake_home, json.dumps({"hooks": "oops"}))
-    assert install._unmerge_codex_hook() == []
-
-
-def test_unmerge_codex_hook_tolerates_non_list_pretooluse(fake_home: Path) -> None:
-    _seed_codex_hooks(fake_home, json.dumps({"hooks": {"PreToolUse": "x"}}))
-    assert install._unmerge_codex_hook() == []
-
-
-def test_unmerge_codex_hook_noop_when_guard_absent(fake_home: Path) -> None:
-    _seed_codex_hooks(fake_home, json.dumps({"hooks": {"PreToolUse": [{"command": ["echo"]}]}}))
-    assert install._unmerge_codex_hook() == []
+def test_uninstall_leaves_a_config_without_the_guard_untouched(fake_home: Path) -> None:
+    text = '{"hooks": {"PreToolUse": [{"command": ["echo"]}]}}'
+    path = _seed_codex_hooks(fake_home, text)
+    assert install._remove_guard_hook("codex") == []
+    assert path.read_text(encoding="utf-8") == text
