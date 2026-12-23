@@ -29,9 +29,17 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `dagnam evaluate` and `dagnam evaluations show`. The agent guard asks for confirmation before an
   evaluation starts. The run id is printed before `--output` is written, and `show` says why a
   scorer has no score.
+- `dagnam training create --rate-id` creates the run at the price you were shown (the `rate_id`
+  of a `training options --json` row); the platform refuses it if the price changed.
+- `end_run` takes the `exit_code` of a failed run.
 
 ### Changed
 
+- A key saved by `dagnam login --key` is used only with the API it was saved for. Run
+  `dagnam login --key` once more if you saved a key with an earlier 0.26 pre-release.
+- Downloads, and the file `deployments deploy-version --output` writes, are written to a new file
+  that takes the old one's place once complete. An interrupted download leaves the previous file,
+  and a link at the destination is replaced instead of written to.
 - `dagnam.foundation.evaluate` names the model as `subject`; `subject_version_id=` and
   `baseline_version_id=` still work.
 - A request the API rejects (HTTP 400 or 422) prints its error code.
@@ -53,6 +61,22 @@ and this project follows [Semantic Versioning](https://semver.org/).
   more than 256 values is sent in parts.
 - When the platform offers no default GPU or no suggestion, the library and CLI now print the
   platform's reason instead of `None`.
+- A resumed dataset download is taken as complete only when the server sends exactly the rest of
+  the file.
+- A resumed hub publish skips a file only when the platform holds that name with the same
+  content, and `push_run_artifacts` stops when the run holds a different file under a name it
+  pushes (and warns when it cannot compare them).
+- `dagnam hub accept-license --terms-sha256` accepts only the terms that digest names.
+- A deployment create that may still succeed keeps its idempotency key, so a retry does not make
+  a second endpoint.
+- An interrupted audit keeps the answers of the calls already sent, a cancelled one keeps its
+  reason, and an audit deletes an endpoint only when it clearly never served.
+- `dagnam attach` sends what its command writes while it starts, honours `--replay` with a
+  command, and reports the command's exit code.
+- The async client renews a sign-in without blocking the event loop.
+- `convert-to-safetensors` no longer replaces a file that appeared while it was converting.
+- `deployments harness-config` finds the revision being served on any page of the list.
+- Event uploads count duplicates across every batch.
 
 
 ## [0.26.0rc1] - 2026-12-22
