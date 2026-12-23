@@ -9,8 +9,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- An audit scan is faster on chat workloads with a long system prompt: the last redaction pass reads
-  a repeated prompt once. The output is unchanged.
+- The last redaction pass of an audit scan reads a system prompt that repeats on every row once, not
+  once per row. The output is unchanged.
 
 ### Fixed
 
