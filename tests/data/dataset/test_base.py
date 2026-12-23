@@ -1,9 +1,14 @@
 """Unit tests for DagnamDataset class."""
 
+from collections.abc import Callable, Sequence
 import json
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
+from hypothesis import given, settings, strategies as st
+import numpy as np
+import numpy.typing as npt
 import polars as pl
 import pytest
 from tests.typing_helpers import JsonObject
@@ -308,3 +313,86 @@ def test_batches_need_padding_classifies_all_branches() -> None:
         [np.ones((2, 3), dtype=np.int64), np.ones((1, 5), dtype=np.int64)]
     )  # rectangular but different sequence length
     assert not f([np.ones(3, dtype=np.int64), np.ones(4, dtype=np.int64)])  # 1-D: no trailing dims
+
+
+def _pad_one_id_at_a_time(
+    sequences: Sequence[Sequence[Any]], maxlen: int, num_words: int
+) -> npt.NDArray[np.int32]:
+    """The padding rule written the long way: filter every id, then cut."""
+    result = np.zeros((len(sequences), maxlen), dtype=np.int32)
+    for i, seq in enumerate(sequences):
+        filtered = [w if w < num_words else 0 for w in seq]
+        trunc = filtered[:maxlen]
+        result[i, : len(trunc)] = trunc
+    return result
+
+
+def _pad_outcome(call: Callable[[], npt.NDArray[np.int32]]) -> tuple[object, ...]:
+    """What a padder did: its array's dtype, shape and bytes, or its error."""
+    try:
+        padded = call()
+    except (OverflowError, TypeError, ValueError) as exc:
+        return (type(exc), str(exc))
+    return (padded.dtype, padded.shape, padded.tobytes())
+
+
+def _pads_like_the_long_way(
+    sequences: Sequence[Sequence[Any]], maxlen: int = 3, num_words: int = 20000
+) -> None:
+    assert _pad_outcome(
+        lambda: DagnamDataset._pad_sequences(sequences, maxlen=maxlen, num_words=num_words)
+    ) == _pad_outcome(lambda: _pad_one_id_at_a_time(sequences, maxlen, num_words))
+
+
+_IDS = st.one_of(
+    st.integers(-5, 60),
+    st.sampled_from([-(2**70), -(2**31) - 1, -(2**31), 2**31 - 1, 2**31, 2**63, 2**70]),
+)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    sequences=st.lists(st.lists(_IDS, max_size=10), max_size=5),
+    maxlen=st.integers(0, 8),
+    num_words=st.one_of(st.integers(-3, 50), st.sampled_from([2**31 + 5, 2**70])),
+)
+def test_pad_sequences_is_the_long_way(
+    sequences: list[list[int]], maxlen: int, num_words: int
+) -> None:
+    _pads_like_the_long_way(sequences, maxlen, num_words)
+
+
+@pytest.mark.parametrize(
+    "sequences",
+    [
+        [],
+        [[]],
+        [[1, 2]],
+        [[1, 25000, -4, 7, 8]],
+        [[2**70, 1], [2**63, 1], [2**63]],  # ids no 64-bit integer holds become 0
+        [[1.9, 2.0]],
+        [[True, False]],
+        [[float("nan")]],
+        [range(10)],
+        [(1, 2, 3, 4)],
+        [np.arange(10, dtype=np.int64)],
+        [np.arange(10, dtype=np.int8), np.array([], dtype=np.int32)],
+        [np.array([-(2**40)])],
+        [np.array([2**63], dtype=np.uint64)],
+        [np.array([1.5, 3.0])],
+    ],
+)
+def test_pad_sequences_on_rows_numpy_and_python_read_differently(
+    sequences: list[Any],
+) -> None:
+    _pads_like_the_long_way(sequences)
+
+
+@pytest.mark.parametrize("row", [[1, None], [1, "a"], [1, [2]], [[1, 2], [3, 4]]])
+def test_pad_sequences_refuses_what_is_not_an_id_as_before(row: list[Any]) -> None:
+    _pads_like_the_long_way([row])
+
+
+def test_pad_sequences_does_not_read_past_the_length() -> None:
+    padded = DagnamDataset._pad_sequences([[1, 2, cast("int", None)]], maxlen=2)
+    assert padded.tolist() == [[1, 2]]
