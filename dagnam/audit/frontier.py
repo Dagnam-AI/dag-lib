@@ -207,7 +207,9 @@ def replay_holdout(
     so the replay never becomes a load test of a serverless replica.
     ``on_result(index, answer, ms)`` hears each row the moment it lands, so a
     caller can keep what an interrupted replay already paid for; an interrupt
-    cancels the rows not yet sent, hears those already sent, and propagates. Every call goes through one
+    cancels the rows not yet sent, hears those already sent, and propagates. A row
+    whose report raised is reported once more, since an interrupt may have cut it
+    short, so ``on_result`` must take the same row twice. Every call goes through one
     keep-alive pool of ``concurrency`` connections, so a call's time is
     the model's and the gateway's, not a fresh TCP and TLS handshake.
     """
@@ -245,8 +247,8 @@ def replay_holdout(
             for index, row in enumerate(rows):
                 futures[pool.submit(call, row)] = index
             for future in as_completed(futures):
-                heard.add(future)  # first: one that raised is not heard a second time
                 hear(future)
+                heard.add(future)  # after: a report Ctrl+C cut short is made again below
         except BaseException as exc:
             stop.set()  # no call waiting out a refusal asks again
             if isinstance(exc, KeyboardInterrupt):

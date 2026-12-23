@@ -257,7 +257,7 @@ def test_an_interrupt_still_hears_the_calls_already_sent(
 
     def on_result(index: int, _answer: str | None, _ms: float) -> None:
         landed.append(index)
-        if index == 0:
+        if index == 0 and landed.count(0) == 1:  # one Ctrl+C, during the first report
             assert third_reached.wait(timeout=30.0)
             raise KeyboardInterrupt
 
@@ -266,7 +266,7 @@ def test_an_interrupt_still_hears_the_calls_already_sent(
         replay_holdout(ENDPOINT, _rows(4), concurrency=2, on_result=on_result)
     paid = [0, 1, 2] if third_row_sent else [0, 1]
     assert sorted(sent) == [f"q{i}" for i in paid]
-    assert sorted(landed) == paid
+    assert sorted(landed) == [0, *paid]  # q0 twice: Ctrl+C cut its first report short
 
 
 def test_a_failing_result_callback_stops_the_replay_without_an_interrupt_notice(

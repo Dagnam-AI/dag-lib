@@ -128,6 +128,22 @@ def test_an_interrupted_replay_raises_after_reporting_what_already_landed(
     assert landed == [0]  # the interrupted call itself has no answer to keep
 
 
+def test_a_report_an_interrupt_cuts_short_is_made_again(requests_mock: RequestsMocker) -> None:
+    """Ctrl+C can land before the callback has kept a paid answer, so it is handed over again."""
+    _serve(requests_mock)
+    interrupt = iter([True])
+    landed: list[tuple[int, str | None]] = []
+
+    def on_result(index: int, answer: str | None, _ms: float) -> None:
+        if next(interrupt, False):
+            raise KeyboardInterrupt
+        landed.append((index, answer))
+
+    with pytest.warns(UserWarning, match="Interrupted"), pytest.raises(KeyboardInterrupt):
+        replay_holdout(ENDPOINT, _rows(1), on_result=on_result)
+    assert landed == [(0, "a:q0")]
+
+
 def test_latency_is_over_the_answered_calls_only() -> None:
     assert latency_of([("a", 10.0), (None, 0.0), ("b", 30.0)]) == Latency(
         p50_ms=10.0, p95_ms=30.0, calls=3, errors=1

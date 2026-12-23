@@ -218,6 +218,33 @@ def test_an_interrupted_replay_resumes_where_it_stopped_and_counts_both_halves(
     assert step.replay_cost_credits == 4.0
 
 
+def test_a_ctrl_c_as_an_answer_is_written_down_does_not_pay_for_its_row_again(
+    make_ctx: Callable[..., StepContext],
+    requests_mock: RequestsMocker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The interrupt lands after the answer arrived and before its line is in the file."""
+    seen = serve_chat(requests_mock, teacher)
+    interrupt = iter([True])
+
+    def cut(endpoint: Any, rows: Any, *, on_result: Callable[[int, str | None, float], None]):
+        def heard(position: int, reply: str | None, ms: float) -> None:
+            if next(interrupt, False):
+                raise KeyboardInterrupt
+            on_result(position, reply, ms)
+
+        return replay_holdout(endpoint, rows, on_result=heard)
+
+    monkeypatch.setattr("dagnam.audit.steps_serve.replay_holdout", cut)
+    ctx = make_ctx()
+    state = _served(_trained(), ctx)
+    with pytest.warns(UserWarning, match="Interrupted"), pytest.raises(KeyboardInterrupt):
+        replay_and_score(state, ctx)
+    step = ctx.step(replay_and_score(state, ctx))
+    assert len(seen) == 4  # one paid call a row, over both attempts
+    assert step.scored is True
+
+
 def test_a_resumed_replay_retries_the_rows_that_failed(
     make_ctx: Callable[..., StepContext],
     platform: FakePlatform,

@@ -27,6 +27,12 @@ below, and these changes made after 0.26.0rc2.
   defaults, and `dagnam hub report` takes `--details` and `--good-faith`. The platform refuses a
   report without them.
 
+### Fixed
+
+- A Ctrl+C that arrives while an audit replay is writing down an answer no longer loses it, so a
+  rerun does not pay for that row again. `replay_holdout` reports such a row a second time, so an
+  `on_result` callback must accept the same row twice.
+
 ### Security
 
 - **One `DAGNAM_CONFIRM=1` no longer lets a whole command line through the agent guard.** The
