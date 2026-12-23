@@ -32,12 +32,11 @@ from dagnam.audit.preflight import PlatformTooOldError, check_platform
 from dagnam.audit.publish import Publisher, installed_version, silent
 from dagnam.audit.secrets import SecretStore
 from dagnam.audit.state import (
-    DELETED_STATE,
-    AuditDeletedError,
     AuditState,
     StepState,
     load_state,
     lock_audit,
+    refuse_deleted,
     save_state,
 )
 from dagnam.audit.steps import (
@@ -280,8 +279,7 @@ def run_audit_held(
     confirmation prompt and the run, so a scan cannot replace the rows between
     what was listed and what is uploaded.
     """
-    if load_state(audit_dir).halted == DELETED_STATE:
-        raise AuditDeletedError(f"{audit_dir} is a deleted audit: there is nothing to run")
+    refuse_deleted(load_state(audit_dir).halted, audit_dir, "run")
     scan, scanned = _scan(audit_dir)
     selected = _select(audit_dir, scanned, workloads)
     # Under --local-only too: that skips the mirror into the account, and the

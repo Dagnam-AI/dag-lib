@@ -26,7 +26,7 @@ from typing import Any
 
 from dagnam_contracts.audit import CANCELLED_SCHEMA
 
-from dagnam._core.exceptions import DagnamError, DatasetNotFoundError
+from dagnam._core.exceptions import DagnamError, DatasetNotFoundError, ProjectNotFoundError
 from dagnam.audit.cleanup_kinds import (
     IN_USE_ELSEWHERE,
     KINDS,
@@ -48,7 +48,7 @@ from dagnam.audit.cleanup_local import (
     unanswered_name,
     write_receipt,
 )
-from dagnam.audit.lost_run import READ_BY_OTHER_RUN, WAITS_FOR_RUNS, other_run_row
+from dagnam.audit.lost_run import READ_BY_OTHER_RUN, other_run_row
 from dagnam.audit.never_served import version_endpoints
 from dagnam.audit.receipt_rows import (
     ALREADY_ABSENT,
@@ -208,17 +208,38 @@ def walk(
                     client, kind, item_id, own_jobs
                 )
             elif kind == "project":
-                held = any(_holds_project(r) for r in rows)
-                row = None if held else other_run_row(client, kind, item_id, own_jobs)
-                if row is None and (held or any(r.get("code") == READ_BY_OTHER_RUN for r in rows)):
-                    reason = "left in place: something in it was not removed or is still in use"
-                    row = _kept(kind, item_id, PROJECT_HELD, reason)
+                row = _project_guard(client, item_id, own_jobs, rows)
             rows.append(row or delete_one(client, kind, delete, get, absent, item_id))
     return rows
 
 
 def _holds_project(row: dict[str, Any]) -> bool:
     return decide(row).verdict is Verdict.LEFT or row.get("code") == WEIGHTS_SERVED
+
+
+def _project_guard(
+    client: CleanupClient, item_id: str, own_jobs: list[str], rows: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """The row of a project that stays, or that is gone although its runs are listed; else ``None``.
+
+    A deleted project's runs are still listed, so a project about to be kept for one is read
+    first: one that is not there is ``already_absent`` and waits for nothing.
+    """
+    if any(_holds_project(r) for r in rows):
+        reason = "left in place: something in it was not removed or is still in use"
+        return _kept("project", item_id, PROJECT_HELD, reason)
+    row = other_run_row(client, "project", item_id, own_jobs)
+    if row is None and any(r.get("code") == READ_BY_OTHER_RUN for r in rows):
+        reason = "left in place: something in it is kept for a run that is not this audit's"
+        row = _kept("project", item_id, READ_BY_OTHER_RUN, reason)
+    if row is not None and row["code"] == READ_BY_OTHER_RUN:
+        try:
+            client.get_project(item_id)
+        except ProjectNotFoundError:
+            return {"kind": "project", "id": item_id, "status": ALREADY_ABSENT}
+        except DagnamError:
+            pass  # unreadable: the keep stands
+    return row
 
 
 def _dataset_guard(
@@ -319,7 +340,8 @@ def delete_unpublished(
     goes through its own purge route (``blocked [platform_only]`` when the platform has none; a
     version the owner serves from another endpoint is kept), never through the registry entry
     around it. The local rows and keys go unless an endpoint is still up; the state is marked
-    deleted only when nothing is left and nothing waits for another run to go. When no answer proves the key sees the owner's account
+    deleted only when nothing is left; with something kept for another run it is marked as
+    waiting for that run instead. When no answer proves the key sees the owner's account
     (every id not found, say) the walk changes nothing local (see the module docstring) unless
     ``assume_gone``.
     """
@@ -336,9 +358,9 @@ def delete_unpublished(
     left = [r for r in rows if decide(r).verdict is Verdict.LEFT]
     up = any(r.get("kind") == "deployment" for r in left)
     unanswered_id = any(r.get("code") == NOT_ANSWERED for r in rows)
-    waiting = any(r.get("code") in WAITS_FOR_RUNS for r in rows)
+    waiting = any(r.get("code") == READ_BY_OTHER_RUN for r in rows)
     local = forget_locally(
-        audit_dir, state, keep_keys=up or unanswered_id, settled=not (left or waiting)
+        audit_dir, state, keep_keys=up or unanswered_id, settled=not left, waiting=waiting
     )
     receipt = {**receipt, "audit_status": "halted" if left or local else "deleted"}
     if local:

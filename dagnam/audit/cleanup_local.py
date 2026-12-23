@@ -30,7 +30,13 @@ from dagnam.audit.receipt_rows import (
     decide,
 )
 from dagnam.audit.secrets import SECRETS_FILE, SecretStore
-from dagnam.audit.state import DELETED_STATE, AuditState, StepState, save_state
+from dagnam.audit.state import (
+    DELETE_WAITING_STATE,
+    DELETED_STATE,
+    AuditState,
+    StepState,
+    save_state,
+)
 from dagnam.audit.steps_train import RUN_SETTLED
 from dagnam.audit.workspace import (
     UnsafeWorkloadsError,
@@ -330,14 +336,21 @@ def _remove_workloads(audit_dir: Path) -> list[dict[str, Any]]:
 
 
 def forget_locally(
-    audit_dir: Path, state: AuditState, *, keep_keys: bool = False, settled: bool = True
+    audit_dir: Path,
+    state: AuditState,
+    *,
+    keep_keys: bool = False,
+    settled: bool = True,
+    waiting: bool = False,
 ) -> list[dict[str, Any]]:
     """Drop the deployment keys and the derived rows; mark the state deleted if all of it went.
 
     ``state.json`` itself stays, with every id it recorded. With ``keep_keys`` -- an endpoint
     is still up, and its key is the only way to call it -- the keys and the rows stay too. The
     state is marked deleted only when ``settled`` (nothing of the audit's is left on the platform)
-    and every local file went. Returns a ``blocked`` row for each local file that is a link, or
+    and every local file went; ``waiting`` (something is kept for a run that is not the audit's)
+    marks it :data:`~dagnam.audit.state.DELETE_WAITING_STATE` then, so a later delete asks again.
+    Returns a ``blocked`` row for each local file that is a link, or
     sits behind one, and so was not removed: the next ``audit delete`` finishes it.
 
     The key of an endpoint the platform kept (its id is in ``state.kept_ids``, e.g. one the
@@ -363,7 +376,7 @@ def forget_locally(
             left.append(_local_row(LOCAL_KEYS, SECRETS_FILE, exc))
         left += _remove_workloads(audit_dir)
         if settled and not left:
-            state.halted = dict(DELETED_STATE)
+            state.halted = dict(DELETE_WAITING_STATE if waiting else DELETED_STATE)
     save_state(audit_dir, state)
     return left
 

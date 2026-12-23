@@ -666,8 +666,10 @@ is listed after a few minutes, nothing was started.
 `--local-only` audit; for a published one, what the platform declined to claim), it first lists the
 runs that read each dataset and belong to the project. One the audit did not record, such as a run
 you started by hand on its data, keeps that dataset or project: the receipt shows it as `kept
-[read_by_other_run]` and names the run, the command does not fail for it, and the directory is not
-marked deleted, so `audit delete` after you delete that run removes what was kept. A run list that
+[read_by_other_run]` and the command does not fail for it. The exit status and the receipt's
+`audit_status` do not cover such rows: the item is still there. The directory is not marked deleted
+but waiting (`delete_waiting`): `audit run` and `audit cancel` refuse it, and `audit delete` after
+you delete that run removes what was kept. A run list that
 cannot be read is a `blocked` row and nothing it covers is deleted: run the delete again.
 
 If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being

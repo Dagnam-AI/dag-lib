@@ -41,8 +41,9 @@ below, and these changes made after 0.26.0rc2.
 - **`dagnam audit delete` no longer deletes a dataset or project that a run of yours is using.**
   Before it removes one itself (a `--local-only` audit's, or what the platform declined to claim),
   it lists the runs that use it. One used by a run the audit did not record is kept, with the run
-  named, and a delete after that run is gone removes it. A run list that cannot be read deletes
-  nothing it covers: run the delete again.
+  named, and a delete after that run is gone removes it; until then `audit run` and `audit cancel`
+  refuse the directory. A run list that cannot be read deletes nothing it covers: run the delete
+  again.
 - **A training run whose create got no answer is no longer lost to an audit.** `dagnam audit run`
   marks the candidate before it submits, and a marked one takes the job its project lists for that
   dataset version with this audit's id, instead of submitting a second paid run (a rerun more than

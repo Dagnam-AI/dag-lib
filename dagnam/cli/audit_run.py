@@ -167,11 +167,11 @@ def cmd_audit_run(args: argparse.Namespace) -> None:
     """List what will be uploaded, confirm, run (or resume) the frontier, write the report."""
     from dagnam.audit.preflight import PlatformTooOldError
     from dagnam.audit.state import (
-        DELETED_STATE,
         AuditBusyError,
         AuditDeletedError,
         load_state,
         lock_audit,
+        refuse_deleted,
     )
     from dagnam.audit.workspace import UnsafeWorkloadsError
 
@@ -181,8 +181,8 @@ def cmd_audit_run(args: argparse.Namespace) -> None:
         # would replace the rows after they were listed, and a second run would
         # pass the same prompt and submit the same work again.
         with lock_audit(audit_dir):
-            if load_state(audit_dir).halted == DELETED_STATE:  # before it lists anything to upload
-                raise AuditDeletedError(f"{audit_dir} is a deleted audit: there is nothing to run")
+            # Before it lists anything to upload.
+            refuse_deleted(load_state(audit_dir).halted, audit_dir, "run")
             state, report = _confirm_and_run(args, audit_dir)
     except (
         AuditBusyError,

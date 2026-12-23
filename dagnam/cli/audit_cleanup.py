@@ -338,6 +338,8 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
     unknown_note(unknown)
     kept_untagged_note(audit_dir, receipt)
     hint = gone_hint(receipt, audit_dir)
+    # Without it, the next delete stops again at a run that is still not listed.
+    dealt_with = " --unanswered-dealt-with" if args.unanswered_dealt_with else ""
     if status:
         still = "artifact is" if left == 1 else "artifacts are"
         what = (
@@ -349,7 +351,7 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
         error(
             f"{what}{more}; nothing local was removed unless the platform deleted the audit;"
             f" the receipt is {path}{hint}",
-            hint=f"dagnam audit delete {audit_dir} --yes"
+            hint=f"dagnam audit delete {audit_dir} --yes{dealt_with}"
             + (" --include-endpoints" if args.include_endpoints else ""),
         )
     chosen = sum(
@@ -357,9 +359,21 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
         for row in receipt_rows(receipt)
         if row.get("status") == KEPT and row.get("code") == DEPLOYMENT_ADOPTED
     )
-    others = kept - chosen  # a chosen row is a kept row, so this is never negative
+    waiting = sum(1 for row in receipt_rows(receipt) if row.get("code") == READ_BY_OTHER_RUN)
+    others = kept - chosen - waiting  # both are kept rows, so this is never negative
     endpoints = f"{chosen} endpoint{'' if chosen == 1 else 's'} you chose to keep"
-    if others and chosen:
+    if waiting:
+        more = f" {others} more kept on purpose: not the audit's to remove." if others else ""
+        running = f" Also left running: {endpoints}." if chosen else ""
+        print(
+            f"The audit is deleted, except {waiting} {'item' if waiting == 1 else 'items'} kept"
+            " while a run that is not this audit's uses"
+            f" {'it' if waiting == 1 else 'them'} (kept above): delete that run, then"
+            f" `dagnam audit delete {shlex.quote(str(audit_dir))}{dealt_with}` removes"
+            f" {'it' if waiting == 1 else 'them'}.{more}{running}",
+            file=sys.stderr,
+        )
+    elif others and chosen:
         print(
             f"The audit is deleted. Left in place (kept above): {others}"
             f" {'item' if others == 1 else 'items'} not the audit's to remove, and {endpoints},"
@@ -381,12 +395,6 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
         )
     else:
         print("Everything the audit created is deleted.", file=sys.stderr)
-    if any(row.get("code") == READ_BY_OTHER_RUN for row in receipt_rows(receipt)):
-        print(
-            "What is kept for a run that is not this audit's stays in this directory's record:"
-            f" delete that run, then `dagnam audit delete {shlex.quote(str(audit_dir))}` removes it.",
-            file=sys.stderr,
-        )
     retained_keys_note(audit_dir)
 
 

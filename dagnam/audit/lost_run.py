@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import Any, Protocol
 
-from dagnam._core.exceptions import APIError, DagnamError, DatasetNotFoundError
+from dagnam._core.exceptions import DagnamError, DatasetNotFoundError
 from dagnam._core.pagination import iter_items
 from dagnam._types import JsonObject, JsonValue, QueryValue
 from dagnam.audit.receipt_rows import KEPT, NOT_ANSWERED, blocked
@@ -21,7 +21,6 @@ from dagnam.audit.state import AuditState, StepState
 
 RUN_REQUESTED = "requested"
 """``StepState.run_status`` from just before the create is sent until its answer is read."""
-NOT_FOUND = 404
 
 
 class JobListClient(Protocol):
@@ -80,19 +79,14 @@ def lost_jobs(
 def _project_jobs(
     client: JobListClient, project_id: str, **filters: QueryValue
 ) -> list[JsonObject]:
-    """The project's training jobs; none for a project the platform does not find."""
-    try:
-        return list(
-            iter_items(
-                lambda cursor: client.list_training_jobs(
-                    project_id=project_id, cursor=cursor, limit=100, **filters
-                )
+    """The project's training jobs. A deleted project's are listed too."""
+    return list(
+        iter_items(
+            lambda cursor: client.list_training_jobs(
+                project_id=project_id, cursor=cursor, limit=100, **filters
             )
         )
-    except APIError as exc:
-        if exc.status_code != NOT_FOUND:
-            raise
-        return []
+    )
 
 
 def _reads(job: JsonObject, version_id: str) -> bool:
@@ -184,8 +178,8 @@ def other_run_row(
     """The row that keeps a dataset or project (``kind``) that a run not in ``own`` uses.
 
     ``own`` holds the job ids the audit records as its own. A run list that cannot be read is a
-    ``blocked`` row: nothing is deleted that is not shown to be unused. A dataset or project the
-    platform does not find has no run to protect.
+    ``blocked`` row: nothing is deleted that is not shown to be unused. A dataset the platform
+    does not find has no run to protect.
     """
     try:
         if kind == "project":

@@ -72,7 +72,14 @@ from dagnam.audit.cleanup_walk import (
 from dagnam.audit.lost_run import WAITS_FOR_RUNS, adopt_lost_runs
 from dagnam.audit.receipt_rows import Verdict, blocked, decide
 from dagnam.audit.serving import refuse_if_serving, serving_here
-from dagnam.audit.state import DELETED_STATE, AuditDeletedError, AuditState, load_state, save_state
+from dagnam.audit.state import (
+    DELETED_STATE,
+    AuditDeletedError,
+    AuditState,
+    load_state,
+    refuse_deleted,
+    save_state,
+)
 
 NOT_FOUND = 404
 TEARDOWN_WAIT = 120.0
@@ -231,13 +238,11 @@ def settle_delete(
     and the command exits 1 so the next call finishes it. Once it did delete, what it refused
     to claim is deleted here (:func:`~dagnam.audit.cleanup_walk.unclaimed_to_delete`) and joins
     the receipt; what that walk cannot remove is recorded as kept (the audit is gone, so the
-    directory is deleted all the same: the receipt names it for the owner) rather than holding
-    the directory out of the deleted state for ever; but a dataset kept for a run that is not the
-    audit's, or whose runs could not be listed, is not recorded and does hold it out, so the next
-    delete asks again. The ids the platform kept are recorded in
-    the state so no listing offers them as the audit's. A deployment the platform left behind
-    keeps the keys that call it; local files that cannot be removed (a link) are rows of their
-    own on the written receipt.
+    directory is deleted all the same) -- unless something waits on a run that is not the
+    audit's: then none of it is recorded and the next delete tries it all again. The ids the
+    platform kept are recorded in the state so no listing offers them as the audit's. A
+    deployment it left behind keeps the keys that call it; local files that cannot be removed
+    (a link) are rows of their own on the written receipt.
     """
     rows = receipt_rows(receipt)
     verdicts = {decide(row).verdict for row in rows}
@@ -274,18 +279,18 @@ def settle_delete(
         save_state(audit_dir, state)
         return dict(receipt)
     waiting = any(r.get("code") in WAITS_FOR_RUNS for r in extra)
-    state.kept_ids += [
-        str(r.get("id"))
-        for r in extra
-        if decide(r).verdict is Verdict.LEFT
-        and r.get("code") not in WAITS_FOR_RUNS
-        and str(r.get("id")) not in state.kept_ids
-    ]
+    if not waiting:  # a waiting directory stays open: what is left is tried again, not given up
+        state.kept_ids += [
+            str(r.get("id"))
+            for r in extra
+            if decide(r).verdict is Verdict.LEFT and str(r.get("id")) not in state.kept_ids
+        ]
     left = [r for r in rows if decide(r).verdict is Verdict.LEFT]
     stuck = [r for r in extra if decide(r).verdict is Verdict.LEFT]
     up = any(r.get("kind") == "deployment" for r in [*left, *stuck])
     save_state(audit_dir, state)  # the walked ids are settled: on disk before any key goes
-    local = forget_locally(audit_dir, state, keep_keys=up, settled=not (left or waiting))
+    settled = not (left or (waiting and stuck))
+    local = forget_locally(audit_dir, state, keep_keys=up, settled=settled, waiting=waiting)
     full = {**receipt, "entries": [*rows, *extra, *local]}
     if extra or local:
         write_receipt(audit_dir, full)
@@ -325,8 +330,7 @@ def cancel_audit(
         AuditDeletedError: the directory holds a deleted audit.
     """
     state = load_state(audit_dir)
-    if state.halted == DELETED_STATE:
-        raise AuditDeletedError(f"{audit_dir} is a deleted audit: there is nothing to cancel")
+    refuse_deleted(state.halted, audit_dir, "cancel")
     lost = adopt_lost_runs(client, state, cancelling=True)
     receipt: Mapping[str, Any]
     if state.audit_id is None:
@@ -385,14 +389,12 @@ def delete_audit(
     writes nothing to ``state.json`` before it.
 
     A run whose create was never answered is first looked up as a job; only one carrying this
-    audit's id is deleted with the rest. A run of that dataset version without it is a ``blocked``
-    row and nothing is deleted, unless ``dealt_with``, which leaves that run as it is
-    (``assume_gone`` does not skip the look-up and leaves it too). A local-only delete that finds
-    no run listed is a ``blocked`` row as well, until ``dealt_with``.
+    audit's id is deleted with the rest. A run of that dataset version without it blocks the whole
+    delete unless ``dealt_with`` or ``assume_gone``, which leave that run as it is; so does a
+    local-only audit with no run listed, until ``dealt_with``.
 
     Every delete this client makes itself keeps a dataset or project that a run which is not the
-    audit's uses, lost create or not, and keeps the directory out of the deleted state so that a
-    delete after that run is gone removes them.
+    audit's uses, and leaves the directory waiting for a delete after that run is gone.
 
     Nothing is deleted either while an endpoint's create was never answered: it may be billing and
     no delete can name it, so each is a ``blocked`` row. ``dealt_with`` is the caller's word that

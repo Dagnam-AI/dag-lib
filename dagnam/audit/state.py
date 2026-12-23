@@ -48,6 +48,19 @@ class AuditDeletedError(DagnamError):
 DELETED_STATE: dict[str, JsonValue] = {"reason": "deleted"}
 """``halted`` of a deleted audit. Only the platform's own answer writes it (a delete it completed);
 a 404 never does: it says only that this key cannot see the audit."""
+DELETE_WAITING_STATE: dict[str, JsonValue] = {"reason": "delete_waiting"}
+"""``halted`` of a delete that left nothing but what a run which is not the audit's uses."""
+
+
+def refuse_deleted(halted: dict[str, JsonValue] | None, audit_dir: Path, verb: str) -> None:
+    """Raise :class:`AuditDeletedError` for a directory with nothing left to ``verb``."""
+    if halted == DELETED_STATE:
+        raise AuditDeletedError(f"{audit_dir} is a deleted audit: there is nothing to {verb}")
+    if halted == DELETE_WAITING_STATE:
+        raise AuditDeletedError(
+            f"{audit_dir} is a deleted audit that keeps something for a run which is not its own,"
+            f" so there is nothing to {verb}: delete that run, then run `dagnam audit delete` again"
+        )
 
 
 @dataclass(slots=True)

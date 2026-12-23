@@ -11,8 +11,16 @@ from tests.audit._cleanup import FakeCleanup
 from dagnam._core.exceptions import APIError
 from dagnam._types import JsonObject, QueryValue
 from dagnam.audit.candidates import CandidateKind
-from dagnam.audit.cleanup import delete_audit
-from dagnam.audit.state import DELETED_STATE, AuditState, StepState, load_state, save_state
+from dagnam.audit.cleanup import cancel_audit, delete_audit
+from dagnam.audit.state import (
+    DELETE_WAITING_STATE,
+    DELETED_STATE,
+    AuditDeletedError,
+    AuditState,
+    StepState,
+    load_state,
+    save_state,
+)
 
 
 def _run(job_id: str = "job-hand", dataset_id: str = "ds-1") -> JsonObject:
@@ -148,18 +156,45 @@ def test_nothing_the_run_list_cannot_show_unused_is_deleted(
     assert load_state(tmp_path).kept_ids == []
 
 
-class _NoSuchProject(FakeCleanup):
-    @override
-    def list_training_jobs(self, **filters: QueryValue) -> JsonObject:
-        raise APIError(404, "not found")
-
-
-def test_a_project_the_platform_does_not_find_does_not_stop_the_delete_from_finishing(
+def test_a_deleted_project_that_still_lists_your_run_is_gone_and_the_delete_finishes(
     tmp_path: Path,
 ) -> None:
     save_state(tmp_path, _state())
-    client = _NoSuchProject(job=["job-1"])
+    client = FakeCleanup(job=["job-1", "job-hand"])
+    client.jobs = [_run(dataset_id="ds-mine")]
 
+    receipt = delete_audit(tmp_path, client)
+
+    assert _rows(receipt)["project"] == ("already_absent", None)
+    assert load_state(tmp_path).halted == DELETED_STATE
+
+
+def test_the_audits_own_run_that_was_stuck_is_tried_again_not_called_yours(tmp_path: Path) -> None:
+    state = _state("audit-1")
+    state.unclaimed_ids, state.claim_pending = [], True
+    save_state(tmp_path, state)
+    client = _platform(_run())
+    client.jobs = [_run("job-1"), _run()]
+    client.sticky = {"job-1"}
+
+    assert _rows(delete_audit(tmp_path, client))["dataset"] == KEPT_FOR_RUN
+    assert load_state(tmp_path).kept_ids == []
+
+    client.jobs, client.sticky = [_run("job-1")], set()
     delete_audit(tmp_path, client)
 
+    assert (client.present["job"], client.present["dataset"]) == ({"job-hand"}, set())
     assert load_state(tmp_path).halted == DELETED_STATE
+
+
+@pytest.mark.parametrize("audit_id", ["audit-1", None])
+def test_a_directory_waiting_on_your_run_is_not_cancelled_or_run_again(
+    tmp_path: Path, audit_id: str | None
+) -> None:
+    save_state(tmp_path, _state(audit_id))
+    client = _platform(_run())
+    delete_audit(tmp_path, client)
+
+    assert load_state(tmp_path).halted == DELETE_WAITING_STATE
+    with pytest.raises(AuditDeletedError, match="delete that run"):
+        cancel_audit(tmp_path, client)

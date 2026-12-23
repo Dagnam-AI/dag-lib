@@ -23,7 +23,7 @@ from dagnam.audit.economics import Verdict, customer_verdict, price_workload, re
 from dagnam.audit.prices import PriceTable
 from dagnam.audit.readers.messages import TOOL_CALL_NOTE
 from dagnam.audit.redact import PII_POLICY
-from dagnam.audit.state import AuditState, load_state, save_state
+from dagnam.audit.state import DELETE_WAITING_STATE, AuditState, load_state, save_state
 from dagnam.audit.steps_train import credits_spent
 from dagnam.audit.thresholds import (
     MAX_UNSTRUCTURED_SHARE,
@@ -383,7 +383,8 @@ def write_scan(
         state.retired_cost_credits += credits_spent(superseded, out_dir)
         for workload_id in changed:
             state.retired.extend(state.workloads.pop(workload_id).values())
-        state.halted = None
+        if state.halted != DELETE_WAITING_STATE:  # only a delete ends that wait
+            state.halted = None
         state.pending_audit = None  # a create body of the old rows: the next run builds its own
         save_state(out_dir, state)
     for workload_id in dropped:

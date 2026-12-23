@@ -16,6 +16,7 @@ class ListsDeployments:
     """The candidates the published audit's read names."""
 
     def list_training_jobs(self, **filters: QueryValue) -> JsonObject:
+        """By the jobs' own columns: a deleted project's are listed too, as the platform does."""
         items: list[JsonObject] = [
             job
             for job in getattr(self, "jobs", [])

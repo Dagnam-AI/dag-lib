@@ -251,5 +251,11 @@ def test_a_delete_that_keeps_things_for_your_run_says_how_to_get_them_removed(
     run_cli(["audit", "delete", str(root), "--yes"])
 
     err = " ".join(capsys.readouterr().err.split())
-    assert "kept for a run that is not this audit's" in err
+    assert "except 2 items kept while a run that is not this audit's uses them" in err
     assert "delete that run" in err
+    assert "--unanswered-dealt-with" not in err
+    assert "Everything the audit created" not in err
+
+    run_cli(["audit", "delete", str(root), "--yes", "--unanswered-dealt-with"])
+
+    assert "--unanswered-dealt-with` removes them" in " ".join(capsys.readouterr().err.split())
