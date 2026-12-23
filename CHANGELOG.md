@@ -11,6 +11,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 - Hub publishing accepts the `qwen-research` licence (no commercial use).
 - A Hub report takes the reason `intimate_image`, for an intimate image shared without consent.
+- `dagnam.resume` and `dagnam.restore_checkpoint` take `optimizer_state`, and `dagnam training
+  resume` and `restore` take `--optimizer-state` (`required` or `weights_only`). A TensorFlow run
+  holds no optimizer state in its checkpoints, so it continues only with `weights_only`.
 
 ### Changed
 

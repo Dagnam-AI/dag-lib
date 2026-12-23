@@ -10,7 +10,7 @@
 - `dagnam training get <job_id>` (+ `--json/--verbose/--output`) — job detail.
 - `dagnam stream <job_id> [--heartbeats] [--json]` — stream live SSE events (this is a top-level command, not `training stream`).
 - `dagnam training cancel <job_id>` — cancel a non-terminal job.
-- `dagnam training resume <job_id>` — continue a **paused** job from its last saved checkpoint, as a new job. Follow its returned ID. The next stretch is charged up front. **[guardrail: costly]** Exit 1 with the reason if the balance cannot cover it, the job is not paused, its checkpoint cannot be read, or the previous run is still stopping. `dagnam training get <job_id>` shows `Status: paused` and why.
+- `dagnam training resume <job_id>` — continue a **paused** job from its last saved checkpoint, as a new job. Follow its returned ID. The next stretch is charged up front. **[guardrail: costly]** Exit 1 with the reason if the balance cannot cover it, the job is not paused, its checkpoint cannot be read, or the previous run is still stopping. `dagnam training get <job_id>` shows `Status: paused` and why. A TensorFlow run continues only with `--optimizer-state weights_only` (a fresh optimizer); `dagnam training restore <job_id> <checkpoint_id>` takes the same flag.
 - `dagnam training delete <job_ids...>` — delete 1–100 jobs. **[guardrail: irreversible]**
 - `dagnam training logs <job_id> [--log-level debug|info|warning|error|critical] [--source stdout] [--cursor CURSOR] [--limit 100] [--output]`.
 - `dagnam training metrics <job_id> [--metric-type] [--epoch-start] [--epoch-end] [--epoch-summary] [--cursor CURSOR] [--limit 100] [--output]`.
@@ -21,7 +21,7 @@
 - Use `dagnam.resources.training.compute_options(project_id, framework, config)` and pass `compute={"class": row["class"], "gpu_count": row["gpu_count"]}` and `rate_id=row["rate_id"]` to `dagnam.create_training_job`. Confirm resource warnings only with user approval.
 - `dagnam.stream_training(job_id)` receives job updates, metric and log batches and an end event. A reconnect sends the last event ID. Checkpoint downloads follow one redirect without credentials and check SHA-256 when supplied. Set `require_checkpoint_checksum=true` to refuse missing checksums.
 - `dagnam.save_model(job_id, *, wait=True, timeout=300) -> {version_id, status}` — save a design run's model; `status` is `verifying` until the files are checked. `dagnam.create_training_job(..., init_from_version_id=version_id)` continues from it.
-- `dagnam.resume(job_id) -> dict` — continue a paused job (raises `InsufficientCreditsError`, or `TrainingStateError` with `.reason` a `resume_*` code or `checkpoint_gone`). **[guardrail: costly]**
+- `dagnam.resume(job_id, optimizer_state=None) -> dict` — continue a paused job; `optimizer_state="weights_only"` for a TensorFlow run, also on `dagnam.restore_checkpoint(job_id, checkpoint_id)` (raises `InsufficientCreditsError`, or `TrainingStateError` with `.reason` a `resume_*` code or `checkpoint_gone`). **[guardrail: costly]**
 - `dagnam.get_training_job(job_id)`, `dagnam.list_training_jobs(cursor=None, limit=20, status=None, project_id=None)`, `dagnam.cancel_training_job(job_id)`, `dagnam.delete_training_jobs(job_ids)`, `dagnam.training_logs(job_id, ...)`, `dagnam.training_metrics(job_id, ...)`, `dagnam.training_metrics_summary(job_id)`.
 - `dagnam.download_checkpoint(job_id, checkpoint_id=None, *, cache_dir=None, prefer_best=False) -> Path`: the latest checkpoint by default; `prefer_best=True` picks the best one (falling back to the latest).
 

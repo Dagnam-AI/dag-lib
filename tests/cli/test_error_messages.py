@@ -81,3 +81,28 @@ def test_a_training_state_reason_has_its_own_wording(reason: str | None, title: 
     report = error_messages.training_state_report(TrainingStateError("Nope.", reason=reason))
     assert title in report.title
     assert ("Detail", "Nope.") in report.fields
+
+
+@pytest.mark.parametrize(
+    ("reason", "title", "command", "note"),
+    [
+        (
+            "resume_optimizer_state_unsupported",
+            "this run's checkpoints hold no optimizer state",
+            "--optimizer-state weights_only",
+            "run the command again with this to start with a fresh optimizer",
+        ),
+        (
+            "resume_weights_only_not_offered",
+            "this run's checkpoints restore the optimizer state",
+            "",
+            "Run the command again without --optimizer-state weights_only.",
+        ),
+    ],
+)
+def test_an_optimizer_state_refusal_names_the_flag(
+    reason: str, title: str, command: str, note: str
+) -> None:
+    report = error_messages.training_state_report(TrainingStateError("Nope.", reason=reason))
+    assert report.title == title
+    assert report.tries == [(command, note)]

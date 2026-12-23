@@ -22,6 +22,17 @@ if TYPE_CHECKING:
 _JOB_GET_TRY = ("dagnam training get <id>", "check the job's current status")
 _TRAINING_STATE_TITLES: dict[str | None, tuple[str, tuple[str, str]]] = {
     "not_paused": ("the training job is not paused", _JOB_GET_TRY),
+    "resume_optimizer_state_unsupported": (
+        "this run's checkpoints hold no optimizer state",
+        (
+            "--optimizer-state weights_only",
+            "run the command again with this to start with a fresh optimizer",
+        ),
+    ),
+    "resume_weights_only_not_offered": (
+        "this run's checkpoints restore the optimizer state",
+        ("", "Run the command again without --optimizer-state weights_only."),
+    ),
     "checkpoint_unavailable": (
         "the paused job's saved checkpoint cannot be read",
         ("dagnam checkpoint list <id>", "see which checkpoints are saved, then restore one"),

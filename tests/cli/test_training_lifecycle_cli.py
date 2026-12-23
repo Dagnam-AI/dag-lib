@@ -47,7 +47,7 @@ def test_training_restore_prints_and_suggests_stream(
     restore = mock.Mock(return_value={"id": "j2"})
     with mock.patch("dagnam.restore_checkpoint", restore):
         run_cli(["training", "restore", "j1", "c1"])
-    restore.assert_called_once_with("j1", "c1")
+    restore.assert_called_once_with("j1", "c1", optimizer_state=None)
     captured = capsys.readouterr()
     assert '"id": "j2"' in captured.out
     assert "Next: dagnam stream j2" in captured.err

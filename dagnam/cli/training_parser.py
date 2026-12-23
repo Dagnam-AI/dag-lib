@@ -184,6 +184,16 @@ def register_training(subparsers: SubParsersAction) -> None:
     training_restore.add_argument("checkpoint_id", help="ID of the checkpoint to restore from.")
     training_restore.set_defaults(func=cmd_training_restore)
 
+    for continuing in (training_resume, training_restore):
+        continuing.add_argument(
+            "--optimizer-state",
+            choices=("required", "weights_only"),
+            help=(
+                "weights_only starts with a fresh optimizer; a TensorFlow run needs it. "
+                "Default: required."
+            ),
+        )
+
     training_strategies = training_sub.add_parser(
         "allowed-strategies",
         help="List available distribution strategies.",

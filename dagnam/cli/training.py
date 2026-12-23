@@ -327,7 +327,7 @@ def cmd_training_restart(args: argparse.Namespace) -> None:
 def cmd_training_resume(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.resume(args.job_id)
+    result = dagnam.resume(args.job_id, optimizer_state=args.optimizer_state)
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
 
@@ -335,7 +335,9 @@ def cmd_training_resume(args: argparse.Namespace) -> None:
 def cmd_training_restore(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.restore_checkpoint(args.job_id, args.checkpoint_id)
+    result = dagnam.restore_checkpoint(
+        args.job_id, args.checkpoint_id, optimizer_state=args.optimizer_state
+    )
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
 

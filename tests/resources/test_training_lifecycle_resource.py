@@ -50,6 +50,14 @@ def test_restore_checkpoint_delegates() -> None:
     c.restore_from_checkpoint.assert_called_once_with("j1", "c1")
 
 
+def test_resume_and_restore_send_the_optimizer_state() -> None:
+    c = MagicMock(spec=DagnamClient)
+    resume("j1", optimizer_state="weights_only", client=c)
+    c.resume_training_job.assert_called_once_with("j1", optimizer_state="weights_only")
+    restore_checkpoint("j1", "c1", optimizer_state="required", client=c)
+    c.restore_from_checkpoint.assert_called_once_with("j1", "c1", optimizer_state="required")
+
+
 def test_allowed_strategies_delegates() -> None:
     c = MagicMock(spec=DagnamClient, get_allowed_strategies=MagicMock(return_value={"cpu": True}))
     assert allowed_strategies(client=c) == {"cpu": True}
