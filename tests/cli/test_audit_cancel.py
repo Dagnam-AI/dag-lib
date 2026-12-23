@@ -301,7 +301,7 @@ def _unanswered(root: Path) -> Path:
     """The recorded run, whose ``w1`` endpoint create was sent and never answered."""
     state = load_state(root)
     step = state.workloads["w1"][HEAD]
-    step.deployment_id, step.deploy_status = None, "requested"
+    step.deployment_id, step.deploy_status, step.model_version_id = None, "requested", "mv-2"
     save_state(root, state)
     return root
 
@@ -326,6 +326,7 @@ def test_cancel_exits_1_and_says_how_to_stop_an_endpoint_whose_create_was_never_
     assert "deployment audit-w1-head_tune: blocked" in out
     assert "dagnam deployments list" in out
     assert "dagnam deployments delete" in out
+    assert "model_version_id is" in " ".join(out.split())
     assert "audit-w1-head_tune" in (root / CANCELLED_FILE).read_text()
 
 
@@ -377,6 +378,59 @@ def test_delete_goes_on_once_the_person_says_the_endpoint_is_gone(
     assert run_cli(["audit", "delete", str(root), "--yes", "--unanswered-dealt-with"]) == 0
 
     assert ("delete_deployment", "dep-2") in fake.call_log
+
+
+def _listed(version_id: str) -> JsonObject:
+    """The endpoint the unanswered ``w1`` create made, as the listing answers it."""
+    return {
+        "id": "dep-lost",
+        "name": "audit-w1-head_tune",
+        "project_id": "proj-1",
+        "model_version_id": version_id,
+    }
+
+
+@pytest.mark.parametrize("account", ["audit_dir", "published"])
+def test_delete_stays_blocked_while_the_endpoint_said_to_be_gone_is_still_listed(
+    run_cli: CliRunner,
+    request: pytest.FixtureRequest,
+    capsys: StrCapture,
+    monkeypatch: PytestMonkeyPatch,
+    account: str,
+) -> None:
+    root = _unanswered(request.getfixturevalue(account))
+    before = load_state(root)
+    fake = _platform(monkeypatch)
+    fake.listed = [_listed(str(before.workloads["w1"][HEAD].model_version_id))]
+
+    with pytest.raises(SystemExit) as exc:
+        run_cli(["audit", "delete", str(root), "--yes", "--unanswered-dealt-with"])
+
+    assert exc.value.code == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "dagnam deployments delete dep-lost" in out
+    assert fake.call_log == []
+    assert load_state(root) == before
+
+
+def test_delete_stays_blocked_when_the_endpoint_cannot_be_looked_up(
+    run_cli: CliRunner, audit_dir: Path, monkeypatch: PytestMonkeyPatch
+) -> None:
+    root = _unanswered(audit_dir)
+    before = load_state(root)
+    fake = _platform(monkeypatch)
+
+    def down(**_kwargs: object) -> JsonObject:
+        raise APIError(503, "down")
+
+    monkeypatch.setattr(fake, "list_deployments", down)
+
+    with pytest.raises(SystemExit) as exc:
+        run_cli(["audit", "delete", str(root), "--yes", "--unanswered-dealt-with"])
+
+    assert exc.value.code == 1
+    assert fake.call_log == []
+    assert load_state(root) == before
 
 
 @pytest.mark.parametrize("account", ["audit_dir", "published"])

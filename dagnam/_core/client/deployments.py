@@ -81,13 +81,15 @@ def unanswered_create(exc: APIError, key: str) -> APIError:
     """``exc`` from a create with no usable answer, naming the key that replays it."""
     if not create_may_stand(exc):
         return exc  # the platform refused it: nothing was made
-    return APIError(
+    error = APIError(
         exc.status_code,
         f"{exc.message} The deployment may have been created: run the same command again with"
         f" idempotency key {key} to get it instead of making a second one.",
         code=exc.code,
         request_id=exc.request_id,
     )
+    error.after_unanswered = exc.after_unanswered  # a caller reads it to keep its record
+    return error
 
 
 class DeploymentsClientMixin(BaseDagnamClient):
@@ -208,7 +210,11 @@ class DeploymentsClientMixin(BaseDagnamClient):
         except APIError as exc:
             raise unanswered_create(exc, key) from exc
         # A replay that dropped its body points at the deployment it made: read it.
-        created = created_body(resp, response_json_object(resp), self.get_deployment)
+        try:
+            created = created_body(resp, response_json_object(resp), self.get_deployment)
+        except DagnamError as exc:
+            exc.after_unanswered = True  # the replay says it exists: a refused read does not
+            raise
         if key_was_redacted(created, resp.headers.get("Idempotency-Replayed")):
             try:
                 created.update(self.rotate_deployment_key(str(created["id"])))

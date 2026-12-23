@@ -29,7 +29,6 @@ from dagnam._core.exceptions import (
     InsufficientCreditsError,
     LROFailedError,
     LROTimeoutError,
-    PlatformAnswerError,
 )
 from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject
@@ -41,7 +40,7 @@ from dagnam.audit.frontier import (
     latency_of,
     replay_holdout,
 )
-from dagnam.audit.never_served import delete_never_served, pause_unconfirmed
+from dagnam.audit.never_served import asked_endpoints, delete_never_served, pause_unconfirmed
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
 from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import (
@@ -162,21 +161,8 @@ def _record(state: AuditState, ctx: StepContext, deployment_id: str) -> None:
 
 
 def _made_earlier(ctx: StepContext, name: str, project_id: str, version_id: str) -> str | None:
-    """The id of the endpoint an unanswered create made, found by everything it was asked with.
-
-    The version tells it from the lost create of a candidate a forced rescan retired, which
-    asked under the same name.
-    """
-    # ponytail: one page. The name is exact within the audit's own project.
-    items = ctx.client.list_deployments(project_id=project_id, search=name, limit=100).get("items")
-    if not isinstance(items, list):
-        raise PlatformAnswerError("the deployment list answered without its items")
-    asked = {"name": name, "project_id": project_id, "model_version_id": version_id}
-    found = [
-        str(row["id"])
-        for row in items
-        if isinstance(row, dict) and all(row.get(key) == value for key, value in asked.items())
-    ]
+    """The id of the endpoint an unanswered create made, found by everything it was asked with."""
+    found = asked_endpoints(ctx.client, name, project_id, version_id)
     if len(found) > 1:
         raise DagnamError(
             f"{len(found)} endpoints named {name} serve this version ({', '.join(found)}): delete"

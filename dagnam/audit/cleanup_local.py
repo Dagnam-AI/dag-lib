@@ -169,9 +169,22 @@ def unanswered_name(step: StepState) -> str | None:
     return f"audit-{step.workload_id}-{step.kind.value}"
 
 
-def unconfirmed(state: AuditState) -> list[str]:
-    """Every :func:`unanswered_name` of the audit."""
-    return [name for step in state.all_steps() if (name := unanswered_name(step)) is not None]
+def unconfirmed(state: AuditState) -> list[tuple[str, str]]:
+    """``(name, model version id)`` of every :func:`unanswered_name` of the audit.
+
+    Two candidates of one kind share a name (a forced rescan retires one): the version tells them
+    apart.
+    """
+    return [
+        (name, str(step.model_version_id))
+        for step in state.all_steps()
+        if (name := unanswered_name(step)) is not None
+    ]
+
+
+def delete_again_command(audit_dir: Path) -> str:
+    """The delete that goes on once every unanswered endpoint has been dealt with."""
+    return f"dagnam audit delete {shlex.quote(str(audit_dir))} --unanswered-dealt-with"
 
 
 def find_command(state: AuditState, name: str) -> str:
@@ -184,7 +197,7 @@ def find_command(state: AuditState, name: str) -> str:
 
 def unconfirmed_rows(state: AuditState, audit_dir: Path) -> list[dict[str, Any]]:
     """A ``blocked`` row for each :func:`unconfirmed` endpoint: it may bill, and nothing here stops it."""
-    after = f"dagnam audit delete {shlex.quote(str(audit_dir))} --unanswered-dealt-with"
+    after = delete_again_command(audit_dir)
     return [
         blocked(
             "deployment",
@@ -192,10 +205,11 @@ def unconfirmed_rows(state: AuditState, audit_dir: Path) -> list[dict[str, Any]]
             "its create was sent and no answer reached this machine, so it may exist and be"
             " billing, and without its id dagnam cannot stop it: check that `dagnam whoami` shows"
             f" the account that ran the audit, find it with `{find_command(state, name)}`, and run"
-            " `dagnam deployments delete <its id>`. Once that search lists nothing,"
-            f" `{after}` deletes the rest",
+            " `dagnam deployments delete <its id>` for the one whose model_version_id is"
+            f" {version_id}. Once that search lists none of that version, `{after}` deletes the"
+            " rest",
         )
-        for name in unconfirmed(state)
+        for name, version_id in unconfirmed(state)
     ]
 
 
@@ -365,6 +379,7 @@ __all__ = [
     "LOCAL_KEYS",
     "LOCAL_WORKLOADS",
     "SCHEMA",
+    "delete_again_command",
     "deleted_elsewhere",
     "find_command",
     "forget_locally",

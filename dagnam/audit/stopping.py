@@ -84,8 +84,9 @@ def _unconfirmed(state: AuditState) -> list[str]:
     """Each :func:`~dagnam.audit.cleanup_local.unconfirmed` endpoint, with how to stop it by hand."""
     return [
         f"endpoint {name}, if its create reached the platform (check `dagnam whoami`, find it with"
-        f" `{find_command(state, name)}`, then `dagnam deployments delete <its id>`)"
-        for name in unconfirmed(state)
+        f" `{find_command(state, name)}`, then `dagnam deployments delete <its id>` for the one"
+        f" whose model_version_id is {version_id})"
+        for name, version_id in unconfirmed(state)
     ]
 
 

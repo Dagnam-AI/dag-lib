@@ -651,9 +651,12 @@ carries an id, no refusal clears the record. `audit cancel` stops everything els
 `blocked` under the name `audit-<workload>-<candidate>` and exits 1; `audit delete` deletes nothing.
 To deal with it by hand, check that `dagnam whoami` shows the account that ran the audit, then find
 it with the command the row prints (`dagnam deployments list --search <name> --project-id <id>
---json`; the plain table cuts long names), run `dagnam deployments delete <id>`, and once that
-search lists nothing run `dagnam audit delete ./audit --unanswered-dealt-with`. That flag says
-nothing about the account: `--already-deleted` is still a separate word.
+--json`; the plain table cuts long names), run `dagnam deployments delete <id>` for the one whose
+`model_version_id` the row names (a forced rescan leaves an older endpoint of the same name), and
+once that search lists none of that version run `dagnam audit delete ./audit
+--unanswered-dealt-with`. The flag does not take your word alone: the same search runs first, and
+nothing is deleted while it lists the endpoint or cannot be asked. It says nothing about the
+account: `--already-deleted` is still a separate word.
 
 For a `--local-only` audit this machine does the stopping itself. An endpoint still on its first
 deployment cannot be paused, so `dagnam audit cancel` deletes it, and so does a run whose wait for

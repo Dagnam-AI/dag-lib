@@ -36,14 +36,17 @@ from dagnam.audit.cleanup_kinds import (
 )
 from dagnam.audit.cleanup_local import (
     SCHEMA,
+    delete_again_command,
     forget_locally,
     live,
     now_iso,
     recorded_ids,
     settle_cancel,
     unanswered,
+    unanswered_name,
     write_receipt,
 )
+from dagnam.audit.never_served import asked_endpoints
 from dagnam.audit.receipt_rows import (
     ALREADY_ABSENT,
     DELETED,
@@ -251,6 +254,41 @@ def remember(state: AuditState, rows: list[dict[str, Any]], identity: str) -> No
         state.confirmed_by = identity
         state.confirmed_gone += sorted(gone - set(state.confirmed_gone))
     state.kept_ids += sorted(kept - set(state.kept_ids))
+
+
+def still_listed_rows(
+    state: AuditState, client: CleanupClient, audit_dir: Path
+) -> list[dict[str, Any]]:
+    """A ``blocked`` row for each endpoint still listed for a create that got no answer.
+
+    For ``--unanswered-dealt-with``: a purge the platform refuses because an endpoint serves the
+    version is a ``kept`` row, which fails nothing, so the delete would end with that endpoint
+    billing and its only record gone. A create that cannot be looked up is a row too.
+    """
+    again = delete_again_command(audit_dir)
+    rows: list[dict[str, Any]] = []
+    for step in state.all_steps():
+        if (name := unanswered_name(step)) is None:
+            continue
+        try:
+            found = asked_endpoints(client, name, str(state.project_id), str(step.model_version_id))
+        except DagnamError as exc:
+            why = (
+                f"the platform could not say whether this endpoint is still there ({exc}), so"
+                f" nothing was deleted: run `{again}` again"
+            )
+            rows.append(blocked("deployment", name, why, NOT_ANSWERED))
+            continue
+        rows += [
+            blocked(
+                "deployment",
+                found_id,
+                "the platform still lists this endpoint, made by a create that got no answer, and"
+                f" it may be billing: run `dagnam deployments delete {found_id}`, then `{again}`",
+            )
+            for found_id in found
+        ]
+    return rows
 
 
 def delete_unpublished(

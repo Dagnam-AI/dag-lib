@@ -352,7 +352,8 @@ def register_audit(subparsers: SubParsersAction) -> None:
         action="store_true",
         help=(
             "You found and deleted every endpoint whose create got no answer (the delete names"
-            " them): go on with the rest. Check `dagnam whoami` first."
+            " them): go on with the rest. Nothing is deleted while one is still listed. Check"
+            " `dagnam whoami` first."
         ),
     )
     delete.add_argument(

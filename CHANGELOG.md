@@ -33,8 +33,9 @@ below, and these changes made after 0.26.0rc2.
   no answer** (a Ctrl+C or a lost connection while it was being made). It may be billing and neither
   command has its id, so each now shows it as `blocked`, says how to find and delete it, and exits
   1. `audit delete` deletes nothing until you have dealt with it and pass `--unanswered-dealt-with`,
-  which, unlike `--already-deleted`, still refuses to remove anything under a key that cannot see
-  the account. The next `dagnam audit run` looks the endpoint up by name, project and version and
+  which first looks for the endpoint again and deletes nothing while one is listed, and which,
+  unlike `--already-deleted`, still refuses to remove anything under a key that cannot see the
+  account. The next `dagnam audit run` looks the endpoint up by name, project and version and
   takes it instead of creating a second one, and a refused attempt no longer forgets it. `audit
   status` and the warning of `audit scan --force` name it for a retired candidate too.
 - An audit export row holding a number too large to use no longer ends the read with a traceback:

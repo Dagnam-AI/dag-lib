@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from tests.audit._platform_list import ListsDeployments
+
 from dagnam._core.exceptions import (
     APIError,
     DagnamError,
@@ -31,7 +33,7 @@ _FAKE_KIND = {"deployment": "deployment", "training_job": "job", "dataset": "dat
 """A receipt row's kind -> the fake's own bucket for it."""
 
 
-class FakeCleanup:
+class FakeCleanup(ListsDeployments):
     """A platform holding ids to delete: each ``get`` raises not-found once its id is gone."""
 
     def __init__(self, **present: list[str]) -> None:

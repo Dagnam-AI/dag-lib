@@ -12,7 +12,7 @@ from collections.abc import Callable
 import time
 from typing import Protocol
 
-from dagnam._core.exceptions import DagnamError, DeploymentNotFoundError
+from dagnam._core.exceptions import DagnamError, DeploymentNotFoundError, PlatformAnswerError
 from dagnam._types import JsonObject
 
 FIRST_ROLLOUT_STATUSES = frozenset({"deploying", "not_provisioned"})
@@ -40,6 +40,34 @@ class EndpointClient(Protocol):
     def delete_deployment(self, deployment_id: str) -> JsonObject | None:
         """``DELETE /v2/deployments/{id}``."""
         ...
+
+
+class ListClient(Protocol):
+    """The client method :func:`asked_endpoints` needs."""
+
+    def list_deployments(
+        self, *, project_id: str | None = None, search: str | None = None, limit: int | None = None
+    ) -> JsonObject:
+        """``GET /v2/deployments``: one page, narrowed to a project and a name substring."""
+        ...
+
+
+def asked_endpoints(client: ListClient, name: str, project_id: str, version_id: str) -> list[str]:
+    """The ids of the endpoints that are everything one create asked for.
+
+    The version tells them from the lost create of a candidate a forced rescan retired, which
+    asked under the same name.
+    """
+    # ponytail: one page. The name is exact within the audit's own project.
+    items = client.list_deployments(project_id=project_id, search=name, limit=100).get("items")
+    if not isinstance(items, list):
+        raise PlatformAnswerError("the deployment list answered without its items")
+    asked = {"name": name, "project_id": project_id, "model_version_id": version_id}
+    return [
+        str(row["id"])
+        for row in items
+        if isinstance(row, dict) and all(row.get(key) == value for key, value in asked.items())
+    ]
 
 
 def pause_unconfirmed(
@@ -97,6 +125,8 @@ __all__ = [
     "PAUSE_READS",
     "PAUSE_UNCONFIRMED",
     "EndpointClient",
+    "ListClient",
+    "asked_endpoints",
     "delete_never_served",
     "pause_unconfirmed",
 ]

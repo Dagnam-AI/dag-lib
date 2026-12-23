@@ -9,6 +9,7 @@ which still deletes a whole registry entry is caught doing it.
 
 from __future__ import annotations
 
+from tests.audit._platform_list import ListsDeployments
 from tests.audit._teardown_world import MISSING, SDK, TeardownPlatform, World
 
 from dagnam._core.exceptions import (
@@ -27,7 +28,7 @@ from dagnam.audit.cleanup_kinds import CleanupClient
 CLAIM_MAX = 200
 
 
-class WorldClient:
+class WorldClient(ListsDeployments):
     """Implements :class:`CleanupClient` over a :class:`World`."""
 
     api_url = "https://x"

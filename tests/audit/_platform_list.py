@@ -1,4 +1,4 @@
-"""The deployment listing of :class:`~tests.audit._platform.FakePlatform`."""
+"""The deployment listing of the audit fakes (the run's platform and the cleanup ones)."""
 
 from __future__ import annotations
 
