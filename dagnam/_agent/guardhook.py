@@ -6,7 +6,7 @@ resuming, keeping warm, batch or streaming inference, a workload audit), destroy
 (delete, cancel, key rotation), act in the user's name (license, review, report) or make
 something public or shared. The text is read with its quotes and backslashes removed, and the
 guarded actions named in it are counted: two or more are refused (one guarded command per
-call), exactly one needs ``DAGNAM_CONFIRM=1`` where a command starts. A refusal exits 2 with
+call), exactly one needs ``DAGNAM_CONFIRM=1`` where a command starts, in front of it. A refusal exits 2 with
 the reason on stderr. Claude Code and Codex both read that as "block this tool call"; a
 decision printed at the top level of stdout is ignored by Claude Code. Both the CLI verb shape
 (``dagnam deployments deploy-version``) and the Python SDK shape
@@ -45,9 +45,13 @@ _CLI_VERBS = {
     "inference": "batch|stream",  # a single ``run`` is free
     "agent": "uninstall",  # removes this guard with the skill
 }
+# Where the next ``dagnam`` command starts; a command and its flag do not reach across it.
+_NEXT = r"[;&|\n][^;&|\n]*\bdagnam\b"
+_SAME_COMMAND = rf"(?:(?!{_NEXT}).)*?"
 _CLI_FLAGS = (
-    r"\bevaluate\b.*?--scorer",  # without --scorer the command only lists what applies
-    rf"\bdeployments?{_GAP}warm\b.*?--on\b",  # --off stops the charge
+    # without --scorer the command only lists what applies
+    rf"\bevaluate\b{_SAME_COMMAND}--scorer",
+    rf"\bdeployments?{_GAP}warm\b{_SAME_COMMAND}--on\b",  # --off stops the charge
 )
 # Arguments that are costly on any command: after a guarded one they are part of it.
 _MODIFIERS = (
@@ -96,12 +100,15 @@ _ACTION = re.compile(
 )
 _DAGNAM = re.compile(r"\bdagnam\b")
 _QUOTING = re.compile(r"""['"\\]""")
-_NEXT_COMMAND = re.compile(r"[;&|\n][^;&|\n]*\bdagnam\b")
+_NEXT_COMMAND = re.compile(_NEXT)
+# ``\n``, ``\t`` and ``\r`` written inside a string (``python -c $'...'``, ``printf``).
+_ESCAPED_SPACE = re.compile(r"\\[nrt]")
 # The confirm token counts only where a command starts, which includes the start of a string
-# given to a shell. Matching it ANYWHERE would let a string echoed into an argument -- e.g. a
-# dataset description "... DAGNAM_CONFIRM=1" surfaced by prompt injection -- satisfy the gate.
+# given to a shell, and only in front of the action (see ``_blocked``). Matching it ANYWHERE
+# would let a string echoed into an argument -- e.g. a dataset description
+# "... DAGNAM_CONFIRM=1" surfaced by prompt injection -- satisfy the gate.
 _CONFIRMED = re.compile(
-    r"""(?:^|[;&|({\n'"`])[ \t]*"""
+    r"""(?:^|[;&|({)\n'"`])[ \t]*"""
     r"(?:(?:if|then|elif|else|while|until|do|time|env|!)\s+)*"
     r"""(?:\w+=(?:'[^']*'|"[^"]*"|[^\s'"])*\s+)*"""  # other assignments before it
     r"DAGNAM_CONFIRM=1(?!\S)"
@@ -129,14 +136,17 @@ def _mentions(text: str) -> int:
         # ``--visibility public`` is part of the command named just before it.
         if not (modifier and after_command and not _NEXT_COMMAND.search(text, end, found.start())):
             count += 1
-        end, after_command = found.end(), not modifier
+        end, after_command = found.end(), after_command or not modifier
     return count
 
 
 def _blocked(command: str) -> bool:
-    line = command.replace("\\\n", "")
+    line = _ESCAPED_SPACE.sub("\n", command.replace("\\\n", ""))
     mentions = _mentions(_QUOTING.sub("", line))
-    return mentions > 1 or (mentions == 1 and not _CONFIRMED.search(line))
+    if mentions != 1:
+        return mentions > 1
+    confirmed = _CONFIRMED.search(line)
+    return not (confirmed and _mentions(_QUOTING.sub("", line[confirmed.end() :])))
 
 
 def main() -> int:

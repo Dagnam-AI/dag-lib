@@ -835,9 +835,9 @@ the command line with quotes and backslashes removed, and counts the guarded act
 - **One guarded command per call.** Two or more are refused, even with `DAGNAM_CONFIRM=1` on
   each, and so is one program that names two (`python -c`, a here-document, a `bash -c` or `ssh`
   string).
-- **One needs `DAGNAM_CONFIRM=1`** where a command starts: at the start of the line, after `;`,
-  `&&`, `|`, `(` or `{`, on a new line, or first inside a quoted string
-  (`ssh box 'DAGNAM_CONFIRM=1 ...'`).
+- **One needs `DAGNAM_CONFIRM=1`** where a command starts, in front of the action: at the start
+  of the line, after `;`, `&&`, `|`, `(`, `)` or `{`, on a new line, or first inside a quoted
+  string (`ssh box 'DAGNAM_CONFIRM=1 ...'`).
 
 Its limits:
 
@@ -845,11 +845,18 @@ Its limits:
   many times runs under one confirmation.
 - **Scripts are not seen.** It does not see what a script file runs, a request sent straight to
   the API (only the license acceptance route is checked), a resource module imported under
-  another name (`from dagnam.resources import training as t`), or a command or value held in a
-  variable (`--visibility $V`).
+  another name (`from dagnam.resources import training as t`), a command or value held in a
+  variable (`--visibility $V`), or a command given as a list
+  (`subprocess.run(['dagnam', 'training', 'create'])`).
+- **A `visibility` value on a client variable can go uncounted.** In one program,
+  `c.create_training_job(p); c.update_project(p, visibility='public')` runs under one
+  confirmation: without a second `dagnam` between them the value reads as part of the first call.
 - It does not read the shell, so text that only names a guarded action counts too: a comment, a
   `grep delete_project` beside the command, a commit message, or an import by name next to its
   call (write `dagnam.delete_dataset(...)`). Run the guarded command alone.
+- So do `--help` on a guarded command (two in one call are refused even with the prefix), writing
+  a file whose text names two actions, and a failure message that names one after the command
+  (`|| echo 'training create failed'`).
 - In Claude Code on Windows it covers only the Bash tool, with Git Bash installed. Without Git
   Bash, and for the PowerShell tool, nothing is blocked. Codex on Windows has not been tested.
 - A project whose `.claude/settings.json` sets `disableAllHooks` turns it off.

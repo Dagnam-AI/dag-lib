@@ -64,7 +64,8 @@ before executing:
    `dagnam.account.storage_quota()` for cost / quota impact.
 2. For actions with no native dry-run, run
    `python scripts/plan.py --action <deploy|train|publish|delete> --param key=value ...`
-   to print the execution plan, then STOP and ask the user to confirm.
+   to print the execution plan, then STOP and ask the user to confirm. Say in words who will
+   see a publish: a `visibility=...` param makes the guard treat the dry run as the real thing.
 3. Only after the user says go, make the real call.
 
 A license has no plan to print: show the user its name and where its terms are, and accept only

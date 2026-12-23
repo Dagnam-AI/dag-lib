@@ -27,8 +27,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - **One `DAGNAM_CONFIRM=1` no longer lets a whole command line through the agent guard.** The
   guard counts the guarded actions a call names, with quotes and backslashes removed: two or more
   are refused, even with the prefix, so run one guarded command per call. One needs the prefix
-  where a command starts. A quoted command word (`dagnam training "delete"`) is now caught. A
-  loop counts once, and what a script runs is still not seen.
+  where a command starts, in front of the action: one inside an argument after it does not count.
+  A quoted command word (`dagnam training "delete"`) is now caught, and so is a command after
+  `\n` inside a string (`python -c $'...'`). A loop counts once, and what a script runs is still
+  not seen.
 
 ## [0.26.0rc2] - 2026-12-22
 

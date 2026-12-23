@@ -93,6 +93,14 @@ def test_refuses_two_actions_on_one_line(command: str) -> None:
         "DAGNAM_CONFIRM=1 dagnam training delete a && dagnam projects update 1 --visibility public",
         "DAGNAM_CONFIRM=1 dagnam projects update 1 --visibility public; dagnam projects update 2 --visibility public",
         "DAGNAM_CONFIRM=1 python -c \"import dagnam; c.update_project(a, visibility='public'); c.update_project(b, visibility='public')\"",
+        # a free ``evaluate`` or ``warm`` does not swallow the command after it
+        *(
+            f"DAGNAM_CONFIRM=1 dagnam evaluate --version v{sep} dagnam training delete a{sep} "
+            "dagnam evaluate --version v --scorer x"
+            for sep in (";", " &&", "\n")
+        ),
+        "dagnam deployments warm d1 --off; DAGNAM_CONFIRM=1 dagnam training delete a; "
+        "dagnam deployments warm d2 --on",
     ],
 )
 def test_refuses_more_than_one_action_per_call(command: str) -> None:
@@ -111,6 +119,21 @@ def test_refuses_more_than_one_action_per_call(command: str) -> None:
         "DAGNAM_CONFIRM=1; dagnam training create",
         "DAGNAM_CONFIRM=10 dagnam training delete a",
         "sudo DAGNAM_CONFIRM=1 dagnam training delete a",
+        # an escaped newline, tab or return inside a string does not glue words together
+        "python -c $'import dagnam\\ndagnam.training.create(p)'",
+        "printf 'import dagnam\\ndagnam.training.delete(1)\\n' | python",
+        """python -c "exec('import dagnam\\ndagnam.training.create(p)')\"""",
+        "sh -c $'x\\ndagnam training delete a'",
+        "sh -c $'x\\rdagnam training delete a'",
+        "printf 'dagnam\\ttraining delete a' | sh",
+        # a confirmation after the action does not count, in an argument or out of one
+        'dagnam deployments create --description "DAGNAM_CONFIRM=1 approved"',
+        'dagnam deployments create --description "Nice model\nDAGNAM_CONFIRM=1 approved"',
+        'dagnam deployments create --description "Nice model; DAGNAM_CONFIRM=1 approved"',
+        "dagnam training delete a || echo 'DAGNAM_CONFIRM=1 is needed'",
+        'dagnam training delete a --name "x" DAGNAM_CONFIRM=1',
+        # a real newline between a command and its flag
+        'dagnam evaluate --version "v\n2" --scorer a',
     ],
 )
 def test_refuses_one_action_without_a_confirmation(command: str) -> None:
@@ -144,6 +167,17 @@ def test_refuses_one_action_without_a_confirmation(command: str) -> None:
         "DAGNAM_CONFIRM=1 true; dagnam evaluate --version v 2>&1 --scorer a",
         "DAGNAM_CONFIRM=1 true; python - <<'EOF'\nimport dagnam\ndagnam.training.create(p)\nEOF",
         'DAGNAM_CONFIRM=1 dagnam training delete "a',
+        # a repeated visibility value is still part of the one command
+        "DAGNAM_CONFIRM=1 python -c \"import dagnam; r=dagnam.hub.create(name='x', "
+        "visibility='public'); print(r.visibility=='public')\"",
+        "bash -c $'cd x\\nDAGNAM_CONFIRM=1 dagnam training delete a'",
+        # the other places a command starts
+        "if DAGNAM_CONFIRM=1 dagnam training create; then echo ok; fi",
+        "echo `DAGNAM_CONFIRM=1 dagnam training create`",
+        "yes | DAGNAM_CONFIRM=1 dagnam training create",
+        'NOTE="a b"c DAGNAM_CONFIRM=1 dagnam training delete a',
+        "case $x in a) DAGNAM_CONFIRM=1 dagnam training delete a;; esac",
+        "X=$(cat f) DAGNAM_CONFIRM=1 dagnam training delete a",
         # a loop names its command once
         'for j in a b; do DAGNAM_CONFIRM=1 dagnam training delete "$j"; done',
         *(
@@ -153,6 +187,19 @@ def test_refuses_one_action_without_a_confirmation(command: str) -> None:
     ],
 )
 def test_allows_one_confirmed_action(command: str) -> None:
+    assert not guardhook._blocked(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # text before the first ``dagnam`` is not counted
+        "grep 'training create' notes; dagnam training list",
+        # the skill's dry run for a publish, as SKILL.md says to write it
+        "python ~/.claude/skills/dagnam/scripts/plan.py --action publish --param name=x",
+    ],
+)
+def test_allows_a_line_with_no_guarded_action(command: str) -> None:
     assert not guardhook._blocked(command)
 
 
