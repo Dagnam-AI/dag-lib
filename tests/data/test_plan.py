@@ -7,7 +7,7 @@ import copy
 from typing import Any
 
 import pytest
-from tests.data._plan_helpers import A, B, plan, source
+from tests.data._plan_helpers import NUMBERS, TEXT, A, B, plan, port_source, source
 
 from dagnam import DataPlanError
 from dagnam.data.plan import parse_plan
@@ -159,3 +159,132 @@ def test_one_dataset_written_in_two_cases_is_still_one_dataset() -> None:
 
 def test_an_id_that_is_not_a_uuid_is_left_as_written() -> None:
     assert parse_plan(plan(source(0, "My-Digits")))[0].dataset_id == "My-Digits"
+
+
+def _fields(p: dict[str, Any]) -> dict[str, Any]:
+    return _first(p)["binding"]["fields"]
+
+
+def test_named_inputs_parse_in_the_plans_order() -> None:
+    only = parse_plan(plan(port_source(0, A)))[0]
+    assert [field.name for field in only.inputs] == ["numbers", "text"]
+    numbers, text = only.inputs
+    assert (numbers.column, numbers.columns) == (None, ("price", "weight"))
+    assert numbers.transform == {"kind": "identity", "params": {}}
+    assert (text.column, text.columns) == ("caption", None)
+    assert text.transform == {
+        "kind": "tokenize",
+        "params": {"vocab_size": 50, "sequence_length": 4},
+    }
+    assert only.binding == {
+        "target_column": "label",
+        "target_transform": {"kind": "class_index", "params": {}},
+    }
+    assert only.label_map == {"cat": 0, "dog": 1}
+
+
+def test_a_plan_with_one_input_has_no_named_inputs() -> None:
+    only = parse_plan(plan(source(0, A)))[0]
+    assert only.inputs == ()
+    assert only.binding["input_column"] == "x"
+
+
+def test_eight_inputs_are_the_most() -> None:
+    eight = {f"text_{i}": {**TEXT, "column": f"caption_{i}"} for i in range(8)}
+    assert len(parse_plan(plan(port_source(0, A, inputs=eight)))[0].inputs) == 8
+
+
+PORTS_NEWER: list[tuple[str, Mutation]] = [
+    ("fields not an object", lambda p: _first(p)["binding"].update(fields=[])),
+    ("one named input", lambda p: _fields(p).pop("text")),
+    (
+        "nine inputs",
+        lambda p: _fields(p).update(
+            {f"extra_{i}": {**TEXT, "column": f"caption_{i}"} for i in range(7)}
+        ),
+    ),
+    ("a name with a capital", lambda p: _fields(p).update(Text=_fields(p).pop("text"))),
+    (
+        "a name that starts with a digit",
+        lambda p: _fields(p).update({"2nd": _fields(p).pop("text")}),
+    ),
+    ("a name with a space", lambda p: _fields(p).update({"my text": _fields(p).pop("text")})),
+    ("a name that is not ASCII", lambda p: _fields(p).update({"t\u00e9": _fields(p).pop("text")})),
+    ("a name of 33 letters", lambda p: _fields(p).update({"a" * 33: _fields(p).pop("text")})),
+    ("the old input beside a named one", lambda p: _fields(p).update(input=_fields(p).pop("text"))),
+    ("no target", lambda p: _fields(p).pop("target")),
+    (
+        "an image input",
+        lambda p: _fields(p)["text"].update(
+            transform={"kind": "image_resize", "params": {"size": [8, 8]}}
+        ),
+    ),
+    (
+        "a transform this release does not know",
+        lambda p: _fields(p)["text"].update(transform={"kind": "one_hot", "params": {}}),
+    ),
+    ("no transform", lambda p: _fields(p)["text"].pop("transform")),
+    ("an unknown input member", lambda p: _fields(p)["text"].update(window=1)),
+    (
+        "a self-supervised target",
+        lambda p: _first(p)["binding"].update(
+            self_supervised={"kind": "next_token", "where": "loader"}
+        ),
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "mutate"), PORTS_NEWER, ids=[name for name, _ in PORTS_NEWER])
+def test_named_inputs_this_release_cannot_read_need_a_newer_dagnam(
+    name: str, mutate: Mutation
+) -> None:
+    broken: dict[str, Any] = copy.deepcopy(plan(port_source(0, A)))
+    mutate(broken)
+    with pytest.raises(DataPlanError, match="newer dagnam"):
+        parse_plan(broken)
+
+
+PORTS_MALFORMED: list[tuple[str, Mutation]] = [
+    ("both column and columns", lambda p: _fields(p)["text"].update(columns=["caption"])),
+    ("a list to tokenize", lambda p: _fields(p)["text"].update(column=None, columns=["caption"])),
+    ("one column as numbers", lambda p: _fields(p)["numbers"].update(columns=None, column="price")),
+    ("no columns", lambda p: _fields(p)["numbers"].update(columns=[])),
+    ("a column that is not text", lambda p: _fields(p)["numbers"].update(columns=["price", 3])),
+    (
+        "a column twice in one input",
+        lambda p: _fields(p)["numbers"].update(columns=["price", "price"]),
+    ),
+    (
+        "a column in two inputs",
+        lambda p: _fields(p)["numbers"].update(columns=["price", "caption"]),
+    ),
+    (
+        "the target as an input column",
+        lambda p: _fields(p)["numbers"].update(columns=["price", "label"]),
+    ),
+    ("a target with no column", lambda p: _fields(p)["target"].update(column=None)),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "mutate"), PORTS_MALFORMED, ids=[name for name, _ in PORTS_MALFORMED]
+)
+def test_malformed_named_inputs_are_refused(name: str, mutate: Mutation) -> None:
+    broken: dict[str, Any] = copy.deepcopy(plan(port_source(0, A)))
+    mutate(broken)
+    with pytest.raises(DataPlanError, match="Data plan"):
+        parse_plan(broken)
+
+
+def test_pooled_sources_give_the_same_inputs_and_number_columns() -> None:
+    swapped = {"numbers": {**NUMBERS, "columns": ["weight", "price"]}, "text": TEXT}
+    with pytest.raises(DataPlanError, match="same inputs"):
+        parse_plan(plan(port_source(0, A), port_source(1, B, inputs=swapped)))
+    with pytest.raises(DataPlanError, match="same inputs"):
+        parse_plan(plan(port_source(0, A), source(1, B)))
+    reordered = {"text": TEXT, "numbers": NUMBERS}
+    with pytest.raises(DataPlanError, match="same inputs"):
+        parse_plan(plan(port_source(0, A), port_source(1, B, inputs=reordered)))
+    # A text input may be named differently in each source: the plan says which column it is.
+    renamed = {"numbers": NUMBERS, "text": {**TEXT, "column": "review"}}
+    assert len(parse_plan(plan(port_source(0, A), port_source(1, B, inputs=renamed)))) == 2

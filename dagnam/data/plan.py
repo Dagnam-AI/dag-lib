@@ -1,9 +1,10 @@
 """Parse a data plan, refusing anything this release would otherwise ignore.
 
 A plan is ``{"plan": 1, "seed", "sources": [{"position", "stream", "dataset_id",
-"version", "roles", "split", "binding": {"fields": {"input", "target"},
-"label_map"}}]}``. A member, stream, field or split method this release does not
-know is refused: obeying only part of a plan would train on the wrong rows.
+"version", "roles", "split", "binding": {"fields", "label_map"}}]}``. The fields
+are ``{"input", "target"}``, or two to eight named inputs and ``"target"``. A
+member, stream, field or split method this release does not know is refused:
+obeying only part of a plan would train on the wrong rows.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
+import re
 from typing import cast
 import uuid
 
@@ -21,6 +23,22 @@ ROLE_PARTS = {"training": "train", "validation": "val", "testing": "test"}
 PARTS = tuple(ROLE_PARTS.values())
 _METHODS = ("random", "declared")
 _SOURCE_KEYS = ("position", "stream", "dataset_id", "version", "roles", "split", "binding")
+#: The most named inputs one design has.
+MAX_INPUTS = 8
+_INPUT_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+#: What an input of a table can be in this release: text to tokenize, or number columns as they are.
+_INPUT_KINDS = ("tokenize", "identity")
+_ONE_INPUT = "a field set other than input and target"
+
+
+@dataclass(frozen=True)
+class PlanInput:
+    """One named input of a source: one column to tokenize, or number columns in order."""
+
+    name: str
+    column: str | None
+    columns: tuple[str, ...] | None
+    transform: dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -43,6 +61,8 @@ class PlanSource:
     split: SplitRule
     binding: dict[str, object]
     label_map: dict[str, int] | None
+    #: The named inputs, in the plan's order; empty for a source with one input.
+    inputs: tuple[PlanInput, ...] = ()
 
 
 def _newer(what: str) -> DataPlanError:
@@ -86,6 +106,7 @@ def parse_plan(plan: object) -> list[PlanSource]:
     if len({source.dataset_id for source in sources}) != len(sources):
         # Each would split the same rows with its own seed: trained on in one, tested in another.
         raise DataPlanError("Data plan: a dataset appears in two sources.")
+    _require_same_inputs(sources)
     return sorted(sources, key=lambda source: source.position)
 
 
@@ -102,7 +123,7 @@ def _source(value: object, seed: int) -> PlanSource:
     version = members.get("version")
     if version is not None and not isinstance(version, str):
         raise DataPlanError(f"Data plan: source {position} has a version that is not text.")
-    binding, label_map = _binding(members.get("binding"))
+    binding, inputs, label_map = _binding(members.get("binding"))
     return PlanSource(
         position=position,
         dataset_id=_canonical(dataset_id),
@@ -111,6 +132,7 @@ def _source(value: object, seed: int) -> PlanSource:
         split=_split(members.get("split"), seed),
         binding=binding,
         label_map=label_map,
+        inputs=inputs,
     )
 
 
@@ -154,30 +176,97 @@ def _shares(value: object) -> dict[str, float] | None:
     return shares
 
 
-def _binding(value: object) -> tuple[dict[str, object], dict[str, int] | None]:
+def _field(binding: dict[str, object], name: str, value: object) -> None:
+    field = _object(value, f"{name} field", ("column", "transform"))
+    column = field.get("column")
+    if column is not None and not isinstance(column, str):
+        raise DataPlanError(f"Data plan: the {name} column must be text.")
+    binding[f"{name}_column"] = column
+    if (transform := field.get("transform")) is not None:
+        if not isinstance(transform, Mapping):
+            raise DataPlanError(f"Data plan: the {name} transform must be an object.")
+        binding[f"{name}_transform"] = dict(cast("Mapping[str, object]", transform))
+
+
+def _binding(
+    value: object,
+) -> tuple[dict[str, object], tuple[PlanInput, ...], dict[str, int] | None]:
     members = _object(value, "binding", ("fields", "label_map", "self_supervised"))
-    fields = members.get("fields")
-    if not isinstance(fields, Mapping) or set(cast("Mapping[str, object]", fields)) != {
-        "input",
-        "target",
-    }:
-        raise _newer("a field set other than input and target")
+    raw = members.get("fields")
+    if not isinstance(raw, Mapping):
+        raise _newer(_ONE_INPUT)
+    fields = cast("Mapping[str, object]", raw)
     binding: dict[str, object] = {}
-    for name in ("input", "target"):
-        field = _object(
-            cast("Mapping[str, object]", fields)[name], f"{name} field", ("column", "transform")
+    inputs: tuple[PlanInput, ...] = ()
+    if set(fields) == {"input", "target"}:
+        for name in ("input", "target"):
+            _field(binding, name, fields[name])
+        if (self_supervised := members.get("self_supervised")) is not None:
+            binding["self_supervised"] = self_supervised
+    else:
+        inputs = _inputs(members, fields)
+        _field(binding, "target", fields["target"])
+        _require_own_columns(inputs, binding.get("target_column"))
+    return binding, inputs, _label_map(members.get("label_map"))
+
+
+def _inputs(members: Mapping[str, object], fields: Mapping[str, object]) -> tuple[PlanInput, ...]:
+    """The named inputs of a binding with several, in the plan's order."""
+    names = [name for name in fields if name != "target"]
+    if (
+        "target" not in fields
+        or "input" in names
+        or not 2 <= len(names) <= MAX_INPUTS
+        or not all(_INPUT_NAME.fullmatch(name) for name in names)
+    ):
+        raise _newer(_ONE_INPUT)
+    if members.get("self_supervised") is not None:
+        raise _newer("a self-supervised target with several inputs")
+    return tuple(_input(name, fields[name]) for name in names)
+
+
+def _input(name: str, value: object) -> PlanInput:
+    field = _object(value, f"{name} field", ("column", "columns", "transform"))
+    raw = field.get("transform")
+    transform = dict(cast("Mapping[str, object]", raw)) if isinstance(raw, Mapping) else {}
+    kind = transform.get("kind")
+    if kind not in _INPUT_KINDS:
+        raise _newer(f"an input transform {kind!r}")
+    column, columns = field.get("column"), field.get("columns")
+    if kind == "tokenize" and isinstance(column, str) and columns is None:
+        return PlanInput(name, column, None, transform)
+    if (
+        kind == "identity"
+        and column is None
+        and isinstance(columns, list)
+        and columns
+        and all(isinstance(item, str) for item in cast("list[object]", columns))
+    ):
+        return PlanInput(name, None, tuple(cast("list[str]", columns)), transform)
+    raise DataPlanError(
+        f"Data plan: the {name} field must name one column to tokenize, or list its number columns."
+    )
+
+
+def _require_own_columns(inputs: Sequence[PlanInput], target: object) -> None:
+    """Refuse a column that would reach two fields: the model must not be fed its own answer."""
+    if not isinstance(target, str):
+        raise DataPlanError("Data plan: the target column must be text.")
+    used = [target]
+    for field in inputs:
+        used.extend(field.columns if field.columns is not None else [cast("str", field.column)])
+    if len(set(used)) != len(used):
+        raise DataPlanError("Data plan: a column feeds two fields.")
+
+
+def _require_same_inputs(sources: Sequence[PlanSource]) -> None:
+    """Refuse pooled sources whose inputs would meet in the wrong place."""
+    shapes = {tuple((field.name, field.columns) for field in source.inputs) for source in sources}
+    if len(shapes) > 1:
+        raise DataPlanError(
+            "Data plan: every source must give the same inputs, and the same number columns "
+            "in the same order."
         )
-        column = field.get("column")
-        if column is not None and not isinstance(column, str):
-            raise DataPlanError(f"Data plan: the {name} column must be text.")
-        binding[f"{name}_column"] = column
-        if (transform := field.get("transform")) is not None:
-            if not isinstance(transform, Mapping):
-                raise DataPlanError(f"Data plan: the {name} transform must be an object.")
-            binding[f"{name}_transform"] = dict(cast("Mapping[str, object]", transform))
-    if (self_supervised := members.get("self_supervised")) is not None:
-        binding["self_supervised"] = self_supervised
-    return binding, _label_map(members.get("label_map"))
 
 
 def _label_map(value: object) -> dict[str, int] | None:

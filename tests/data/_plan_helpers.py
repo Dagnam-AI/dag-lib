@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import copy
 import json
 from pathlib import Path
 
@@ -96,3 +97,43 @@ def source(
 
 def plan(*sources: dict[str, object], seed: int = 42) -> dict[str, object]:
     return {"plan": 1, "seed": seed, "sources": list(sources)}
+
+
+NUMBERS: Mapping[str, object] = {
+    "columns": ["price", "weight"],
+    "transform": {"kind": "identity", "params": {}},
+}
+TEXT: Mapping[str, object] = {
+    "column": "caption",
+    "transform": {"kind": "tokenize", "params": {"vocab_size": 50, "sequence_length": 4}},
+}
+
+
+def port_source(
+    position: int,
+    dataset_id: str,
+    *,
+    inputs: Mapping[str, Mapping[str, object]] | None = None,
+    split: Mapping[str, object] = RANDOM,
+    roles: Sequence[str] = ("training", "validation", "testing"),
+    target_column: str = "label",
+    label_map: dict[str, int] | None = None,
+) -> dict[str, object]:
+    """One plan source with named inputs: two number columns and a caption unless others are given."""
+    fields: dict[str, object] = copy.deepcopy(dict(inputs or {"numbers": NUMBERS, "text": TEXT}))
+    fields["target"] = {
+        "column": target_column,
+        "transform": {"kind": "class_index", "params": {}},
+    }
+    return {
+        "position": position,
+        "stream": "main",
+        "dataset_id": dataset_id,
+        "version": None,
+        "roles": list(roles),
+        "split": split,
+        "binding": {
+            "fields": fields,
+            "label_map": {"cat": 0, "dog": 1} if label_map is None else label_map,
+        },
+    }
