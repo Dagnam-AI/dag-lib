@@ -279,7 +279,8 @@ Pictures are read as RGB: the model's input needs three channels.
 | ZIP of a table and its pictures | yes (the table) | with a plan | with a plan | with a plan |
 
 Image folder datasets support both `root/{split}/{class}/*` and
-`root/{class}/*` layouts. Audio folder datasets support WAV, MP3, and FLAC
+`root/{class}/*` layouts. All three frameworks give their pixels as `float32`
+from 0 to 1. Audio folder datasets support WAV, MP3, and FLAC
 files. Audio TensorFlow/Flax adapters load fixed-length waveforms; the PyTorch
 adapter returns mel spectrogram batches by default.
 

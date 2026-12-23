@@ -147,7 +147,7 @@ def _tensorflow_files(
     shuffle: bool,
     seed: int,
 ) -> TensorflowDataset:
-    """Chosen files as ``image_dataset_from_directory`` yields them (float 0..255)."""
+    """Chosen files as ``image_dataset_from_directory`` yields them (float 0..255, unscaled)."""
     tf = cast("Any", _load_tensorflow())
 
     @tf.autograph.experimental.do_not_convert
@@ -164,6 +164,11 @@ def _tensorflow_files(
     if shuffle:
         ds = ds.shuffle(buffer_size=max(len(samples), 1), seed=seed)
     return cast("TensorflowDataset", ds.map(_read, num_parallel_calls=tf.data.AUTOTUNE))
+
+
+def _unit_scale(image: Any, label: object) -> tuple[object, object]:
+    """Pixels from 0..255, as TensorFlow decodes and resizes them, to 0..1; float32 stays."""
+    return image / 255.0, label
 
 
 def create_pytorch_loader(
@@ -304,6 +309,9 @@ def create_tensorflow_dataset(
     deterministic train/val/test partition is computed per the ``seed`` and
     ``val_ratio``/``test_ratio`` arguments.
 
+    Pixels are float32 from 0 to 1, as the PyTorch and Flax loaders give them,
+    and ``map_fn`` receives them on that scale.
+
     Args:
         map_fn: Per-sample map function ``(image, label) -> (image, label)``.
         batch_map_fn: Post-batch map function applied to whole batches.
@@ -375,6 +383,9 @@ def create_tensorflow_dataset(
 
         if shuffle:
             ds = ds.shuffle(buffer_size=max(batch_size * 16, 1024), seed=seed)
+
+    # Here for every source of files, and before the caller's own functions see a pixel.
+    ds = ds.map(_unit_scale, num_parallel_calls=tf_data.AUTOTUNE)
 
     if map_fn is not None:
         ds = ds.map(map_fn, num_parallel_calls=tf_data.AUTOTUNE)

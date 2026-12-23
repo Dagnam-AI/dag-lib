@@ -225,7 +225,7 @@ def test_tensorflow_dataset_with_map_fn(tmp_path: Path) -> None:
     ds = _make_ds(tmp_path)
 
     def per_sample(img: object, label: object):
-        return tf.cast(img, tf.float32) / 255.0, label
+        return tf.cast(img, tf.float32), label
 
     def per_batch(img: object, label: object):
         return img, label
@@ -401,8 +401,8 @@ class _FakeImageDataset:
     def map(self, fn: object, *_args: object, **_kwargs: object) -> _FakeImageDataset:
         from collections.abc import Callable
 
-        mapper = cast("Callable[..., object]", fn)
-        return _FakeImageDataset([(mapper(idx, payload), None) for idx, payload in self._rows])
+        mapper = cast("Callable[..., tuple[object, object]]", fn)
+        return _FakeImageDataset([mapper(*row) for row in self._rows])
 
     def shuffle(self, *_args: object, **_kwargs: object) -> _FakeImageDataset:
         return self
@@ -417,8 +417,8 @@ class _FakeImageDataset:
 class _FakeKerasUtils:
     @staticmethod
     def image_dataset_from_directory(_directory: str, **_kwargs: object) -> _FakeImageDataset:
-        # Three pseudo-samples; payload identity is irrelevant to the index logic.
-        return _FakeImageDataset([("img0", 0), ("img1", 1), ("img2", 0)])
+        # Three pseudo-samples, a number standing for each picture's pixels.
+        return _FakeImageDataset([(255.0, 0), (0.0, 1), (51.0, 0)])
 
 
 class _FakeKeras:
@@ -471,5 +471,6 @@ def test_tensorflow_unsplit_unknown_cardinality_runs_filter_closures(
         image_size=(8, 8),
     )
     rows = list(cast("Iterable[object]", result))
-    # _drop_index returns the payload for kept indices.
+    # _drop_index returns the payload for kept indices, and its pixels are scaled.
     assert rows
+    assert {cast("tuple[float, int]", row)[0] for row in rows} <= {1.0, 0.0, 0.2}

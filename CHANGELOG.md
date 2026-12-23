@@ -12,6 +12,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - A CSV or TSV column that starts with 100 whole numbers and holds a word or a decimal further down
   loads; it stopped the load before. In a JSON table such a column keeps its decimals; they were cut
   off without an error.
+- `to_tensorflow_dataset` on an image folder gives pixels from 0 to 1, as PyTorch and Flax do, where
+  it gave 0 to 255, so your own code must no longer divide by 255, and a TensorFlow model trained on
+  an image folder before this release sees other numbers when it is scored or trained further.
 
 ### Added
 
