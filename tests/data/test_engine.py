@@ -71,6 +71,13 @@ def _fake_core(monkeypatch: pytest.MonkeyPatch, **attributes: object) -> None:
     monkeypatch.setitem(sys.modules, "dagnam_core", core)
 
 
+def _core_whose_engine_raises(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def missing(name: str) -> object:
+        raise error if name == "engine" else AttributeError(name)
+
+    _fake_core(monkeypatch, __getattr__=missing)
+
+
 class TestLoading:
     def test_the_engine_is_active_here(self) -> None:
         engine = _engine.active()
@@ -81,15 +88,17 @@ class TestLoading:
         monkeypatch.setitem(sys.modules, "dagnam_core", None)
         assert _load().active() is None
 
+    def test_the_stub_wheel_means_python(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The stub's ``engine`` raises a plain ImportError, not a ModuleNotFoundError.
+        _core_whose_engine_raises(monkeypatch, ImportError("no compiled engine here"))
+        assert _load().active() is None
+
     def test_another_binding_contract_means_python(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _fake_core(monkeypatch, engine=SimpleNamespace(ENGINE_API=2))
         assert _load().active() is None
 
     def test_any_other_import_failure_is_shown(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        def broken(name: str) -> object:
-            raise RuntimeError("broken core") if name == "engine" else AttributeError(name)
-
-        _fake_core(monkeypatch, __getattr__=broken)
+        _core_whose_engine_raises(monkeypatch, RuntimeError("broken core"))
         with pytest.raises(RuntimeError, match="broken core"):
             _load()
 
@@ -156,7 +165,18 @@ class TestBothPaths:
             units(1, dataset_id, [identity])
 
 
+_REFUSALS = [
+    UnicodeEncodeError("utf-8", "", 0, 0, "surrogates not allowed"),
+    MemoryError(),
+]
+
+
 class TestDispatch:
+    def test_a_list_of_strings_is_handed_over_as_it_is(self, spy: Mock) -> None:
+        texts = ["a", "b"]
+        tokenize_text(texts, 1, 50)
+        assert spy.encode_text_into.call_args.args[0] is texts
+
     def test_the_engine_gets_every_item_as_text(self, spy: Mock) -> None:
         ids = tokenize_text([None, 7], 2, 50)
         texts, vocab, length, out = spy.encode_text_into.call_args.args
@@ -185,20 +205,24 @@ class TestDispatch:
         spy.encode_text_into.assert_not_called()
         assert ids.shape == (1, 1)
 
-    def test_what_the_engine_wrote_before_a_surrogate_is_thrown_away(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("refusal", _REFUSALS, ids=["surrogate", "memory"])
+    def test_part_written_ids_are_thrown_away(
+        self, monkeypatch: pytest.MonkeyPatch, refusal: Exception
     ) -> None:
         def partly(texts: object, vocab: int, length: int, out: npt.NDArray[np.int32]) -> None:
             out.fill(-1)
-            raise UnicodeEncodeError("utf-8", "", 0, 0, "surrogates not allowed")
+            raise refusal
 
         monkeypatch.setattr(_engine, "_ACTIVE", SimpleNamespace(encode_text_into=partly))
         assert tokenize_text(["a", ""], 2, 50).tolist() == [[_id("a", 50), 0], [0, 0]]
 
-    def test_part_written_numbers_are_thrown_away(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize("refusal", _REFUSALS, ids=["surrogate", "memory"])
+    def test_part_written_numbers_are_thrown_away(
+        self, monkeypatch: pytest.MonkeyPatch, refusal: Exception
+    ) -> None:
         def partly(prefix: str, rows: object, out: npt.NDArray[np.float64]) -> None:
             out.fill(-1.0)
-            raise UnicodeEncodeError("utf-8", "", 0, 0, "surrogates not allowed")
+            raise refusal
 
         monkeypatch.setattr(_engine, "_ACTIVE", SimpleNamespace(assign_units_into=partly))
         assert units(1, "d", ["0"]).tolist() == [unit(1, "d", "0")]

@@ -18,7 +18,7 @@ _core: Any = None
 try:
     from dagnam_core import engine as _core
 except ImportError:
-    _core = None
+    pass
 
 _ACTIVE: Any = _core if getattr(_core, "ENGINE_API", None) == ENGINE_API else None
 

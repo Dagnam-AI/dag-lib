@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from contextlib import suppress
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 import zlib
 
 import numpy as np
@@ -49,17 +49,27 @@ def tokenize_text(
     The compiled engine does it when there is one; the loop here is the reference.
     """
     vocab = max(2, num_words)
-    # Zeros: the loop writes only the ids, and this also refuses a bad ``maxlen``.
+    # Zeros: the engine and the loop both write only the ids, so the padding of this array is what
+    # they rely on. Its untouched pages cost nothing, and a bad ``maxlen`` is refused here.
     result = np.zeros((len(texts), maxlen), dtype=np.int32)
-    strings = [str(text) for text in texts]
+    # A list of plain strings is used as it is, not held a second time.
+    strings = (
+        cast("list[str]", texts)
+        if type(texts) is list and all(type(text) is str for text in texts)
+        else [str(text) for text in texts]
+    )
     engine = _engine.active()
     # Only a plain ``int`` goes to the engine: a float or numpy vocabulary keeps the loop's answer.
     if engine is not None and type(vocab) is int and vocab <= 2**31:
-        # A lone surrogate: the engine cannot read it, the loop skips it past ``maxlen`` or raises.
-        with suppress(UnicodeEncodeError):
+        # The loop takes over from a lone surrogate, which the engine cannot read (the loop skips it
+        # past ``maxlen`` or raises), and from an engine that could not get its memory.
+        with suppress(UnicodeEncodeError, MemoryError):
             engine.encode_text_into(strings, vocab, result.shape[1], result)
             return result
-        result = np.zeros_like(result)  # the engine may have written some of the rows
+        # The engine may have written some rows. That array is dropped before the new one is made.
+        shape = result.shape
+        del result
+        result = np.zeros(shape, dtype=np.int32)
     for row_index, text in enumerate(strings):
         ids = [
             zlib.crc32(token.encode("utf-8")) % (vocab - 1) + 1 for token in text.split()[:maxlen]

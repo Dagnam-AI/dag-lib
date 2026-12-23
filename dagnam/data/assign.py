@@ -33,9 +33,11 @@ def units(seed: int, dataset_id: str, identities: Sequence[str]) -> npt.NDArray[
     if engine is not None:
         # Empty is safe: it is returned only by a call that finished, which wrote every item.
         result = np.empty(len(rows), dtype=np.float64)
-        with suppress(UnicodeEncodeError):  # a lone surrogate: raised again below, as ever
+        # Below: a lone surrogate raises again, as ever; an engine short of memory is made up for.
+        with suppress(UnicodeEncodeError, MemoryError):
             engine.assign_units_into(prefix, rows, result)
             return result
+        del result
     digests = b"".join(hashlib.sha256(f"{prefix}{row}".encode()).digest() for row in rows)
     # Every fourth big-endian word is the first 8 bytes of a 32-byte digest.
     return np.frombuffer(digests, dtype=">u8")[::4] / 2.0**64
