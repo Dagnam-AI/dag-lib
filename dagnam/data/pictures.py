@@ -7,8 +7,12 @@ loaded, then decoded and resized when a batch asks for it, never all at once.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+
+import numpy as np
+from PIL import Image
 
 from dagnam._core.exceptions import DataPlanError
 from dagnam.data.dataset import DagnamDataset
@@ -20,11 +24,22 @@ from dagnam.data.loaders.system.decoders.table_media import picture_column
 from dagnam.data.plan import PlanSource, picture_size
 
 if TYPE_CHECKING:
-    import numpy as np
     import numpy.typing as npt
     import polars as pl
 
     from dagnam._types import NativeSplit
+
+
+def transform_picture(
+    pixels: npt.NDArray[np.generic], transform: Callable[[object], object]
+) -> object:
+    """``transform`` over one table picture, as it runs over an image folder's.
+
+    ``pixels`` is the resized picture, ``[H, W, 3]`` in 0..1. The transform gets it as a PIL
+    image and its result is taken as it is.
+    """
+    array = np.rint(np.asarray(pixels, dtype=np.float32) * 255).astype(np.uint8)
+    return transform(Image.fromarray(array))
 
 
 def _picture_columns(dataset: DagnamDataset) -> list[object]:

@@ -13,6 +13,26 @@ def test_system_transform_executor_resizes_image_to_declared_hw() -> None:
     assert out.shape == (8, 8, 3)
 
 
+def test_system_transform_executor_keeps_height_and_width_of_an_image() -> None:
+    image = np.zeros((2, 12, 3), np.uint8)
+    image[0] = 255  # the top row white, the bottom row black
+
+    out = apply_transform(image, {"kind": "image_resize", "params": {"size": [2, 6]}}, None)
+
+    assert out.shape == (2, 6, 3)
+    np.testing.assert_allclose(out[0], 1.0)
+    np.testing.assert_allclose(out[1], 0.0)
+
+
+def test_system_transform_executor_keeps_height_and_width_of_a_mask() -> None:
+    mask = np.ones((2, 12), np.uint8)
+    mask[1] = 2  # class 1 on top, class 2 below
+
+    out = apply_transform(mask, {"kind": "mask", "params": {"resize": [2, 6]}}, None)
+
+    assert out.tolist() == [[1] * 6, [2] * 6]
+
+
 def test_system_transform_executor_resizes_mask_and_remaps_to_contiguous_long() -> None:
     mask = np.array([[1, 2], [3, 1]], np.uint8)
 

@@ -28,6 +28,7 @@ from dagnam.data.loaders import (
     image_folder,
     tf as tf_loader,
 )
+from dagnam.data.pictures import transform_picture
 from dagnam.training import report_data
 
 if TYPE_CHECKING:
@@ -69,9 +70,16 @@ class LoadedSource:
 class _PooledRows:
     """Rows of several built-in datasets or picture tables as one indexable dataset."""
 
-    def __init__(self, rows: list[NativeRow], input_kind: object) -> None:
+    def __init__(
+        self,
+        rows: list[NativeRow],
+        input_kind: object,
+        picture_transform: Callable[[object], object] | None = None,
+    ) -> None:
         self._rows = rows
-        self.input_kind = input_kind
+        self._picture_transform = picture_transform
+        # What a picture transform gives is the sample as it is: the loader moves no axis of it.
+        self.input_kind = input_kind if picture_transform is None else None
 
     def __len__(self) -> int:
         return len(self._rows)
@@ -79,6 +87,8 @@ class _PooledRows:
     def __getitem__(self, index: int) -> tuple[object, object]:
         store, local, lookup = self._rows[index]
         x, y = cast("tuple[object, object]", store[local])
+        if self._picture_transform is not None:
+            x = transform_picture(cast("npt.NDArray[np.generic]", x), self._picture_transform)
         return x, y if lookup is None else np.asarray(lookup[np.asarray(y, dtype=np.int64)])
 
 
@@ -156,11 +166,16 @@ class DataPool:
     def _samples(taken: list[tuple[LoadedSource, list[int]]]) -> list[tuple[Path, int]]:
         return [s.samples[i] for s, rows in taken if s.samples is not None for i in rows]
 
-    def _native_dataset(self, taken: list[tuple[LoadedSource, list[int]]]) -> DagnamDataset:
+    def _native_dataset(
+        self,
+        taken: list[tuple[LoadedSource, list[int]]],
+        picture_transform: Callable[[object], object] | None = None,
+    ) -> DagnamDataset:
         first = self._sources[0].dataset
         pooled = _PooledRows(
             [s.native[i] for s, rows in taken if s.native is not None for i in rows],
             getattr(first.native_train, "input_kind", None),
+            picture_transform,
         )
         return DagnamDataset(
             first.raw_meta,
@@ -188,12 +203,21 @@ class DataPool:
         """A PyTorch DataLoader over every source's ``split`` rows (see ``DagnamDataset``).
 
         With named inputs each batch is ``({name: tensor}, target)``.
+
+        ``transform`` reaches a table's pictures as it reaches an image folder's: a PIL image,
+        here already resized as the plan says, and what it gives is the sample. A built-in
+        dataset's takes it on its ``[H, W, C]`` array. A table's numbers never see it.
         """
         taken = self._take(split)
         shuffle = split == "train" if shuffle is None else shuffle
         first = self._sources[0]
         if self._kind == "native":
-            native = self._native_dataset(taken)
+            # A table of pictures is pooled as a built-in dataset is, but takes its transform
+            # as an image folder does.
+            picture_transform = None
+            if first.pictures is not None:
+                picture_transform, transform = transform, None
+            native = self._native_dataset(taken, picture_transform)
             # The pooled rows stand for every part, so nothing is cut from them here.
             return native.to_pytorch_loader(
                 split="train" if split == "train" else "test",
@@ -211,7 +235,14 @@ class DataPool:
         if self._kind == "ports":
             inputs, labels = self._named(taken)
             loader = ports.create_pytorch_loader(
-                inputs, labels, split, batch_size, num_workers, shuffle, first.pictures
+                inputs,
+                labels,
+                split,
+                batch_size,
+                num_workers,
+                shuffle,
+                first.pictures,
+                transform,
             )
             return _with_collate(loader, collate_fn, batch_transform)
         if self._kind == "table":

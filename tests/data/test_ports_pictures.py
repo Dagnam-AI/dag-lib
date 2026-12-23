@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 from typing import Any
+import zipfile
 
+import numpy as np
+from PIL import Image
 import pytest
 from tests.data._plan_helpers import (
     PETS_SCHEMA,
@@ -135,3 +139,53 @@ def test_a_picture_column_cannot_be_the_target(server_mode: Path) -> None:
     write_pets(server_mode, A, 20, feature_schema=schema)
     with pytest.raises(DataPlanError, match="picture column 'label' cannot be the target"):
         load_sources(plan(port_source(0, A, inputs=BOTH, label_map={})))
+
+
+def _mirror(image: Any) -> Any:
+    """A transform of a PIL image: the picture's height and width, then its first pixel."""
+    return np.array([image.height, image.width, image.getpixel((0, 0))[0]])
+
+
+def _write_pairs(meta_dir: Path, dataset_id: str, count: int) -> None:
+    """Two picture columns: row ``i`` has the colours ``(i, 0, 0)`` left and ``(i + 100, 0, 0)`` right."""
+    root = meta_dir / dataset_id
+    root.mkdir(parents=True)
+    lines = ["left,right,price,label"]
+    with zipfile.ZipFile(root / "pairs.zip", "w") as zf:
+        for i in range(count):
+            lines.append(f"l{i}.png,r{i}.png,{float(i)},{'cat' if i % 2 == 0 else 'dog'}")
+            for name, red in ((f"l{i}.png", i), (f"r{i}.png", i + 100)):
+                pixels = io.BytesIO()
+                Image.new("RGB", (6, 4), (red, 0, 0)).save(pixels, format="PNG")
+                zf.writestr(name, pixels.getvalue())
+        zf.writestr("data.csv", "\n".join(lines) + "\n")
+    write_sidecar(meta_dir, dataset_id, root, ["pairs.zip"])
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+def test_a_transform_runs_over_every_picture_input_and_nothing_else(
+    server_mode: Path, pooled: bool
+) -> None:
+    _write_pairs(server_mode, A, 60)
+    _write_pairs(server_mode, B, 40)
+    inputs = {
+        "left": {**PHOTO, "column": "left"},
+        "right": {**PHOTO, "column": "right"},
+        "numbers": PRICE,
+    }
+    entries = [port_source(0, A, inputs=inputs), port_source(1, B, inputs=inputs)]
+    wanted = _train(A, 60) + (_train(B, 40) if pooled else [])
+    pool: Any = load_sources(plan(*entries[: 1 + pooled]))
+
+    loader: Any = pool.to_pytorch_loader(
+        split="train", batch_size=4, num_workers=0, shuffle=False, transform=_mirror
+    )
+
+    for at, i in enumerate(wanted):
+        row, _ = loader.dataset[at]
+        # Already resized as the plan says; what the transform returns is the sample.
+        assert (row["left"].tolist(), row["right"].tolist()) == ([8, 5, i], [8, 5, i + 100])
+        assert row["numbers"].tolist() == [float(i)]
+    # Another loader of the same pool, without one, is as it was.
+    plain = pool.to_pytorch_loader(split="train", batch_size=4, num_workers=0, shuffle=False)
+    assert tuple(plain.dataset[0][0]["left"].shape) == (3, 8, 5)

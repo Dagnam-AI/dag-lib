@@ -27,6 +27,7 @@ from dagnam.data.loaders.system.decoders.base import DecodeError
 from dagnam.data.loaders.system.decoders.table_media import picture_column
 from dagnam.data.loaders.system.transform_executor import apply_transform
 from dagnam.data.loaders.torch_utils import should_pin_memory
+from dagnam.data.pictures import transform_picture
 from dagnam.data.plan import PlanInput, PlanSource
 
 if TYPE_CHECKING:
@@ -166,16 +167,25 @@ class _Pictures:
     """One picture input: a checked reader per row now, pixels when a row is asked for.
 
     A row is ``[3, height, width]`` in 0..1: channels first, as PyTorch layers take them.
+    With ``augment``, a row is what that gives for the resized picture.
     """
 
-    def __init__(self, rows: npt.NDArray[np.generic], transform: dict[str, object]) -> None:
+    def __init__(
+        self,
+        rows: npt.NDArray[np.generic],
+        transform: dict[str, object],
+        augment: Callable[[object], object] | None = None,
+    ) -> None:
         self._rows = rows
         self._transform = transform
+        self._augment = augment
 
     def __getitem__(self, idx: int) -> csv_loader.TorchTensor:
         torch = cast("csv_loader.TorchModule", import_module("torch"))
         read = cast("Callable[[], npt.NDArray[np.uint8]]", self._rows[idx])
         pixels = apply_transform(read(), self._transform)
+        if self._augment is not None:
+            return cast("csv_loader.TorchTensor", transform_picture(pixels, self._augment))
         return torch.tensor(
             np.ascontiguousarray(np.transpose(pixels, (2, 0, 1))), dtype=torch.float32
         )
@@ -209,12 +219,15 @@ def create_pytorch_loader(
     num_workers: int,
     shuffle: bool,
     pictures: Mapping[str, dict[str, object]] | None = None,
+    transform: Callable[[object], object] | None = None,
 ) -> DataLoader[object]:
     """A DataLoader whose batches are ``({name: tensor}, target)``.
 
     PyTorch's own collation stacks each name. Whole numbers become ``long``
     (token ids), everything else ``float32``; the rest is the table loader's.
     ``pictures`` gives, per picture input, the transform its rows are decoded with.
+    ``transform`` then runs over every picture input, each on its own draw, as
+    :func:`~dagnam.data.pictures.transform_picture` does; no other input sees it.
     """
     # Lazy: PyTorch is an optional dependency of the SDK.
     from torch.utils.data import DataLoader
@@ -227,7 +240,7 @@ def create_pytorch_loader(
 
     decoded = pictures or {}
     inputs: dict[str, csv_loader.TorchTensor | _Pictures] = {
-        name: _Pictures(array, decoded[name]) if name in decoded else tensor(array)
+        name: _Pictures(array, decoded[name], transform) if name in decoded else tensor(array)
         for name, array in named.items()
     }
     dataset = _PortsDataset(inputs, tensor(labels))

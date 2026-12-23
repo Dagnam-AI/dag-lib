@@ -17,6 +17,14 @@ and this project follows [Semantic Versioning](https://semver.org/).
   rows than before and another train, validation and test split. Do not resume a model trained on
   such a table with an earlier version, or compare its scores: its new test rows can be rows it was
   trained on. Train it again. Tables without blank lines are read as before.
+- `to_tensorflow_dataset` on an image folder gives pixels from 0 to 1, as PyTorch and Flax do, where
+  it gave 0 to 255: stop dividing by 255 yourself, and multiply by 255 for a model or a
+  `preprocess_input` that expects 0 to 255. A TensorFlow model trained on an image folder before this
+  release sees other numbers when it is scored or trained further.
+- `to_flax_dataset` on an image folder gives pictures of the height and width asked for, where a size
+  that is not square came out with the two swapped. Code that passed them swapped to get round this
+  must stop. A Flax model trained at such a size sees other inputs when it is scored or trained
+  further; pass the two swapped to score it on inputs like those it was trained on.
 
 ### Added
 
@@ -31,6 +39,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - A named input of a plan can be a picture column of a table stored with its pictures:
   `to_pytorch_loader` gives it as a `[3, H, W]` tensor per row, decoded per batch. A picture that
   cannot be decoded names its row and its column.
+- `transform=` of a pool's `to_pytorch_loader` runs over such a table's pictures as over an image
+  folder's: it gets a PIL image, already resized as the plan says, and its result is the sample. With
+  several picture inputs each is transformed on its own draw; number, text and category inputs never
+  see it.
 - A named input of a plan can be a category column. `to_pytorch_loader` gives it as one whole
   number per row, the place of the row's value in the plan's class list, ready for an embedding
   layer. A value that is not in the list, or an empty cell, is refused with its row.

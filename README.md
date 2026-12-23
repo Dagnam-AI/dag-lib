@@ -264,6 +264,10 @@ the model's input and decoded only when a batch needs it. Paths are checked: no 
 `to_pytorch_loader()` on the dataset itself, without a plan, serves no picture: with a picture
 binding it refuses, and without a binding it reads the number columns only. Pooled sources must give
 their pictures the same transform, and a table of pictures does not pool with a built-in dataset.
+A `transform=` given to the pool's `to_pytorch_loader` reaches each picture as with an image folder:
+a PIL image, already resized, and what it returns is the sample, so end it with `ToTensor()`. With
+several picture columns each is transformed on its own, so random flips or crops do not match
+between them. A table's numbers are never transformed.
 Pictures are read as RGB: the model's input needs three channels.
 
 ### Supported Dataset Formats
@@ -279,7 +283,8 @@ Pictures are read as RGB: the model's input needs three channels.
 | ZIP of a table and its pictures | yes (the table) | with a plan | with a plan | with a plan |
 
 Image folder datasets support both `root/{split}/{class}/*` and
-`root/{class}/*` layouts. Audio folder datasets support WAV, MP3, and FLAC
+`root/{class}/*` layouts. All three frameworks give their pixels as `float32`
+from 0 to 1. Audio folder datasets support WAV, MP3, and FLAC
 files. Audio TensorFlow/Flax adapters load fixed-length waveforms; the PyTorch
 adapter returns mel spectrogram batches by default.
 
