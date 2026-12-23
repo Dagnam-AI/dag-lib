@@ -49,6 +49,8 @@ CAPACITY_STATUS = 503
 CAPACITY_RETRY_DEFAULT_SECONDS = 60.0
 REJECTED_STATUS = frozenset({400, 422})
 """Contract/preflight rejections: recorded as ``rejected_preflight``; the frontier continues."""
+UNREAD_STATUS = frozenset({401, 403, 408, 425, 429})
+"""Given before the platform reads the create, so they say nothing about an earlier one."""
 RUN_COMPLETED = "completed"
 RUN_FAILED = frozenset({"failed", "cancelled", "timeout"})
 RUN_SETTLED = frozenset({RUN_COMPLETED, *RUN_FAILED})
@@ -197,7 +199,8 @@ def submit(state: AuditState, ctx: StepContext) -> AuditState:
             return state
         if own or others:
             raise DagnamError(several_runs(own) if own else not_this_audits(others))
-    # A marked candidate's ceiling is in what was spent already, and only an answer clears the mark.
+    # A marked candidate's ceiling is in what was spent already. Only an answer about the create
+    # clears the mark: see UNREAD_STATUS.
     ceiling = 0 if lost else _TRAINING_CEILING[ctx.spec.kind]
     if over_budget(state, ctx, ceiling + projected_replay(ctx.holdout_rows()), ctx.label):
         return state
@@ -230,12 +233,12 @@ def submit(state: AuditState, ctx: StepContext) -> AuditState:
         state.halted = {"reason": "budget", "detail": str(exc), "next": ctx.label}
         return state
     except AuthError as exc:
-        if not exc.after_unanswered:
+        if not (lost or exc.after_unanswered):
             step.run_status = None
         raise
     except APIError as exc:
         # While the create may stand, no error is recorded: a rerun has to look for the run.
-        if create_may_stand(exc):
+        if create_may_stand(exc) or (lost and exc.status_code in UNREAD_STATUS):
             raise
         step.run_status = None
         if exc.status_code not in REJECTED_STATUS:

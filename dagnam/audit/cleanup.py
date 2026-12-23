@@ -382,7 +382,7 @@ def delete_audit(
     A run whose create was never answered is first looked up as a job; only one carrying this
     audit's id is deleted with the rest. A run of that dataset version without it is a ``blocked``
     row and nothing is deleted, unless ``dealt_with``, which leaves that run as it is, with the
-    dataset and project it reads.
+    dataset and project it reads. ``assume_gone`` does not skip the look-up and leaves them too.
 
     Nothing is deleted either while an endpoint's create was never answered: it may be billing and
     no delete can name it, so each is a ``blocked`` row. ``dealt_with`` is the caller's word that
@@ -400,9 +400,12 @@ def delete_audit(
         receipt = {**deleted_elsewhere("delete"), "entries": forget_locally(audit_dir, state)}
         write_receipt(audit_dir, receipt)
         return receipt
-    lost = [] if assume_gone else adopt_lost_runs(client, state, dealt_with=dealt_with)
+    # Looked up under `assume_gone` too: what a run that is not the audit's reads is never deleted.
+    lost = adopt_lost_runs(client, state, dealt_with=dealt_with or assume_gone)
     spared = [r for r in lost if r["status"] == KEPT]  # said in the receipt, never a reason to stop
     rows = [r for r in lost if r not in spared]
+    if assume_gone and state.audit_id is not None and not unclaimed(state):
+        rows = []  # nothing here for this client to delete, so a failed look-up stops nothing
     rows += (
         still_listed_rows(state, client, audit_dir)
         if dealt_with
@@ -415,7 +418,12 @@ def delete_audit(
         return receipt
     if state.audit_id is None:
         done = delete_unpublished(
-            audit_dir, client, state, assume_gone=assume_gone, include_endpoints=include_endpoints
+            audit_dir,
+            client,
+            state,
+            # A listed run is an answer only the owner's account gets: proof enough by itself.
+            assume_gone=assume_gone or bool(spared),
+            include_endpoints=include_endpoints,
         )
         if spared:
             done["entries"] = [*done["entries"], *spared]

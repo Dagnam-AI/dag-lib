@@ -232,6 +232,78 @@ def test_a_local_only_delete_keeps_what_the_run_it_leaves_reads(tmp_path: Path) 
     assert receipt["audit_status"] == "deleted"
 
 
+def _with_first_run(state: AuditState, step: StepState) -> AuditState:
+    """``state`` plus a candidate made before the lost one."""
+    state.workloads["w0"] = {CandidateKind.HEAD_TUNE: step}
+    return state
+
+
+def test_what_a_run_reads_is_deleted_once_that_run_is_gone(tmp_path: Path) -> None:
+    save_state(tmp_path, _with_first_run(_lost(None), StepState(deployment_id="dep-1")))
+    client = _platform_with(_by_hand(status="queued"))
+    client.present["deployment"] = {"dep-1"}
+    client.delete_errors["dep-1"] = APIError(500, "boom")
+
+    assert delete_audit(tmp_path, client, dealt_with=True)["audit_status"] == "halted"
+    assert client.present["dataset"] == {"ds-1"}
+    assert load_state(tmp_path).kept_ids == []
+
+    client.delete_errors.clear()
+    client.jobs, client.present["job"] = [], set()
+    assert delete_audit(tmp_path, client)["audit_status"] == "deleted"
+    assert (client.present["dataset"], client.present["project"]) == (set(), set())
+
+
+def test_a_listed_run_proves_the_key_when_nothing_else_is_left(tmp_path: Path) -> None:
+    save_state(tmp_path, _with_first_run(_lost(None), StepState(training_job_id="job-gone")))
+    receipt = delete_audit(tmp_path, _platform_with(_by_hand(status="queued")), dealt_with=True)
+
+    assert receipt["audit_status"] == "deleted"
+    assert ("training_job", "job-gone", "already_absent") in _rows(receipt)
+
+
+def test_already_deleted_keeps_what_a_run_started_by_hand_reads(tmp_path: Path) -> None:
+    save_state(tmp_path, _lost(None))
+    client = _platform_with(_by_hand(status="queued"))
+
+    receipt = delete_audit(tmp_path, client, assume_gone=True)
+
+    assert (client.present["dataset"], client.present["project"]) == ({"ds-1"}, {"proj-1"})
+    assert _rows(receipt) == [("dataset", "ds-1", "kept"), ("project", "proj-1", "kept")]
+    assert _touched(client, "job-hand") == []
+
+
+def test_already_deleted_keeps_an_unclaimed_dataset_a_run_reads(tmp_path: Path) -> None:
+    state = _lost()
+    state.claim_pending = True
+    save_state(tmp_path, state)
+    client = _platform_with(_by_hand(status="queued"))
+
+    delete_audit(tmp_path, client, assume_gone=True)
+
+    assert client.present["dataset"] == {"ds-1"}
+
+
+@pytest.mark.parametrize("status", [401, 403, 408, 425, 429])
+def test_a_rerun_refused_before_the_create_is_read_keeps_the_mark(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, status: int
+) -> None:
+    error = AuthError("expired") if status == 401 else APIError(status, "not now")
+    platform.submit_errors = [error]
+    state = _lost()
+    with pytest.raises(DagnamError):
+        submit(state, make_ctx())
+    assert is_lost(_step(state))
+
+
+def test_a_rerun_the_platform_rejects_clears_the_mark(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform
+) -> None:
+    platform.submit_errors = [APIError(422, "no")]
+    state = submit(_lost(), make_ctx())
+    assert not is_lost(_step(state))
+
+
 def test_an_untagged_run_cannot_be_one_whose_create_carried_the_audit_id(
     make_ctx: Callable[..., StepContext], platform: FakePlatform
 ) -> None:
@@ -300,13 +372,16 @@ class _Unlistable(FakeCleanup):
         raise APIError(500, "boom")
 
 
-@pytest.mark.parametrize("dealt_with", [False, True])
+@pytest.mark.parametrize(
+    ("audit_id", "dealt_with", "assume_gone"),
+    [("audit-1", False, False), ("audit-1", True, False), (None, False, True)],
+)
 def test_a_delete_removes_nothing_while_the_runs_cannot_be_listed(
-    tmp_path: Path, dealt_with: bool
+    tmp_path: Path, audit_id: str | None, dealt_with: bool, assume_gone: bool
 ) -> None:
-    save_state(tmp_path, _lost())
+    save_state(tmp_path, _lost(audit_id))
     client = _Unlistable(dataset=["ds-1"], project=["proj-1"])
-    receipt = delete_audit(tmp_path, client, dealt_with=dealt_with)
+    receipt = delete_audit(tmp_path, client, dealt_with=dealt_with, assume_gone=assume_gone)
     assert receipt["audit_status"] == "halted"
     assert [r["status"] for r in receipt["entries"]] == ["blocked"]
     assert client.present["dataset"] == {"ds-1"}

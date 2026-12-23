@@ -150,8 +150,7 @@ def _keep_for_other_run(state: AuditState, step: StepState) -> list[dict[str, An
     for kind, item_id in held:
         if item_id is None:
             continue
-        if item_id not in state.kept_ids:
-            state.kept_ids.append(item_id)
+        state.held_ids.add(item_id)
         reason = "a training run that does not carry this audit's id reads it, and is left as it is"
         rows.append(
             {
@@ -172,7 +171,7 @@ def adopt_lost_runs(
 
     Returns the ``blocked`` rows of what it cannot name as its own. ``cancelling`` also reports a
     run that is not listed yet; ``dealt_with`` is the caller's word about the runs without this
-    audit's id, which are then left alone: their dataset and project join ``kept_ids``, with a
+    audit's id, which are then left alone: their dataset and project join ``held_ids``, with a
     ``kept`` row each when the audit is local-only (a published one's are the platform's to
     refuse). Several runs that all carry the id need no row: the platform's own cancel and delete
     take each.
