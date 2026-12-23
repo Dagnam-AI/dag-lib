@@ -1,4 +1,4 @@
-"""Every framework reads the pixels of an image folder on one scale: 0 to 1, float32."""
+"""Every framework reads an image folder alike: pixels from 0 to 1, at the height and width asked."""
 
 from __future__ import annotations
 
@@ -21,22 +21,36 @@ COLOUR = (255, 51, 0)
 WANTED = [1.0, 0.2, 0.0]
 
 
-def _pictures(root: Path) -> list[tuple[Path, int]]:
-    """A PNG of one colour in each of two class folders under ``root``."""
+#: A size that is not square, as ``(height, width)``.
+WIDE = (2, 6)
+
+
+def _pictures(root: Path, halves: bool) -> list[tuple[Path, int]]:
+    """A PNG in each of two class folders under ``root``.
+
+    It is 4 wide and 4 high in one colour; with ``halves`` it is 12 wide and 2 high, its top
+    row white and its bottom row black, which shows which way up and which way round it is read.
+    """
     image = pytest.importorskip("PIL.Image")
+    picture = image.new("RGB", (12, 2) if halves else (4, 4), COLOUR)
+    if halves:
+        picture.paste((255, 255, 255), (0, 0, 12, 1))
+        picture.paste((0, 0, 0), (0, 1, 12, 2))
     samples: list[tuple[Path, int]] = []
     for label, name in enumerate(("cat", "dog")):
         path = root / name / "0.png"
         path.parent.mkdir(parents=True)
-        image.new("RGB", (4, 4), COLOUR).save(path, "PNG")
+        picture.save(path, "PNG")
         samples.append((path, label))
     return samples
 
 
-def _dataset(tmp_path: Path, source: str) -> tuple[DagnamDataset, list[tuple[Path, int]] | None]:
+def _dataset(
+    tmp_path: Path, source: str, halves: bool = False
+) -> tuple[DagnamDataset, list[tuple[Path, int]] | None]:
     """An image folder without splits, one with them, or the files a pool hands the loader."""
     root = tmp_path / "data"
-    samples = _pictures(root / "train" if source == "split" else root)
+    samples = _pictures(root / "train" if source == "split" else root, halves)
     dataset = DagnamDataset(
         {
             "id": "img1",
@@ -52,10 +66,13 @@ def _dataset(tmp_path: Path, source: str) -> tuple[DagnamDataset, list[tuple[Pat
 
 
 def _first_tensorflow_batch(
-    tmp_path: Path, source: str, map_fn: Callable[..., object] | None = None
+    tmp_path: Path,
+    source: str,
+    map_fn: Callable[..., object] | None = None,
+    image_size: tuple[int, int] = (4, 4),
 ) -> Any:
     pytest.importorskip("tensorflow")
-    dataset, samples = _dataset(tmp_path, source)
+    dataset, samples = _dataset(tmp_path, source, halves=image_size == WIDE)
     batches: Any = create_tensorflow_dataset(
         dataset,
         split="train",
@@ -63,7 +80,7 @@ def _first_tensorflow_batch(
         shuffle=False,
         val_ratio=0.0,
         test_ratio=0.0,
-        image_size=(4, 4),
+        image_size=image_size,
         map_fn=map_fn,
         samples=samples,
     )
@@ -71,6 +88,40 @@ def _first_tensorflow_batch(
 
 
 SOURCES = ("unsplit", "split", "pooled")
+
+
+def _first_pytorch_batch(tmp_path: Path, source: str, image_size: tuple[int, int] = (4, 4)) -> Any:
+    pytest.importorskip("torch")
+    pytest.importorskip("torchvision")
+    dataset, samples = _dataset(tmp_path, source, halves=image_size == WIDE)
+    loader: Any = create_pytorch_loader(
+        dataset,
+        split="train",
+        batch_size=2,
+        num_workers=0,
+        shuffle=False,
+        val_ratio=0.0,
+        test_ratio=0.0,
+        image_size=image_size,
+        samples=samples,
+    )
+    return next(iter(loader))[0].numpy()
+
+
+def _first_flax_batch(tmp_path: Path, source: str, image_size: tuple[int, int] = (4, 4)) -> Any:
+    pytest.importorskip("jax")
+    dataset, samples = _dataset(tmp_path, source, halves=image_size == WIDE)
+    batches = create_flax_dataset(
+        dataset,
+        split="train",
+        batch_size=2,
+        shuffle=False,
+        val_ratio=0.0,
+        test_ratio=0.0,
+        image_size=image_size,
+        samples=samples,
+    )
+    return np.asarray(batches[0].features)
 
 
 @pytest.mark.parametrize("source", SOURCES)
@@ -90,39 +141,41 @@ def test_a_tensorflow_map_fn_is_given_pixels_from_0_to_1(tmp_path: Path, source:
 
 @pytest.mark.parametrize("source", SOURCES)
 def test_pytorch_pixels_are_from_0_to_1(tmp_path: Path, source: str) -> None:
-    pytest.importorskip("torch")
-    pytest.importorskip("torchvision")
-    dataset, samples = _dataset(tmp_path, source)
-    loader: Any = create_pytorch_loader(
-        dataset,
-        split="train",
-        batch_size=2,
-        num_workers=0,
-        shuffle=False,
-        val_ratio=0.0,
-        test_ratio=0.0,
-        image_size=(4, 4),
-        samples=samples,
-    )
-    images = next(iter(loader))[0].numpy()
+    images = _first_pytorch_batch(tmp_path, source)
     assert images.dtype == np.float32
     np.testing.assert_allclose(images[0, :, 0, 0], WANTED, atol=1e-6)
 
 
 @pytest.mark.parametrize("source", SOURCES)
 def test_flax_pixels_are_from_0_to_1(tmp_path: Path, source: str) -> None:
-    pytest.importorskip("jax")
-    dataset, samples = _dataset(tmp_path, source)
-    batches = create_flax_dataset(
-        dataset,
-        split="train",
-        batch_size=2,
-        shuffle=False,
-        val_ratio=0.0,
-        test_ratio=0.0,
-        image_size=(4, 4),
-        samples=samples,
-    )
-    images = np.asarray(batches[0].features)
+    images = _first_flax_batch(tmp_path, source)
     assert images.dtype == np.float32
     np.testing.assert_allclose(images[0, 0, 0], WANTED, atol=1e-6)
+
+
+# A size with the two swapped has another shape, and a turned picture has the same shape with
+# white on one side instead of on top: each fails its own assertion.
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_tensorflow_keeps_height_and_width(tmp_path: Path, source: str) -> None:
+    images = _first_tensorflow_batch(tmp_path, source, image_size=WIDE)
+    assert images.shape == (2, 2, 6, 3)
+    np.testing.assert_allclose(images[0, 0], 1.0, atol=1e-6)
+    np.testing.assert_allclose(images[0, 1], 0.0, atol=1e-6)
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_pytorch_keeps_height_and_width(tmp_path: Path, source: str) -> None:
+    images = _first_pytorch_batch(tmp_path, source, WIDE)
+    assert images.shape == (2, 3, 2, 6)
+    np.testing.assert_allclose(images[0, :, 0], 1.0, atol=1e-6)
+    np.testing.assert_allclose(images[0, :, 1], 0.0, atol=1e-6)
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_flax_keeps_height_and_width(tmp_path: Path, source: str) -> None:
+    images = _first_flax_batch(tmp_path, source, WIDE)
+    assert images.shape == (2, 2, 6, 3)
+    np.testing.assert_allclose(images[0, 0], 1.0, atol=1e-6)
+    np.testing.assert_allclose(images[0, 1], 0.0, atol=1e-6)

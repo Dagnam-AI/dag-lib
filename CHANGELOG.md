@@ -15,6 +15,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `to_tensorflow_dataset` on an image folder gives pixels from 0 to 1, as PyTorch and Flax do, where
   it gave 0 to 255, so your own code must no longer divide by 255, and a TensorFlow model trained on
   an image folder before this release sees other numbers when it is scored or trained further.
+- `to_flax_dataset` on an image folder gives pictures of the height and width asked for, where a size
+  that is not square came out with the two swapped, so a Flax model trained at such a size sees
+  other inputs when it is scored or trained further.
 
 ### Added
 

@@ -450,9 +450,12 @@ def create_flax_dataset(
                 )
             ]
 
+    height, width = image_size
+
     def _load_sample(sample: tuple[Path, int]) -> tuple[ImageArray, int]:
         path, label = sample
-        img = Image.open(path).convert("RGB").resize(image_size)
+        # PIL takes (width, height); ``image_size`` is (height, width).
+        img = Image.open(path).convert("RGB").resize((width, height))
         arr = cast("ImageArray", np.asarray(img, dtype=np.float32) / 255.0)
         if transform_fn is not None:
             arr = transform_fn(arr)
