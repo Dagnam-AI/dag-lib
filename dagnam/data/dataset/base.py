@@ -19,6 +19,7 @@ from dagnam._types import (
     ensure_json_object,
 )
 from dagnam.data._polars_utils import encode_label_series, numeric_columns, tokenize_text
+from dagnam.data.dataset.native import require_split
 from dagnam.data.dataset.to_flax import FlaxDatasetMixin
 from dagnam.data.dataset.to_polars import PolarsDatasetMixin
 from dagnam.data.dataset.to_pytorch import PytorchDatasetMixin
@@ -68,6 +69,7 @@ class DagnamDataset(
         _native_test_tf: TensorflowDataset | None = None,
         _native_train_flax: list[FlaxBatch] | None = None,
         _native_test_flax: list[FlaxBatch] | None = None,
+        _native_val: NativeSplit | None = None,
     ) -> None:
         self.id = self._required_str(meta, "id")
         self.name = self._required_str(meta, "name")
@@ -83,6 +85,8 @@ class DagnamDataset(
         self._data: pl.DataFrame | dict[str, list[object]] | list[object] | None = None
         self._native_train: NativeSplit | None = _native_train
         self._native_test: NativeSplit | None = _native_test
+        #: A published validation part; without one the converters cut it from train.
+        self.native_val: NativeSplit | None = _native_val
         # Framework-native dataset objects are retained for converter-level
         # compatibility; generic system loaders populate _native_train/_test.
         self._native_train_tf = _native_train_tf
@@ -338,7 +342,13 @@ class DagnamDataset(
             yield from self._data
             return
 
-        native = self._native_test if split == "test" else self._native_train
+        native = self._native_train
+        if native is not None:
+            require_split(self.name, split, self._native_test)
+            if split == "val" and self.native_val is None:
+                raise ValueError(f"Dataset {self.name!r} has no val split of its own to iterate.")
+            if split != "train":
+                native = self.native_val if split == "val" else self._native_test
         if isinstance(native, tuple) and len(native) == 2:
             features, labels = native
             for feature, label in zip(features, labels, strict=False):

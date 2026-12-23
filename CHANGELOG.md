@@ -50,6 +50,13 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 - A built-in image folder dataset whose layout names no `dir` is read from the dataset's root, as
   audio folders are. Before, loading it raised `KeyError`.
+- A built-in folder or text-corpus dataset no longer serves its training rows as its test rows.
+  It is divided by the dataset's own published lists or files (training, validation and test),
+  and an array dataset by its declared keys. A part the dataset does not have, or whose file is
+  missing, is an error; an unknown split name is one too. Validation cut from training rows is
+  now removed from training in the TensorFlow and Flax loaders even without a test part.
+- A built-in dataset that cannot be decoded raises instead of being downloaded and divided by
+  ratio.
 
 ## [0.26.0rc1] - 2026-12-22
 

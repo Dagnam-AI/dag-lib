@@ -140,6 +140,7 @@ class DataPool:
             first.data_dir,
             _native_train=cast("NativeSplit", pooled),
             _native_test=cast("NativeSplit", pooled),
+            _native_val=cast("NativeSplit", pooled),
         )
 
     def to_pytorch_loader(
@@ -163,7 +164,7 @@ class DataPool:
         first = self._sources[0]
         if self._kind == "native":
             native = self._native_dataset(taken)
-            # A native "val" is cut from native train, so val reads the pooled rows as "test".
+            # The pooled rows stand for every part, so nothing is cut from them here.
             return native.to_pytorch_loader(
                 split="train" if split == "train" else "test",
                 batch_size=batch_size,
@@ -235,9 +236,7 @@ class DataPool:
         shuffle = split == "train" if shuffle is None else shuffle
         first = self._sources[0].dataset
         if self._kind == "native":
-            # With no native test set, "train" is every pooled row.
             native = self._native_dataset(taken)
-            native.native_test = None
             return native.to_tensorflow_dataset(
                 split="train",
                 batch_size=batch_size,
@@ -301,7 +300,6 @@ class DataPool:
         first = self._sources[0].dataset
         if self._kind == "native":
             native = self._native_dataset(taken)
-            native.native_test = None
             return cast(
                 "list[FlaxBatch]",
                 native.to_flax_dataset(

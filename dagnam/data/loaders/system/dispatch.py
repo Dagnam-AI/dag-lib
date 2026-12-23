@@ -23,6 +23,7 @@ from dagnam.data.dataset import DagnamDataset
 from dagnam.data.loaders.system.bound_dataset import BoundNativeDataset
 from dagnam.data.loaders.system.common import SYSTEM_CACHE_ROOT
 from dagnam.data.loaders.system.decoders import get_decoder
+from dagnam.data.loaders.system.decoders.base import SplitNotDeclaredError
 
 _DOWNLOAD_TIMEOUT = (30, 60)
 # Artifact URLs must be real network URLs. A non-http(s) value (a bare local
@@ -236,13 +237,20 @@ def load_system_dataset(
 
     decoder = get_decoder(descriptor_format)
     artifact = _artifact_dir(meta)
-    train_store = decoder.decode(artifact, layout, "train")
-    test_store = decoder.decode(artifact, layout, "test")
+
+    def bound(split: str) -> BoundNativeDataset | None:
+        try:
+            store = decoder.decode(artifact, layout, split)
+        except SplitNotDeclaredError:
+            return None
+        return BoundNativeDataset(store, resolved_binding, columns, column_roles)
+
     return DagnamDataset(
         meta,
         artifact,
-        _native_train=BoundNativeDataset(train_store, resolved_binding, columns, column_roles),
-        _native_test=BoundNativeDataset(test_store, resolved_binding, columns, column_roles),
+        _native_train=bound("train"),
+        _native_val=bound("val"),
+        _native_test=bound("test"),
     )
 
 

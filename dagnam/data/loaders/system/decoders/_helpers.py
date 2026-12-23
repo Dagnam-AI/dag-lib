@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path, PurePosixPath
 import tarfile
@@ -12,7 +13,7 @@ import numpy.typing as npt
 from PIL import Image
 
 from dagnam.data.loaders.archive import extract_once
-from dagnam.data.loaders.system.decoders.base import DecodeError
+from dagnam.data.loaders.system.decoders.base import DecodeError, SplitNotDeclaredError
 
 # Decompression-bomb bounds, matching dagnam.data.loaders.archive: a malicious
 # server can serve a checksum-matching tar that expands to exhaust disk/inodes.
@@ -67,6 +68,43 @@ def _check_image_pixels(image: Image.Image) -> None:
         raise DecodeError(
             f"image too large to decode safely: {width}x{height} exceeds {_MAX_IMAGE_PIXELS} pixels"
         )
+
+
+def split_members(base: Path, spec: dict[str, Any], names: Sequence[str], split: str) -> list[int]:
+    """Return the positions in ``names`` that are in ``split``, by the lists the layout names.
+
+    ``spec["split_lists"]`` maps a part to a text file under ``base``. Each line
+    starts with one sample's relative path, with or without its extension. A part
+    with a list holds what it lists; ``train`` without one holds every sample no
+    other list names. Without ``split_lists`` every sample is a training sample.
+
+    Raises:
+        SplitNotDeclaredError: ``val`` or ``test`` has no list.
+        DecodeError: a named list is missing, two lists share a sample, or the
+            part holds no sample.
+    """
+    lists = spec.get("split_lists", {})
+    if not isinstance(lists, dict):
+        raise DecodeError("layout split_lists must be an object")
+    if split != "train" and split not in lists:
+        raise SplitNotDeclaredError(split)
+    positions: dict[str, int] = {}
+    for position, name in enumerate(names):
+        positions[name] = positions[PurePosixPath(name).with_suffix("").as_posix()] = position
+    parts: dict[str, set[int]] = {}
+    for part, filename in cast("dict[str, str]", lists).items():
+        path = safe_subpath(base, filename)
+        if not path.is_file():
+            raise DecodeError(f"the {part} list {filename!r} is not among this dataset's files")
+        lines = (line.split() for line in path.read_text(encoding="utf-8").splitlines())
+        parts[part] = {positions[words[0]] for words in lines if words and words[0] in positions}
+    listed = set[int]().union(*parts.values())
+    if sum(map(len, parts.values())) != len(listed):
+        raise DecodeError("the dataset's split lists share samples")
+    members = parts[split] if split in parts else set(range(len(names))) - listed
+    if not members:
+        raise DecodeError(f"no file of this dataset is in its {split} split")
+    return sorted(members)
 
 
 def extensions(spec: dict[str, Any]) -> tuple[str, ...]:

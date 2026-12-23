@@ -12,6 +12,7 @@ from dagnam.data.loaders.system.decoders._helpers import (
     read_rgb,
     safe_subpath,
     spec_dict,
+    split_members,
 )
 from dagnam.data.loaders.system.decoders.base import DecodeError
 
@@ -20,7 +21,6 @@ class ImageFolderDecoder:
     """Decode image class subdirectories into image and label columns."""
 
     def decode(self, artifact_dir: Path, layout: dict[str, object], split: str) -> ColumnStore:
-        del split
         image_spec = spec_dict(layout, "image")
         root = safe_subpath(artifact_dir, str(image_spec.get("dir", ".")))
         image_exts = extensions(image_spec)
@@ -39,6 +39,10 @@ class ImageFolderDecoder:
                 labels.append(label)
         if not image_paths:
             raise DecodeError(f"image_folder: no images under {root}")
+        names = [path.relative_to(root).as_posix() for path in image_paths]
+        members = split_members(artifact_dir, image_spec, names, split)
+        image_paths = [image_paths[i] for i in members]
+        labels = [labels[i] for i in members]
         return ColumnStore(
             {
                 "image": Column.lazy(image_paths, read_rgb),

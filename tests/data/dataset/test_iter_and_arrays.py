@@ -57,6 +57,7 @@ class TestIterSamples:
         ds = DagnamDataset(
             _meta(),
             tmp_path,
+            _native_train=_native_split(np.array([3]), np.array([0])),
             _native_test=_native_split(np.array([7]), np.array([1])),
         )
         out = list(ds.iter_samples(split="test"))

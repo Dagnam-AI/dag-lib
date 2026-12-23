@@ -217,9 +217,9 @@ class TestChecksumMismatch:
 
 
 class TestSystemDownloadPath:
-    def test_system_fallback_downloads_when_resolve_fails(self, tmp_path: Path) -> None:
-        # A name resolves to the system row's id; when the native loader fails
-        # (e.g. tfds missing) the dataset is downloaded by that id instead.
+    def test_a_failed_system_load_is_raised_not_downloaded(self, tmp_path: Path) -> None:
+        # A download would be split again by ratio, mixing published test rows
+        # into training, so the loader's own error is what the caller gets.
         system_id = "7d0b3c1e-2f4a-4b6c-9d8e-0f1a2b3c4d5e"
         csv_content = b"a,b\n1,2\n"
         checksum = hashlib.sha256(csv_content).hexdigest()
@@ -253,7 +253,7 @@ class TestSystemDownloadPath:
                 side_effect=RuntimeError("no tfds"),
             ),
         ):
-            ds = load_dataset("MNIST", cache_dir=str(tmp_path))
+            with pytest.raises(RuntimeError, match="no tfds"):
+                load_dataset("MNIST", cache_dir=str(tmp_path))
             mock_meta.assert_called_once_with(system_id, version=None)
-            assert mock_dl.call_args.args[0] == system_id
-            assert ds.name == "MNIST"
+            mock_dl.assert_not_called()
