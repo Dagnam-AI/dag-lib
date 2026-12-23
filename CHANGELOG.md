@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-23
+
 ### Security
 
 - **The agent guard did not block in releases up to 0.25.0.** Claude Code ignores the answer the
