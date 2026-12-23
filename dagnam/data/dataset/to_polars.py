@@ -22,7 +22,25 @@ def _read_csv_with_detected_separator(data_file: Path) -> pl.DataFrame:
     except csv.Error:
         separator = ","
 
-    return pl.read_csv(data_file, separator=separator)
+    return _read_delimited(data_file, separator)
+
+
+def _read_delimited(data_file: Path, separator: str) -> pl.DataFrame:
+    """Read a delimited table, whatever row a column first shows its kind in.
+
+    polars guesses each column's type from the first 100 rows and stops at a later value that
+    does not fit: a word, or a decimal, after 100 whole numbers. Such a file is read again with
+    types from every row. A column guessed as text stays text, so its type does not depend on
+    what another column holds.
+    """
+    try:
+        return pl.read_csv(data_file, separator=separator)
+    except pl.exceptions.ComputeError:
+        guessed = pl.scan_csv(data_file, separator=separator).collect_schema()
+        words = {name: pl.String for name, kind in guessed.items() if kind == pl.String}
+        return pl.read_csv(
+            data_file, separator=separator, infer_schema_length=None, schema_overrides=words
+        )
 
 
 class PolarsDatasetMixin(DatasetMixinBase):
@@ -66,7 +84,7 @@ class PolarsDatasetMixin(DatasetMixinBase):
                 self._data = pl.read_ndjson(table)
             elif suffix == ".tsv":
                 # The tab, as the platform read it: a guess can pick a comma from the cells.
-                self._data = pl.read_csv(table, separator="\t")
+                self._data = _read_delimited(table, "\t")
             else:
                 self._data = _read_csv_with_detected_separator(table)
             return self._data
@@ -74,12 +92,14 @@ class PolarsDatasetMixin(DatasetMixinBase):
         if fmt == "csv":
             self._data = _read_csv_with_detected_separator(data_file)
         elif fmt == "tsv":
-            self._data = pl.read_csv(data_file, separator="\t")
+            self._data = _read_delimited(data_file, "\t")
         elif data_file.suffix == ".jsonl":
             # The one decision point for JSON vs JSONL: a ``json``-declared
             # dataset whose file is ``.jsonl`` is line-delimited all the same.
             self._data = pl.read_ndjson(data_file)
         else:
-            self._data = pl.read_json(data_file)
+            # Types from every row: guessed from the first 100, whole numbers there would cut
+            # the decimals off every later value.
+            self._data = pl.read_json(data_file, infer_schema_length=None)
 
         return self._data

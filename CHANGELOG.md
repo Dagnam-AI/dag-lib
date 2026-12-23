@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A CSV or TSV column that starts with 100 whole numbers and holds a word or a decimal further down
+  loads; it stopped the load before. In a JSON table such a column keeps its decimals; they were cut
+  off without an error.
+
 ### Added
 
 - `dagnam.load_sources(plan)` reads a plan with several named inputs per row. For a table source,

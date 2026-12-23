@@ -150,6 +150,26 @@ class TestToPolars:
         df = ds.to_polars()
         assert df.height == 2
 
+    def test_json_decimals_after_many_whole_numbers_are_kept(
+        self, meta: JsonObject, data_dir: Path
+    ) -> None:
+        meta["format"] = "json"
+        records = [{"stars": 4}] * 100 + [{"stars": 4.9}]
+        (data_dir / "data.json").write_text(json.dumps(records))
+        assert DagnamDataset(meta, data_dir).to_polars()["stars"].to_list()[-2:] == [4.0, 4.9]
+
+    def test_a_column_may_change_kind_after_its_first_hundred_rows(
+        self, meta: JsonObject, data_dir: Path
+    ) -> None:
+        meta["format"] = "tsv"
+        rows = ["code\tprice\tlate", *["1\t2\t"] * 100, "FR\t2.5\t7"]
+        (data_dir / "data.tsv").write_text("\n".join(rows) + "\n")
+        df = DagnamDataset(meta, data_dir).to_polars()
+        assert df["code"].to_list()[-2:] == ["1", "FR"]
+        assert df["price"].to_list()[-2:] == [2.0, 2.5]
+        # Empty in the first hundred rows: text, as in a file that is read once.
+        assert df["late"].to_list()[-2:] == [None, "7"]
+
     def test_caching_after_first_call(self, meta: JsonObject, data_dir: Path) -> None:
         csv_file = data_dir / "data.csv"
         csv_file.write_text("x\n1\n2\n")
