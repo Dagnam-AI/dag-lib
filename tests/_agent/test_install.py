@@ -17,12 +17,6 @@ if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch
 
 
-@pytest.fixture
-def fake_home(tmp_path: Path, monkeypatch: PytestMonkeyPatch) -> Path:
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    return tmp_path
-
-
 def _read_json(path: Path) -> dict[str, object]:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -179,12 +173,21 @@ def test_install_never_overwrites_a_hook_config_it_cannot_read(
     path = install._hook_config(harness)
     path.parent.mkdir()
     path.write_text(text, encoding="utf-8")
-    with pytest.raises(ValueError, match="guard was not added"):
+    with pytest.raises(ValueError, match="guard in it was not changed"):
         install.install_harness(harness)
     assert path.read_text(encoding="utf-8") == text
     assert not install._skill_dest(harness).exists()  # nothing half installed
-    assert install._remove_guard_hook(harness) == []
-    assert path.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_uninstall_reports_a_hook_config_it_cannot_read(fake_home: Path, harness: str) -> None:
+    install.install_harness(harness)
+    path = install._hook_config(harness)
+    path.write_text("{ this is not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="guard in it was not changed"):
+        install.uninstall_harness(harness)
+    assert path.read_text(encoding="utf-8") == "{ this is not json"
+    assert install._skill_dest(harness).exists()  # nothing half removed
 
 
 def test_codex_hook_merge_is_idempotent(fake_home: Path) -> None:
@@ -203,7 +206,7 @@ def test_uninstall_claude_removes_skill_and_plugin(fake_home: Path) -> None:
     assert not (fake_home / ".claude" / "skills" / "dagnam").exists()
     assert not install._claude_plugin_dir().exists()
     assert len(removed) == 3
-    assert _read_json(fake_home / ".claude" / "settings.json") == {"hooks": {"PreToolUse": []}}
+    assert _read_json(fake_home / ".claude" / "settings.json") == {}
 
 
 def test_uninstall_codex_removes_skill(fake_home: Path) -> None:
@@ -290,7 +293,7 @@ def test_uninstall_removes_a_0_25_installation(fake_home: Path) -> None:
         install.uninstall_harness(harness)
         assert not install._skill_dest(harness).exists()
     assert not plugin.exists()
-    assert _read_json(fake_home / ".codex" / "hooks.json") == {"hooks": {"PreToolUse": []}}
+    assert _read_json(fake_home / ".codex" / "hooks.json") == {}
 
 
 def test_uninstall_keeps_a_hook_that_shares_the_guards_group(fake_home: Path) -> None:
@@ -341,7 +344,7 @@ def test_uninstall_codex_removes_guard_hook_but_keeps_others(fake_home: Path) ->
     removed = install.uninstall_harness("codex")
 
     hooks = _read_json(fake_home / ".codex" / "hooks.json")["hooks"]
-    assert hooks["PreToolUse"] == []  # type: ignore[index]
+    assert "PreToolUse" not in hooks  # type: ignore[operator]
     assert hooks["SessionStart"] == [{"command": ["echo"]}]  # type: ignore[index]
     assert (fake_home / ".codex" / "hooks.json") in removed
 

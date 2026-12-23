@@ -273,3 +273,39 @@ def test_allows_reading_a_training_job(
         0,
         "",
     )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dagnam projects update 1 --visibility public",
+        "dagnam projects update 1 --visibility  'public'",
+        "dagnam training \\\n  create --project p",
+        "dagnam training cre\\\nate --project p",
+    ],
+)
+def test_blocks_forms_the_shell_reads_as_guarded(
+    command: str, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    _assert_blocked(_run({"tool_input": {"command": command}}, monkeypatch, capsys))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dagnam projects update 1 --visibility private",
+        "DAGNAM_CONFIRM=1 \\\n  dagnam training create --project p",
+    ],
+)
+def test_allows_what_is_private_or_confirmed_across_lines(
+    command: str, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    assert _run({"tool_input": {"command": command}}, monkeypatch, capsys) == (0, "")
+
+
+def test_a_continued_line_cannot_fake_the_confirmation(
+    monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    # Joined by the shell, the token is an argument of ``echo``, not an assignment.
+    command = "echo \\\nDAGNAM_CONFIRM=1 ; dagnam training create"
+    _assert_blocked(_run({"tool_input": {"command": command}}, monkeypatch, capsys))
