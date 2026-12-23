@@ -172,6 +172,8 @@ system = dagnam.datasets.list(scope="all", source_type="system")["items"]
 - `pause_training_job` (on the client and in `dagnam.resources.training`) is accepted at once and
   finishes later. `resume`, `restart` and `restore_checkpoint`
   return a **new** job: follow its id.
+- A TensorFlow run holds no optimizer state in its checkpoints, so `resume` and
+  `restore_checkpoint` need `optimizer_state="weights_only"` (CLI `--optimizer-state weights_only`).
 - Stream events are `job`, `metrics`, `logs` and `end`; `metrics` and `logs` carry a list of rows.
   `mint_training_stream_token` is gone: streams authenticate in a header.
 

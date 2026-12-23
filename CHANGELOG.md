@@ -14,7 +14,7 @@ below, and these changes made after 0.26.0rc2.
 
 ### Added
 
-- Hub publishing accepts the `qwen-research` licence (no commercial use).
+- Hub publishing accepts the `qwen` and `qwen-research` (no commercial use) licences.
 - A Hub report takes the reason `intimate_image`, for an intimate image shared without consent.
 - `dagnam.resume` and `dagnam.restore_checkpoint` take `optimizer_state`, and `dagnam training
   resume` and `restore` take `--optimizer-state` (`required` or `weights_only`). A TensorFlow run
