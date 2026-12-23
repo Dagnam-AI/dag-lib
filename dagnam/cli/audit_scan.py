@@ -72,6 +72,8 @@ def parse_map_pair(value: str) -> str:
 
 UNANSWERED = "unanswered_create"
 """The kind of a retired endpoint whose create got no answer: its "id" is the name it asked for."""
+UNANSWERED_RUN = "unanswered_run"
+"""The kind of a retired run whose create got no answer: its "id" is its dataset version."""
 
 
 def retired_live(state: AuditState) -> list[tuple[str, str]]:
@@ -84,8 +86,10 @@ def retired_live(state: AuditState) -> list[tuple[str, str]]:
     """
     from dagnam.audit.cleanup import live
     from dagnam.audit.cleanup_local import unanswered_name
+    from dagnam.audit.lost_run import is_lost
 
     pairs = [pair for step in state.retired for pair in live(step)]
+    pairs += [(UNANSWERED_RUN, str(step.version_id)) for step in state.retired if is_lost(step)]
     pairs += [(UNANSWERED, name) for step in state.retired if (name := unanswered_name(step))]
     return list(dict.fromkeys(pairs))
 

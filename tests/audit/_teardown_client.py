@@ -9,6 +9,8 @@ which still deletes a whole registry entry is caught doing it.
 
 from __future__ import annotations
 
+from typing import override
+
 from tests.audit._platform_list import ListsDeployments
 from tests.audit._teardown_world import MISSING, SDK, TeardownPlatform, World
 
@@ -178,6 +180,7 @@ class WorldClient(ListsDeployments):
             self.world.destroyed.append((SDK, "weights", version_id))
         return {"kind": "model_version", "id": version_id, "status": "deleted", "code": "deleted"}
 
+    @override
     def get_training_job(self, job_id: str) -> JsonObject:
         if not self._owned("training_job", job_id):
             raise TrainingJobNotFoundError(job_id)

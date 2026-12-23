@@ -1,14 +1,32 @@
-"""The deployment listing of the audit fakes (the run's platform and the cleanup ones)."""
+"""The deployment and training-job reads of the audit fakes (the run's platform and the cleanup ones)."""
 
 from __future__ import annotations
 
-from dagnam._types import JsonObject
+from dagnam._core.exceptions import TrainingJobNotFoundError
+from dagnam._types import JsonObject, QueryValue
 
 
 class ListsDeployments:
     """``listed`` is what the platform holds; a test sets it before running."""
 
     listed: list[JsonObject]
+    jobs: list[JsonObject]
+    """The training jobs the job list answers; a fake with its own job read overrides it."""
+
+    def list_training_jobs(self, **filters: QueryValue) -> JsonObject:
+        items: list[JsonObject] = [
+            job
+            for job in getattr(self, "jobs", [])
+            if job.get("project_id") == filters.get("project_id")
+            and job.get("kind") == filters.get("kind")
+        ]
+        return {"items": [*items], "next_cursor": None}
+
+    def get_training_job(self, job_id: str) -> JsonObject:
+        for job in getattr(self, "jobs", []):
+            if job.get("id") == job_id:
+                return job
+        raise TrainingJobNotFoundError(job_id)
 
     def list_deployments(
         self,

@@ -36,6 +36,7 @@ from dagnam.audit.cleanup_local import (
     unconfirmed,
 )
 from dagnam.audit.cleanup_walk import unclaimed
+from dagnam.audit.lost_run import is_lost
 from dagnam.audit.never_served import (
     FIRST_ROLLOUT_STATUSES,
     OFF_STATUSES,
@@ -107,6 +108,12 @@ def _by_hand(state: AuditState) -> list[str]:
         f"training run {step.run_id} (cancel it in the web app)"
         for step in state.all_steps()
         if step.run_id and step.training_job_id is None and step.run_status not in TERMINAL_RUN
+    ]
+    runs += [
+        "a training run whose create got no answer, if it reached the platform (`dagnam audit"
+        " cancel` finds and stops it)"
+        for step in state.all_steps()
+        if is_lost(step)
     ]
     return runs + _unconfirmed(state)
 

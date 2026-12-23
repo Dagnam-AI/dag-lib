@@ -196,7 +196,9 @@ def plan_credits(
             step = state.workloads.get(workload_id, {}).get(spec.kind, StepState())
             if step.scored or step.error is not None:
                 continue
-            total += replay + (spec.training_credits_max if step.run_id is None else 0)
+            total += replay + (
+                spec.training_credits_max if step.run_id is step.training_job_id is None else 0
+            )
     return math.ceil(total / PLAN_ROUNDING) * PLAN_ROUNDING
 
 

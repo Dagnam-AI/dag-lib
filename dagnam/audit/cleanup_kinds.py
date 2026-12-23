@@ -29,6 +29,7 @@ from dagnam._core.exceptions import (
     VersionKeptError,
 )
 from dagnam._types import JsonObject
+from dagnam.audit.lost_run import JobListClient
 from dagnam.audit.never_served import (
     EndpointClient,
     ListClient,
@@ -59,7 +60,7 @@ class PlatformOnlyError(CleanupBlockedError):
     """The platform has no route this client can use for it; only the platform can remove it."""
 
 
-class CleanupClient(EndpointClient, ListClient, Protocol):
+class CleanupClient(EndpointClient, ListClient, JobListClient, Protocol):
     """The ``DagnamClient`` methods deletion drives; a fake implements these and no more."""
 
     @property

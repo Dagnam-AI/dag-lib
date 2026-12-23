@@ -69,7 +69,7 @@ DONE_BY_STEP: Mapping[str, Callable[[StepState], bool]] = {
     "wait_split": lambda s: bool(s.split_done),
     "pii_scan": lambda s: s.pii_task_id is not None,
     "wait_pii": lambda s: s.pii_agrees is not None,
-    "submit": lambda s: s.run_id is not None,
+    "submit": lambda s: s.run_id is not None or s.training_job_id is not None,
     "wait_run": lambda s: s.run_status == RUN_COMPLETED,
     "resolve_model_version": lambda s: s.model_version_id is not None,
     "create_deployment": lambda s: s.deployment_id is not None,

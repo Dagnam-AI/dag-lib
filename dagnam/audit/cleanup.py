@@ -19,7 +19,7 @@ status by :func:`~dagnam.audit.receipt_rows.exit_status`, and nowhere else.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import time
@@ -69,6 +69,7 @@ from dagnam.audit.cleanup_walk import (
     unclaimed_to_delete,
     walk,
 )
+from dagnam.audit.lost_run import adopt_lost_runs
 from dagnam.audit.receipt_rows import Verdict, blocked, decide
 from dagnam.audit.serving import refuse_if_serving, serving_here
 from dagnam.audit.state import DELETED_STATE, AuditDeletedError, AuditState, load_state, save_state
@@ -287,10 +288,13 @@ def settle_delete(
 
 
 def with_unconfirmed(
-    receipt: Mapping[str, Any], state: AuditState, audit_dir: Path
+    receipt: Mapping[str, Any],
+    state: AuditState,
+    audit_dir: Path,
+    lost: Sequence[dict[str, Any]] = (),
 ) -> Mapping[str, Any]:
-    """``receipt`` of a cancel, plus a row for each endpoint no cancel can name: it then exits 1."""
-    rows = unconfirmed_rows(state, audit_dir)
+    """``receipt`` of a cancel, plus a row for each run (``lost``) and endpoint it cannot name."""
+    rows = [*lost, *unconfirmed_rows(state, audit_dir)]
     return {**receipt, "entries": [*receipt_rows(receipt), *rows]} if rows else receipt
 
 
@@ -308,7 +312,9 @@ def cancel_audit(
     the platform refused to claim is stopped here. A 404 or a failure leaves everything as it
     was, with an ``audit blocked [not_answered]`` row (``on_missing`` is called on a 404, for the
     caller to say whose account that was). Unpublished: the recorded runs and endpoints are
-    stopped here. Either way an endpoint whose create was never answered is a ``blocked`` row.
+    stopped here. Either way an endpoint whose create was never answered is a ``blocked`` row,
+    and a run whose create was never answered is first looked up as a job
+    (:func:`~dagnam.audit.lost_run.adopt_lost_runs`).
 
     Raises:
         AuditDeletedError: the directory holds a deleted audit.
@@ -316,6 +322,7 @@ def cancel_audit(
     state = load_state(audit_dir)
     if state.halted == DELETED_STATE:
         raise AuditDeletedError(f"{audit_dir} is a deleted audit: there is nothing to cancel")
+    lost = adopt_lost_runs(client, state)
     receipt: Mapping[str, Any]
     if state.audit_id is None:
         receipt = cancel_unpublished(state, client)
@@ -339,7 +346,7 @@ def cancel_audit(
             if mine := unclaimed(state) - seen:
                 extra = cancel_unpublished(state, client, only=mine)
                 receipt = {**receipt, "entries": [*receipt_rows(receipt), *receipt_rows(extra)]}
-    receipt = with_unconfirmed(receipt, state, audit_dir)
+    receipt = with_unconfirmed(receipt, state, audit_dir, lost)
     write_receipt(audit_dir, receipt, CANCELLED_FILE)
     save_state(audit_dir, state)
     return receipt
@@ -372,6 +379,9 @@ def delete_audit(
     deleted, no receipt written, no file removed and the deployment keys kept; this function
     writes nothing to ``state.json`` before it.
 
+    A run whose create was never answered is first looked up as a job and deleted with the rest;
+    one that cannot be named is a ``blocked`` row and nothing is deleted.
+
     Nothing is deleted either while an endpoint's create was never answered: it may be billing and
     no delete can name it, so each is a ``blocked`` row. ``dealt_with`` is the caller's word that
     each was dealt with. It is checked: the project's endpoints are searched for each version, under
@@ -388,7 +398,8 @@ def delete_audit(
         receipt = {**deleted_elsewhere("delete"), "entries": forget_locally(audit_dir, state)}
         write_receipt(audit_dir, receipt)
         return receipt
-    rows = (
+    rows = [] if assume_gone else adopt_lost_runs(client, state)
+    rows += (
         still_listed_rows(state, client, audit_dir)
         if dealt_with
         else unconfirmed_rows(state, audit_dir)

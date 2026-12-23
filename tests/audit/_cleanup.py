@@ -8,7 +8,7 @@ paused, and a dataset a job still references answers 409.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, override
 
 from tests.audit._platform_list import ListsDeployments
 
@@ -213,6 +213,7 @@ class FakeCleanup(ListsDeployments):
         self._take("model", version_id, ModelNotFoundError)
         return {"kind": "model_version", "id": version_id, "status": "deleted", "code": "deleted"}
 
+    @override
     def get_training_job(self, job_id: str) -> JsonObject:
         self.call_log.append(("get_training_job", job_id))
         found = self._need("job", job_id, TrainingJobNotFoundError)

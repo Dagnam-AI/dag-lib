@@ -35,6 +35,12 @@ below, and these changes made after 0.26.0rc2.
 - **The async client did not say that a create may have gone through.** An error that follows a
   send with no answer now has `after_unanswered` set, as on the sync client, and a replayed
   `deploy_model_version` that came back without its body is read back.
+- **A training run whose create got no answer is no longer lost to an audit.** `dagnam audit run`
+  marks the candidate before it submits, and a marked one takes the job its project lists for that
+  dataset version instead of submitting a second paid run (a rerun more than a day later used to).
+  `audit cancel` and `audit delete` find that job too and stop or delete it; when they cannot name
+  it (several match, or the list cannot be read) they show it as `blocked`, exit 1, and `audit
+  delete` deletes nothing.
 - **`dagnam audit cancel` and `dagnam audit delete` no longer pass over an endpoint whose create got
   no answer** (a Ctrl+C or a lost connection while it was being made). It may be billing and neither
   command has its id, so each now shows it as `blocked`, says how to find and delete it, and exits

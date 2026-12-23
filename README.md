@@ -643,6 +643,14 @@ older platform answering a repeat delete with 404), `dagnam audit delete ./audit
 --already-deleted` removes the local files; that cannot be undone, so check `dagnam whoami` first. A delete the platform reports `halted` (something was
 refused) removes nothing local and exits 1; the next delete asks again.
 
+If a training run's create was never answered (a Ctrl+C or a lost connection while it was being
+submitted), the run may exist and be billing although no id of it reached this machine. The next
+`dagnam audit run` looks in the audit's project for a fine-tuning job on that candidate's dataset
+version and follows it instead of submitting again, however long ago it was asked; it submits only
+when none is listed. `audit cancel` and `audit delete` find the job the same way and stop or delete
+it with the rest. If more than one job matches, none is taken: each is named, and the command goes
+on once you have deleted the ones you do not want.
+
 If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
 made), the endpoint may exist and be billing although no id of it reached this machine. The next
 `dagnam audit run` first looks for an endpoint of that name, project and model version and takes it

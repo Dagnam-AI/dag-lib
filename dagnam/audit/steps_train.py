@@ -14,11 +14,13 @@ import math
 from pathlib import Path
 
 from dagnam._core._retry import parse_retry_after
-from dagnam._core.exceptions import APIError, LROFailedError, QuotaExceededError
+from dagnam._core.client.deployments import create_may_stand
+from dagnam._core.exceptions import APIError, DagnamError, LROFailedError, QuotaExceededError
 from dagnam._core.pagination import iter_items
 from dagnam._types import JsonMapping, JsonObject
 from dagnam.audit.candidates import CANDIDATES, CandidateKind
-from dagnam.audit.state import AuditState, StepState
+from dagnam.audit.lost_run import RUN_REQUESTED, adopt_job, lost_jobs, several_runs
+from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import (
     StepContext,
     answer_field,
@@ -102,7 +104,8 @@ def credits_spent(state: AuditState, audit_dir: Path | None = None) -> float:
     for workload_id, candidates in state.workloads.items():
         for kind, step in candidates.items():
             training = step.training_cost_credits or 0.0
-            if step.run_id is not None and step.run_status not in RUN_SETTLED:
+            asked = step.run_id is not None or step.run_status is not None
+            if asked and step.run_status not in RUN_SETTLED:
                 training = max(training, _TRAINING_CEILING[kind])
             answers = None if audit_dir is None else replay_file(audit_dir, workload_id, kind)
             total += training + _replay_spent(step, answers)
@@ -141,7 +144,10 @@ def _create_run(ctx: StepContext, payload: JsonObject) -> JsonObject:
 
 
 def submit(state: AuditState, ctx: StepContext) -> AuditState:
-    """Submit the recipe run for this candidate; done once ``run_id`` is set.
+    """Submit the recipe run for this candidate; done once it has a ``run_id`` or a job id.
+
+    The candidate is marked on disk before the create is sent. A marked one with no id takes
+    the job its project lists instead of being sent again (:mod:`dagnam.audit.lost_run`).
 
     Before submitting, the budget check projects this candidate at its own
     whole cost -- the most its run can charge plus its replay, one credit a
@@ -149,8 +155,16 @@ def submit(state: AuditState, ctx: StepContext) -> AuditState:
     when that would take the credits spent past ``max_credits``.
     """
     step = ctx.step(state)
-    if step.run_id is not None:
+    if step.run_id is not None or step.training_job_id is not None:
         return state
+    if step.run_status == RUN_REQUESTED:
+        found = lost_jobs(ctx.client, state, step)
+        if len(found) > 1:
+            raise DagnamError(several_runs(found))
+        if found:
+            adopt_job(state, step, found[0])
+            return state
+        step.run_status = None  # the platform lists no run for that ask: ask again
     ceiling = _TRAINING_CEILING[ctx.spec.kind]
     if over_budget(state, ctx, ceiling + projected_replay(ctx.holdout_rows()), ctx.label):
         return state
@@ -172,12 +186,18 @@ def submit(state: AuditState, ctx: StepContext) -> AuditState:
     if state.audit_id is not None:
         # Written on the run by the platform at creation, so the audit's delete finds it.
         payload["audit_id"] = state.audit_id
+    step.run_status = RUN_REQUESTED
+    save_state(ctx.audit_dir, state)
     try:
         run = _create_run(ctx, payload)
     except QuotaExceededError as exc:
+        if not exc.after_unanswered:
+            step.run_status = None
         state.halted = {"reason": "budget", "detail": str(exc), "next": ctx.label}
         return state
     except APIError as exc:
+        if not create_may_stand(exc):
+            step.run_status = None
         if exc.status_code not in REJECTED_STATUS:
             raise
         step.error = f"rejected_preflight: {exc.message}"
@@ -192,6 +212,14 @@ def submit(state: AuditState, ctx: StepContext) -> AuditState:
     if isinstance(estimate, int | float) and not isinstance(estimate, bool):
         step.training_cost_credits = float(estimate)
     return state
+
+
+def _read_run(ctx: StepContext, step: StepState) -> JsonObject:
+    """The run, or for one known only as a job (a lost create) its job in the run's words."""
+    if step.run_id is not None:
+        return ctx.client.get_foundation_run(step.run_id)
+    job = ctx.client.get_training_job(required(step.training_job_id, "run_id"))
+    return {**job, "credits_consumed": job.get("charged_credits")}
 
 
 def wait_run(state: AuditState, ctx: StepContext) -> AuditState:
@@ -209,11 +237,10 @@ def wait_run(state: AuditState, ctx: StepContext) -> AuditState:
         # will never move again is the one way a resumed audit hangs.
         step.error = f"run_{step.run_status}: the run was already terminal when this audit resumed"
         return state
-    run_id = required(step.run_id, "run_id")
     seen: list[JsonMapping] = []
 
     def poll() -> JsonMapping:
-        seen.append(ctx.client.get_foundation_run(run_id))
+        seen.append(_read_run(ctx, step))
         return seen[-1]
 
     try:
@@ -223,7 +250,7 @@ def wait_run(state: AuditState, ctx: StepContext) -> AuditState:
             success={RUN_COMPLETED},
             failure=RUN_FAILED,
             timeout=ctx.run_timeout,
-            name=f"run {run_id}",
+            name=f"run {step.run_id or step.training_job_id}",
         )
     except LROFailedError as exc:
         step.run_status = exc.state
@@ -246,7 +273,7 @@ def resolve_model_version(state: AuditState, ctx: StepContext) -> AuditState:
     step = ctx.step(state)
     if step.model_version_id is not None:
         return state
-    run = ctx.client.get_foundation_run(required(step.run_id, "run_id"))
+    run = _read_run(ctx, step)
     found = string_field(run, "model_version_id")
     if found is None:
         step.error = "no_model_version: the server did not report the version this run pushed"

@@ -23,6 +23,7 @@ from dagnam._core.exceptions import PlatformAnswerError
 from dagnam._core.lro import LongRunningOperation
 from dagnam._types import JsonArray, JsonMapping, JsonObject
 from dagnam.audit.candidates import CandidateKind, CandidateSpec
+from dagnam.audit.lost_run import JobListClient
 from dagnam.audit.secrets import SecretStore
 from dagnam.audit.state import AuditState, StepState
 from dagnam.audit.structure import StructureClass
@@ -48,7 +49,7 @@ TASK_SUCCESS = frozenset({"succeeded", "rejected"})
 TASK_FAILURE = frozenset({"failed"})
 
 
-class PlatformClient(Protocol):
+class PlatformClient(JobListClient, Protocol):
     """The ``DagnamClient`` methods the audit drives; a fake implements these and no more."""
 
     api_url: str
@@ -121,6 +122,10 @@ class PlatformClient(Protocol):
 
     def get_foundation_run(self, run_id: str) -> JsonObject:
         """``GET /v2/training/foundation-runs/{id}``."""
+        ...
+
+    def get_training_job(self, job_id: str) -> JsonObject:
+        """``GET /v2/training/jobs/{id}``."""
         ...
 
     def deploy_model_version(
