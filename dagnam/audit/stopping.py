@@ -28,6 +28,7 @@ from dagnam.audit.cleanup import ask_platform
 from dagnam.audit.cleanup_kinds import JOB_ENDED
 from dagnam.audit.cleanup_local import (
     TERMINAL_RUN,
+    find_command,
     live,
     mark_cancelled,
     receipt_rows,
@@ -82,8 +83,8 @@ def _named(kind: str, made: str) -> str:
 def _unconfirmed(state: AuditState) -> list[str]:
     """Each :func:`~dagnam.audit.cleanup_local.unconfirmed` endpoint, with how to stop it by hand."""
     return [
-        f"endpoint {name}, if its create reached the platform (find it with `dagnam deployments"
-        " list`, then `dagnam deployments delete <its id>`)"
+        f"endpoint {name}, if its create reached the platform (check `dagnam whoami`, find it with"
+        f" `{find_command(state, name)}`, then `dagnam deployments delete <its id>`)"
         for name in unconfirmed(state)
     ]
 

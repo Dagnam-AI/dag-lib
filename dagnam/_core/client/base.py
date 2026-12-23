@@ -26,7 +26,7 @@ from dagnam._core.client.base_download import scrub_secret_params
 from dagnam._core.client.base_stream import StreamMixin
 from dagnam._core.client.common import build_url
 from dagnam._core.client.rejections import annotate_api_error, register_api_prefix
-from dagnam._core.exceptions import APIError, ResponseError
+from dagnam._core.exceptions import APIError, DagnamError, ResponseError
 from dagnam._core.wire import USER_AGENT
 from dagnam._types import JsonObject, JsonValue, StatusResponseLike
 
@@ -153,6 +153,7 @@ class BaseDagnamClient(StreamMixin):
 
         def send(key: str | None) -> requests.Response:
             sent = req_headers if key is None else {**req_headers, "Idempotency-Key": key}
+            unanswered = False  # an attempt so far may have been carried out
 
             def _send() -> requests.Response:
                 nonlocal replayed, in_progress
@@ -178,7 +179,7 @@ class BaseDagnamClient(StreamMixin):
                     ) from None
                 return resp
 
-            def _attempt() -> requests.Response:
+            def _once() -> requests.Response:
                 nonlocal refreshed, replayed, in_progress
                 resp = _send()
                 if (
@@ -207,6 +208,16 @@ class BaseDagnamClient(StreamMixin):
                         exc.retry_after_cap = UNAVAILABLE_WAIT_CAP
                     raise
                 return resp
+
+            def _attempt() -> requests.Response:
+                nonlocal unanswered
+                try:
+                    return _once()
+                except DagnamError as exc:
+                    exc.after_unanswered = unanswered
+                    if isinstance(exc, APIError) and not 400 <= exc.status_code < 500:
+                        unanswered = True
+                    raise
 
             return run_with_retry(
                 _attempt,

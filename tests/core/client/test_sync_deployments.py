@@ -282,3 +282,9 @@ def test_a_key_is_redacted_when_either_mark_says_so_and_no_key_came(
 )
 def test_only_a_refusal_says_no_deployment_was_made(error: APIError, may: bool) -> None:
     assert create_may_stand(error) is may
+
+
+def test_a_refusal_after_a_send_with_no_answer_leaves_open_that_it_was_made() -> None:
+    error = APIError(403, "refused")
+    error.after_unanswered = True
+    assert create_may_stand(error) is True

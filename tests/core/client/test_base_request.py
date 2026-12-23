@@ -366,3 +366,36 @@ def test_later_sends_of_one_call_use_the_refreshed_bearer(requests_mock) -> None
         confirm=lambda r: r.headers.get("Idempotency-Replayed") != "true",
     )
     assert requests_mock.last_request.headers["Authorization"] == "Bearer dat_new"
+
+
+@pytest.mark.parametrize(
+    ("first", "after"),
+    [
+        ({"status_code": 503}, True),
+        ({"exc": requests.ConnectionError("reset")}, True),
+        ({"status_code": 429}, False),  # a refusal: nothing was made by it
+    ],
+)
+def test_an_error_says_whether_an_earlier_send_had_no_answer(requests_mock, first, after):
+    requests_mock.post("https://api.test/api/v1/things", [first, {"status_code": 404}])
+    c = _client()
+
+    def raise_for(r: requests.Response) -> None:
+        from dagnam._core.client.common import raise_for_dataset
+
+        raise_for_dataset(r, "ds1")
+
+    with pytest.raises(DatasetNotFoundError) as exc:
+        c._request("POST", "/api/v1/things", raise_for=raise_for, idempotent=True)
+
+    assert exc.value.after_unanswered is after
+
+
+def test_the_only_send_of_a_call_has_no_earlier_one(requests_mock):
+    requests_mock.post("https://api.test/api/v1/things", status_code=503)
+    c = _client()
+
+    with pytest.raises(APIError) as exc:
+        c._request("POST", "/api/v1/things", raise_for=lambda r: raise_for_generic(r))
+
+    assert exc.value.after_unanswered is False

@@ -70,16 +70,24 @@ def parse_map_pair(value: str) -> str:
     return value
 
 
+UNANSWERED = "unanswered_create"
+"""The kind of a retired endpoint whose create got no answer: its "id" is the name it asked for."""
+
+
 def retired_live(state: AuditState) -> list[tuple[str, str]]:
     """``(kind, id)`` of every run and endpoint a forced rescan retired while it was still going.
 
     Retiring a candidate takes it out of the audit, not off the platform: a
     run among them trains -- and bills -- to its recipe's time bound, and an
-    endpoint stays up, until ``dagnam audit cancel`` stops them.
+    endpoint stays up, until ``dagnam audit cancel`` stops them. An endpoint whose create got no
+    answer is listed too (:data:`UNANSWERED`), by name.
     """
     from dagnam.audit.cleanup import live
+    from dagnam.audit.cleanup_local import unanswered_name
 
-    return list(dict.fromkeys(pair for step in state.retired for pair in live(step)))
+    pairs = [pair for step in state.retired for pair in live(step)]
+    pairs += [(UNANSWERED, name) for step in state.retired if (name := unanswered_name(step))]
+    return list(dict.fromkeys(pairs))
 
 
 def retired_notice(pairs: Sequence[tuple[str, str]], audit_dir: Path) -> list[str]:
@@ -90,6 +98,11 @@ def retired_notice(pairs: Sequence[tuple[str, str]], audit_dir: Path) -> list[st
         f"warning: {len(pairs)} retired run(s) or endpoint(s) are still live and still billed:",
         *(f"  {kind} {item_id}" for kind, item_id in pairs),
         f"Stop them: dagnam audit cancel {audit_dir}",
+        *(
+            ["An unanswered create has no id here: that cancel says how to find and delete it."]
+            if any(kind == UNANSWERED for kind, _ in pairs)
+            else []
+        ),
     ]
 
 

@@ -23,6 +23,7 @@ from dagnam._core.exceptions import APIError, DeploymentStateError
 from dagnam._types import JsonObject
 from dagnam.audit.cleanup import CANCELLED_FILE
 from dagnam.audit.state import AuditState, StepState, load_state, lock_audit, save_state
+from dagnam.cli.audit_scan import retired_live, retired_notice
 
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, PytestMonkeyPatch, StrCapture
@@ -358,7 +359,11 @@ def test_delete_removes_nothing_while_a_create_is_unanswered(
         run_cli(["audit", "delete", str(root), "--yes"])
 
     assert exc.value.code == 1
-    assert "--already-deleted" in capsys.readouterr().out
+    out = " ".join(capsys.readouterr().out.split())
+    assert "--unanswered-dealt-with" in out
+    assert "--already-deleted" not in out
+    assert "dagnam whoami" in out
+    assert "dagnam deployments list --search audit-w1-head_tune --project-id" in out
     assert fake.call_log == []
     assert load_state(root) == before
 
@@ -369,6 +374,69 @@ def test_delete_goes_on_once_the_person_says_the_endpoint_is_gone(
     root = _unanswered(audit_dir)
     fake = _platform(monkeypatch)
 
-    assert run_cli(["audit", "delete", str(root), "--yes", "--already-deleted"]) == 0
+    assert run_cli(["audit", "delete", str(root), "--yes", "--unanswered-dealt-with"]) == 0
 
     assert ("delete_deployment", "dep-2") in fake.call_log
+
+
+@pytest.mark.parametrize("account", ["audit_dir", "published"])
+def test_already_deleted_does_not_pass_over_an_unanswered_create(
+    run_cli: CliRunner,
+    request: pytest.FixtureRequest,
+    monkeypatch: PytestMonkeyPatch,
+    account: str,
+) -> None:
+    root = _unanswered(request.getfixturevalue(account))
+    before = load_state(root)
+    fake = _platform(monkeypatch)
+
+    with pytest.raises(SystemExit) as exc:
+        run_cli(["audit", "delete", str(root), "--yes", "--already-deleted"])
+
+    assert exc.value.code == 1
+    assert fake.call_log == []
+    assert load_state(root) == before
+
+
+def test_dealing_with_an_unanswered_create_under_another_accounts_key_removes_nothing(
+    run_cli: CliRunner, audit_dir: Path, monkeypatch: PytestMonkeyPatch
+) -> None:
+    """The flag says nothing about the account: the not-found guards still stand."""
+    root = _unanswered(audit_dir)
+    before = load_state(root)
+    monkeypatch.setattr("dagnam.cli.audit_cleanup.client_from_env", FakeCleanup)
+
+    with pytest.raises(SystemExit) as exc:
+        run_cli(["audit", "delete", str(root), "--yes", "--unanswered-dealt-with"])
+
+    assert exc.value.code == 1
+    assert load_state(root) == before
+
+
+def _retired_unanswered(root: Path) -> Path:
+    """The recorded run, whose unanswered ``w1`` create a forced rescan then retired."""
+    state = load_state(_unanswered(root))
+    state.retired.append(state.workloads.pop("w1")[HEAD])
+    save_state(root, state)
+    return root
+
+
+def test_status_names_a_retired_candidate_whose_create_was_never_answered(
+    run_cli: CliRunner, audit_dir: Path, capsys: StrCapture, monkeypatch: PytestMonkeyPatch
+) -> None:
+    root = _retired_unanswered(audit_dir)
+    monkeypatch.setattr("dagnam.cli.audit.client_from_env", platform_with_everything)
+
+    assert run_cli(["audit", "status", str(root), "--json"]) == 0
+
+    result = json.loads(capsys.readouterr().out)
+    assert {"kind": "unanswered_create", "id": "audit-w1-head_tune"} in result["retired_live"]
+
+
+def test_the_warning_of_a_forced_rescan_names_an_unanswered_create(audit_dir: Path) -> None:
+    state = load_state(_retired_unanswered(audit_dir))
+
+    said = "\n".join(retired_notice(retired_live(state), audit_dir))
+
+    assert "unanswered_create audit-w1-head_tune" in said
+    assert "how to find and delete it" in said

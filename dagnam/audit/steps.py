@@ -156,6 +156,12 @@ class PlatformClient(Protocol):
         """``POST /v2/deployments/{id}/rotate-key`` -> the new ``api_key``, once."""
         ...
 
+    def list_deployments(
+        self, *, project_id: str | None = None, search: str | None = None, limit: int | None = None
+    ) -> JsonObject:
+        """``GET /v2/deployments``: one page, narrowed to a project and a name substring."""
+        ...
+
     def cancel_audit(self, audit_id: str) -> JsonObject:
         """``POST /v2/audits/{id}/cancel``: the platform's own walk over what is the audit's."""
         ...

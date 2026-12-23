@@ -644,11 +644,16 @@ older platform answering a repeat delete with 404), `dagnam audit delete ./audit
 refused) removes nothing local and exits 1; the next delete asks again.
 
 If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
-made), the endpoint may exist and be billing although no id of it reached this machine. `audit
-cancel` stops everything else, shows it as `blocked` under the name `audit-<workload>-<candidate>`
-and exits 1; `audit delete` deletes nothing. Find it with `dagnam deployments list`, run `dagnam
-deployments delete <id>`, and once no endpoint of that name is listed run `dagnam audit delete
-./audit --already-deleted`.
+made), the endpoint may exist and be billing although no id of it reached this machine. The next
+`dagnam audit run` first looks for an endpoint of that name, project and model version and takes it
+(with a new key) instead of creating another; if none is listed it creates one, and until an answer
+carries an id, no refusal clears the record. `audit cancel` stops everything else, shows it as
+`blocked` under the name `audit-<workload>-<candidate>` and exits 1; `audit delete` deletes nothing.
+To deal with it by hand, check that `dagnam whoami` shows the account that ran the audit, then find
+it with the command the row prints (`dagnam deployments list --search <name> --project-id <id>
+--json`; the plain table cuts long names), run `dagnam deployments delete <id>`, and once that
+search lists nothing run `dagnam audit delete ./audit --unanswered-dealt-with`. That flag says
+nothing about the account: `--already-deleted` is still a separate word.
 
 For a `--local-only` audit this machine does the stopping itself. An endpoint still on its first
 deployment cannot be paused, so `dagnam audit cancel` deletes it, and so does a run whose wait for

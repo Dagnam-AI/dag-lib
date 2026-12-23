@@ -350,6 +350,7 @@ def delete_audit(
     *,
     on_missing: Callable[[], None] = lambda: None,
     assume_gone: bool = False,
+    dealt_with: bool = False,
     include_endpoints: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
@@ -371,8 +372,9 @@ def delete_audit(
     writes nothing to ``state.json`` before it.
 
     Nothing is deleted either while an endpoint's create was never answered: it may be billing and
-    no delete can name it, so each is a ``blocked`` row. ``assume_gone`` is the caller's word that
-    it was dealt with. (The CLI's earlier offer to claim resources an
+    no delete can name it, so each is a ``blocked`` row. ``dealt_with`` is the caller's word that
+    each was dealt with; it says nothing about the account, so every not-found guard stands.
+    ``assume_gone`` does not imply it. (The CLI's earlier offer to claim resources an
     older dagnam published, if accepted, was recorded before the delete was asked and stays.)
     ``include_endpoints=True`` deletes them anyway.
 
@@ -384,7 +386,7 @@ def delete_audit(
         receipt = {**deleted_elsewhere("delete"), "entries": forget_locally(audit_dir, state)}
         write_receipt(audit_dir, receipt)
         return receipt
-    if not assume_gone and (rows := unconfirmed_rows(state, audit_dir)):
+    if not dealt_with and (rows := unconfirmed_rows(state, audit_dir)):
         receipt: dict[str, Any] = {"schema": SCHEMA, "deleted_at": now_iso(), "entries": rows}
         receipt["audit_status"] = "halted"
         write_receipt(audit_dir, receipt)

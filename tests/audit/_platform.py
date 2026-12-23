@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.audit._platform_cancel import cancel_walk, endpoint_status, halt_status
+from tests.audit._platform_list import ListsDeployments
 
 from dagnam._core.exceptions import APIError, DeploymentStateError
 from dagnam._types import JsonArray, JsonObject, JsonValue
@@ -48,7 +49,7 @@ BASES: list[JsonObject] = [
 ]
 
 
-class FakePlatform:
+class FakePlatform(ListsDeployments):
     """The scripted platform; every knob is a plain attribute a test sets before running."""
 
     api_url = "https://x"

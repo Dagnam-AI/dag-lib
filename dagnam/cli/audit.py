@@ -124,6 +124,7 @@ def status_rows(state: AuditState, client: DagnamClient | None) -> list[dict[str
     platform (the hosted floor, say) left nothing there to show.
     """
     from dagnam.audit.candidates import CANDIDATES
+    from dagnam.audit.cleanup_local import unanswered_name
     from dagnam.audit.report import candidate_status
 
     specs = {spec.kind: spec for specs in CANDIDATES.values() for spec in specs}
@@ -135,7 +136,11 @@ def status_rows(state: AuditState, client: DagnamClient | None) -> list[dict[str
     rows.extend(
         _status_row(step.workload_id, step.kind and step.kind.value, RETIRED, step, client)
         for step in state.retired
-        if step.dataset_id or step.training_job_id or step.model_version_id or step.deployment_id
+        if step.dataset_id
+        or step.training_job_id
+        or step.model_version_id
+        or step.deployment_id
+        or unanswered_name(step)
     )
     return rows
 
@@ -340,6 +345,14 @@ def register_audit(subparsers: SubParsersAction) -> None:
             "The platform answers 404 for this audit and you know it is deleted: remove this"
             " directory's local rows and deployment keys instead of keeping them. Irreversible:"
             " check `dagnam whoami` first."
+        ),
+    )
+    delete.add_argument(
+        "--unanswered-dealt-with",
+        action="store_true",
+        help=(
+            "You found and deleted every endpoint whose create got no answer (the delete names"
+            " them): go on with the rest. Check `dagnam whoami` first."
         ),
     )
     delete.add_argument(

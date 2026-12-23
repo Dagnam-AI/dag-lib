@@ -309,6 +309,7 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
                 client,
                 on_missing=lambda: wrong_account_note(clearing=args.already_deleted),
                 assume_gone=args.already_deleted,
+                dealt_with=args.unanswered_dealt_with,
                 include_endpoints=args.include_endpoints,
             )
     except EndpointsServingError as exc:

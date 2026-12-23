@@ -161,27 +161,42 @@ def live(step: StepState) -> list[tuple[str, str]]:
     return found
 
 
+def unanswered_name(step: StepState) -> str | None:
+    """The name of the endpoint ``step`` asked for, if its id never reached this machine."""
+    asked = step.deploy_status == DEPLOY_REQUESTED and step.deployment_id is None
+    if not asked or step.kind is None:
+        return None
+    return f"audit-{step.workload_id}-{step.kind.value}"
+
+
 def unconfirmed(state: AuditState) -> list[str]:
-    """Endpoints asked for whose id never reached this machine, by the name they were asked under."""
-    return [
-        f"audit-{step.workload_id}-{step.kind.value}"
-        for step in state.all_steps()
-        if step.deploy_status == DEPLOY_REQUESTED
-        and step.deployment_id is None
-        and step.kind is not None
-    ]
+    """Every :func:`unanswered_name` of the audit."""
+    return [name for step in state.all_steps() if (name := unanswered_name(step)) is not None]
+
+
+def find_command(state: AuditState, name: str) -> str:
+    """The listing that shows the endpoint ``name``: the plain table cuts long names."""
+    return (
+        f"dagnam deployments list --search {shlex.quote(name)} --project-id"
+        f" {shlex.quote(str(state.project_id))} --json"
+    )
 
 
 def unconfirmed_rows(state: AuditState, audit_dir: Path) -> list[dict[str, Any]]:
     """A ``blocked`` row for each :func:`unconfirmed` endpoint: it may bill, and nothing here stops it."""
-    after = f"dagnam audit delete {shlex.quote(str(audit_dir))} --already-deleted"
-    reason = (
-        "its create was sent and no answer reached this machine, so it may exist and be billing,"
-        " and without its id dagnam cannot stop it: find the endpoint of this name with `dagnam"
-        " deployments list`, then run `dagnam deployments delete <its id>`. Once no endpoint of"
-        f" this name is listed, `{after}` deletes the rest"
-    )
-    return [blocked("deployment", name, reason) for name in unconfirmed(state)]
+    after = f"dagnam audit delete {shlex.quote(str(audit_dir))} --unanswered-dealt-with"
+    return [
+        blocked(
+            "deployment",
+            name,
+            "its create was sent and no answer reached this machine, so it may exist and be"
+            " billing, and without its id dagnam cannot stop it: check that `dagnam whoami` shows"
+            f" the account that ran the audit, find it with `{find_command(state, name)}`, and run"
+            " `dagnam deployments delete <its id>`. Once that search lists nothing,"
+            f" `{after}` deletes the rest",
+        )
+        for name in unconfirmed(state)
+    ]
 
 
 def mark_cancelled(state: AuditState, stopped: Collection[str], gone: Collection[str] = ()) -> None:
@@ -351,6 +366,7 @@ __all__ = [
     "LOCAL_WORKLOADS",
     "SCHEMA",
     "deleted_elsewhere",
+    "find_command",
     "forget_locally",
     "live",
     "mark_cancelled",
@@ -361,6 +377,7 @@ __all__ = [
     "recorded_ids",
     "settle_cancel",
     "unanswered",
+    "unanswered_name",
     "unconfirmed",
     "unconfirmed_rows",
     "write_receipt",

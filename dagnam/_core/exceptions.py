@@ -12,6 +12,9 @@ class DagnamError(Exception):
 
     audit_id: str | None = None
     """Set on a failed audit scan upload: the audit that was reserved for it."""
+    after_unanswered: bool = False
+    """An earlier send of the same request had no usable answer (no connection, a server error):
+    whatever this error says, that send may have been carried out."""
 
 
 class AuthError(DagnamError):
