@@ -28,6 +28,9 @@ _ALLOWED_SITES = {
     # Unauthenticated registration POST — _request always attaches the bearer
     # auth header this must NOT send.
     ("account.py", "register"),
+    # Best-effort GET to the website (another host) before registering: no bearer
+    # auth, no retry, and any failure means "send no place".
+    ("account.py", "_signup_place"),
 }
 
 

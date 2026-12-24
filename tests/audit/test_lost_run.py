@@ -97,6 +97,18 @@ def test_no_listed_job_means_the_run_is_asked_for_again(
     assert _step(state).run_id == "run-1"
 
 
+def test_a_run_on_another_version_or_one_already_recorded_is_not_the_lost_one(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform
+) -> None:
+    other_version: JsonObject = {**_job("job-7"), "inputs": [{"dataset_version_id": "ds-9-v1"}]}
+    platform.jobs = [other_version, _job("job-8")]
+    recorded = StepState(version_id="ds-1-v2", training_job_id="job-8")
+    state = submit(_with_first_run(_lost(), recorded), make_ctx())
+
+    assert platform.submits == 1  # neither was taken, so the run was asked for
+    assert _step(state).training_job_id not in ("job-7", "job-8")
+
+
 def test_the_websites_retrain_run_is_not_taken_as_the_candidates_own(
     make_ctx: Callable[..., StepContext], platform: FakePlatform
 ) -> None:
@@ -168,6 +180,22 @@ def test_a_refusal_after_an_unanswered_send_keeps_the_search_going(
         submit(state, ctx)
     assert is_lost(_step(state))
     assert _step(state).error is None
+
+
+def test_a_quota_refusal_after_an_unanswered_send_keeps_the_mark(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform
+) -> None:
+    error = QuotaExceededError("plan limit")
+    error.after_unanswered = True
+    platform.submit_errors = [error]
+    state = AuditState(project_id="proj-1")
+    state.workloads["w1"] = {CandidateKind.HEAD_TUNE: StepState(version_id="ds-1-v2")}
+
+    state = submit(state, make_ctx())
+
+    assert state.halted is not None
+    assert state.halted["reason"] == "budget"
+    assert is_lost(_step(state))
 
 
 def test_a_lost_run_is_budgeted_at_its_ceiling() -> None:

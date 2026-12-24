@@ -88,3 +88,18 @@ def test_a_waiting_audit_an_older_dagnam_published_is_not_offered_the_claim(
         assert run_cli(["audit", "delete", str(published)]) == 0
 
     assert fake.claims == []
+
+
+def test_keeping_served_weights_is_said_beside_what_still_waits(
+    run_cli: CliRunner, published: Path, capsys: StrCapture, monkeypatch: PytestMonkeyPatch
+) -> None:
+    fake = _in_use(monkeypatch)
+    fake.server_receipt = r.designed(
+        r.row("model_version", "mv-2", "kept", "weights_served"),
+        r.row("dataset", "ds-1", "kept", "read_by_other_run"),
+    )
+
+    assert run_cli(["audit", "delete", str(published), "--yes", "--keep-served-weights"]) == 0
+
+    err = " ".join(capsys.readouterr().err.split())
+    assert "Also 1 model version still in use, left in your account as you asked." in err

@@ -180,6 +180,11 @@ class FakeCleanup(ListsDeployments):
         default = "running" if deployment_id in self.unpausable else "paused"
         return {**found, "status": self.statuses.get(deployment_id, default)}
 
+    def get_deployment_metrics(self, deployment_id: str, time_range: str = "24h") -> JsonObject:
+        self.call_log.append(("get_deployment_metrics", deployment_id))
+        self._need("deployment", deployment_id, DeploymentNotFoundError)
+        return {"requests_count": 0}
+
     def get_deployment_revisions(self, deployment_id: str) -> JsonObject:
         self.call_log.append(("get_deployment_revisions", deployment_id))
         served = deployment_id in self.served

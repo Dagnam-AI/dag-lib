@@ -192,7 +192,8 @@ async def test_async_a_refused_read_of_a_replayed_create_still_says_it_may_exist
             202, json={"resource_id": "d1"}, headers={"Idempotency-Replayed": "true"}
         )
     )
-    mock.get(f"{BASE}/d1").mock(return_value=httpx.Response(404, json={}))
+    missing = {"Content-Type": "application/problem+json"}  # a v2 platform's missing object
+    mock.get(f"{BASE}/d1").mock(return_value=httpx.Response(404, json={}, headers=missing))
     with pytest.raises(DeploymentNotFoundError) as exc:
         await client.deploy_model_version("mv", name="n", project_id="p")
     assert exc.value.after_unanswered is True

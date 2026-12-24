@@ -69,7 +69,9 @@ def test_the_endpoint_an_unanswered_create_made_is_taken_and_nothing_is_created(
     assert (step.deployment_id, step.deploy_status, step.key_ref) == ("dep-lost", None, ctx.label)
     assert platform.deployments == []
     assert "rotate_deployment_key" in platform.call_log
-    assert load_state(ctx.audit_dir).workloads["w1"][CandidateKind.HEAD_TUNE] == step
+    # The found id is on disk before the key is rotated; the run loop saves the rest.
+    saved = load_state(ctx.audit_dir).workloads["w1"][CandidateKind.HEAD_TUNE]
+    assert (saved.deployment_id, saved.deploy_status) == ("dep-lost", None)
 
 
 @pytest.mark.parametrize(

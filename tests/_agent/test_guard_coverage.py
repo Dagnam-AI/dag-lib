@@ -198,7 +198,7 @@ FREE_SDK = """
     evaluations.evaluation_compute_options
     hub_files.add_file_from_training hub_files.stored_name
     hub_files.wait_for_inspection
-    hub_lineage.derivatives hub_lineage.use_in_studio
+    hub_lineage.derivatives hub_lineage.download hub_lineage.use_in_studio
     hub_publish.base_fields hub_publish.create_payload hub_publish.normalize_stage
     hub_publish.split_architecture hub_publish.stored_name
     project_versions.compare_versions project_versions.latest_version

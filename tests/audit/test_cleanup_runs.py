@@ -8,7 +8,7 @@ from typing import override
 import pytest
 from tests.audit._cleanup import FakeCleanup
 
-from dagnam._core.exceptions import APIError
+from dagnam._core.exceptions import APIError, DatasetNotFoundError
 from dagnam._types import JsonObject, QueryValue
 from dagnam.audit.candidates import CandidateKind
 from dagnam.audit.cleanup import cancel_audit, delete_audit
@@ -198,3 +198,39 @@ def test_a_directory_waiting_on_your_run_is_not_cancelled_or_run_again(
     assert load_state(tmp_path).halted == DELETE_WAITING_STATE
     with pytest.raises(AuditDeletedError, match="once that run or endpoint is gone"):
         cancel_audit(tmp_path, client)
+
+
+def test_the_project_stays_when_a_run_elsewhere_keeps_one_of_its_datasets(tmp_path: Path) -> None:
+    save_state(tmp_path, _state())
+    client = _platform({**_run(), "project_id": "proj-other"})
+
+    receipt = delete_audit(tmp_path, client)
+
+    assert _rows(receipt)["project"] == KEPT_FOR_RUN
+    assert "something in it is kept for a run" in str(receipt["entries"])
+    assert client.present["project"] == {"proj-1"}
+
+
+def test_a_project_that_cannot_be_read_stays_kept_for_your_run(tmp_path: Path) -> None:
+    save_state(tmp_path, _state())
+    client = _platform(_run())
+    client.unreadable = {"proj-1": APIError(500, "boom")}
+
+    assert _rows(delete_audit(tmp_path, client))["project"] == KEPT_FOR_RUN
+    assert client.present["project"] == {"proj-1"}
+
+
+class _NoDataset(FakeCleanup):
+    @override
+    def list_dataset_runs(self, dataset_id: str, *, cursor: str | None = None) -> JsonObject:
+        raise DatasetNotFoundError(dataset_id)
+
+
+def test_a_dataset_gone_by_the_time_its_runs_are_listed_has_no_run_to_protect(
+    tmp_path: Path,
+) -> None:
+    save_state(tmp_path, _state())
+    client = _NoDataset(job=["job-1"], dataset=["ds-1"], project=["proj-1"])
+
+    assert _rows(delete_audit(tmp_path, client))["dataset"] == ("deleted", None)
+    assert load_state(tmp_path).halted == DELETED_STATE

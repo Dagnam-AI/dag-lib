@@ -78,7 +78,9 @@ def test_a_built_in_folder_dataset_is_numbered_by_the_folders_its_decoder_read(
 ) -> None:
     _system_wavs(server_mode, A, ["dog", "cat"], ["dog", "cat"])
     pool = load_sources(_built_in_sound({"cat": 5, "dog": 3}))
-    items = torch_rows(pool.to_pytorch_loader("train", shuffle=False, num_workers=0))
+    items = torch_rows(
+        pool.to_pytorch_loader("train", batch_size=1, shuffle=False, num_workers=0)
+    )  # a train loader drops an incomplete batch, so 32 would give nothing
     assert sorted(int(y) for _, y in items) == [3, 5]
 
 

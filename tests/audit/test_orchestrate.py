@@ -224,14 +224,17 @@ def test_a_crash_mid_step_is_recorded_and_the_rerun_resumes_from_the_saved_state
     platform.submit_errors = [RuntimeError("socket reset")]
     with pytest.raises(RuntimeError, match="socket reset"):
         run()
-    on_disk = json.loads((audit_dir / STATE_FILE).read_text())
-    assert on_disk["halted"] == {
+    halted = json.loads((audit_dir / STATE_FILE).read_text())["halted"]
+    detail = halted.pop("detail")
+    assert halted == {
         "reason": "error",
         "workload_id": "w1",
         "candidate": "head_tune",
         "step": "submit",
-        "detail": "RuntimeError: socket reset",
     }
+    # The create may have reached the platform, so the halt says it may be billing.
+    assert detail.startswith("RuntimeError: socket reset; still live, and may be billing")
+    assert "a training run whose create got no answer" in detail
     before = len(platform.call_log)
 
     state = run()
