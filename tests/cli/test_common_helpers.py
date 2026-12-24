@@ -21,6 +21,8 @@ from dagnam.cli.common import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from _pytest.monkeypatch import MonkeyPatch
     from tests.typing_helpers import PytestMonkeyPatch, StrCapture
 
@@ -471,3 +473,25 @@ def test_an_interrupt_prints_what_it_left_behind(capsys: StrCapture) -> None:
 
     assert common.run_command(argparse.Namespace(func=interrupted)) == 130
     assert capsys.readouterr().err == "draft version ]0;xv1 is kept\n"
+
+
+@pytest.mark.parametrize(
+    "confirm",
+    [
+        lambda: common.confirm_or_abort("Sure?", assume_yes=False),
+        lambda: common.confirm_destructive("name", yes=False, prompt="Type the name: "),
+    ],
+    ids=["typed-yes", "typed-name"],
+)
+def test_a_closed_stdin_aborts_like_a_blank_answer(
+    confirm: Callable[[], None], monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+
+    with pytest.raises(SystemExit) as exit_info:
+        confirm()
+
+    assert exit_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "abort" in err.lower()
+    assert "EOFError" not in err

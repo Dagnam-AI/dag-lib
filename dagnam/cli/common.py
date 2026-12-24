@@ -277,6 +277,15 @@ def error(msg: str, *, hint: str | None = None) -> NoReturn:
     sys.exit(1)
 
 
+def read_reply(prompt: str) -> str:
+    """One typed line. A closed or empty stdin (a script, a pipe) answers nothing: ``""``."""
+    try:
+        return input(prompt)
+    except EOFError:
+        print()
+        return ""
+
+
 def confirm_or_abort(prompt: str, *, assume_yes: bool) -> None:
     """Gate a destructive CLI action behind a typed ``yes`` confirmation.
 
@@ -292,7 +301,7 @@ def confirm_or_abort(prompt: str, *, assume_yes: bool) -> None:
     if assume_yes:
         return
     print(prompt)
-    typed = input("Type 'yes' to confirm: ").strip()
+    typed = read_reply("Type 'yes' to confirm: ").strip()
     if typed != "yes":
         error("Aborted: confirmation not received.")
 
@@ -305,7 +314,7 @@ def confirm_destructive(expected: str, *, yes: bool, prompt: str) -> None:
     """
     if yes:
         return
-    reply = input(prompt)
+    reply = read_reply(prompt)
     if reply != expected:
         error("Confirmation did not match; aborting.")
 
