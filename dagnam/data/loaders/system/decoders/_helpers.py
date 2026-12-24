@@ -157,11 +157,31 @@ def unpack_tar_once(tarball: Path, destination: Path) -> Path:
     return roots[0] if len(roots) == 1 else destination
 
 
+def to_rgb(image: Image.Image) -> Image.Image:
+    """``image`` as 8-bit RGB: the one conversion of every picture loader.
+
+    16-bit grey keeps its high byte. ``convert`` alone clips it to white, and clips 32-bit and
+    floating-point pictures (Pillow's ``I`` and ``F``) the same way, so those two are refused.
+    The platform's serving and evaluation scripts scale 16-bit grey alike.
+
+    Raises:
+        DecodeError: the pixels are 32-bit or floating-point.
+    """
+    if image.mode in ("I", "F"):
+        raise DecodeError(
+            "The picture holds 32-bit or floating-point values, which dagnam does not read. "
+            "Save it with 8 or 16 bits per channel."
+        )
+    if image.mode.startswith("I;16"):
+        image = Image.fromarray((np.asarray(image) >> 8).astype(np.uint8))
+    return image.convert("RGB")
+
+
 def read_rgb(path: Path, formats: tuple[str, ...] | None = None) -> npt.NDArray[np.uint8]:
     """Decode an image file as RGB. ``formats`` limits what Pillow may try; ``None`` tries all."""
     with Image.open(path, formats=formats) as image:
         _check_image_pixels(image)
-        return np.asarray(image.convert("RGB"))
+        return np.asarray(to_rgb(image))
 
 
 def read_mask(path: Path) -> npt.NDArray[np.uint8]:

@@ -26,6 +26,7 @@ from dagnam.data.loaders.media import (
     resolve_split_dir,
     scan_split,
 )
+from dagnam.data.loaders.system.decoders.base import DecodeError
 
 pytest.importorskip("torch")
 pytest.importorskip("torchvision")
@@ -263,6 +264,23 @@ def test_sixteen_bit_grey_is_scaled_and_not_clipped(tmp_path: Path, suffix: str)
 
     with image_folder.open_rgb(path) as image:
         assert image.getpixel((0, 0)) == (0x40, 0x40, 0x40)
+
+
+@pytest.mark.parametrize("kind", [np.int32, np.float32])
+def test_a_thirty_two_bit_picture_is_refused_by_name(tmp_path: Path, kind: type) -> None:
+    # Pillow's own conversion clips these to 0..255: a float picture from 0 to 1 turns black.
+    PIL.fromarray(np.full((4, 4), 1, dtype=kind)).save(tmp_path / "deep.tif")
+
+    with pytest.raises(DecodeError, match=r"deep\.tif: .*32-bit or floating-point"):
+        image_folder.open_rgb(tmp_path / "deep.tif")
+
+
+def test_a_class_folder_file_is_read_only_as_a_listed_format(tmp_path: Path) -> None:
+    # A name says nothing about the bytes; Pillow would open any format it knows.
+    PIL.new("RGB", (4, 4)).save(tmp_path / "a.png", "PPM")
+
+    with pytest.raises(OSError, match="cannot identify image file"):
+        image_folder.open_rgb(tmp_path / "a.png")
 
 
 @pytest.mark.parametrize("load", LOADERS)

@@ -38,6 +38,9 @@ IMAGE_EXTENSIONS = frozenset(
     }
 )
 
+#: The formats those names stand for. Pillow is given no other to try, whatever a name says.
+IMAGE_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF", "WEBP")
+
 # Audio extensions recognized during folder scanning: what ``soundfile`` decodes.
 AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".flac", ".ogg"})
 

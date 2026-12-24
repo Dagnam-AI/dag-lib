@@ -102,3 +102,21 @@ def test_read_rgb_tries_only_the_formats_it_is_given(tmp_path: Path) -> None:
     assert read_rgb(path, formats=("PNG",)).shape == (2, 2, 3)
     with pytest.raises(OSError, match="cannot identify image file"):
         read_rgb(path, formats=("JPEG",))
+
+
+@pytest.mark.parametrize("suffix", ["png", "tif"])
+def test_read_rgb_scales_sixteen_bit_grey_and_does_not_clip_it(tmp_path: Path, suffix: str) -> None:
+    # A table's picture column and the built-in datasets read through here.
+    path = tmp_path / f"a.{suffix}"
+    Image.fromarray(np.full((2, 2), 0x4000, dtype=np.uint16)).save(path)
+
+    assert read_rgb(path).tolist() == [[[0x40, 0x40, 0x40]] * 2] * 2
+
+
+@pytest.mark.parametrize("kind", [np.int32, np.float32])
+def test_read_rgb_refuses_values_it_would_clip(tmp_path: Path, kind: type) -> None:
+    path = tmp_path / "a.tif"
+    Image.fromarray(np.full((2, 2), 1, dtype=kind)).save(path)
+
+    with pytest.raises(DecodeError, match="32-bit or floating-point"):
+        read_rgb(path)

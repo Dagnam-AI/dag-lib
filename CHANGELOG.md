@@ -77,6 +77,10 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   BMP, GIF and TIFF, and 16-bit grey pictures are scaled to 8 bits instead of turning white. All
   three read the pictures directly in each class folder, not in folders below it. A folder or
   split with no picture now raises `ValueError`.
+- A table's picture column and the built-in picture datasets also scale 16-bit grey to 8 bits
+  instead of turning it white. A 32-bit or floating-point picture, which would turn black or white,
+  is refused with `DecodeError`. A class-folder file is read only as JPEG, PNG, WebP, BMP, GIF or
+  TIFF, whatever its name says.
 - Audio class folders are read for WAV, MP3, FLAC and Ogg files. AAC, WMA and M4A files, which
   could not be decoded, are left out.
 - A table read by `load_sources` with no feature role feeds every column but the target and those

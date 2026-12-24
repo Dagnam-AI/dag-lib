@@ -21,11 +21,14 @@ from dagnam._types import TensorflowDataset
 from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.media import (
     IMAGE_EXTENSIONS,
+    IMAGE_FORMATS,
     discover_class_folders,
     scan_class_samples,
     scan_split,
     select_split_indices,
 )
+from dagnam.data.loaders.system.decoders._helpers import to_rgb
+from dagnam.data.loaders.system.decoders.base import DecodeError
 from dagnam.data.loaders.torch_utils import should_pin_memory
 
 if TYPE_CHECKING:
@@ -67,11 +70,16 @@ def _load_tensorflow() -> TensorflowImageModule:
 
 
 def open_rgb(path: str | Path) -> Image.Image:
-    """The picture at ``path`` as 8-bit RGB: the one decoder of all three frameworks."""
-    with Image.open(path) as image:
-        if image.mode.startswith("I;16"):  # ``convert`` clips 16 bits to white
-            return Image.fromarray((np.asarray(image) >> 8).astype(np.uint8)).convert("RGB")
-        return image.convert("RGB")
+    """The picture at ``path`` as 8-bit RGB: the one decoder of all three frameworks.
+
+    Raises:
+        DecodeError: :func:`to_rgb` does not read its pixels. The message names the file.
+    """
+    with Image.open(path, formats=IMAGE_FORMATS) as image:
+        try:
+            return to_rgb(image)
+        except DecodeError as exc:
+            raise DecodeError(f"{Path(path).name}: {exc}") from None
 
 
 def _rgb_array(path: bytes) -> npt.NDArray[np.uint8]:
