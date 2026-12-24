@@ -14,6 +14,7 @@ from dagnam.data.loaders.audio.dataset import TorchaudioModule
 from dagnam.data.loaders.media import (
     AUDIO_EXTENSIONS,
     discover_class_folders,
+    renumber,
     resolve_split_dir,
     select_split_indices,
 )
@@ -58,7 +59,8 @@ def collect_audio_samples(
 
     if layout.has_explicit_splits:
         split_dir = resolve_split_dir(data_root, split, layout.splits)
-        samples, classes = _enumerate_audio_samples(split_dir)
+        samples = renumber(*_enumerate_audio_samples(split_dir), layout.class_names)
+        classes = layout.class_names
     else:
         samples, classes = _enumerate_audio_samples(data_root)
         indices = select_split_indices(

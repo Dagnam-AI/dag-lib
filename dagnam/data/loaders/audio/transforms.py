@@ -16,6 +16,7 @@ from dagnam.data.loaders.audio.dataset import AudioFolderDataset, collect_audio_
 from dagnam.data.loaders.audio.io import collect_audio_samples, load_waveform_py
 from dagnam.data.loaders.media import (
     discover_class_folders,
+    renumber,
     resolve_split_dir,
     select_split_indices,
 )
@@ -198,7 +199,10 @@ def create_pytorch_loader(
         # Build the dataset
         if layout.has_explicit_splits:
             split_dir = resolve_split_dir(data_root, split, layout.splits)
-            files, labels, _class_names = collect_audio_files(split_dir)
+            files, labels, here = collect_audio_files(split_dir)
+            numbered = renumber(zip(files, labels, strict=True), here, layout.class_names)
+            files = [path for path, _ in numbered]
+            labels = [label for _, label in numbered]
         else:
             files, labels, _class_names = collect_audio_files(data_root)
 

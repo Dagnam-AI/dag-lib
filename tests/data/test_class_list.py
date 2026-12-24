@@ -21,6 +21,7 @@ from tests.data._plan_helpers import (
 )
 
 from dagnam import DataPlanError, load_sources
+from dagnam.data import class_list
 from dagnam.data.class_list import native_class_names
 
 if TYPE_CHECKING:
@@ -121,3 +122,20 @@ def test_split_folder_names_are_no_classes_and_the_column_roles_name_the_target(
         cast("IndexedDataset", object()),
     )
     assert found == ["b", "a"]
+
+
+@pytest.mark.parametrize(
+    ("schema", "listed"),
+    [
+        # What the platform's analysis records: its own tests pin the same pair.
+        ({"classes": ["bus", "train"], "split_folders": []}, ["bus", "train"]),
+        ({"classes": ["train", "test"]}, []),
+    ],
+)
+def test_a_class_named_like_a_split_is_listed_where_the_split_folders_are_recorded(
+    schema: dict[str, object], listed: list[str]
+) -> None:
+    dataset = SimpleNamespace(class_names=None, raw_meta={"feature_schema": schema})
+    source_ = SimpleNamespace(binding={"target_column": "label"})
+    found = class_list._class_names(cast("PlanSource", source_), cast("DagnamDataset", dataset))
+    assert found == listed

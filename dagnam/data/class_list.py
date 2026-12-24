@@ -65,7 +65,8 @@ def _class_names(source: PlanSource, dataset: DagnamDataset) -> list[str]:
         roles = raw_roles if isinstance(raw_roles, dict) else {}
         target = next((name for name, role in roles.items() if role in TARGET_ROLES), "")
     folders = _texts(schema.get("classes"))
-    if any(name.lower() in SPLIT_NAMES for name in folders):
+    # Where analysis recorded the split folders apart, a class named like one is a class.
+    if "split_folders" not in schema and any(name.lower() in SPLIT_NAMES for name in folders):
         folders = []
     return _texts(analysed.get(target)) or folders or _texts(declared.get(target))
 

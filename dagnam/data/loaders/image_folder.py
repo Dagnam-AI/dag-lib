@@ -19,6 +19,8 @@ from dagnam._types import TensorflowDataset
 from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.media import (
     discover_class_folders,
+    number_over_splits,
+    renumber,
     resolve_split_dir,
     scan_class_samples,
     select_split_indices,
@@ -257,6 +259,7 @@ def create_pytorch_loader(
                     target_transform=target_transform,
                 ),
             )
+            number_over_splits(dataset, layout.class_names)
         else:
             # Unsplit: load all images and use deterministic subset
             base_dataset = cast(
@@ -341,6 +344,18 @@ def create_tensorflow_dataset(
                 shuffle=False,
                 seed=seed,
             )
+            # Keras numbers this split's folders; a class it lacks would shift the others.
+            here = sorted(
+                d.name for d in split_dir.iterdir() if d.is_dir() and not d.name.startswith(".")
+            )
+            if here != layout.class_names:
+                raw = cast("Any", tf)
+                numbers = [layout.class_names.index(name) for name in here]
+                table = raw.constant(numbers, dtype=raw.int32)
+                ds = ds.map(
+                    lambda image, label: (image, raw.gather(table, label)),
+                    num_parallel_calls=tf_data.AUTOTUNE,
+                )
         else:
             # Use Keras' validation_split API for a train/val cut, then further
             # split the remaining train into a deterministic test subset.
@@ -436,7 +451,7 @@ def create_flax_dataset(
 
         if layout.has_explicit_splits:
             split_dir = resolve_split_dir(data_root, split, layout.splits)
-            samples, _classes = _gather_image_samples(split_dir)
+            samples = renumber(*_gather_image_samples(split_dir), layout.class_names)
         else:
             samples, _classes = _gather_image_samples(data_root)
             samples = [

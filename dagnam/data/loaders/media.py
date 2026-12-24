@@ -7,12 +7,12 @@ image_folder_loader and audio_loader. Archives are handled in
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 import random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     # Moved to ``archive``; served here by ``__getattr__``, declared for type checkers.
@@ -116,11 +116,7 @@ def discover_class_folders(root: Path) -> FolderLayout:
             )
 
     # Unsplit layout: root/{class}/*.ext
-    class_dirs = sorted(
-        d.name
-        for d in root.iterdir()
-        if d.is_dir() and not d.name.startswith(".") and d.name.lower() not in SPLIT_NAMES
-    )
+    class_dirs = sorted(d.name for d in root.iterdir() if d.is_dir() and not d.name.startswith("."))
 
     # Verify these are actual class folders (contain files, not just subdirs)
     valid_classes: list[str] = []
@@ -136,6 +132,29 @@ def discover_class_folders(root: Path) -> FolderLayout:
         splits=[],
         root=root,
     )
+
+
+def renumber[PathT](
+    samples: Iterable[tuple[PathT, int]], found: Sequence[str], names: Sequence[str]
+) -> list[tuple[PathT, int]]:
+    """Number each sample's class by its place in ``names``, the classes of all the splits.
+
+    A split folder may lack a class, and numbering the folders it does hold would give one number
+    to two classes. ``samples`` are numbered by ``found``; one whose class is not in ``names`` (a
+    hidden folder that an earlier extraction left) is dropped.
+    """
+    number = {name: index for index, name in enumerate(names)}
+    return [(path, number[found[label]]) for path, label in samples if found[label] in number]
+
+
+def number_over_splits(folder: object, names: list[str]) -> None:
+    """:func:`renumber` a torchvision ``ImageFolder`` of one split, in place."""
+    split = cast("Any", folder)
+    if split.classes != names:
+        split.samples = split.imgs = renumber(split.samples, split.classes, names)
+        split.targets = [label for _, label in split.samples]
+        split.class_to_idx = {name: index for index, name in enumerate(names)}
+        split.classes = list(names)
 
 
 def scan_class_samples(root: Path) -> tuple[list[tuple[Path, int]], list[str]]:
@@ -243,26 +262,22 @@ def split_indices(
 
 
 def resolve_split_dir(root: Path, split: str, available: list[str]) -> Path:
-    """Resolve the directory for a requested split, honoring common aliases.
+    """Resolve the directory for a requested split, honoring common aliases and any case.
 
     Direct match wins; otherwise ``val``/``validation``/``test`` fall back to
     their aliases (``validation``/``dev``); failing that, ``train`` is used if
     present. Raises :class:`FileNotFoundError` when nothing matches.
     """
-    if split in available:
-        return root / split
-
     aliases = {
         "val": ["validation", "dev"],
         "validation": ["val"],
         "test": ["dev"],
     }
-    for alias in aliases.get(split, []):
-        if alias in available:
-            return root / alias
-
-    if "train" in available:
-        return root / "train"
+    # ``Train/`` is the train split; a folder spelled exactly wins over one in another case.
+    names = {name.lower(): name for name in available} | {name: name for name in available}
+    for wanted in (split, *aliases.get(split, []), "train"):
+        if wanted in names:
+            return root / names[wanted]
 
     raise FileNotFoundError(
         f"No directory found for split '{split}' in {root}. Available splits: {available}"

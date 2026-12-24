@@ -64,6 +64,10 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 ### Fixed
 
+- A class-folder archive is read as the platform counted it at upload. Hidden files and folders and
+  `__MACOSX` are not extracted; a class folder named `train`, `val`, `validation`, `test` or `dev`
+  is a class unless it holds class folders; split folders are found in any case (`Train/`); and a
+  class has one number in every split, also where a split lacks a class.
 - A license inherited from a base model with no public page is no longer answered with the page's
   own `LICENSE`: the CLI says the terms cannot be shown and prints no accept command.
   `LicenseAcceptanceRequiredError` has a new `inherited` flag.

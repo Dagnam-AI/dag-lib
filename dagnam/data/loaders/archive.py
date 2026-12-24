@@ -264,7 +264,7 @@ def root_table(data_dir: Path) -> Path | None:
 
     ``None`` when ``data_dir`` holds no ZIP. The top level is the archive's own, or
     the one folder that holds every file when there is one (hidden files and
-    ``__MACOSX`` do not count): the server's rule. ``ensure_extracted`` steps into
+    folders and ``__MACOSX`` do not count): the server's rule. ``ensure_extracted`` steps into
     a lone folder even when files lie beside it, so its answer is not used here.
     The table's rows name pictures by their path from the returned file's ``parent``.
 
@@ -281,7 +281,7 @@ def root_table(data_dir: Path) -> Path | None:
     files = [
         parts
         for parts in (path.relative_to(top).parts for path in top.rglob("*") if path.is_file())
-        if parts[0] != "__MACOSX" and not parts[-1].startswith(".")
+        if parts[0] != "__MACOSX" and not any(part.startswith(".") for part in parts)
     ]
     if len({parts[0] for parts in files}) == 1 and len(files[0]) > 1:
         # One folder holds everything: what compressing a folder makes.
@@ -302,9 +302,16 @@ def root_table(data_dir: Path) -> Path | None:
     return tables[0]
 
 
+def _left_out(name: str) -> bool:
+    """A hidden file or folder, or what macOS adds at the top: the platform counts none of them."""
+    parts = [part for part in name.split("/") if part not in ("", ".", "..")]
+    return parts[:1] == ["__MACOSX"] or any(part.startswith(".") for part in parts)
+
+
 def _extract_zip_file(path: Path, destination: Path) -> None:
     with zipfile.ZipFile(path, "r") as archive:
-        _write_zip(archive, _checked_zip_members(archive, destination), destination)
+        members = _checked_zip_members(archive, destination)
+        _write_zip(archive, [m for m in members if not _left_out(m.filename)], destination)
 
 
 def _extract_tar_file(path: Path, destination: Path) -> None:
@@ -315,13 +322,22 @@ def _extract_tar_file(path: Path, destination: Path) -> None:
 def _extraction_root(extracted_dir: Path) -> Path:
     """Step into a single top-level wrapper folder.
 
-    A lone folder holding only images or audio is a class, not a wrapper.
+    A lone folder holding only images or audio is a class, not a wrapper. Hidden names and
+    ``__MACOSX``, which an extraction by an earlier release left there, do not count.
     """
-    top_level = [d for d in extracted_dir.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    top_level = [
+        d
+        for d in extracted_dir.iterdir()
+        if d.is_dir() and not d.name.startswith(".") and d.name != "__MACOSX"
+    ]
     if len(top_level) != 1:
         return extracted_dir
     media = IMAGE_EXTENSIONS | AUDIO_EXTENSIONS
-    wraps = any(p.is_dir() or p.suffix.lower() not in media for p in top_level[0].iterdir())
+    wraps = any(
+        p.is_dir() or p.suffix.lower() not in media
+        for p in top_level[0].iterdir()
+        if not p.name.startswith(".")
+    )
     return top_level[0] if wraps else extracted_dir
 
 
@@ -437,6 +453,8 @@ def _safe_extract_tar(archive: tarfile.TarFile, destination: Path) -> None:
 
     writer = _CountedWriter()
     for member in members:
+        if _left_out(member.name):
+            continue
         target = destination / member.name
         if member.isdir():
             _make_folders(destination, target)
