@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import tarfile
-from typing import cast
+from typing import Any, cast
 import wave
 
 import numpy as np
@@ -206,7 +206,7 @@ def test_a_corpus_file_the_archive_does_not_hold_is_refused(tmp_path: Path) -> N
 def _array(tmp_path: Path, monkeypatch: PytestMonkeyPatch, parts: tuple[str, ...]) -> DagnamDataset:
     """A built-in array dataset of 4 training rows (label 0) and 2 per other part."""
     values = {"train": np.zeros(4), "val": np.ones(2), "test": np.full(2, 2)}
-    arrays: dict[str, np.ndarray] = {}
+    arrays: dict[str, Any] = {}
     spec: dict[str, str] = {"key": "x"}
     target: dict[str, str] = {"key": "y"}
     for part in ("train", *parts):

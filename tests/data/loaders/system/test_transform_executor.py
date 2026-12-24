@@ -178,7 +178,7 @@ def test_system_transform_executor_video_resizes_and_rescales_frames() -> None:
 
     assert out.shape == (4, 8, 8, 3)
     assert out.dtype == np.float32
-    assert out.max() <= 1.0
+    assert np.asarray(out, dtype=np.float32).max() <= 1.0
 
 
 def test_system_transform_executor_video_without_size_returns_rescaled_original() -> None:
@@ -188,7 +188,7 @@ def test_system_transform_executor_video_without_size_returns_rescaled_original(
 
     assert out.shape == (2, 4, 4, 3)
     assert out.dtype == np.float32
-    assert out.max() <= 1.0
+    assert np.asarray(out, dtype=np.float32).max() <= 1.0
 
 
 def test_system_transform_executor_video_adds_channel_axis_to_grayscale_clip() -> None:
