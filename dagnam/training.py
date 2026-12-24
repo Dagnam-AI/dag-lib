@@ -347,7 +347,7 @@ def _sdk_version() -> str:
 
 def _start_uploader(project_id: str, framework: str, name: str) -> None:
     """Register a local run (or attach to a platform job) and start its uploader."""
-    global _stream_finalized, _uploader_stop, _uploader_thread, _finalize_registered, _run_offset
+    global _stream_finalized, _uploader_stop, _uploader_thread, _run_offset
 
     auth_mod = __import__("dagnam._core.auth", fromlist=["get_api_key", "get_api_url"])
     client_mod = __import__("dagnam._core.client", fromlist=["DagnamClient"])
@@ -424,17 +424,14 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
         sys.stdout.write(f"Dagnam: attached to platform job '{run_id}'; streaming metrics live.\n")
     else:
         sys.stdout.write(f"Dagnam: streaming local run '{name}' live to the platform.\n")
-    # Register the at-exit terminal flush only once per process; re-running init()
-    # (e.g. after a previous uploader finished) must not stack duplicate handlers.
-    if not _finalize_registered:
-        atexit.register(_finalize_stream)
-        _finalize_registered = True
+    _register_finalize()
 
 
 def _finalize_stream() -> None:
     """Emit one local terminal event, then stop after the uploader drains."""
     global _stream_finalized
-    if os.environ.get("DAGNAM_INTERNAL") or _uploader_thread is None or _stream_finalized:
+    reporting = _uploader_thread is not None or bool(os.environ.get("DAGNAM_ATTACH_JOB_ID"))
+    if os.environ.get("DAGNAM_INTERNAL") or _stream_finalized or not reporting:
         return
     _stream_finalized = True
     event = {"type": "failed" if _run_failed else "complete", "timestamp": _utcnow_iso()}
@@ -443,7 +440,16 @@ def _finalize_stream() -> None:
     _write_event(event)
     if _uploader_stop is not None:
         _uploader_stop.set()
-    _uploader_thread.join(timeout=30.0)
+    if _uploader_thread is not None:
+        _uploader_thread.join(timeout=30.0)
+
+
+def _register_finalize() -> None:
+    """Write the run's ending at exit, once per process however often ``init()`` runs."""
+    global _finalize_registered
+    if not _finalize_registered:
+        atexit.register(_finalize_stream)
+        _finalize_registered = True
 
 
 def _generated_name() -> str:
@@ -467,7 +473,9 @@ def init(
     if _reimporting():
         return
     _get_file()
-    if mode == "auto" and _online_context():
+    if mode == "auto" and os.environ.get("DAGNAM_ATTACH_JOB_ID"):
+        _register_finalize()  # `training attach` uploads this file; a run of our own would be a second
+    elif mode == "auto" and _online_context():
         _start_uploader(_project_id, framework, name or _generated_name())
 
 

@@ -14,6 +14,7 @@ from typing import Any
 from dagnam._core.auth import get_api_key, get_api_url
 from dagnam._core.client import DagnamClient
 from dagnam._core.config import get_config_value
+from dagnam._core.exceptions import APIError
 
 DEFAULT_ATTACH_METRICS_PATH = "dagnam_metrics.jsonl"
 _MARK_BYTES = 64  # how much of what was last read is compared to notice a rewritten file
@@ -189,6 +190,7 @@ def run_training_attach(
     if command:
         env = dict(os.environ)
         env["DAGNAM_METRICS_PATH"] = str(path)
+        env["DAGNAM_ATTACH_JOB_ID"] = job_id  # so its init() opens no run of its own
         process = subprocess.Popen(command, env=env)  # noqa: S603
 
     def wait_keeping_the_run_alive() -> int:
@@ -275,10 +277,10 @@ def run_training_attach(
         if os.environ.get("DAGNAM_JOB_ID") != job_id:
             try:
                 sink.end("completed" if exit_code == 0 else "failed", exit_code)
-            except (
-                Exception
-            ) as exc:  # already ended by the command's own last event, or unreachable
-                sys.stderr.write(f"Dagnam: the run's ending was not recorded ({exc}).\n")
+            except Exception as exc:
+                # 409: the command's own last event already ended the run.
+                if not (isinstance(exc, APIError) and exc.status_code == 409):
+                    sys.stderr.write(f"Dagnam: the run's ending was not recorded ({exc}).\n")
         return exit_code
     except UploadRetriesExhaustedError:
         return 1

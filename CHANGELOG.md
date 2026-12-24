@@ -73,6 +73,8 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 - A command that asks you to confirm (`dagnam dataset delete`, `dagnam agent install`, and the
   others) aborts with its usual message when there is no terminal to type into, instead of
   `unexpected error (EOFError)`.
+- `dagnam training attach <job> -- python train.py` no longer opens a second local run for the
+  script it starts, and no longer says the run's ending was not recorded after it was.
 - A training script run on macOS or Windows no longer registers one more run, and uploads the
   same log lines again, for every DataLoader worker it starts: `dagnam.training` does nothing
   while a multiprocessing child imports the script a second time.
