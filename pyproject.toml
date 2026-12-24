@@ -441,6 +441,9 @@ ban-relative-imports = "all"
 quote-style = "double"
 indent-style = "space"
 docstring-code-format = true
+# Python files only. ruff 0.17 began formatting code blocks in Markdown, which
+# would rewrite the README and the shipped skill reference.
+exclude = ["*.md"]
 
 [tool.poe.tasks]
 lint = { cmd = "ruff check", help = "Lint with ruff" }
