@@ -128,9 +128,9 @@ def test_many_rows_that_name_one_picture_check_it_once(
 
 
 def test_a_name_zipped_without_the_utf8_flag_is_found(tmp_path: Path) -> None:
-    # What macOS "Compress" writes: UTF-8 bytes in the name, and no flag that says so. Python then
-    # reads the name as cp437 and extracts the file under that other spelling. Made here by writing
-    # an ASCII name of the same length in bytes and putting the UTF-8 bytes in its place.
+    # What macOS "Compress" writes: UTF-8 bytes in the name, and no flag that says so. Python would
+    # read the name as cp437; extraction reads it as UTF-8. Made here by writing an ASCII name of
+    # the same length in bytes and putting the UTF-8 bytes in its place.
     pixels = io.BytesIO()
     Image.new("RGB", (4, 2), (9, 8, 7)).save(pixels, format="PNG")
     archive = io.BytesIO()
@@ -141,9 +141,13 @@ def test_a_name_zipped_without_the_utf8_flag_is_found(tmp_path: Path) -> None:
     (tmp_path / "pets.zip").write_bytes(named)
     table = root_table(tmp_path)
     assert table is not None
-    assert not (table.parent / "caf\u00e9.png").exists()
     [path] = picture_paths(table.parent, ["caf\u00e9.png"], column="image")
+    assert path.name == "caf\u00e9.png"
     assert read_picture(path)[0, 0].tolist() == [9, 8, 7]
+    # A folder an earlier dagnam extracted holds the cp437 spelling, and is still read.
+    path.rename(path.with_name("caf\u00e9.png".encode().decode("cp437")))
+    [old] = picture_paths(table.parent, ["caf\u00e9.png"], column="image")
+    assert read_picture(old)[0, 0].tolist() == [9, 8, 7]
 
 
 def test_only_the_listed_formats_are_decoded(tmp_path: Path) -> None:

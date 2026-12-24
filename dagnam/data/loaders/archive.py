@@ -392,6 +392,11 @@ def _checked_zip_members(archive: zipfile.ZipFile, destination: Path) -> list[zi
     members = archive.infolist()
     _validate_archive_size((member.file_size for member in members), len(members))
     for member in members:
+        # A name not flagged UTF-8 (macOS "Compress") is UTF-8 where it decodes as that, else
+        # cp437: the platform's rule. ``orig_filename``, checked against the member's header, stays.
+        if not member.flag_bits & 0x800:
+            with suppress(UnicodeError):
+                member.filename = member.filename.encode("cp437").decode("utf-8")
         _validate_archive_target(destination, member.filename)
         if _zip_member_is_symlink(member):
             raise ValueError(f"Unsafe archive member link: {member.filename}")

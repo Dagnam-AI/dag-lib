@@ -7,23 +7,23 @@ Loads image classification datasets organized in class-folder structure:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence, Sized
+from collections.abc import Callable, Sequence
 from importlib import import_module
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
 import numpy.typing as npt
+from PIL import Image
 
 from dagnam._types import TensorflowDataset
 from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.media import (
     IMAGE_EXTENSIONS,
     discover_class_folders,
-    number_over_splits,
-    renumber,
-    resolve_split_dir,
     scan_class_samples,
+    scan_split,
     select_split_indices,
 )
 from dagnam.data.loaders.torch_utils import should_pin_memory
@@ -41,9 +41,6 @@ CollateFn = Callable[[object], object]
 ImageTransform = Callable[[ImageArray], ImageArray]
 BatchTransform = Callable[["jax.Array", "jax.Array"], tuple["jax.Array", "jax.Array"]]
 
-#: Pictures ``tf.io.decode_image`` cannot read; a TensorFlow run leaves them out.
-_TF_UNREADABLE = frozenset({".tif", ".tiff"})
-
 
 class TorchVisionTransformsModule(Protocol):
     """TorchVision transform constructors used by this adapter."""
@@ -55,38 +52,31 @@ class TorchVisionTransformsModule(Protocol):
     def ToTensor(self) -> TransformFn: ...
 
 
-class TorchVisionDatasetsModule(Protocol):
-    """TorchVision dataset constructors used by this adapter."""
-
-    def ImageFolder(
-        self,
-        root: str,
-        transform: TransformFn | None = None,
-        target_transform: TransformFn | None = None,
-        is_valid_file: Callable[[str], bool] | None = None,
-    ) -> object: ...
-
-
 class TensorflowImageModule(Protocol):
     """TensorFlow module surface used by the image adapter."""
 
     data: object
 
 
-def _load_torchvision() -> tuple[TorchVisionDatasetsModule, TorchVisionTransformsModule]:
-    return (
-        cast("TorchVisionDatasetsModule", import_module("torchvision.datasets")),
-        cast("TorchVisionTransformsModule", import_module("torchvision.transforms")),
-    )
+def _load_transforms() -> TorchVisionTransformsModule:
+    return cast("TorchVisionTransformsModule", import_module("torchvision.transforms"))
 
 
 def _load_tensorflow() -> TensorflowImageModule:
     return cast("TensorflowImageModule", import_module("tensorflow"))
 
 
-def _is_picture(path: str) -> bool:
-    """What ``ImageFolder`` reads: its own list leaves out GIF."""
-    return Path(path).suffix.lower() in IMAGE_EXTENSIONS
+def open_rgb(path: str | Path) -> Image.Image:
+    """The picture at ``path`` as 8-bit RGB: the one decoder of all three frameworks."""
+    with Image.open(path) as image:
+        if image.mode.startswith("I;16"):  # ``convert`` clips 16 bits to white
+            return Image.fromarray((np.asarray(image) >> 8).astype(np.uint8)).convert("RGB")
+        return image.convert("RGB")
+
+
+def _rgb_array(path: bytes) -> npt.NDArray[np.uint8]:
+    """:func:`open_rgb` for ``tf.numpy_function``, which hands a string over as bytes."""
+    return np.asarray(open_rgb(os.fsdecode(path)), dtype=np.uint8)
 
 
 def _folder_samples(
@@ -95,23 +85,19 @@ def _folder_samples(
     val_ratio: float,
     test_ratio: float,
     seed: int,
-    unreadable: frozenset[str] = frozenset(),
 ) -> list[tuple[Path, int]]:
     """The ``(path, class)`` pairs of one split of a class-folder tree.
 
     Raises:
-        ValueError: If the tree, or the split's folder, holds no picture.
+        ValueError: If the tree holds no picture.
     """
-    layout = discover_class_folders(data_root)
-    split_dir = data_root
+    layout = discover_class_folders(data_root, IMAGE_EXTENSIONS)
     if layout.has_explicit_splits:
-        split_dir = resolve_split_dir(data_root, split, layout.splits)
-    found, names = _gather_image_samples(split_dir)
-    found = [sample for sample in found if sample[0].suffix.lower() not in unreadable]
+        # A split folder holds class folders with pictures, so it has some.
+        return scan_split(data_root, split, layout, _gather_image_samples)
+    found, _ = _gather_image_samples(data_root)
     if not found:
-        raise ValueError(f"No images found in {split_dir}")
-    if layout.has_explicit_splits:
-        return renumber(found, names, layout.class_names)
+        raise ValueError(f"No images found in {data_root}")
     keep = select_split_indices(
         len(found), split, val_ratio=val_ratio, test_ratio=test_ratio, seed=seed
     )
@@ -119,7 +105,7 @@ def _folder_samples(
 
 
 class _ImageFiles:
-    """Chosen ``(path, class)`` pairs, read the way ``ImageFolder`` reads them."""
+    """Chosen ``(path, class)`` pairs as a map-style PyTorch dataset."""
 
     def __init__(
         self,
@@ -136,10 +122,8 @@ class _ImageFiles:
 
     def __getitem__(self, index: int) -> tuple[object, object]:
         path, label = self._samples[index]
-        with import_module("PIL.Image").open(path) as image:
-            rgb = image.convert("RGB")
         target = label if self._target_transform is None else self._target_transform(label)
-        return self._transform(rgb), target
+        return self._transform(open_rgb(path)), target
 
 
 def _tensorflow_files(
@@ -153,7 +137,9 @@ def _tensorflow_files(
 
     @tf.autograph.experimental.do_not_convert
     def _read(path: object, label: object) -> tuple[object, object]:
-        image = tf.io.decode_image(tf.io.read_file(path), channels=3, expand_animations=False)
+        # Not ``tf.io.decode_image``: it reads no TIFF.
+        image = tf.numpy_function(_rgb_array, [path], tf.uint8, stateful=False)
+        image.set_shape((None, None, 3))
         image = tf.image.resize(image, image_size)
         image.set_shape((*image_size, 3))
         return image, label
@@ -210,7 +196,7 @@ def create_pytorch_loader(
         FileNotFoundError: If the split directory doesn't exist.
     """
     try:
-        from torch.utils.data import DataLoader, Subset
+        from torch.utils.data import DataLoader
     except ImportError:
         raise ImportError(
             "PyTorch is required for image folder loading. "
@@ -218,7 +204,7 @@ def create_pytorch_loader(
         )
 
     try:
-        datasets, transforms = _load_torchvision()
+        transforms = _load_transforms()
     except ImportError:
         raise ImportError(
             "torchvision is required for image folder loading. "
@@ -237,48 +223,10 @@ def create_pytorch_loader(
             ]
         )
 
-    if samples is not None:
-        dataset = cast("Dataset[object]", _ImageFiles(samples, transform, target_transform))
-    else:
-        # Ensure archives are extracted
+    if samples is None:
         data_root = ensure_extracted(dagnam_ds.data_dir)
-
-        # Discover folder layout
-        layout = discover_class_folders(data_root)
-
-        if layout.has_explicit_splits:
-            # Use explicit split directories
-            # Normalize split name: 'val' -> check for 'val' or 'validation'
-            split_dir = resolve_split_dir(data_root, split, layout.splits)
-            dataset = cast(
-                "Dataset[object]",
-                datasets.ImageFolder(
-                    str(split_dir),
-                    transform=transform,
-                    target_transform=target_transform,
-                    is_valid_file=_is_picture,
-                ),
-            )
-            number_over_splits(dataset, layout.class_names)
-        else:
-            # Unsplit: load all images and use deterministic subset
-            base_dataset = cast(
-                "Dataset[object]",
-                datasets.ImageFolder(
-                    str(data_root),
-                    transform=transform,
-                    target_transform=target_transform,
-                    is_valid_file=_is_picture,
-                ),
-            )
-            keep = select_split_indices(
-                len(cast("Sized", base_dataset)),
-                split,
-                val_ratio=val_ratio,
-                test_ratio=test_ratio,
-                seed=seed,
-            )
-            dataset = cast("Dataset[object]", Subset(base_dataset, keep))
+        samples = _folder_samples(data_root, split, val_ratio, test_ratio, seed)
+    dataset = cast("Dataset[object]", _ImageFiles(samples, transform, target_transform))
 
     loader = DataLoader(
         dataset,
@@ -307,7 +255,7 @@ def create_tensorflow_dataset(
 ) -> TensorflowDataset:
     """Create a tf.data.Dataset from an image-folder dataset.
 
-    Pictures are decoded with ``tf.io``. When the dataset has explicit split
+    Pictures are decoded by Pillow, as for the other frameworks. When the dataset has explicit split
     directories (``root/{train,val,test}/...``), the corresponding directory is
     loaded. When the dataset is unsplit, a
     deterministic train/val/test partition is computed per the ``seed`` and
@@ -328,9 +276,7 @@ def create_tensorflow_dataset(
 
     if samples is None:
         data_root = ensure_extracted(dagnam_ds.data_dir)
-        samples = _folder_samples(
-            data_root, split, val_ratio, test_ratio, seed, unreadable=_TF_UNREADABLE
-        )
+        samples = _folder_samples(data_root, split, val_ratio, test_ratio, seed)
     ds = _tensorflow_files(samples, image_size, shuffle, seed)
 
     # Here for every source of files, and before the caller's own functions see a pixel.
@@ -366,14 +312,6 @@ def create_flax_dataset(
     image datasets prefer ``to_tensorflow_dataset`` (streamed) and convert
     to JAX per batch in the training loop instead.
     """
-    try:
-        from PIL import Image
-    except ImportError:
-        raise ImportError(
-            "Pillow is required for FLAX image-folder loading. "
-            "Install with: pip install dagnam[flax] Pillow"
-        )
-
     from dagnam.data.loaders.flax import build_flax_batches
 
     if shuffle is None:
@@ -388,7 +326,7 @@ def create_flax_dataset(
     def _load_sample(sample: tuple[Path, int]) -> tuple[ImageArray, int]:
         path, label = sample
         # PIL takes (width, height); ``image_size`` is (height, width).
-        img = Image.open(path).convert("RGB").resize((width, height))
+        img = open_rgb(path).resize((width, height))
         arr = cast("ImageArray", np.asarray(img, dtype=np.float32) / 255.0)
         if transform_fn is not None:
             arr = transform_fn(arr)

@@ -61,7 +61,7 @@ def test_discover_class_folders_split_dirs_without_classes_fall_through(tmp_path
     # train/ exists but is empty — falls back to unsplit detection on root subdirs.
     (tmp_path / "train").mkdir()
     (tmp_path / "alpha").mkdir()
-    (tmp_path / "alpha" / "x.txt").write_bytes(b"x")
+    (tmp_path / "alpha" / "x.png").write_bytes(b"x")
     layout = discover_class_folders(tmp_path)
     assert layout.has_explicit_splits is False
     assert layout.class_names == ["alpha"]

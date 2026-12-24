@@ -7,7 +7,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Protocol, cast
 
-from dagnam.data.loaders.media import AUDIO_EXTENSIONS
+from dagnam.data.loaders.media import AUDIO_EXTENSIONS, class_folder_names
 
 SampleTransform = Callable[[object], object]
 
@@ -208,7 +208,7 @@ def collect_audio_files(
     Returns:
         Tuple of (file_paths, labels, class_names).
     """
-    class_dirs = sorted(d for d in root.iterdir() if d.is_dir() and not d.name.startswith("."))
+    class_dirs = [root / name for name in class_folder_names(root, AUDIO_EXTENSIONS)]
 
     file_paths: list[Path] = []
     labels: list[int] = []
@@ -217,7 +217,11 @@ def collect_audio_files(
     for idx, class_dir in enumerate(class_dirs):
         class_names.append(class_dir.name)
         for audio_file in sorted(class_dir.iterdir()):
-            if audio_file.suffix.lower() in AUDIO_EXTENSIONS and audio_file.is_file():
+            if (
+                audio_file.suffix.lower() in AUDIO_EXTENSIONS
+                and not audio_file.name.startswith(".")
+                and audio_file.is_file()
+            ):
                 file_paths.append(audio_file)
                 labels.append(idx)
 

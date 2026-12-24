@@ -55,7 +55,8 @@ def _picture_path(root: Path, cell: object, row: int, column: str) -> Path:
     # Hidden files do not count in the archive, so no cell names one. A ``__MACOSX`` folder is not
     # looked for: the server leaves it out at the archive's root only, and accepts one further down.
     if not cell.split("/")[-1].startswith("."):
-        # A ZIP made on macOS holds UTF-8 names without saying so; Python extracts them as cp437.
+        # A ZIP made on macOS holds UTF-8 names without saying so; an earlier dagnam extracted
+        # them as cp437, and a folder it filled is still read.
         for spelling in (cell, cell.encode().decode("cp437")):
             try:
                 path = safe_subpath(root, spelling)

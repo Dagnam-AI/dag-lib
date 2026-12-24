@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import patch
 import zipfile
 
 import numpy as np
@@ -25,6 +26,7 @@ from tests.data._plan_helpers import (
 
 from dagnam import DataPlanError, load_dataset, load_sources
 from dagnam.data.assign import part, unit
+from dagnam.data.loaders.media import FolderLayout
 
 pytest.importorskip("torch")
 pytest.importorskip("torchvision")
@@ -189,6 +191,25 @@ def test_a_zipped_folder_is_identified_by_the_path_inside_the_dataset(server_mod
     for _ in range(2):
         loader: Any = load_sources(plan(entry)).to_pytorch_loader("test", num_workers=0)
         assert len(loader.dataset) == expected
+
+
+def test_split_folders_that_differ_in_case_pool_as_one(server_mode: Path) -> None:
+    _image_source(server_mode, A, {"cat": 1})
+    root = server_mode / A
+    # A case-insensitive disk holds one of the two, so the folders are stood in for.
+    layout = FolderLayout(True, ["cat"], ["Train", "train"], root)
+    declared = source(0, A, split=DECLARED, roles=["training"], label_map={})
+    with (
+        patch("dagnam.data.sources.discover_class_folders", return_value=layout),
+        patch(
+            "dagnam.data.sources._folder_files",
+            side_effect=lambda folder, _: [folder / "cat" / "0.png"],
+        ),
+    ):
+        pool = load_sources(plan(declared))
+
+    loader: Any = pool.to_pytorch_loader("train", num_workers=0)
+    assert len(loader.dataset) == 2
 
 
 def test_folder_rules_and_split_directories(server_mode: Path) -> None:

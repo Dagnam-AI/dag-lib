@@ -65,14 +65,22 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 ### Fixed
 
 - A class-folder archive is read as the platform counted it at upload. Hidden files and folders and
-  `__MACOSX` are not extracted; a class folder named `train`, `val`, `validation`, `test` or `dev`
-  is a class unless it holds class folders; split folders are found in any case (`Train/`); and a
-  class has one number in every split, also where a split lacks a class.
-- **A GIF picture folder could not be read in PyTorch, nor a WEBP one in TensorFlow.** The PyTorch
-  loader reads GIF, and the TensorFlow loader decodes the files itself: it reads the pictures
-  directly in each class folder (not in folders below it), shuffles all of them and leaves out TIFF,
-  which it cannot decode. A TensorFlow or Flax folder or split with no picture now raises
-  `ValueError` where Flax returned no batch.
+  `__MACOSX` are not read. A class folder is a folder that holds, directly inside it, a file the
+  loader reads; any other folder is left out. A folder named `train`, `val`, `validation`, `test`
+  or `dev` is a class unless it holds class folders; split folders are found in any case, and
+  `Train/` beside `train/` are one split; and a class has one number in every split, also where a
+  split lacks a class.
+- A ZIP whose UTF-8 names are not marked as UTF-8 (as macOS "Compress" writes them) is extracted
+  under those names, not under their cp437 reading.
+- **A picture folder could fail a run.** The PyTorch loader did not read GIF, the TensorFlow loader
+  did not read WebP or TIFF, and every framework now decodes with Pillow: all read JPEG, PNG, WebP,
+  BMP, GIF and TIFF, and 16-bit grey pictures are scaled to 8 bits instead of turning white. All
+  three read the pictures directly in each class folder, not in folders below it. A folder or
+  split with no picture now raises `ValueError`.
+- Audio class folders are read for WAV, MP3, FLAC and Ogg files. AAC, WMA and M4A files, which
+  could not be decoded, are left out.
+- A table read by `load_sources` with no feature role feeds every column but the target and those
+  with the `ignore` role.
 - A license inherited from a base model with no public page is no longer answered with the page's
   own `LICENSE`: the CLI says the terms cannot be shown and prints no accept command.
   `LicenseAcceptanceRequiredError` has a new `inherited` flag.

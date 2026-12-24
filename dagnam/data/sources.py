@@ -30,7 +30,12 @@ from dagnam.data.load import load_dataset
 from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import collect_audio_files
 from dagnam.data.loaders.csv import FEATURE_ROLES
-from dagnam.data.loaders.media import discover_class_folders, scan_class_samples
+from dagnam.data.loaders.media import (
+    AUDIO_EXTENSIONS,
+    IMAGE_EXTENSIONS,
+    discover_class_folders,
+    scan_class_samples,
+)
 from dagnam.data.pictures import (
     bound_column,
     bound_pictures,
@@ -262,7 +267,9 @@ def _feature_columns(
     raw = dataset.raw_meta.get("column_roles")
     roles = raw if isinstance(raw, dict) else {}
     others = [column for column in columns if column != target]
-    return [column for column in others if roles.get(column) in FEATURE_ROLES] or others
+    return [column for column in others if roles.get(column) in FEATURE_ROLES] or [
+        column for column in others if roles.get(column) != "ignore"
+    ]
 
 
 def _require_names(source: PlanSource, names: Sequence[str]) -> None:
@@ -285,14 +292,16 @@ def _folder_files(directory: Path, kind: str) -> list[Path]:
 
 def _load_folder(source: PlanSource, dataset: DagnamDataset, kind: str) -> LoadedSource:
     root = ensure_extracted(dataset.data_dir)
-    layout = discover_class_folders(root)
+    layout = discover_class_folders(root, IMAGE_EXTENSIONS if kind == "image" else AUDIO_EXTENSIONS)
     files: list[Path] = []
     # Row numbers cannot name files, so a membership list is declared but unusable.
     declared: Declared = {name.lower(): None for name in dataset.split_membership}
     if layout.has_explicit_splits:
         for split_dir in layout.splits:
             found = _folder_files(root / split_dir, kind)
-            declared[split_dir.lower()] = list(range(len(files), len(files) + len(found)))
+            # ``Train/`` and ``train/`` are one split.
+            held = declared.get(split_dir.lower()) or []
+            declared[split_dir.lower()] = [*held, *range(len(files), len(files) + len(found))]
             files.extend(found)
     else:
         files = _folder_files(root, kind)

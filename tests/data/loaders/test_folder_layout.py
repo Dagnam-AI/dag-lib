@@ -18,9 +18,14 @@ import pytest
 
 from dagnam.data.dataset import DagnamDataset
 from dagnam.data.loaders import image_folder
-from dagnam.data.loaders.archive import ensure_extracted, root_table
+from dagnam.data.loaders.archive import ensure_extracted, root_table, safe_extract_zip
 from dagnam.data.loaders.audio.io import collect_audio_samples
-from dagnam.data.loaders.media import discover_class_folders, resolve_split_dir
+from dagnam.data.loaders.media import (
+    FolderLayout,
+    discover_class_folders,
+    resolve_split_dir,
+    scan_split,
+)
 
 pytest.importorskip("torch")
 pytest.importorskip("torchvision")
@@ -31,7 +36,8 @@ def _picture(name: str) -> bytes:
     """A real picture of the type ``name`` says; decoders read the bytes, not the name."""
     out = io.BytesIO()
     suffix = Path(name).suffix[1:].upper()
-    PIL.new("RGB", (4, 4)).save(out, suffix if suffix in {"GIF", "WEBP", "TIFF"} else "PNG")
+    kind = "TIFF" if suffix == "TIF" else suffix
+    PIL.new("RGB", (4, 4)).save(out, kind if kind in {"GIF", "WEBP", "TIFF"} else "PNG")
     return out.getvalue()
 
 
@@ -219,7 +225,7 @@ def test_a_table_in_a_hidden_folder_is_not_the_table(tmp_path: Path) -> None:
 # The platform counts these; a run that reads none of them has no sample on the paid machine.
 @pytest.mark.parametrize("labels", [_pytorch_labels, _tensorflow_labels, _flax_labels])
 @pytest.mark.parametrize("folder", ["", "train/"])
-@pytest.mark.parametrize("suffix", ["gif", "webp", "bmp", "jpeg"])
+@pytest.mark.parametrize("suffix", ["gif", "webp", "bmp", "jpeg", "tif", "tiff"])
 def test_every_picture_type_the_platform_counts_is_read(
     tmp_path: Path,
     labels: Callable[[DagnamDataset, str], list[int]],
@@ -231,17 +237,144 @@ def test_every_picture_type_the_platform_counts_is_read(
     assert labels(_dataset(data), "train") == [0, 1]
 
 
-def test_tensorflow_leaves_out_a_tiff_it_cannot_decode(tmp_path: Path) -> None:
-    data = _zip(tmp_path, ["cat/a.png", "cat/b.tiff", "dog/c.png"])
+def test_tensorflow_reads_a_tiff_among_chosen_files(tmp_path: Path) -> None:
+    # The data-plan path hands the loader its files, TIFF ones among them.
+    pytest.importorskip("tensorflow")
+    for name in ("a.tiff", "b.png"):
+        (tmp_path / name).write_bytes(_picture(name))
+    built = image_folder.create_tensorflow_dataset(
+        _dataset(tmp_path),
+        batch_size=1,
+        shuffle=False,
+        image_size=(4, 4),
+        samples=[(tmp_path / "a.tiff", 1), (tmp_path / "b.png", 0)],
+    )
 
-    assert _tensorflow_labels(_dataset(data), "train") == [0, 1]
+    assert [int(label[0]) for _, label in cast("Iterable[Any]", built)] == [1, 0]
 
 
-@pytest.mark.parametrize("labels", [_tensorflow_labels, _flax_labels])
-def test_a_split_folder_with_no_picture_is_an_error(
-    tmp_path: Path, labels: Callable[[DagnamDataset, str], list[int]]
-) -> None:
-    data = _zip(tmp_path, ["train/cat/a.png", "val/cat/notes.txt"])
+@pytest.mark.parametrize("suffix", ["png", "tif"])
+def test_sixteen_bit_grey_is_scaled_and_not_clipped(tmp_path: Path, suffix: str) -> None:
+    path = tmp_path / f"a.{suffix}"
+    PIL.fromarray(np.full((4, 4), 0x4000, dtype=np.uint16)).save(path)
+
+    with image_folder.open_rgb(path) as image:
+        assert image.getpixel((0, 0)) == (0x40, 0x40, 0x40)
+
+
+@pytest.mark.parametrize("load", LOADERS)
+def test_a_tree_with_no_picture_is_an_error(tmp_path: Path, load: Labels) -> None:
+    (tmp_path / "cat").mkdir()
+    (tmp_path / "cat" / "notes.txt").touch()
 
     with pytest.raises(ValueError, match="No images"):
-        labels(_dataset(data), "val")
+        load(_dataset(tmp_path), "train")
+
+
+def test_the_tensorflow_decoder_takes_a_path_as_bytes(tmp_path: Path) -> None:
+    # Called directly: TensorFlow runs it in its own threads, where coverage cannot follow.
+    (tmp_path / "a.tif").write_bytes(_picture("a.tif"))
+
+    assert image_folder._rgb_array(bytes(tmp_path / "a.tif")).shape == (4, 4, 3)
+
+
+@pytest.mark.parametrize("load", LOADERS)
+def test_a_folder_with_nothing_to_read_is_no_class(tmp_path: Path, load: Labels) -> None:
+    folder = _zip(tmp_path, ["cat/1.png", "dog/2.png", "bird/", "__MACOSX/x/3.png"])
+    with zipfile.ZipFile(folder / "data.zip", "a") as archive:
+        archive.writestr("audit/readme.txt", b"notes")
+    dataset = _dataset(folder)
+
+    labels = [x for split in ("train", "val", "test") for x in load(dataset, split)]
+    assert sorted(labels) == [0, 1]
+    assert discover_class_folders(ensure_extracted(folder)).class_names == ["cat", "dog"]
+
+
+@pytest.mark.parametrize("load", LOADERS)
+def test_a_split_folder_with_nothing_to_read_is_no_split(tmp_path: Path, load: Labels) -> None:
+    folder = _zip(tmp_path, ["train/cat/a.png", "train/dog/b.png"])
+    with zipfile.ZipFile(folder / "data.zip", "a") as archive:
+        archive.writestr("val/cat/notes.txt", b"notes")
+
+    assert load(_dataset(folder), "val") == [0, 1]
+    assert discover_class_folders(ensure_extracted(folder)).splits == ["train"]
+
+
+def test_an_audio_folder_of_a_type_the_loaders_cannot_read_is_no_class(tmp_path: Path) -> None:
+    for name in ("cat/1.wav", "dog/2.ogg", "bird/3.aac", "ant/4.png"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+
+    samples, classes = collect_audio_samples(_dataset(tmp_path), "train", 0.0, 0.0, 42)
+
+    assert classes == ["cat", "dog"]
+    assert sorted((path.name, label) for path, label in samples) == [("1.wav", 0), ("2.ogg", 1)]
+
+
+def test_pictures_below_a_class_folder_are_not_read(tmp_path: Path) -> None:
+    folder = _zip(tmp_path, ["cat/1.png", "dog/2.png", "dog/more/3.png"])
+    dataset = _dataset(folder)
+
+    labels = [x for split in ("train", "val", "test") for x in _pytorch_labels(dataset, split)]
+
+    assert sorted(labels) == [0, 1]
+
+
+def test_split_folders_that_differ_in_case_are_one_split(tmp_path: Path) -> None:
+    # A case-insensitive disk holds one of the two, so the folders are stood in for.
+    layout = FolderLayout(True, ["cat", "dog"], ["Train", "train", "val"], tmp_path)
+    found = {
+        "Train": ([(tmp_path / "Train" / "1", 0)], ["cat"]),
+        "train": ([(tmp_path / "train" / "2", 0)], ["dog"]),
+    }
+
+    samples = scan_split(tmp_path, "train", layout, lambda folder: found[folder.name])
+
+    assert [(path.name, label) for path, label in samples] == [("1", 0), ("2", 1)]
+
+
+def _unflagged(zipped: Path) -> None:
+    """Clear the UTF-8 flag of every header, as macOS "Compress" writes the names."""
+    data = bytearray(zipped.read_bytes())
+    for signature, offset in ((b"PK\x03\x04", 7), (b"PK\x01\x02", 9)):
+        at = data.find(signature)
+        while at >= 0:
+            data[at + offset] &= ~0x08
+            at = data.find(signature, at + 4)
+    zipped.write_bytes(data)
+
+
+def test_names_in_utf8_without_the_flag_are_read_as_utf8(tmp_path: Path) -> None:
+    folder = _zip(tmp_path, ["caf\u00e9/1.png", "th\u00e9/2.png"])
+    _unflagged(folder / "data.zip")
+
+    root = ensure_extracted(folder)
+
+    assert discover_class_folders(root).class_names == ["caf\u00e9", "th\u00e9"]
+
+
+def test_flagged_names_are_read_as_they_are(tmp_path: Path) -> None:
+    root = ensure_extracted(_zip(tmp_path, ["caf\u00e9/1.png", "dog/2.png"]))
+
+    assert discover_class_folders(root).class_names == ["caf\u00e9", "dog"]
+
+
+def test_names_that_are_no_utf8_keep_the_cp437_reading(tmp_path: Path) -> None:
+    folder = _zip(tmp_path, ["cafQ/1.png", "dog/2.png"])
+    zipped = folder / "data.zip"
+    # 0x82 is ``\u00e9`` in cp437 and no UTF-8 on its own.
+    zipped.write_bytes(zipped.read_bytes().replace(b"cafQ", b"caf\x82"))
+
+    root = ensure_extracted(folder)
+
+    assert discover_class_folders(root).class_names == ["caf\u00e9", "dog"]
+
+
+def test_adding_to_a_folder_reads_the_names_alike(tmp_path: Path) -> None:
+    folder = _zip(tmp_path / "in", ["caf\u00e9/1.png"])
+    _unflagged(folder / "data.zip")
+
+    with zipfile.ZipFile(folder / "data.zip") as archive:
+        safe_extract_zip(archive, tmp_path / "out")
+
+    assert [p.name for p in (tmp_path / "out").iterdir()] == ["caf\u00e9"]

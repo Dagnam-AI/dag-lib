@@ -290,6 +290,8 @@ def test_without_an_input_column_the_features_are_every_column_but_the_target(
     for roles, expected in (
         ({}, [1.0, 7.0, 2.0]),
         ({"a": "feature", "b": "feature"}, [1.0, 2.0]),
+        # No feature role anywhere: a column the analysis set aside still stays out.
+        ({"id": "ignore"}, [1.0, 2.0]),
     ):
         write_sidecar(server_mode, A, root, ["data.csv"], column_roles=roles)
         loader: Any = load_sources(plan(entry)).to_pytorch_loader(num_workers=0, shuffle=False)
