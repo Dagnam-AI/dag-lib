@@ -106,3 +106,20 @@ def test_an_optimizer_state_refusal_names_the_flag(
     report = error_messages.training_state_report(TrainingStateError("Nope.", reason=reason))
     assert report.title == title
     assert report.tries == [(command, note)]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "not_a_design_run",
+        "not_a_platform_run",
+        "design_framework_unsupported",
+        "no_final_model",
+        "final_model_too_large",
+        "design_unavailable",
+    ],
+)
+def test_a_model_that_can_never_be_saved_does_not_say_to_wait(reason: str) -> None:
+    report = error_messages.training_state_report(TrainingStateError("Nope.", reason=reason))
+    assert report.title == "this run's model cannot be saved"
+    assert report.tries == [("dagnam training get <id>", "check the job's current status")]

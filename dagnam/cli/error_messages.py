@@ -41,6 +41,18 @@ _TRAINING_STATE_TITLES: dict[str | None, tuple[str, tuple[str, str]]] = {
         "the workspace's storage is full",
         ("dagnam usage", "see what is used; free some storage, then pause again"),
     ),
+    # ``training save-model`` refusals that no amount of waiting changes.
+    **dict.fromkeys(
+        (
+            "not_a_design_run",
+            "not_a_platform_run",
+            "design_framework_unsupported",
+            "no_final_model",
+            "final_model_too_large",
+            "design_unavailable",
+        ),
+        ("this run's model cannot be saved", _JOB_GET_TRY),
+    ),
     "not_accepting_checkpoints": ("the training job is not accepting checkpoints", _JOB_GET_TRY),
     "job_not_cancellable": ("the training job cannot be cancelled now", _JOB_GET_TRY),
     "job_not_restartable": ("the training job cannot be restarted now", _JOB_GET_TRY),

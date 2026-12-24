@@ -75,6 +75,9 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   `unexpected error (EOFError)`.
 - `dagnam training attach <job> -- python train.py` no longer opens a second local run for the
   script it starts, and no longer says the run's ending was not recorded after it was.
+- `dagnam training save-model` on a run whose model can never be saved (a run on your own
+  machine, for one) says "this run's model cannot be saved" instead of telling you to wait a few
+  minutes and retry.
 - A training script run on macOS or Windows no longer registers one more run, and uploads the
   same log lines again, for every DataLoader worker it starts: `dagnam.training` does nothing
   while a multiprocessing child imports the script a second time.
