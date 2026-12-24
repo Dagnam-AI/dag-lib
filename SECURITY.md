@@ -6,8 +6,8 @@ Security fixes are provided for the current public release line.
 
 | Version | Supported |
 | --- | --- |
-| `0.26.x` | yes |
-| `0.25.x` | yes, until `0.26.0` is released |
+| `0.27.x` | yes |
+| `0.25.x` | yes, until `0.27.0` is released |
 | `< 0.25` | no (please upgrade) |
 
 ## Reporting a Vulnerability

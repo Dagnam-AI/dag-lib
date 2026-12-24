@@ -1,15 +1,15 @@
-# Migrating from dagnam 0.25 to 0.26
+# Migrating from dagnam 0.25 to 0.27
 
-dagnam 0.26 speaks API v2 only. The examples marked `# after` run in the test suite.
+dagnam 0.27 speaks API v2 only. The examples marked `# after` run in the test suite.
 
 ## Who needs to do anything
 
 - **Everyone using 0.25 or older**, once the platform you use serves API v2. Such a platform no
   longer has the old routes, so 0.25 and older get **"not found" errors** (a "dataset not found"
-  for a dataset that is there, for example), with nothing that says to upgrade. From 0.26 on, a
+  for a dataset that is there, for example), with nothing that says to upgrade. From 0.27 on, a
   library that falls behind is told so (`dagnam.ClientTooOldError`).
 - **Anyone whose platform does not serve API v2** (a private deployment not upgraded yet) stays on
-  0.25. 0.26 raises `dagnam.PlatformTooOldError` against it.
+  0.25. 0.27 raises `dagnam.PlatformTooOldError` against it.
 - Scripts that read lists, parse error messages, deploy, train, upload weights or saved object ids
   need code changes. Read the sections below.
 

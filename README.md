@@ -11,7 +11,7 @@ The official Python SDK for Dagnam.AI.
 streams, deployments, projects, code generation, and the Model Hub from scripts,
 notebooks, services, and generated training code.
 
-dagnam 0.26 speaks API v2 only; coming from 0.25 or older, read
+dagnam 0.27 speaks API v2 only; coming from 0.25 or older, read
 [MIGRATING.md](MIGRATING.md). The API is usable today and stays backwards-compatible within a minor
 release line where practical, but the SDK is still marked alpha while the platform API
 continues to mature.
@@ -1048,17 +1048,17 @@ Set by the platform inside training jobs — not intended for manual use:
 ## Compatibility
 
 The SDK talks to the hosted Dagnam API (`https://api.dagnam.ai`), which always
-runs its current version. Use the latest SDK release with it. dagnam 0.26 needs a platform that
+runs its current version. Use the latest SDK release with it. dagnam 0.27 needs a platform that
 serves API v2 and raises `PlatformTooOldError` against one that does not; stay on `dagnam<0.26`
 there.
 
 | dagnam | Platform it needs |
 | --- | --- |
-| `0.26.x` | serves API v2 |
+| `0.27.x` | serves API v2 |
 | `0.25.x` and older | serves API v1 |
 
-Until the hosted platform serves API v2, 0.26 is published only as a release candidate, which
-`pip install dagnam` does not pick up.
+Until the hosted platform serves API v2, the only published releases that speak it are the 0.26.0
+release candidates, which `pip install dagnam` does not pick up.
 
 **The platform is upgraded first, then the SDK is released.** The workload audit
 redacts your rows with the `dagnam-contracts` version this SDK installs, and the

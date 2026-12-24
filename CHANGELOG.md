@@ -7,8 +7,21 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.0] - unreleased
+
+The first final release that speaks API v2 only. There is no final 0.26.0: this release holds
+everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc2.
+
 ### Added
 
+- `dagnam models push`, `dagnam hub publish` and `dagnam hub update` say, when they make a model
+  public or unlisted: "Class names from your data may be downloadable with this model."
+  The docstrings of the matching methods say it too.
+- Hub publishing accepts the `qwen` and `qwen-research` (no commercial use) licences.
+- A Hub report takes the reason `intimate_image`, for an intimate image shared without consent.
+- `dagnam.resume` and `dagnam.restore_checkpoint` take `optimizer_state`, and `dagnam training
+  resume` and `restore` take `--optimizer-state` (`required` or `weights_only`). A TensorFlow run
+  holds no optimizer state in its checkpoints, so it continues only with `weights_only`.
 - `dagnam register` and `dagnam.account.register` send where the sign-up comes from, as the website
   gives it. A sign-up may be refused by country.
 - `dagnam.load_sources(plan)` reads a plan with several named inputs per row. For a table source,
@@ -32,6 +45,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **A Hub report needs details and a good-faith confirmation.** `dagnam.hub.report` and
+  `report_hub_model` on both clients take required `details` and `good_faith` arguments, with no
+  defaults, and `dagnam hub report` takes `--details` and `--good-faith`. The platform refuses a
+  report without them.
 - The last redaction pass of an audit scan reads a system prompt that repeats on every row once, not
   once per row. The output is unchanged.
 - Text hash tokenising writes each row's token ids into the array in one assignment, not one write
@@ -44,55 +61,6 @@ and this project follows [Semantic Versioning](https://semver.org/).
   The digest is unchanged.
 - An audit scan estimates the tokens of a row's messages other than the system prompt only when
   their byte count could take the row over the training budget. Which rows are over it is unchanged.
-
-### Fixed
-
-- A CSV or TSV column that starts with 100 whole numbers and holds a word or a decimal further down
-  loads; it stopped the load before. In a JSON table such a column keeps its decimals; they were cut
-  off without an error.
-- A blank line in a CSV or TSV file is no longer a row of empty values: it is skipped, as the
-  platform skips it. A line of separators alone is still a row. A table with blank lines has fewer
-  rows than before and another train, validation and test split. Do not resume a model trained on
-  such a table with an earlier version, or compare its scores: its new test rows can be rows it was
-  trained on. Train it again. Tables without blank lines are read as before.
-- `to_tensorflow_dataset` on an image folder gives pixels from 0 to 1, as PyTorch and Flax do, where
-  it gave 0 to 255: stop dividing by 255 yourself, and multiply by 255 for a model or a
-  `preprocess_input` that expects 0 to 255. A TensorFlow model trained on an image folder before this
-  release sees other numbers when it is scored or trained further.
-- `to_flax_dataset` on an image folder gives pictures of the height and width asked for, where a size
-  that is not square came out with the two swapped. Code that passed them swapped to get round this
-  must stop. A Flax model trained at such a size sees other inputs when it is scored or trained
-  further; pass the two swapped to score it on inputs like those it was trained on.
-- A finite but absurd cost or latency, beyond 1e12 USD or 1e12 milliseconds for one call with
-  either sign, now makes its row malformed. Such values could put `Infinity` in
-  `scan-report.json`, which is not valid JSON.
-- A `--price-table` holding a price that is negative, NaN, infinite or too large for a float is now
-  refused as a bad price table. A negative or non-finite price used to be accepted, and an integer
-  too large for a float ended the scan with an unexplained error. A boolean cached-input price,
-  accepted before as 1 or 0, is refused too.
-
-## [0.26.0] - unreleased
-
-The first final release that speaks API v2 only. It holds everything in 0.26.0rc1 and 0.26.0rc2
-below, and these changes made after 0.26.0rc2.
-
-### Added
-
-- `dagnam models push`, `dagnam hub publish` and `dagnam hub update` say, when they make a model
-  public or unlisted: "Class names from your data may be downloadable with this model."
-  The docstrings of the matching methods say it too.
-- Hub publishing accepts the `qwen` and `qwen-research` (no commercial use) licences.
-- A Hub report takes the reason `intimate_image`, for an intimate image shared without consent.
-- `dagnam.resume` and `dagnam.restore_checkpoint` take `optimizer_state`, and `dagnam training
-  resume` and `restore` take `--optimizer-state` (`required` or `weights_only`). A TensorFlow run
-  holds no optimizer state in its checkpoints, so it continues only with `weights_only`.
-
-### Changed
-
-- **A Hub report needs details and a good-faith confirmation.** `dagnam.hub.report` and
-  `report_hub_model` on both clients take required `details` and `good_faith` arguments, with no
-  defaults, and `dagnam hub report` takes `--details` and `--good-faith`. The platform refuses a
-  report without them.
 
 ### Fixed
 
@@ -155,6 +123,29 @@ below, and these changes made after 0.26.0rc2.
   numbering the classes by the declared column values. A built-in dataset stored as class folders
   takes its class names from those folders. With a `label_map`, a class list that differs from the
   folders, or that does not hold one name per class, is now refused.
+- A CSV or TSV column that starts with 100 whole numbers and holds a word or a decimal further down
+  loads; it stopped the load before. In a JSON table such a column keeps its decimals; they were cut
+  off without an error.
+- A blank line in a CSV or TSV file is no longer a row of empty values: it is skipped, as the
+  platform skips it. A line of separators alone is still a row. A table with blank lines has fewer
+  rows than before and another train, validation and test split. Do not resume a model trained on
+  such a table with an earlier version, or compare its scores: its new test rows can be rows it was
+  trained on. Train it again. Tables without blank lines are read as before.
+- `to_tensorflow_dataset` on an image folder gives pixels from 0 to 1, as PyTorch and Flax do, where
+  it gave 0 to 255: stop dividing by 255 yourself, and multiply by 255 for a model or a
+  `preprocess_input` that expects 0 to 255. A TensorFlow model trained on an image folder before this
+  release sees other numbers when it is scored or trained further.
+- `to_flax_dataset` on an image folder gives pictures of the height and width asked for, where a size
+  that is not square came out with the two swapped. Code that passed them swapped to get round this
+  must stop. A Flax model trained at such a size sees other inputs when it is scored or trained
+  further; pass the two swapped to score it on inputs like those it was trained on.
+- A finite but absurd cost or latency, beyond 1e12 USD or 1e12 milliseconds for one call with
+  either sign, now makes its row malformed. Such values could put `Infinity` in
+  `scan-report.json`, which is not valid JSON.
+- A `--price-table` holding a price that is negative, NaN, infinite or too large for a float is now
+  refused as a bad price table. A negative or non-finite price used to be accepted, and an integer
+  too large for a float ended the scan with an unexplained error. A boolean cached-input price,
+  accepted before as 1 or 0, is refused too.
 
 ### Security
 
