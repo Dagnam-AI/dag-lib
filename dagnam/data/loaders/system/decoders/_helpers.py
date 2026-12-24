@@ -160,7 +160,7 @@ def unpack_tar_once(tarball: Path, destination: Path) -> Path:
 def to_rgb(image: Image.Image) -> Image.Image:
     """``image`` as 8-bit RGB: the one conversion of every picture loader.
 
-    16-bit grey keeps its high byte. ``convert`` alone clips it to white, and clips 32-bit and
+    Grey of more than 8 bits keeps its highest 8. ``convert`` alone clips it to white, and clips 32-bit and
     floating-point pictures (Pillow's ``I`` and ``F``) the same way, so those two are refused.
     The platform's serving and evaluation scripts scale 16-bit grey alike.
 
@@ -173,7 +173,10 @@ def to_rgb(image: Image.Image) -> Image.Image:
             "Save it with 8 or 16 bits per channel."
         )
     if image.mode.startswith("I;16"):
-        image = Image.fromarray((np.asarray(image) >> 8).astype(np.uint8))
+        # A TIFF may hold 12 bits in this mode (0..4095), which a shift by 8 would leave nearly black.
+        tags = cast("dict[int, tuple[int, ...]]", getattr(image, "tag_v2", {}))
+        bits = tags.get(258, (16,))[0]  # BitsPerSample
+        image = Image.fromarray((np.asarray(image) >> (bits - 8)).astype(np.uint8))
     return image.convert("RGB")
 
 

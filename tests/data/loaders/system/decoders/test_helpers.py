@@ -8,6 +8,7 @@ ceiling. The tar/extension helpers are exercised via the decoder tests.
 from __future__ import annotations
 
 from pathlib import Path
+import struct
 
 import numpy as np
 from PIL import Image
@@ -120,3 +121,20 @@ def test_read_rgb_refuses_values_it_would_clip(tmp_path: Path, kind: type) -> No
 
     with pytest.raises(DecodeError, match="32-bit or floating-point"):
         read_rgb(path)
+
+
+def test_read_rgb_scales_twelve_bit_grey_by_its_own_depth(tmp_path: Path) -> None:
+    # Pillow writes no 12-bit TIFF, and opens one in its 16-bit mode with values 0..4095.
+    tags = [(256, 3, 2), (257, 3, 1), (258, 3, 12), (259, 3, 1), (262, 3, 1)]
+    tags += [(273, 4, 0), (278, 3, 1), (279, 4, 3)]
+    start = 8 + 2 + 12 * len(tags) + 4
+    entries = b"".join(
+        struct.pack("<HHII", tag, kind, 1, start if tag == 273 else value)
+        for tag, kind, value in tags
+    )
+    head = b"II*\0" + struct.pack("<IH", 8, len(tags))
+    path = tmp_path / "a.tif"
+    # Two samples of 4095, white.
+    path.write_bytes(head + entries + struct.pack("<I", 0) + b"\xff\xff\xff")
+
+    assert read_rgb(path).tolist() == [[[255, 255, 255]] * 2]
