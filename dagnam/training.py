@@ -19,6 +19,7 @@ from __future__ import annotations
 import atexit
 import datetime
 import json
+import multiprocessing
 import os
 import sys
 import threading
@@ -131,8 +132,20 @@ def _close_file() -> None:
     _file = None
 
 
+def _reimporting() -> bool:
+    """True while a multiprocessing child imports the parent's main module again.
+
+    A ``spawn`` or ``forkserver`` child (a DataLoader worker on macOS or Windows) runs the
+    script's module level a second time, and ``multiprocessing.parent_process()`` is not set
+    yet then. ``_inheriting`` is what CPython itself reads to know it is there.
+    """
+    return bool(getattr(multiprocessing.current_process(), "_inheriting", False))
+
+
 def _write_event(event: dict[str, Any]) -> None:
     """Serialize *event* as a JSON line, write it, and flush."""
+    if _reimporting():
+        return
     try:
         if _schema_version is not None and "schema_version" not in event:
             event = {**event, "schema_version": _schema_version}
@@ -451,6 +464,8 @@ def init(
         raise ValueError("mode must be 'auto' or 'off'")
     _project_id = os.environ.get("DAGNAM_PROJECT_ID") or project_id
     _schema_version = SCHEMA_VERSION
+    if _reimporting():
+        return
     _get_file()
     if mode == "auto" and _online_context():
         _start_uploader(_project_id, framework, name or _generated_name())

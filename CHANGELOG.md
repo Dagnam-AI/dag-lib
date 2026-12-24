@@ -67,6 +67,9 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 ### Fixed
 
+- A training script run on macOS or Windows no longer registers one more run, and uploads the
+  same log lines again, for every DataLoader worker it starts: `dagnam.training` does nothing
+  while a multiprocessing child imports the script a second time.
 - A class-folder archive is read as the platform counted it at upload. Hidden files and folders and
   `__MACOSX` are not read. A class folder is a folder that holds, directly inside it, a file the
   loader reads; any other folder is left out. A folder named `train`, `val`, `validation`, `test`
