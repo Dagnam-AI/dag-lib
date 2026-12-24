@@ -68,6 +68,11 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   `__MACOSX` are not extracted; a class folder named `train`, `val`, `validation`, `test` or `dev`
   is a class unless it holds class folders; split folders are found in any case (`Train/`); and a
   class has one number in every split, also where a split lacks a class.
+- **A GIF picture folder could not be read in PyTorch, nor a WEBP one in TensorFlow.** The PyTorch
+  loader reads GIF, and the TensorFlow loader decodes the files itself: it reads the pictures
+  directly in each class folder (not in folders below it), shuffles all of them and leaves out TIFF,
+  which it cannot decode. A TensorFlow or Flax folder or split with no picture now raises
+  `ValueError` where Flax returned no batch.
 - A license inherited from a base model with no public page is no longer answered with the page's
   own `LICENSE`: the CLI says the terms cannot be shown and prints no accept command.
   `LicenseAcceptanceRequiredError` has a new `inherited` flag.

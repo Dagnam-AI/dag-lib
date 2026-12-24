@@ -27,20 +27,21 @@ pytest.importorskip("torchvision")
 PIL = pytest.importorskip("PIL.Image")
 
 
-def _png() -> bytes:
+def _picture(name: str) -> bytes:
+    """A real picture of the type ``name`` says; decoders read the bytes, not the name."""
     out = io.BytesIO()
-    PIL.new("RGB", (4, 4)).save(out, "PNG")
+    suffix = Path(name).suffix[1:].upper()
+    PIL.new("RGB", (4, 4)).save(out, suffix if suffix in {"GIF", "WEBP", "TIFF"} else "PNG")
     return out.getvalue()
 
 
 def _zip(folder: Path, members: Iterable[str]) -> Path:
     """An archive of ``members``; what a tool adds beside the real files holds no picture."""
-    png = _png()
     folder.mkdir(exist_ok=True)
     with zipfile.ZipFile(folder / "data.zip", "w") as archive:
         for name in members:
             junk = name.startswith("__MACOSX") or "/." in f"/{name}"
-            archive.writestr(name, b"junk" if junk or name.endswith("/") else png)
+            archive.writestr(name, b"junk" if junk or name.endswith("/") else _picture(name))
     return folder
 
 
@@ -116,7 +117,7 @@ def test_hidden_names_and_macos_copies_are_no_classes_and_no_pictures(
 
 
 def test_a_tar_is_extracted_without_them_too(tmp_path: Path) -> None:
-    png = _png()
+    png = _picture("x.png")
     with tarfile.open(tmp_path / "data.tar", "w") as archive:
         for name in ["./cat/1.png", "./cat/._1.png", "./__MACOSX/cat/._1.png", "./.x/2.png"]:
             member = tarfile.TarInfo(name)
@@ -213,3 +214,34 @@ def test_the_audio_pytorch_loader_numbers_alike(tmp_path: Path) -> None:
 def test_a_table_in_a_hidden_folder_is_not_the_table(tmp_path: Path) -> None:
     folder = _zip(tmp_path, ["pets/data.csv", "pets/.x/other.csv", ".old/data.csv"])
     assert root_table(folder) == folder / "_extracted" / "pets" / "data.csv"
+
+
+# The platform counts these; a run that reads none of them has no sample on the paid machine.
+@pytest.mark.parametrize("labels", [_pytorch_labels, _tensorflow_labels, _flax_labels])
+@pytest.mark.parametrize("folder", ["", "train/"])
+@pytest.mark.parametrize("suffix", ["gif", "webp", "bmp", "jpeg"])
+def test_every_picture_type_the_platform_counts_is_read(
+    tmp_path: Path,
+    labels: Callable[[DagnamDataset, str], list[int]],
+    folder: str,
+    suffix: str,
+) -> None:
+    data = _zip(tmp_path, [f"{folder}cat/a.{suffix}", f"{folder}dog/b.{suffix}"])
+
+    assert labels(_dataset(data), "train") == [0, 1]
+
+
+def test_tensorflow_leaves_out_a_tiff_it_cannot_decode(tmp_path: Path) -> None:
+    data = _zip(tmp_path, ["cat/a.png", "cat/b.tiff", "dog/c.png"])
+
+    assert _tensorflow_labels(_dataset(data), "train") == [0, 1]
+
+
+@pytest.mark.parametrize("labels", [_tensorflow_labels, _flax_labels])
+def test_a_split_folder_with_no_picture_is_an_error(
+    tmp_path: Path, labels: Callable[[DagnamDataset, str], list[int]]
+) -> None:
+    data = _zip(tmp_path, ["train/cat/a.png", "val/cat/notes.txt"])
+
+    with pytest.raises(ValueError, match="No images"):
+        labels(_dataset(data), "val")
