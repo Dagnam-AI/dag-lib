@@ -208,6 +208,9 @@ def test_the_audio_pytorch_loader_numbers_alike(tmp_path: Path) -> None:
     for name in ("train/no/1.wav", "train/yes/2.wav", "test/yes/3.wav"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         soundfile.write(root / name, np.zeros(1600, dtype=np.float32), 16000)
+    # A folder of pictures is no class of sound, so it takes no number.
+    (root / "train/covers").mkdir()
+    (root / "train/covers/1.png").write_bytes(_picture("1.png"))
     (root / ".dagnam-complete").touch()
     from dagnam.data.loaders.audio.transforms import create_pytorch_loader
 

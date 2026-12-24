@@ -11,15 +11,8 @@ import numpy as np
 import numpy.typing as npt
 
 from dagnam._types import SupportsNumpy, TensorflowDataset
-from dagnam.data.loaders.archive import ensure_extracted
-from dagnam.data.loaders.audio.dataset import AudioFolderDataset, collect_audio_files
+from dagnam.data.loaders.audio.dataset import AudioFolderDataset
 from dagnam.data.loaders.audio.io import collect_audio_samples, load_waveform_py
-from dagnam.data.loaders.media import (
-    discover_class_folders,
-    renumber,
-    resolve_split_dir,
-    select_split_indices,
-)
 from dagnam.data.loaders.torch_utils import should_pin_memory
 
 if TYPE_CHECKING:
@@ -153,7 +146,7 @@ def create_pytorch_loader(
         ImportError: If torch or torchaudio is not installed.
     """
     try:
-        from torch.utils.data import DataLoader, Subset
+        from torch.utils.data import DataLoader
     except ImportError:
         raise ImportError(
             "PyTorch is required for audio loading. Install with: pip install dagnam[audio]"
@@ -184,27 +177,10 @@ def create_pytorch_loader(
                 sample_rate = _int_setting(audio_cfg.get("sample_rate"), 16000)
                 n_mels = _int_setting(audio_cfg.get("n_mels"), n_mels)
 
-    unsplit = False  # pooled samples are already the split
-    if samples is not None:
-        files = [path for path, _ in samples]
-        labels = [label for _, label in samples]
-    else:
-        # Ensure archives are extracted
-        data_root = ensure_extracted(dagnam_ds.data_dir)
-
-        # Discover folder layout
-        layout = discover_class_folders(data_root)
-        unsplit = not layout.has_explicit_splits
-
-        # Build the dataset
-        if layout.has_explicit_splits:
-            split_dir = resolve_split_dir(data_root, split, layout.splits)
-            files, labels, here = collect_audio_files(split_dir)
-            numbered = renumber(zip(files, labels, strict=True), here, layout.class_names)
-            files = [path for path, _ in numbered]
-            labels = [label for _, label in numbered]
-        else:
-            files, labels, _class_names = collect_audio_files(data_root)
+    if samples is None:
+        samples, _class_names = collect_audio_samples(dagnam_ds, split, val_ratio, test_ratio, seed)
+    files = [path for path, _ in samples]
+    labels = [label for _, label in samples]
 
     dataset: object = AudioFolderDataset(
         file_paths=files,
@@ -218,18 +194,6 @@ def create_pytorch_loader(
         spectrogram_transform=spectrogram_transform,
         target_transform=target_transform,
     )
-
-    # Apply deterministic split if unsplit
-    if unsplit:
-        n = len(dataset)
-        indices = select_split_indices(
-            n,
-            split,
-            val_ratio=val_ratio,
-            test_ratio=test_ratio,
-            seed=seed,
-        )
-        dataset = cast("Dataset[object]", Subset(cast("Dataset[object]", dataset), indices))
 
     loader = DataLoader(
         cast("Dataset[object]", dataset),
