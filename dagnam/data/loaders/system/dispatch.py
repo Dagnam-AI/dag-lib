@@ -233,7 +233,7 @@ def load_system_dataset(
     column_roles = cast("dict[str, str]", raw_roles if isinstance(raw_roles, dict) else {})
     resolved_binding = cast("dict[str, Any]", binding or {})
     if descriptor_format == "text":
-        layout = _text_layout_for_binding(layout, meta, resolved_binding)
+        layout = _text_layout_for_binding(layout, resolved_binding)
 
     decoder = get_decoder(descriptor_format)
     artifact = _artifact_dir(meta)
@@ -256,7 +256,6 @@ def load_system_dataset(
 
 def _text_layout_for_binding(
     layout: dict[str, object],
-    meta: JsonObject,
     binding: dict[str, Any],
 ) -> dict[str, object]:
     raw_text = layout.get("text")
@@ -268,8 +267,8 @@ def _text_layout_for_binding(
         and self_supervised.get("kind") == "next_token"
         and self_supervised.get("where") == "loader"
     )
-    task_hint = meta.get("task_type_hint") or meta.get("task_type")
-    if not is_next_token or task_hint != "language_modeling":
+    # The binding says it: the served metadata carries no task hint.
+    if not is_next_token:
         return layout
 
     text_spec = dict(cast("dict[str, Any]", raw_text))

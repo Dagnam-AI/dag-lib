@@ -67,6 +67,9 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 ### Fixed
 
+- Language modelling on a built-in text corpus (WikiText-2) loads again: the loader builds the
+  next-token sequences when the data plan asks for them, instead of failing with
+  `TypeError: len() of unsized object`.
 - A training script run on macOS or Windows no longer registers one more run, and uploads the
   same log lines again, for every DataLoader worker it starts: `dagnam.training` does nothing
   while a multiprocessing child imports the script a second time.
