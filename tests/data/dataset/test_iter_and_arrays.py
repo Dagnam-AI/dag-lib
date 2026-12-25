@@ -216,3 +216,37 @@ class TestFindDataFile:
         (tmp_path / "data.json").write_text(json.dumps([{"a": 1}]))
         ds = DagnamDataset(_meta(fmt="json"), tmp_path)
         assert ds.find_data_file().name == "data.json"
+
+
+class TestGapsWithoutADataPlan:
+    """A dataset's own loaders refuse the cells a data plan refuses."""
+
+    @staticmethod
+    def _dataset(tmp_path: Path, rows: str) -> DagnamDataset:
+        (tmp_path / "data.csv").write_text(f"a,label\n{rows}", encoding="utf-8")
+        return DagnamDataset(_meta(filename="data.csv"), tmp_path)
+
+    @pytest.mark.parametrize(
+        ("rows", "said"),
+        [
+            ("1,cat\n,dog\n", "input column 'a' has missing or infinite values, first at row 2"),
+            ("1,cat\n2,\n", "target column 'label' has an empty class label, first at row 2"),
+        ],
+        ids=["number", "label"],
+    )
+    @pytest.mark.parametrize(
+        ("module", "method"),
+        [
+            (None, "to_arrays"),
+            ("torch", "to_pytorch_loader"),
+            ("tensorflow", "to_tensorflow_dataset"),
+            ("jax", "to_flax_dataset"),
+        ],
+    )
+    def test_a_gap_is_refused(
+        self, tmp_path: Path, module: str | None, method: str, rows: str, said: str
+    ) -> None:
+        if module:
+            pytest.importorskip(module)
+        with pytest.raises(ValueError, match=said):
+            getattr(self._dataset(tmp_path, rows), method)()

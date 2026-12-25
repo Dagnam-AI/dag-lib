@@ -47,6 +47,52 @@ class TestEncodeLabelSeries:
         assert codes[0] == codes[2]
 
 
+class TestGapsAreRefused:
+    @pytest.mark.parametrize("gap", [None, ""])
+    def test_an_empty_label_without_class_names_names_its_column_and_first_row(
+        self, gap: str | None
+    ) -> None:
+        series = pl.Series("kind", ["cat", gap, gap])
+        with pytest.raises(
+            ValueError, match="target column 'kind' has an empty class label, first at row 2"
+        ):
+            encode_label_series(series, None)
+
+    @pytest.mark.parametrize("gap", [None, float("inf"), float("nan")])
+    def test_a_gap_in_a_numeric_target_is_refused(self, gap: float | None) -> None:
+        with pytest.raises(
+            ValueError, match="target column 'y' has missing or infinite values, first at row 2"
+        ):
+            encode_target_series(
+                pl.Series("y", [1.0, gap], dtype=pl.Float64),
+                None,
+                {"target_transform": {"kind": "numeric"}},
+            )
+
+    def test_an_empty_label_is_refused_even_when_a_class_is_named_none(self) -> None:
+        with pytest.raises(ValueError, match="empty class label, first at row 2"):
+            encode_label_series(pl.Series("kind", ["Mild", None]), ["None", "Mild"])
+
+    def test_a_column_of_words_is_left_out_and_not_refused(self) -> None:
+        frame = pl.DataFrame({"a": [1.0, 2.0], "note": ["NA", "red"], "code": ["7", "8"]})
+        assert materialize_feature_matrix(frame, ["a", "note", "code"]).shape == (2, 1)
+
+    @pytest.mark.parametrize("cells", [["5", "n/a"], [None, None]])
+    def test_a_column_that_is_text_only_for_its_gaps_is_refused(
+        self, cells: list[str | None]
+    ) -> None:
+        frame = pl.DataFrame({"a": [1.0, 2.0], "b": pl.Series(cells, dtype=pl.String)})
+        with pytest.raises(ValueError, match="input column 'b' has missing or infinite values"):
+            materialize_feature_matrix(frame, ["a", "b"])
+
+    def test_the_first_row_with_a_gap_is_the_one_named(self) -> None:
+        frame = pl.DataFrame({"a": [1.0, 2.0, None], "b": [1.0, None, 3.0]})
+        with pytest.raises(
+            ValueError, match="input column 'b' has missing or infinite values, first at row 2"
+        ):
+            materialize_feature_matrix(frame, ["a", "b"])
+
+
 class TestMaterializeFeatureMatrixTokenizeBinding:
     """The tokenize branch's rejection paths.
 

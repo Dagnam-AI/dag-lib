@@ -172,6 +172,39 @@ def test_a_missing_or_infinite_number_target_is_refused_with_one_input(
         load_sources(plan(entry))
 
 
+def test_an_empty_class_label_is_refused_without_a_label_map_or_class_list(
+    server_mode: Path,
+) -> None:
+    _table(server_mode, A, "x,label\n1,cat\n2,\n")
+    entry = source(0, A, split=ALL_TRAIN, label_map={})
+    with pytest.raises(
+        DataPlanError, match="target column 'label' has an empty class label, first at row 2"
+    ):
+        load_sources(plan(entry))
+
+
+@pytest.mark.parametrize("cell", ["", '""'])
+def test_an_empty_class_label_is_not_the_class_named_none(server_mode: Path, cell: str) -> None:
+    _table(server_mode, A, f"x,label\n1,Mild\n2,{cell}\n")
+    entry = source(0, A, split=ALL_TRAIN, label_map={"None": 0, "Mild": 1})
+    with pytest.raises(
+        DataPlanError, match="target column 'label' has an empty class label, first at row 2"
+    ):
+        load_sources(plan(entry))
+
+
+@pytest.mark.parametrize("cell", ["NA", ""])
+def test_an_unbound_column_of_gapped_numbers_is_refused_not_dropped(
+    server_mode: Path, cell: str
+) -> None:
+    other = "" if cell == "" else "7"
+    _table(server_mode, A, f"a,b,label\n1,{cell},cat\n3,{other},dog\n")
+    with pytest.raises(
+        DataPlanError, match="input column 'b' has missing or infinite values, first at row 1"
+    ):
+        load_sources(_pooled(None))
+
+
 TOKENS: dict[str, object] = {
     "kind": "tokenize",
     "params": {"vocab_size": 50, "sequence_length": 2},
@@ -199,8 +232,15 @@ def test_sources_that_tokenize_differently_are_refused(server_mode: Path, member
 
 @pytest.mark.parametrize(
     ("first", "second"),
-    [(TOKENS, TOKENS), ({"kind": "tokenize"}, {"kind": "tokenize", "params": {}})],
-    ids=["the same sizes", "none written"],
+    [
+        (TOKENS, TOKENS),
+        ({"kind": "tokenize"}, {"kind": "tokenize", "params": {}}),
+        (
+            {"kind": "tokenize"},
+            {"kind": "tokenize", "params": {"vocab_size": 20000, "sequence_length": 200}},
+        ),
+    ],
+    ids=["the same sizes", "none written", "the defaults written out"],
 )
 def test_sources_that_tokenize_alike_pool(
     server_mode: Path, first: dict[str, object], second: dict[str, object]

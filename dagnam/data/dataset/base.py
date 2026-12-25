@@ -20,7 +20,7 @@ from dagnam._types import (
 )
 from dagnam.data._polars_utils import (
     encode_label_series,
-    numeric_columns,
+    numeric_features,
     pad_sequences,
     tokenize_text,
 )
@@ -416,8 +416,7 @@ class DagnamDataset(
         label_col = self.detect_label_column(df)
         labels = self._encode_label_values(df[label_col])
         feature_cols = [col for col in df.columns if col != label_col]
-        numeric_cols = numeric_columns(df, feature_cols)
-        features = df.select(numeric_cols).to_numpy()
+        features = numeric_features(df, feature_cols)
 
         indices = self.indices_for_split(
             df.height,

@@ -66,6 +66,13 @@ def test_each_input_gets_its_own_array_from_its_own_columns() -> None:
     assert arrays["text"].tolist() == expected.tolist()
 
 
+def test_an_empty_text_cell_of_a_named_input_has_no_tokens() -> None:
+    frame = FRAME.with_columns(pl.Series("caption", ["red", None, "None"]))
+    empty, word = input_arrays(_ports(), frame)["text"].tolist()[1:]
+    assert empty == [0, 0, 0, 0]
+    assert word[0] != 0
+
+
 def test_number_columns_keep_the_plans_order_not_the_tables() -> None:
     swapped = {"numbers": {**NUMBERS, "columns": ["weight", "price"]}, "text": TEXT}
     arrays = input_arrays(_ports(swapped), FRAME)

@@ -249,9 +249,9 @@ the same plan selects the same rows every time. A plan that cannot be honoured e
 - a dataset with its own splits takes no shares (a built-in train and test dataset may have a
   validation share cut from train), and its `eval_holdout` or `eval` split is validation, never test;
 - no row is in two splits, and a split that was asked for and has no rows is an error;
-- an empty or infinite number cell, in an input or a numeric target, is an error that names the
-  column (an empty text cell just has no tokens), and pooled text sources must have the same
-  `vocab_size` and `sequence_length`;
+- an empty or infinite number cell, in an input or a numeric target, and an empty class label are
+  errors that name the column (an empty text cell just has no tokens), and pooled text sources must
+  have the same `vocab_size` and `sequence_length`;
 - tables pool when they have the same numeric feature columns in the same order, or when every source
   binds its input column.
 

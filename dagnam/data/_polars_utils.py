@@ -16,6 +16,76 @@ if TYPE_CHECKING:
     import polars as pl
 
 
+class GapError(ValueError):
+    """An empty number cell or class label: nothing is trained on it."""
+
+
+#: What a cell of a number column says when it holds no number.
+_MISSING = frozenset({"", "na", "n/a", "nan", "null", "none", "?"})
+
+
+def require_labels(series: pl.Series) -> None:
+    """Refuse an empty class label: it would train as a class, maybe one named ``None``."""
+    for row, value in enumerate(series.to_list(), 1):
+        if value is None or value == "":
+            raise GapError(
+                f"target column {series.name!r} has an empty class label, first at row {row}."
+            )
+
+
+def _number_gap(role: str, column: str, row: int) -> GapError:
+    return GapError(
+        f"{role} column {column!r} has missing or infinite values, first at row {row + 1}."
+    )
+
+
+def _require_finite(role: str, columns: Sequence[str], values: npt.NDArray[np.generic]) -> None:
+    """Refuse a gap: an empty number cell comes out as NaN, which would ruin loss and weights.
+
+    ``values`` has one row per table row and one column per name in ``columns``.
+    """
+    if (gaps := np.argwhere(~np.isfinite(values))).size:
+        row, column = cast("list[int]", gaps[0].tolist())  # the first row with a gap
+        raise _number_gap(role, columns[column], row)
+
+
+def _gap_in_numbers(series: pl.Series) -> int | None:
+    """The first gap of a column read as text only because of its gaps, or holding nothing.
+
+    ``None`` for a column with any word in it, and for one with no gap.
+    """
+    if str(series.dtype) not in ("String", "Null"):
+        return None
+    first: int | None = None
+    for row, value in enumerate(series.to_list()):
+        text = "" if value is None else str(value).strip().lower()
+        if text in _MISSING:
+            first = row if first is None else first
+            continue
+        try:
+            float(text)
+        except ValueError:
+            return None
+    return first
+
+
+def numeric_features(
+    df: pl.DataFrame, candidates: list[str], dtype: type[np.float32] | None = None
+) -> npt.NDArray[np.generic]:
+    """The number columns among ``candidates`` as one matrix, with no gap in it.
+
+    A column of words is left out. A number column with a gap is refused, also one that
+    was read as text because of it (``NA``), and so is a column with no value at all.
+    """
+    numeric = numeric_columns(df, candidates)
+    for name in candidates:
+        if name not in numeric and (row := _gap_in_numbers(df[name])) is not None:
+            raise _number_gap("input", name, row)
+    values = np.asarray(df.select(numeric).to_numpy(), dtype=dtype)
+    _require_finite("input", numeric, values)
+    return values
+
+
 def factorize(series: pl.Series) -> npt.NDArray[np.int64]:
     """Encode a Series to integer codes in first-seen order.
 
@@ -37,6 +107,16 @@ def _positive_int(value: object, default: int) -> int:
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
     return default
+
+
+def tokenize_sizes(transform: dict[str, object]) -> tuple[int, int]:
+    """The ``(vocab_size, sequence_length)`` a tokenize transform really tokenizes with."""
+    raw = transform.get("params")
+    params = cast("dict[str, object]", raw) if isinstance(raw, dict) else {}
+    return (
+        _positive_int(params.get("vocab_size"), 20000),
+        _positive_int(params.get("sequence_length"), 200),
+    )
 
 
 def tokenize_text(
@@ -86,6 +166,7 @@ def encode_text(texts: Sequence[object], vocab: int, length: int) -> npt.NDArray
     characters as written, its id is ``crc32(utf-8 token) % (vocab - 1) + 1``,
     0 pads, and each row is cut or padded to ``length``. ``vocab`` and ``length``
     are the model's vocabulary size and input length. Returns ``(rows, length)``.
+    A missing text (``None``) has no tokens: its row is all padding.
     """
     if isinstance(texts, str):
         raise TypeError("texts must be a list of strings, not one string")
@@ -113,10 +194,7 @@ def materialize_feature_matrix(
             raise ValueError(
                 f"tokenize binding input_column {input_column!r} is not assigned an input role"
             )
-        raw_params = raw_transform.get("params")
-        params = raw_params if isinstance(raw_params, dict) else {}
-        sequence_length = _positive_int(params.get("sequence_length"), 200)
-        vocab_size = _positive_int(params.get("vocab_size"), 20000)
+        vocab_size, sequence_length = tokenize_sizes(cast("dict[str, object]", raw_transform))
         return tokenize_text(
             df[input_column].to_list(),
             maxlen=sequence_length,
@@ -132,13 +210,13 @@ def materialize_feature_matrix(
     ):
         raise ValueError("A picture column of a table is read by dagnam.load_sources(plan) only.")
 
-    numeric = numeric_columns(df, candidates)
-    if not numeric:
+    matrix = numeric_features(df, candidates, np.float32)
+    if not matrix.shape[1]:
         raise ValueError(
             "No numeric feature columns were selected and the binding has no supported "
             "input transform"
         )
-    return np.asarray(df.select(numeric).to_numpy(), dtype=np.float32)
+    return matrix
 
 
 def encode_label_series(series: pl.Series, class_names: list[str] | None) -> npt.NDArray[np.int64]:
@@ -153,8 +231,9 @@ def encode_label_series(series: pl.Series, class_names: list[str] | None) -> npt
 
     Raises:
         ValueError: a label value is absent from ``class_names`` (message names
-            the offending value and the known classes).
+            the offending value and the known classes), or a label is empty.
     """
+    require_labels(series)
     if not class_names:
         return factorize(series)
     mapping: dict[str, int] = {name: idx for idx, name in enumerate(class_names)}
@@ -212,7 +291,9 @@ def encode_target_series(
     raw_transform = binding.get("target_transform") if binding is not None else None
     if isinstance(raw_transform, dict):
         if raw_transform.get("kind") == "numeric":
-            return np.asarray(series.to_numpy(), dtype=np.float32).reshape(-1, 1)
+            values = np.asarray(series.to_numpy(), dtype=np.float32).reshape(-1, 1)
+            _require_finite("target", [series.name], values)
+            return values
         params = raw_transform.get("params")
         classes = params.get("classes") if isinstance(params, dict) else None
         if isinstance(classes, list) and classes:

@@ -45,10 +45,18 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 ### Changed
 
+- **A dataset's own loaders stop on gaps too.** `to_pytorch_loader`, `to_tensorflow_dataset`,
+  `to_flax_dataset` and `to_arrays` of a CSV, TSV, JSON or JSONL dataset raise `ValueError` for an
+  empty or infinite number cell, and for an empty class label, naming the column and the first such
+  row anywhere in the table. They used to give NaN, or a class of its own.
 - **`dagnam.load_sources` stops on data it used to train on.** An empty or infinite number cell, in
   the input or the target of a source with one input, raises `DataPlanError` naming the column and
-  the first such row; it used to reach the model as NaN. Pooled text sources with different
-  `vocab_size` or `sequence_length` are refused. An empty text cell now has no tokens, also with
+  the first such row anywhere in the table, also in rows no part takes; it used to reach the model
+  as NaN. An empty class label is refused the same way; it used to become a class, or the class
+  named "None". A number column that was read as text because of its gaps (`NA`), or a column with
+  no value at all, is refused too, where it used to be left out of the input without a word. Pooled
+  text sources with different `vocab_size` or `sequence_length` are refused. An empty text cell now
+  has no tokens, also with
   named inputs and in `dagnam.encode_text`; it used to be read as the word "None", so train a model
   on such data again.
 - **A Hub report needs details and a good-faith confirmation.** `dagnam.hub.report` and

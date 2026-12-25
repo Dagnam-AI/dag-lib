@@ -19,9 +19,12 @@ import numpy.typing as npt
 from dagnam._core.exceptions import DataPlanError
 from dagnam._types import IndexedDataset
 from dagnam.data._polars_utils import (
+    GapError,
     encode_target_series,
     materialize_feature_matrix,
     numeric_columns,
+    require_labels,
+    tokenize_sizes,
 )
 from dagnam.data.assign import in_range, part, units
 from dagnam.data.class_list import native_class_names
@@ -78,7 +81,10 @@ def load_sources(plan: Mapping[str, object]) -> DataPool:
     for source in sources:
         _require_label_map(source, pooled=len(sources) > 1)
         dataset = load_dataset(source.dataset_id, version=source.version, binding=source.binding)
-        loaded.append(_load(source, dataset, columns))
+        try:
+            loaded.append(_load(source, dataset, columns))
+        except GapError as exc:
+            raise DataPlanError(f"Source {source.position}: {exc}") from exc
     # A table of pictures is served as a built-in dataset is, but is not stored as one, and the
     # two need not agree on channels: they do not pool either.
     if len({(item.kind, item.pictures is None) for item in loaded}) > 1:
@@ -108,12 +114,11 @@ def _require_same_tokenizing(sources: Sequence[PlanSource]) -> None:
 
     Named inputs are already held to this by ``parse_plan``; a source with one input is not.
     """
-    sizes: list[tuple[object, object]] = []
-    for source in sources:
-        transform = cast("dict[str, object]", source.binding.get("input_transform") or {})
-        if not source.inputs and transform.get("kind") == "tokenize":
-            params = cast("dict[str, object]", transform.get("params") or {})
-            sizes.append((params.get("vocab_size"), params.get("sequence_length")))
+    # A source with named inputs has no ``input_transform``.
+    transforms = [
+        cast("dict[str, object]", source.binding.get("input_transform") or {}) for source in sources
+    ]
+    sizes = [tokenize_sizes(one) for one in transforms if one.get("kind") == "tokenize"]
     if any(other != sizes[0] for other in sizes):
         raise DataPlanError(
             "Data plan: every source must tokenize its input with the same vocab_size "
@@ -207,11 +212,10 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
             df[target], dataset.class_names, source.binding
         )
     else:
+        require_labels(df[target])  # ahead of ``str``, which would make an empty cell "None"
         names = [str(value) for value in df[target].to_list()]
         _require_names(source, names)
         labels = np.array([source.label_map[name] for name in names], dtype=np.int64)
-    if labels.dtype.kind == "f":
-        _require_finite(source, "target", [target], labels)
     height = df.height
     declared: Declared = {
         name.lower(): [i for i in rows if 0 <= i < height]
@@ -268,24 +272,7 @@ def _feature_matrix(
     # What the matrix holds: non-numeric columns are dropped from an unbound table.
     used = features_from if bound else numeric_columns(df, features_from)
     columns.append((bound, tuple(used)))
-    if features.dtype.kind == "f":  # token ids are whole numbers, one column giving many
-        _require_finite(source, "input", used, features)
     return features
-
-
-def _require_finite(
-    source: PlanSource, role: str, columns: Sequence[str], values: npt.NDArray[np.generic]
-) -> None:
-    """Refuse a gap: an empty number cell comes out as NaN, which would ruin loss and weights.
-
-    ``values`` has one row per table row and one column per name in ``columns``.
-    """
-    if (gaps := np.argwhere(~np.isfinite(values.astype(np.float64)))).size:
-        row, column = cast("list[int]", gaps[0].tolist())  # the first row with a gap
-        raise DataPlanError(
-            f"Source {source.position}: {role} column {columns[column]!r} has missing or "
-            f"infinite values, first at row {row + 1}."
-        )
 
 
 def _feature_columns(
