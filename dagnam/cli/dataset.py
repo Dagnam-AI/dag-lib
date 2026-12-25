@@ -478,6 +478,9 @@ def register_dataset(subparsers: SubParsersAction) -> None:
     )
     dataset_upload.add_argument("--license", help="Dataset license identifier.")
     dataset_upload.add_argument("--no-wait", action="store_true")
+    dataset_upload.add_argument(
+        "--json", action="store_true", help="Accepted for scripts; the output is always JSON."
+    )
     dataset_upload.set_defaults(func=cmd_dataset_upload)
     dataset_import = dataset_sub.add_parser(
         "import-url",

@@ -74,8 +74,8 @@ dependencies = [
     "filelock>=4.2.8",
     # The canonical component/parameter validation contract, shared verbatim
     # with the backend and the Studio so all three reach identical verdicts.
-    # Has ZERO runtime dependencies by design, so it costs this SDK no
-    # transitive deps.
+    # Its one runtime dependency is dagnam-core, which this SDK requires
+    # anyway, so it costs no extra transitive deps.
     # Capped below the next minor: the contract's PII class list and score
     # shape are a wire protocol with the platform, so a contract minor is only
     # ever picked up by an SDK release built and tested against it. An open

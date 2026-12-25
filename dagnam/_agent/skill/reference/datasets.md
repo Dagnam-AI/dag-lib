@@ -5,7 +5,7 @@
 - `dagnam dataset info <dataset_id> [--show-download-url] [--json] [--output]` — metadata for one dataset.
 - `dagnam dataset download <dataset_id> [--output-dir .] [--no-progress]` — download a dataset locally.
 
-- `dagnam dataset upload FILE --type tabular --format csv` and `dagnam dataset import-url URL --name NAME --type tabular --format csv` wait for analysis by default. Use `--no-wait` to return early.
+- `dagnam dataset upload FILE --type tabular --format csv` and `dagnam dataset import-url URL --name NAME --type tabular --format csv` wait for analysis by default. Use `--no-wait` to return early. The upload output is always JSON; `upload` also accepts `--json`.
 - `dagnam dataset runs ID [--cursor TOKEN | --all]` (SDK: `dagnam.datasets.runs(ID)`) lists your workspace's training runs that read a dataset.
 - `dagnam dataset preview ID` shows samples. Use `versions ID` to find a version for `reports ID VERSION`, `scan-pii ID VERSION`, `split-explicit ID VERSION '{"train":[0],"test":[1]}'` or `split-by-ratio ID VERSION '{"train":0.8,"test":0.2}'`.
 

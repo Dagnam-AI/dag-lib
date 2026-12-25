@@ -354,6 +354,21 @@ def test_dataset_upload(run_cli: CliRunner, capsys: StrCapture, tmp_path: Path) 
     assert json.loads(capsys.readouterr().out)["id"] == "ds1"
 
 
+def test_dataset_upload_takes_the_json_flag_and_prints_the_same(
+    run_cli: CliRunner, capsys: StrCapture, tmp_path: Path
+) -> None:
+    data_file = tmp_path / "data.csv"
+    data_file.write_text("a\n1\n")
+    args = ["dataset", "upload", str(data_file), "--type", "tabular", "--format", "csv"]
+    with mock.patch("dagnam.datasets.upload") as m:
+        m.return_value.wait.return_value.result.return_value = {"id": "ds1"}
+        assert run_cli(args) == 0
+        plain = capsys.readouterr().out
+        assert run_cli([*args, "--json"]) == 0
+    assert capsys.readouterr().out == plain
+    assert json.loads(plain) == {"id": "ds1"}
+
+
 def test_dataset_upload_name_defaults_to_stem(run_cli: CliRunner, tmp_path: Path) -> None:
     data_file = tmp_path / "iris.csv"
     data_file.write_text("x\n")

@@ -120,11 +120,40 @@ def _claude_plugin_dir() -> Path:
     return _claude_home() / "plugins" / "dagnam"
 
 
+def _runner_asset() -> Path:
+    return _assets_root() / "claude" / "agents" / "dagnam-runner.md"
+
+
+def _runner_dest() -> Path:
+    """Where Claude Code loads a user's subagents from; it does not load the plugin tree."""
+    return _claude_home() / "agents" / "dagnam-runner.md"
+
+
+def _runner_is_free_or_ours() -> bool:
+    """True if nothing is in the runner's place, or a copy this package wrote.
+
+    "Wrote" is this release's file, or the one in the installed plugin tree, which the last
+    install copied from the same place. Anything else, a link included, is the user's.
+    """
+    dest = _runner_dest()
+    if dest.is_symlink():
+        return False
+    try:
+        content = dest.read_bytes()
+    except FileNotFoundError:
+        return True
+    except OSError:  # a directory, or a file this cannot read
+        return False
+    shipped = (_runner_asset(), _claude_plugin_dir() / "agents" / "dagnam-runner.md")
+    return any(path.is_file() and path.read_bytes() == content for path in shipped)
+
+
 def plan_for(harness: Harness) -> InstallPlan:
     """Describe the install destinations for a harness without writing anything."""
     extra: tuple[Path, ...] = (_hook_config(harness),)
     if harness == "claude":
-        extra = (_claude_plugin_dir(), *extra)
+        runner = (_runner_dest(),) if _runner_is_free_or_ours() else ()
+        extra = (_claude_plugin_dir(), *runner, *extra)
     return InstallPlan(harness=harness, skill_dest=_skill_dest(harness), extra_dests=extra)
 
 
@@ -337,6 +366,11 @@ def install_harness(harness: Harness, *, method: str = "copy") -> InstallResult:
     wrote = [config, dest]
     if harness == "claude":
         plugin_dir = _claude_plugin_dir()
+        if _runner_is_free_or_ours():  # asked before the old plugin copy is replaced
+            runner = _runner_dest()
+            runner.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(_runner_asset(), runner)
+            wrote.append(runner)
         _copy_tree(_assets_root() / "claude", plugin_dir)
         _stamp_version(plugin_dir / ".claude-plugin" / "plugin.json")
         _stamp_claude_guard_interpreter(plugin_dir / "hooks" / "hooks.json")
@@ -368,6 +402,10 @@ def uninstall_harness(harness: Harness) -> list[Path]:
     if _remove_dest(dest):
         removed.append(dest)
     if harness == "claude":
+        runner = _runner_dest()
+        if runner.exists() and _runner_is_free_or_ours():  # needs the plugin copy, so first
+            runner.unlink()
+            removed.append(runner)
         plugin_dir = _claude_plugin_dir()
         if plugin_dir.exists():
             shutil.rmtree(plugin_dir)

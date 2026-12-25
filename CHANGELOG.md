@@ -42,6 +42,7 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 - A named input of a plan can be a category column. `to_pytorch_loader` gives it as one whole
   number per row, the place of the row's value in the plan's class list, ready for an embedding
   layer. A value that is not in the list, or an empty cell, is refused with its row.
+- `dagnam dataset upload` accepts `--json`. Its output was already JSON and is unchanged.
 
 ### Changed
 
@@ -87,6 +88,9 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 - Language modelling on a built-in text corpus (WikiText-2) loads again: the loader builds the
   next-token sequences when the data plan asks for them, instead of failing with
   `TypeError: len() of unsized object`.
+- `dagnam agent install` puts the `dagnam-runner` subagent in the `agents` folder of your Claude
+  Code settings, where Claude Code loads it; `dagnam agent uninstall` removes it. A file of that
+  name that the SDK did not write is neither replaced nor removed.
 - A command that asks you to confirm (`dagnam dataset delete`, `dagnam agent install`, and the
   others) aborts with its usual message when there is no terminal to type into, instead of
   `unexpected error (EOFError)`.
