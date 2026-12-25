@@ -291,12 +291,12 @@ def run_audit_held(
     if check.warning is not None:
         notice(check.warning)
     state = load_state(audit_dir)
-    with guarded(audit_dir, state, client, publisher, notice, sleep):
+    with guarded(audit_dir, state, client, publisher, notice, sleep) as resumed:
         if publisher is not None:
             publisher.follow(state)
             # Before anything that can wait: a cancel landing from here on sticks,
             # and an audit the account already deleted stops the run here.
-            publisher.resume()
+            resumed(publisher.resume())
             if publisher.stopped is not None:
                 return state
         price_table_version = scan.get("price_table_version")

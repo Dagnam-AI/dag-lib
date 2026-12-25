@@ -142,28 +142,29 @@ class Publisher:
         """Mirror ``state`` from here on: the one ``run_audit`` loaded, not the CLI's copy."""
         self._state = state
 
-    def resume(self) -> None:
+    def resume(self) -> bool:
         """Un-halt the audit once, before this run waits on anything.
 
         Every publish after it says ``resume: false``, so a cancel that lands
         during the run's first long wait sticks. An audit the account deleted
         stops the run here; on a platform without the route (or any other
-        failure) the first publish resumes the audit instead.
+        failure) the first publish resumes the audit instead. ``True`` if it was applied.
         """
         target = self._target()
         if target is None:
-            return
+            return False
         client, audit_id = target
         try:
             client.resume_audit(audit_id)
         except Exception as exc:
             if isinstance(exc, APIError) and exc.status_code == NOT_FOUND and self.gone():
-                return
+                return False
             _LOGGER.warning(
                 "audit publish: resume_audit failed (%s); the first publish resumes it", exc
             )
-            return
+            return False
         self._resume = False
+        return True
 
     def gone(self) -> bool:
         """Whether the account deleted this audit (then publishing ends as ``deleted``).

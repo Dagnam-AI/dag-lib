@@ -759,8 +759,9 @@ it times out: it has never served, and would otherwise come up and be billed.
 
 A run that learns of a cancel reads the platform's receipt for it and leaves what that stopped
 alone; an endpoint you resumed by hand since is left running and named. It asks for the cancel again
-while that receipt is not there yet, or does not say something this directory started is stopped or
-kept, and that second cancel pauses a resumed endpoint too.
+while that receipt is not there yet, cannot be told from an earlier cancel's, or does not say
+something this directory started is stopped or kept, and that second cancel pauses a resumed
+endpoint too.
 
 **An endpoint that is serving.** On a platform that supports it, `dagnam audit delete` deletes
 nothing while an endpoint of the audit is serving, because deleting it would break any app that

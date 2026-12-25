@@ -46,6 +46,7 @@ from dagnam.audit.never_served import (
 )
 from dagnam.audit.publish import CANCELLED, DELETED, Publisher, silent
 from dagnam.audit.receipt_rows import (
+    ALREADY_ABSENT,
     ALREADY_STOPPED,
     NOT_CREATED_HERE,
     STOPPED,
@@ -182,10 +183,8 @@ def _stop_endpoint(
     return "gone", f"endpoint {deployment_id} never served and was deleted"
 
 
-def _held(client: PlatformClient, audit_id: str | None) -> Mapping[str, Any] | None:
-    """The receipt stored before the run: empty when there is none, ``None`` when it cannot be told."""
-    if audit_id is None:
-        return {}
+def _held(client: PlatformClient, audit_id: str) -> Mapping[str, Any] | None:
+    """The receipt stored now: empty when there is none, ``None`` when it cannot be told."""
     try:
         return client.get_audit_receipt(audit_id)
     except APIError as exc:
@@ -221,23 +220,30 @@ def _walked(
     return receipt if every else None
 
 
-def _running(client: PlatformClient, rows: list[dict[str, Any]], state: AuditState) -> list[str]:
-    """The endpoints a stored receipt calls stopped that do not read as off now."""
+def _read_back(
+    client: PlatformClient,
+    rows: list[dict[str, Any]],
+    state: AuditState,
+    sleep: Callable[[float], None],
+) -> tuple[dict[str, str], set[str]]:
+    """``(still up: id -> why, deleted since)`` of the endpoints a stored receipt calls stopped.
+
+    The walk queues a pause and writes its row before the endpoint reads so, hence
+    :func:`~dagnam.audit.never_served.pause_unconfirmed` and not one read.
+    """
     called_off = {str(r.get("id")) for r in rows if r.get("status") == STOPPED}
-    found: list[str] = []
+    up: dict[str, str] = {}
+    deleted: set[str] = set()
     for step in state.all_steps():
         for kind, made in live(step):
-            if kind != "deployment" or made not in called_off or made in found:
+            if kind != "deployment" or made not in called_off or made in up or made in deleted:
                 continue
             try:
-                if client.get_deployment(made).get("status") in OFF_STATUSES:
-                    continue
+                if why := pause_unconfirmed(client, made, sleep):
+                    up[made] = why
             except DeploymentNotFoundError:
-                continue
-            except DagnamError:
-                pass  # not seen to be off
-            found.append(made)
-    return found
+                deleted.add(made)
+    return up, deleted
 
 
 def stop_cancelled(
@@ -294,14 +300,14 @@ def stop_cancelled(
     if receipt is not None:
         rows = receipt_rows(receipt)
         # Resumed since the walk: it keeps its status here and is named, never recorded paused.
-        running = _running(client, rows, state) if stored else []
-        said += [
-            f"still running, and it may be billing: {_command('deployment', made)}"
-            for made in running
+        running, deleted = _read_back(client, rows, state, sleep) if stored else ({}, set[str]())
+        said += [f"{why}: {_command('deployment', made)}" for made, why in running.items()]
+        settled = [
+            {**r, "status": ALREADY_ABSENT} if str(r.get("id")) in deleted else r
+            for r in rows
+            if str(r.get("id")) not in running
         ]
-        settle_cancel(
-            state, {**receipt, "entries": [r for r in rows if str(r.get("id")) not in running]}
-        )
+        settle_cancel(state, {**receipt, "entries": settled})
         ours = unclaimed(state)
         theirs = {
             str(r.get("id"))
@@ -317,7 +323,7 @@ def stop_cancelled(
             if r.get("kind") == "deployment"
             and r.get("code") == ALREADY_STOPPED
             and r.get("id") in unfailed
-            and str(r.get("id")) not in running
+            and str(r.get("id")) not in running.keys() | deleted
         }
         said += [
             f"the platform could not stop {_named(str(r.get('kind')), str(r.get('id')))}:"
@@ -358,10 +364,11 @@ def guarded(
     publisher: Publisher | None,
     notice: Callable[[str], None],
     sleep: Callable[[float], None],
-) -> Generator[None]:
+) -> Generator[Callable[[bool], None]]:
     """Run the body; if it does not finish cleanly, stop or name what it leaves running.
 
-    An error under an audit the account ended is not raised: the run ends as cancelled.
+    An error under an audit the account ended is not raised: the run ends as cancelled. The body
+    is given a function to tell it whether the platform applied ``publisher.resume()``.
     """
 
     def name() -> None:
@@ -380,8 +387,16 @@ def guarded(
             halted["detail"] = f"{halted.get('detail', '')}; {said}"
             save_state(audit_dir, state)
 
-    # Read before the run resumes the audit: whatever is stored now is an earlier cancel's.
-    before = None if publisher is None else _held(client, state.audit_id)
+    # The receipt no cancel of this run wrote; ``None`` trusts no stored one. An audit this run
+    # has yet to create holds none.
+    before: Mapping[str, Any] | None = {} if state.audit_id is None else None
+
+    def resumed(applied: bool) -> None:
+        nonlocal before
+        # The platform refuses a resume while a walk is queued or running, so after an applied
+        # one no earlier cancel can still write: what is stored now is an earlier cancel's.
+        if applied:
+            before = _held(client, required(state.audit_id, "audit_id"))
 
     def ended() -> str | None:
         if publisher is None:
@@ -405,7 +420,7 @@ def guarded(
 
     try:
         try:
-            yield
+            yield resumed
         except Exception as exc:
             reason = ended()
             if reason is not None:

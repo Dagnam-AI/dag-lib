@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from tests.audit._chat import Clock, serve_chat, teacher
 from tests.audit._platform import FakePlatform
+from tests.audit._platform_cancel import cancel_walk
 from tests.typing_helpers import RequestsMocker
 
 from dagnam._core.exceptions import APIError, DeploymentNotFoundError, FoundationRunNotFoundError
@@ -431,3 +432,25 @@ def test_a_cancel_that_finished_during_the_create_deletes_the_endpoint(
     assert state.halted["reason"] == "cancelled"
     assert platform.deleted == ["dep-1"]
     assert state.workloads["w1"][HEAD].deploy_status == "deleted"
+
+
+def test_a_resumed_run_takes_the_receipt_of_a_cancel_pressed_after_its_resume(
+    run: Callable[..., AuditState],
+    audit_dir: Path,
+    platform: FakePlatform,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run(wait=False, publisher=Publisher(platform, AuditState()))
+    real_poll = platform.get_foundation_run
+
+    def poll(run_id: str) -> JsonObject:
+        platform.audit_halted = True  # Cancel pressed while w1 trains, and its walk finishes
+        platform.receipt = {**cancel_walk(platform), "walk": 1}
+        return real_poll(run_id)
+
+    monkeypatch.setattr(platform, "get_foundation_run", poll)
+    state = run(publisher=Publisher(platform, load_state(audit_dir)))
+
+    assert state.halted is not None
+    assert state.halted["reason"] == "cancelled"
+    assert "cancel_audit" not in platform.call_log
