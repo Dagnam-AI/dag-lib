@@ -91,6 +91,23 @@ def test_install_names_every_file_and_says_codex_must_trust_the_hook(
     assert "until you trust it" in out
 
 
+def test_install_says_when_the_runner_was_not_placed(
+    monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    monkeypatch.setattr(install_mod, "detect_harnesses", lambda: ["claude"])
+
+    def no_runner(harness: str, *, method: str = "copy") -> install_mod.InstallResult:
+        return install_mod.InstallResult(
+            harness=harness, skill_dest=Path(harness), method=method, runner_error="denied"
+        )
+
+    monkeypatch.setattr(install_mod, "install_harness", no_runner)
+    agent_cli.cmd_agent_install(_ns(all=True, yes=True, claude=False, codex=False, symlink=False))
+    out = capsys.readouterr().out
+    assert "The dagnam-runner subagent was not installed: denied\n" in out
+    assert "Installed the Dagnam skill for: claude" in out
+
+
 def test_install_reports_a_guard_it_could_not_add(
     monkeypatch: PytestMonkeyPatch, capsys: StrCapture
 ) -> None:
@@ -115,9 +132,10 @@ def test_install_says_what_was_installed_before_a_refusal(
 ) -> None:
     monkeypatch.setattr(install_mod, "detect_harnesses", lambda: ["claude", "codex"])
 
-    def second_fails(harness: str, *, method: str = "copy") -> None:
+    def second_fails(harness: str, *, method: str = "copy") -> install_mod.InstallResult:
         if harness == "codex":
             raise failure
+        return install_mod.InstallResult(harness=harness, skill_dest=Path(harness), method=method)
 
     monkeypatch.setattr(install_mod, "install_harness", second_fails)
     with pytest.raises(SystemExit):

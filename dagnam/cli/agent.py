@@ -37,8 +37,10 @@ def cmd_agent_install(args: argparse.Namespace) -> None:
     done: list[str] = []
     try:
         for h in targets:
-            _install.install_harness(h, method=method)
+            result = _install.install_harness(h, method=method)
             done.append(h)
+            if result.runner_error:
+                print(f"The dagnam-runner subagent was not installed: {result.runner_error}")
     except (OSError, ValueError) as exc:
         error(f"{exc}" + (f" Already installed for: {', '.join(done)}." if done else ""))
     print(f"Installed the Dagnam skill for: {', '.join(targets)}")

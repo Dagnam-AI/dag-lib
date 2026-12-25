@@ -902,9 +902,10 @@ It is idempotent and reversible — re-running updates in place, and
   harness's auto-discovered skills directory (`~/.claude/skills/dagnam`,
   `~/.agents/skills/dagnam`). Versions are stamped to match the installed SDK, so the
   skill never drifts from the CLI/SDK it documents.
-- **Claude Code:** the `PreToolUse` guard hook, added to `~/.claude/settings.json`. The
-  plugin files are also copied to `~/.claude/plugins/dagnam`, which Claude Code does not load
-  by itself.
+- **Claude Code:** the `PreToolUse` guard hook, added to `~/.claude/settings.json`, and the
+  `dagnam-runner` subagent, written to `~/.claude/agents/dagnam-runner.md`. A different file of
+  that name is left as it is. The plugin files are also copied to `~/.claude/plugins/dagnam`,
+  which Claude Code does not load by itself.
 - **Codex:** skill metadata (`openai.yaml`) plus the guard hook, added to
   `~/.codex/hooks.json`. **Codex does not run a new hook until you trust it:** approve it
   when Codex asks at its next start.

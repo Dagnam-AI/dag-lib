@@ -90,7 +90,8 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   `TypeError: len() of unsized object`.
 - `dagnam agent install` puts the `dagnam-runner` subagent in the `agents` folder of your Claude
   Code settings, where Claude Code loads it; `dagnam agent uninstall` removes it. A file of that
-  name that the SDK did not write is neither replaced nor removed.
+  name that the SDK did not write is neither replaced nor removed. If the file cannot be
+  written, the rest is installed and the command says so.
 - A command that asks you to confirm (`dagnam dataset delete`, `dagnam agent install`, and the
   others) aborts with its usual message when there is no terminal to type into, instead of
   `unexpected error (EOFError)`.
