@@ -6,6 +6,7 @@ import argparse
 from collections.abc import Callable
 import getpass
 from pathlib import Path
+import platform
 import sys
 from typing import TYPE_CHECKING
 import webbrowser
@@ -18,12 +19,18 @@ from dagnam.cli.common import error, print_next_step
 if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
 
-# What the sessions list and the new-device mail call this sign-in.
-_DEVICE_NAME = "Dagnam CLI"
-
 DEFAULT_TRAINING_METRICS_PATH = (
     Path.home() / ".dagnam" / "training-metrics" / "dagnam_metrics.jsonl"
 )
+
+
+def _device_name() -> str:
+    """This computer's name, as the approval page, sessions list and new-device mail show it.
+
+    The service takes 1 to 64 characters with no control or direction characters.
+    """
+    printable = "".join(filter(str.isprintable, platform.node())).strip()
+    return printable[:64].strip() or "Dagnam CLI"
 
 
 def _previous_session() -> signin.Session | None:
@@ -81,7 +88,7 @@ def _website(api_url: str) -> str:
 
 
 def _browser_session(api_url: str, *, no_browser: bool) -> signin.Session:
-    pending = signin.begin(api_url, _website(api_url), device_name=_DEVICE_NAME)
+    pending = signin.begin(api_url, _website(api_url), device_name=_device_name())
     with pending.listener:
         if no_browser:
             print(pending.authorize_url, flush=True)
@@ -97,7 +104,7 @@ def _browser_session(api_url: str, *, no_browser: bool) -> signin.Session:
 
 
 def _device_session(api_url: str) -> signin.Session:
-    pending = device_signin.begin(api_url, _website(api_url), device_name=_DEVICE_NAME)
+    pending = device_signin.begin(api_url, _website(api_url), device_name=_device_name())
     print(
         f"Open {pending.verification_uri} and enter the code {pending.user_code}",
         flush=True,

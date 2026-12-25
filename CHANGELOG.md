@@ -16,6 +16,8 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 - `dagnam login --device` signs in where no browser can open (SSH, hosted notebooks): it prints
   an address and a code to type in a browser on any computer.
+- `dagnam login` (browser and `--device`) sends the computer's name as the device name, shown
+  when you approve, in your sessions list and in the new-device mail.
 - Serving choices: `dagnam.deployments.compute_options`, `deploy_model_version` and
   `create_revision` take `kv_cache` (`"fp8"`), and `create_revision` takes `idle_window_seconds`.
   The CLI takes `--kv-cache` on `deployments options` and `deploy-version`, and has the new

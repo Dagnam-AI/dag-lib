@@ -1,5 +1,6 @@
 import time
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from tests.typing_helpers import CliRunner, RequestsMocker, StrCapture
@@ -189,3 +190,40 @@ def test_the_hosted_platform_prints_only_its_own_website(
     requests_mock.get(hosted + "/v2/auth/me", json={})
     assert (run_cli(["login", "--device"]) == 0) is accepted
     assert (address in capsys.readouterr().out) is accepted
+
+
+@pytest.mark.parametrize(
+    ("host", "sent"),
+    [
+        ("example-box", "example-box"),
+        ("  exam\x00ple\u202e-box\u2028\n", "example-box"),
+        ("a" * 63 + " tail", "a" * 63),
+        ("", "Dagnam CLI"),
+        (" \t\u200f ", "Dagnam CLI"),
+    ],
+    ids=["as is", "cleaned", "cut", "none", "nothing left"],
+)
+@pytest.mark.parametrize("flags", [["--device"], ["--no-browser"]], ids=["device", "browser"])
+def test_the_computers_name_is_sent_as_the_device_name(
+    run_cli: CliRunner,
+    requests_mock: RequestsMocker,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    capsys: StrCapture,
+    flags: list[str],
+    host: str,
+    sent: str,
+) -> None:
+    monkeypatch.setattr("platform.node", lambda: host)
+    serve(requests_mock, {"json": ANSWER})
+    session = signin.Session("dat_x", "drt_x", time.time() + 900, dpop.new_key(), API)
+    with patch.object(signin, "finish", return_value=session):
+        assert run_cli(["login", "--api-url", API, *flags]) == 0
+    if flags == ["--device"]:
+        form = parse_qs(requests_mock.request_history[0].text)
+    else:
+        url = next(
+            line for line in capsys.readouterr().out.splitlines() if "/oauth/authorize?" in line
+        )
+        form = parse_qs(urlsplit(url).query)
+    assert form["device_name"] == [sent]

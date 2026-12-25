@@ -73,6 +73,9 @@ dagnam login --key         # store an API key
 dagnam logout              # revoke the session; --local only forgets it
 ```
 
+Browser and device sign-in send your computer's name, so you can recognise it on the approval
+page, in your sessions list and in the new-device mail.
+
 By default the SDK talks to `https://api.dagnam.ai`. Override it with
 `DAGNAM_API_URL`, `dagnam.configure(api_url=...)`, or per-call `api_url=...`.
 
