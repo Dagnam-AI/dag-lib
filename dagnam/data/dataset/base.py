@@ -416,7 +416,7 @@ class DagnamDataset(
         label_col = self.detect_label_column(df)
         labels = self._encode_label_values(df[label_col])
         feature_cols = [col for col in df.columns if col != label_col]
-        features = numeric_features(df, feature_cols, stored=self.format)
+        features = numeric_features(df, feature_cols, stored=self.format) if df.height else ()
 
         indices = self.indices_for_split(
             df.height,
