@@ -85,6 +85,7 @@ from dagnam.resources import (
     foundation,
     hub,
     models,
+    playground,
     projects,
     studio,
 )
@@ -248,6 +249,7 @@ __all__ = [
     "load_metadata",
     "load_sources",
     "models",
+    "playground",
     "preview_dataset",
     "projects",
     "report_error",

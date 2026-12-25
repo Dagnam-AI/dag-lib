@@ -49,6 +49,7 @@ GUARDED_CLI = {
     "hub version create": "",
     "inference batch": "",
     "inference stream": "",
+    "playground delete": "",
     "projects bulk-delete": "",
     "projects delete": "",
     "projects shares revoke": "",
@@ -75,7 +76,8 @@ FREE_CLI = """
     hub featured; hub files; hub get; hub search; hub star; hub starred; hub trending;
     hub unstar; hub update; hub upload-file; hub use-in-studio; hub versions; inference health;
     inference schema; login; logout; models artifacts; models download; models get;
-    models lineage; models list; models push; models task-contract; plans; profile show;
+    models lineage; models list; models push; models task-contract; plans; playground get;
+    playground list; profile show;
     profile username; projects architecture; projects create; projects deleted;
     projects duplicate; projects get; projects link-dataset; projects list; projects shares list;
     projects thumbnail;
@@ -97,7 +99,7 @@ GUARDED_SDK = """
     client.delete_audit client.delete_dataset client.delete_deployment client.delete_hub_model
     client.delete_hub_model_file client.delete_hub_model_version client.delete_model_entry
     client.delete_project client.delete_project_version client.deploy_model_version
-    client.revoke_project_share
+    client.revoke_project_share client.delete_playground_session
     client.finalize_hub_model client.finalize_hub_model_version client.halt_audit
     client.link_hub_model_design client.open_inference_stream client.predict_batch
     client.attach_deployment_pool client.delete_serving_pool client.detach_deployment_pool
@@ -130,10 +132,12 @@ GUARDED_SDK = """
     hub_lineage.delete_version hub_lineage.finalize_version
     hub_publish.finalize hub_publish.publish hub_publish.publish_version
     project_versions.delete_version
+    playground.delete_session
 """
 FREE_SDK = """
     client.add_file_from_training client.bind_run_token client.claim_audit_resources
     client.compare_project_versions client.complete_audit_scan client.complete_run_artifact
+    client.create_playground_session client.update_playground_session
     client.create_audit client.create_audit_candidate client.create_explicit_splits
     client.create_hub_model_version client.create_model_entry client.create_model_version
     client.create_project client.deployment_health client.duplicate_project client.end_run
@@ -216,6 +220,7 @@ FREE_SDK = """
     compute.format_option compute.pick
     deployment_operations.accepted
     harness.bundled_codex_entry harness.config
+    playground.contract playground.create_session playground.update_session
     model_artifacts.continue_push model_artifacts.push model_artifacts.push_run_artifacts
     training_config.build_training_config
     training_follow.follow_training

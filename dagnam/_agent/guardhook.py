@@ -40,6 +40,7 @@ _CLI_VERBS = {
     "deployments?": rf"create|delete|deploy-version|resume|pool{_GAP}(?:attach|detach|delete)",
     "projects?": rf"delete|bulk-delete|versions{_GAP}delete|shares{_GAP}revoke",
     "dataset": "delete",
+    "playground": "delete",
     "hub": rf"publish|version{_GAP}create|accept-license|delete|delete-file|link-design|review|report",
     "audit": "run|cancel|delete",
     "inference": "batch|stream",  # a single ``run`` is free
@@ -66,11 +67,12 @@ _SDK_MODULE_CALLS = (
     # ``resume`` and ``restart`` are plain words, so passed on they need the module in front
     r"(?:dagnam|training|deployments?)\s*\.\s*(?:resume|restart)\b",
     r"(?:projects?|project_versions)\s*\.\s*delete",
+    r"playground\s*\.\s*delete",
     r"hub(?:_lineage|_files)?\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
     r"hub_publish\s*\.\s*(?:publish|finalize)",  # its ``create_payload`` only builds a dict
     # a function imported from one of these by its bare name says nothing where it is called
     r"resources\s*\.\s*(?:foundation|evaluations|deployments|training|projects|project_versions"
-    r"|hub|hub_publish|hub_lineage|hub_files)\s+import\b"
+    r"|playground|hub|hub_publish|hub_lineage|hub_files)\s+import\b"
     # the classes that only name a model to score call nothing
     r"(?!\s+(?:(?:VersionRef|CatalogueRef|RunRef)[ \t]*,?[ \t]*)+(?:[;\n]|$))",
 )
@@ -93,6 +95,7 @@ _SDK_NAMES = (
     "replace_refused_copy|await_clean_files",  # both delete refused uploads
     "cancel_training_job|cancel_audit|halt_audit",
     r"revoke_(?:project_)?share\b",
+    "delete_playground_session",
     # publishes, shares, or acts in the user's name
     r"finalize_hub_model|create_hub_model\b|link_hub_model_design",
     "add_hub_model_review|report_hub_model",

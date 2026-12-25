@@ -57,6 +57,7 @@ def build_parser() -> DagnamArgumentParser:
     from dagnam.cli.inference import register_inference
     from dagnam.cli.login import register_login
     from dagnam.cli.models import register_models
+    from dagnam.cli.playground import register_playground
     from dagnam.cli.project import register_projects
     from dagnam.cli.register import register_register
     from dagnam.cli.training_parser import register_training
@@ -91,6 +92,7 @@ def build_parser() -> DagnamArgumentParser:
     register_audit(subparsers)
     register_projects(subparsers)
     register_deployments(subparsers)
+    register_playground(subparsers)
     register_inference(subparsers)
     register_codegen(subparsers)
     register_hub(subparsers)

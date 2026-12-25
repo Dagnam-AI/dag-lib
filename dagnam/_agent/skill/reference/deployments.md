@@ -33,6 +33,13 @@ irreversible; `update` only renames.
 - `pause(id)`, `resume(id)`, `delete(id)` and `dagnam.set_warm(id, warm)` return an operation: `op.wait(timeout=300).result()` is the deployment afterwards (for a delete, the finished operation). `result()` raises when the operation failed. None of them is retried for you.
 - `dagnam.deployments.update(id, name=...)` renames.
 
+## Playground sessions
+Sessions saved in the web Playground against a deployment, readable inside the workspace by
+whoever their `visibility` names.
+- `dagnam playground list [--deployment-id ID] [--mine] [--limit 20] [--cursor C | --all]`, `dagnam playground get <session_id>`.
+- `dagnam playground delete <session_id>`: **[guardrail: irreversible]**.
+- SDK: `dagnam.playground.contract(deployment_id)`, `list_sessions(...)`, `get_session(id)`, `create_session(deployment_id, title=..., state=..., renderer_key=..., contract_version=..., visibility=None)` (the key and version come from `contract`), `update_session(id, title=None, state=None, visibility=None)`, `delete_session(id)` (**[guardrail]**).
+
 > The platform manages serving capacity, so there is no scale, rollback or retry: to serve a
 > different model, deploy that version.
 

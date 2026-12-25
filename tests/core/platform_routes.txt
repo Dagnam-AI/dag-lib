@@ -44,6 +44,7 @@
 /v2/deployments/{deployment_id}/metrics
 /v2/deployments/{deployment_id}/operations/{operation_id}
 /v2/deployments/{deployment_id}/pause
+/v2/deployments/{deployment_id}/pool
 /v2/deployments/{deployment_id}/resume
 /v2/deployments/{deployment_id}/revisions
 /v2/deployments/{deployment_id}/rotate-key
@@ -84,6 +85,9 @@
 /v2/oauth/revoke
 /v2/oauth/token
 /v2/plans
+/v2/playground/deployments/{deployment_id}/contract
+/v2/playground/sessions
+/v2/playground/sessions/{session_id}
 /v2/projects
 /v2/projects/bulk-delete
 /v2/projects/deleted
@@ -95,6 +99,8 @@
 /v2/projects/{project_id}/duplicate
 /v2/projects/{project_id}/import-dag
 /v2/projects/{project_id}/restore
+/v2/projects/{project_id}/shares
+/v2/projects/{project_id}/shares/{share_id}
 /v2/projects/{project_id}/thumbnail
 /v2/projects/{project_id}/thumbnail/uploads
 /v2/projects/{project_id}/thumbnail/uploads/{upload_id}/complete
@@ -121,6 +127,8 @@
 /v2/registry/versions/{version_id}/evaluations
 /v2/registry/versions/{version_id}/finalize
 /v2/registry/versions/{version_id}/lineage
+/v2/serving-pools
+/v2/serving-pools/{pool_id}
 /v2/training/allowed-strategies
 /v2/training/compute-options
 /v2/training/estimate-resources

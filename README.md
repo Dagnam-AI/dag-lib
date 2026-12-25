@@ -929,9 +929,10 @@ The hook asks before these, as CLI commands and as SDK calls:
 
 - **Spends:** creating, resuming, restarting or restoring a training job, fine-tuning,
   evaluating, deploying, a new deployment revision, resuming a deployment or keeping it warm,
-  batch and streaming inference, and a workload audit.
-- **Destroys:** deleting or cancelling anything, rotating a deployment key, and
-  `dagnam agent uninstall`.
+  attaching, detaching or deleting a serving pool, batch and streaming inference, and a
+  workload audit.
+- **Destroys:** deleting or cancelling anything, rotating a deployment key, revoking a
+  project's share link, and `dagnam agent uninstall`.
 - **Publishes or acts in your name:** publishing to the Hub, making anything `public` or
   `unlisted`, turning share links back on, linking a design, reviewing or reporting a model,
   and accepting a license.
