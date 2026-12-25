@@ -28,6 +28,16 @@ training._start_uploader = stream
 training.init(project_id="proj_1")
 """
 
+# A script that prints an error it caught through the hook, and goes on.
+_HANDED = """
+import sys
+
+try:
+    raise OSError("retried")
+except OSError:
+    sys.excepthook(*sys.exc_info())
+"""
+
 
 @pytest.mark.parametrize(
     ("ending", "last"),
@@ -36,8 +46,9 @@ training.init(project_id="proj_1")
         ("raise ValueError('while loading data')", "failed"),
         ("raise KeyboardInterrupt", "failed"),
         ("raise SystemExit(0)", "complete"),
+        (_HANDED, "complete"),
     ],
-    ids=["clean", "crashed", "interrupted", "left"],
+    ids=["clean", "crashed", "interrupted", "left", "hook-called-by-hand"],
 )
 def test_the_exit_handler_writes_how_the_script_ended(
     ending: str, last: str, tmp_path: Path

@@ -14,14 +14,16 @@ from types import TracebackType
 def watch() -> Callable[[], bool]:
     """Chain onto ``sys.excepthook``; the answer says whether it has been reached since.
 
-    At an interactive prompt an exception ends nothing, so it is not counted.
+    A call of the hook by hand is not counted: the interpreter alone sets ``sys.last_value``
+    first. At an interactive prompt an exception ends nothing, so it is not counted either.
     """
     crashed = False
     previous = sys.excepthook
 
     def hook(kind: type[BaseException], error: BaseException, trace: TracebackType | None) -> None:
         nonlocal crashed
-        crashed = crashed or not hasattr(sys, "ps1")
+        uncaught = getattr(sys, "last_value", None) is error
+        crashed = crashed or (uncaught and not hasattr(sys, "ps1"))
         previous(kind, error, trace)
 
     sys.excepthook = hook
