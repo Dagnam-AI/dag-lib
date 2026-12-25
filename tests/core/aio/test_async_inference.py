@@ -101,3 +101,9 @@ async def test_async_stream_input_over_the_limit_is_refused_locally(
         async for _ in client.stream_predict("dep1", {"text": "x" * 65_536}):
             pass
     assert not route.called
+
+
+async def test_async_token_rates(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    page = {"items": [], "next_cursor": None}
+    mock.get("/v2/inference/token-rates").mock(return_value=httpx.Response(200, json=page))
+    assert await client.list_token_rates() == page

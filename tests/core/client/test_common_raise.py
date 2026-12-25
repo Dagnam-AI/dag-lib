@@ -397,3 +397,23 @@ def test_the_request_id_prefers_the_body() -> None:
             _Resp(500, _problem(500, "internal_error"), {"X-Request-Id": "from-header"})
         )
     assert caught.value.request_id == "from-header"
+
+
+def test_a_moved_token_price_carries_the_terms_in_force() -> None:
+    exc = _exc(
+        409,
+        "price_changed",
+        detail="Look again.",
+        offer="demo-pool",
+        tokens_in=12,
+        tokens_out=23,
+        wake_fee_credits_max=4,
+    )
+    assert isinstance(exc, PriceChangedError)
+    assert (exc.offer, exc.tokens_in, exc.tokens_out, exc.wake_fee_credits_max) == (
+        "demo-pool",
+        12,
+        23,
+        4,
+    )
+    assert (exc.rate_id, exc.credits_per_hour) == (None, None)

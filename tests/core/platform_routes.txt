@@ -45,6 +45,7 @@
 /v2/deployments/{deployment_id}/operations/{operation_id}
 /v2/deployments/{deployment_id}/pause
 /v2/deployments/{deployment_id}/pool
+/v2/deployments/{deployment_id}/shared
 /v2/deployments/{deployment_id}/resume
 /v2/deployments/{deployment_id}/revisions
 /v2/deployments/{deployment_id}/rotate-key
@@ -80,6 +81,7 @@
 /v2/hub/models/{model_id}/versions/{version_id}/architecture
 /v2/hub/models/{model_id}/versions/{version_id}/finalize
 /v2/inference/rates/{class}
+/v2/inference/token-rates
 /v2/inference/{deployment_id}/predict/stream
 /v2/licences
 /v2/oauth/device

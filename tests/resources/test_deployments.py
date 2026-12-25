@@ -139,15 +139,3 @@ def test_a_revision_sends_the_idle_window_and_kv_cache_only_when_named() -> None
         "model_version_id": "mv",
         "capacity_mode": "serverless",
     }
-
-
-def test_pool_calls_delegate() -> None:
-    client = _client()
-    deployments.attach_pool("d1", client=client)
-    client.attach_deployment_pool.assert_called_once_with("d1")
-    deployments.detach_pool("d1", client=client)
-    client.detach_deployment_pool.assert_called_once_with("d1")
-    deployments.list_pools(client=client)
-    client.list_serving_pools.assert_called_once_with()
-    deployments.delete_pool("p1", client=client)
-    client.delete_serving_pool.assert_called_once_with("p1")

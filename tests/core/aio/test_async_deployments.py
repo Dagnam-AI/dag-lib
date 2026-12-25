@@ -232,3 +232,31 @@ async def test_async_revision_with_no_answer_names_the_key(
         await client.create_deployment_revision(
             "d1", {"model_version_id": "mv"}, idempotency_key="k-1"
         )
+
+
+async def test_async_shared_serving(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    on = mock.put(f"{BASE}/d1/shared").mock(return_value=httpx.Response(202))
+    off = mock.delete(f"{BASE}/d1/shared").mock(return_value=httpx.Response(202))
+
+    await client.set_deployment_shared(
+        "d1",
+        accept="shared-isolation-1",
+        offer="demo-pool",
+        tokens_in=11,
+        tokens_out=22,
+        wake_fee_credits_max=3,
+    )
+    assert json.loads(on.calls[0].request.content) == {
+        "accept": "shared-isolation-1",
+        "offer": "demo-pool",
+        "tokens_in": 11,
+        "tokens_out": 22,
+        "wake_fee_credits_max": 3,
+    }
+    await client.unset_deployment_shared("d1")
+    assert off.called
+
+    missing = httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    mock.delete(f"{BASE}/d2/shared").mock(return_value=missing)
+    with pytest.raises(DeploymentNotFoundError):
+        await client.unset_deployment_shared("d2")

@@ -240,6 +240,10 @@ def _by_code(
             text,
             rate_id=_text(source, "rate_id"),
             credits_per_hour=_whole(source, "credits_per_hour"),
+            offer=_text(source, "offer"),
+            tokens_in=_whole(source, "tokens_in"),
+            tokens_out=_whole(source, "tokens_out"),
+            wake_fee_credits_max=_whole(source, "wake_fee_credits_max"),
             request_id=rid,
         )
     if code == "teardown_in_progress":

@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest import mock
 
+import pytest
+
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, StrCapture
 
@@ -82,3 +84,70 @@ def test_options_and_deploy_version_take_the_kv_cache(
         )
     assert fake.compute_options.call_args.kwargs["kv_cache"] == "fp8"
     assert fake.deploy_model_version.call_args.kwargs["kv_cache"] == "fp8"
+
+
+_TERMS = ["--accept", "shared-isolation-1", "--offer", "demo-pool"]
+_PRICES = ["--tokens-in", "11", "--tokens-out", "22", "--wake-fee-max", "3"]
+
+
+def test_shared_sends_the_typed_terms_and_off_switches_back(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    fake = SimpleNamespace(share=mock.Mock(), unshare=mock.Mock())
+    with mock.patch("dagnam.deployments", fake):
+        run_cli(["deployments", "shared", "d1", *_TERMS, *_PRICES])
+        assert "d1" in capsys.readouterr().out
+        run_cli(["deployments", "shared", "d1", "--off"])
+        assert "d1" in capsys.readouterr().out
+    fake.share.assert_called_once_with(
+        "d1",
+        accept="shared-isolation-1",
+        offer="demo-pool",
+        tokens_in=11,
+        tokens_out=22,
+        wake_fee_credits_max=3,
+    )
+    fake.unshare.assert_called_once_with("d1")
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [[], _TERMS, _PRICES, ["--off", "--accept", "shared-isolation-1"], ["--off", *_PRICES]],
+    ids=["nothing", "no-prices", "no-acceptance", "off-and-accept", "off-and-prices"],
+)
+def test_shared_needs_every_term_or_only_off(
+    run_cli: CliRunner, capsys: StrCapture, flags: list[str]
+) -> None:
+    fake = SimpleNamespace(share=mock.Mock(), unshare=mock.Mock())
+    with mock.patch("dagnam.deployments", fake), pytest.raises(SystemExit) as stopped:
+        run_cli(["deployments", "shared", "d1", *flags])
+    assert stopped.value.code == 1
+    assert "--off" in capsys.readouterr().err
+    fake.share.assert_not_called()
+    fake.unshare.assert_not_called()
+
+
+def test_options_print_the_shared_line_under_its_row(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    row = {
+        "class": "gpu-a",
+        "gpu_count": 1,
+        "selectable": True,
+        "credits_per_hour": 100,
+        "context_window": 4096,
+        "shared": {
+            "offer": "demo-pool",
+            "tokens_in": 11,
+            "tokens_out": 22,
+            "wake_fee_credits_max": 3,
+            "idle_window_seconds": 300,
+            "sentence_version": "shared-isolation-1",
+        },
+    }
+    fake = SimpleNamespace(compute_options=mock.Mock(return_value={"options": [row]}))
+    with mock.patch("dagnam.deployments", fake):
+        run_cli(["deployments", "options", "mv"])
+    first, rest = capsys.readouterr().out.split("\n", 1)
+    assert first == "gpu-a:1 100 credits/hour, 4096 token window"
+    assert "--offer demo-pool" in rest

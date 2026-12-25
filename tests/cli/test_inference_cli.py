@@ -343,3 +343,18 @@ def test_inference_timeout_must_be_a_positive_integer(
         run_cli(["inference", command_args[0], "dep-1", *command_args[1:], "--timeout", bad])
     assert exc_info.value.code == 2
     assert "--timeout" in capsys.readouterr().err
+
+
+def test_rates_prints_the_token_rates(run_cli: CliRunner, capsys: StrCapture) -> None:
+    page = {"items": [{"model": "m", "tokens_in": 11, "tokens_out": 22}], "next_cursor": None}
+    with mock.patch("dagnam.resources.inference.token_rates", return_value=page) as read:
+        run_cli(["inference", "rates", "--tokens"])
+    read.assert_called_once_with()
+    assert json.loads(capsys.readouterr().out) == page
+
+
+def test_rates_needs_to_be_told_which(run_cli: CliRunner, capsys: StrCapture) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        run_cli(["inference", "rates"])
+    assert stopped.value.code == 2
+    assert "--tokens" in capsys.readouterr().err

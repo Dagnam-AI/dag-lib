@@ -1,11 +1,11 @@
-"""``deployments create-revision`` and ``deployments pool``: how a deployment is served."""
+"""``deployments create-revision``, ``pool`` and ``shared``: how a deployment is served."""
 
 from __future__ import annotations
 
 import argparse
 from typing import TYPE_CHECKING
 
-from dagnam.cli.common import print_json
+from dagnam.cli.common import error, print_json
 
 if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
@@ -61,8 +61,34 @@ def cmd_deployments_pool_delete(args: argparse.Namespace) -> None:
     print(f"Deleting pool {args.pool_id} once its deployments serve on their own.")
 
 
+def cmd_deployments_shared(args: argparse.Namespace) -> None:
+    import dagnam
+
+    terms = (args.accept, args.offer, args.tokens_in, args.tokens_out, args.wake_fee_max)
+    given = sum(term is not None for term in terms)
+    if given != (0 if args.off else len(terms)):
+        error(
+            "Give either --off, or all of --accept, --offer, --tokens-in, --tokens-out and"
+            " --wake-fee-max.",
+            hint="dagnam deployments options <version_id> prints them.",
+        )
+    if args.off:
+        dagnam.deployments.unshare(args.deployment_id)
+        print(f"Switching {args.deployment_id} back: shared serves it until its container does.")
+        return
+    dagnam.deployments.share(
+        args.deployment_id,
+        accept=args.accept,
+        offer=args.offer,
+        tokens_in=args.tokens_in,
+        tokens_out=args.tokens_out,
+        wake_fee_credits_max=args.wake_fee_max,
+    )
+    print(f"Switching {args.deployment_id} to shared: its container serves it until the pool does.")
+
+
 def register_serving(deployment_sub: SubParsersAction) -> None:
-    """Register ``create-revision`` and ``pool`` under ``deployments``."""
+    """Register ``create-revision``, ``pool`` and ``shared`` under ``deployments``."""
     revise = deployment_sub.add_parser(
         "create-revision",
         help="Roll a deployment to a model version.",
@@ -113,3 +139,24 @@ def register_serving(deployment_sub: SubParsersAction) -> None:
         command = pool_sub.add_parser(name, help=short_help, description=short_help)
         command.add_argument(target, help=f"The {target.replace('_id', '')} ID.")
         command.set_defaults(func=handler)
+
+    shared = deployment_sub.add_parser(
+        "shared",
+        help="Serve from the shared pool, billed by the token.",
+        description=(
+            "Switch a running deployment to the platform's shared pool, billed by the token, or"
+            " back with --off. Switching on takes the terms 'deployments options' prints: giving"
+            " them accepts its price and its isolation statement. Switching back starts a"
+            " container of its own, which is billed."
+        ),
+    )
+    shared.add_argument("deployment_id", help="ID of the deployment.")
+    shared.add_argument("--off", action="store_true", help="Back to a container of its own.")
+    shared.add_argument("--accept", help="Version of the isolation statement you accept.")
+    shared.add_argument("--offer", help="The shared offer shown.")
+    shared.add_argument("--tokens-in", type=int, help="Credits per million input tokens, as shown.")
+    shared.add_argument(
+        "--tokens-out", type=int, help="Credits per million output tokens, as shown."
+    )
+    shared.add_argument("--wake-fee-max", type=int, help="Most a wake-up costs, as shown.")
+    shared.set_defaults(func=cmd_deployments_shared)

@@ -77,11 +77,14 @@ def _render_options(options: JsonObject) -> str:
     lines: list[str] = []
     for item in ensure_json_array(options["options"]):
         row = ensure_json_object(item)
-        line = format_option(row)
+        # A shared serving offer follows on its own lines: the row's figures go before it.
+        line, newline, shared = format_option(row).partition("\n")
         cold = _cold_start_line(row) if row.get("selectable") else None
         if row.get("context_window") is not None:
             line += f", {row['context_window']} token window"
-        lines.append(f"{line}; {cold}" if cold else line)
+        if cold:
+            line += f"; {cold}"
+        lines.append(f"{line}{newline}{shared}")
     if options.get("nothing_fits"):
         lines.append(f"Nothing fits: {options['nothing_fits']}")
     return "\n".join(lines)

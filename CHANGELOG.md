@@ -26,6 +26,11 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 - Serving pools: `dagnam.deployments.list_pools`, `attach_pool`, `detach_pool` and
   `delete_pool`, and `dagnam deployments pool list|attach|detach|delete`. The sync and async
   clients have the matching methods.
+- Shared serving, billed by the token: `dagnam.deployments.share` and `unshare`,
+  `dagnam deployments shared`, `dagnam.resources.inference.token_rates` and
+  `dagnam inference rates --tokens`, with the matching client methods. Compute options print a
+  shared offer's prices and isolation statement. A `PriceChangedError` of a shared switch carries
+  the offer and token prices in force.
 - Saved Playground sessions: `dagnam.playground` (`contract`, `list_sessions`, `get_session`,
   `create_session`, `update_session`, `delete_session`), `dagnam playground list|get|delete`,
   and the matching client methods.

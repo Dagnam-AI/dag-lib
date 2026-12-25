@@ -63,6 +63,19 @@ def version_body(
     return body
 
 
+def shared_body(
+    *, accept: str, offer: str, tokens_in: int, tokens_out: int, wake_fee_credits_max: int
+) -> JsonObject:
+    """The body of ``PUT /v2/deployments/{id}/shared``: the terms the caller was shown."""
+    return {
+        "accept": accept,
+        "offer": offer,
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+        "wake_fee_credits_max": wake_fee_credits_max,
+    }
+
+
 def pool_path(pool_id: str) -> str:
     return f"/v2/serving-pools/{quote_path_segment(pool_id)}"
 
@@ -380,6 +393,42 @@ class DeploymentsClientMixin(BaseDagnamClient):
         self._request(
             "DELETE",
             f"{self.api_url}{deployment_path(deployment_id, '/pool')}",
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
+            timeout=DEFAULT_TIMEOUT,
+            allow_redirects=ALLOW_REDIRECTS,
+        )
+
+    def set_deployment_shared(
+        self,
+        deployment_id: str,
+        *,
+        accept: str,
+        offer: str,
+        tokens_in: int,
+        tokens_out: int,
+        wake_fee_credits_max: int,
+    ) -> None:
+        """``PUT /v2/deployments/{id}/shared``: accepted; serve by the token from the shared pool."""
+        self._request(
+            "PUT",
+            f"{self.api_url}{deployment_path(deployment_id, '/shared')}",
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
+            json=shared_body(
+                accept=accept,
+                offer=offer,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                wake_fee_credits_max=wake_fee_credits_max,
+            ),
+            timeout=DEFAULT_TIMEOUT,
+            allow_redirects=ALLOW_REDIRECTS,
+        )
+
+    def unset_deployment_shared(self, deployment_id: str) -> None:
+        """``DELETE /v2/deployments/{id}/shared``: accepted; its own container starts."""
+        self._request(
+            "DELETE",
+            f"{self.api_url}{deployment_path(deployment_id, '/shared')}",
             raise_for=lambda r: raise_for_deployment(r, deployment_id),
             timeout=DEFAULT_TIMEOUT,
             allow_redirects=ALLOW_REDIRECTS,

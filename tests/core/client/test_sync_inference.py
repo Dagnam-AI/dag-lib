@@ -112,3 +112,22 @@ def test_a_prediction_follows_no_redirect(
     with pytest.raises(APIError):
         call(client)
     assert rmock.call_count == 1
+
+
+def test_token_rates_are_listed(client: DagnamClient, rmock: RequestsMocker) -> None:
+    page = {"items": [{"model": "m", "tokens_in": 11}], "next_cursor": None}
+    rmock.get(f"{API}/v2/inference/token-rates", json=page)
+    assert client.list_token_rates() == page
+
+
+def test_refused_token_rates_are_typed(client: DagnamClient, rmock: RequestsMocker) -> None:
+    client._sleep = lambda _s: None
+    rmock.get(
+        f"{API}/v2/inference/token-rates",
+        status_code=429,
+        headers=PROBLEM,
+        json={"code": "rate_limited", "status": 429, "title": "Too many requests"},
+    )
+    with pytest.raises(APIError) as refused:
+        client.list_token_rates()
+    assert refused.value.status_code == 429

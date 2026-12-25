@@ -37,6 +37,7 @@ GUARDED_CLI = {
     "deployments pool delete": "",
     "deployments pool detach": "",
     "deployments resume": "",
+    "deployments shared": "",
     "deployments warm": "--on",
     "evaluate": "--scorer accuracy@1",
     "hub accept-license": "",
@@ -75,7 +76,7 @@ FREE_CLI = """
     evaluations predictions; evaluations show; hub add-from-training; hub derivatives; hub download; hub drafts;
     hub featured; hub files; hub get; hub search; hub star; hub starred; hub trending;
     hub unstar; hub update; hub upload-file; hub use-in-studio; hub versions; inference health;
-    inference schema; login; logout; models artifacts; models download; models get;
+    inference rates; inference schema; login; logout; models artifacts; models download; models get;
     models lineage; models list; models push; models task-contract; plans; playground get;
     playground list; profile show;
     profile username; projects architecture; projects create; projects deleted;
@@ -106,6 +107,7 @@ GUARDED_SDK = """
     client.purge_model_version client.report_hub_model client.restart_training_job
     client.restore_from_checkpoint client.resume_deployment client.resume_training_job
     client.rotate_deployment_key client.set_deployment_warm client.stream_predict
+    client.set_deployment_shared client.unset_deployment_shared
 
     dagnam.cancel_training_job dagnam.create_training_job dagnam.delete_dataset
     dagnam.delete_training_jobs dagnam.inference_batch dagnam.inference_stream
@@ -117,6 +119,9 @@ GUARDED_SDK = """
     deployments.create_revision deployments.delete deployments.deploy_model_version
     deployments.predict_stream deployments.resume deployments.set_warm
     deployments.attach_pool deployments.delete_pool deployments.detach_pool
+    deployments.share deployments.unshare
+    deployment_pools.attach_pool deployment_pools.delete_pool deployment_pools.detach_pool
+    deployment_pools.share deployment_pools.unshare
     foundation.evaluate foundation.submit
     hub.accept_license hub.accept_recorded_license hub.add_review hub.create hub.create_version
     hub.delete hub.delete_file hub.delete_version hub.finalize hub.finalize_version
@@ -196,7 +201,7 @@ FREE_SDK = """
     hub.featured hub.get hub.licenses hub.search hub.star hub.starred hub.trending hub.unstar
     hub.update hub.upload_file hub.use_in_studio hub.wait_for_inspection
     inference.deployment_health inference.inference_schema inference.openai_base_url
-    inference.rate inference.inference
+    inference.rate inference.inference inference.token_rates
     models.continue_push models.download models.push models.push_run_artifacts models.resolve
     projects.compare_versions projects.create projects.duplicate projects.get
     projects.import_dag projects.list
@@ -343,6 +348,19 @@ def test_making_something_public_is_denied_however_it_is_written(path: str) -> N
     ],
 )
 def test_publishing_and_warming_by_argument_are_denied(command: str) -> None:
+    assert _denied(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dagnam deployments shared d1 --off",  # a container of its own is billed
+        "dagnam deployments shared d1 --accept shared-isolation-1 --offer o",
+        'python -c "from dagnam.resources.deployment_pools import share as s; s(d)"',
+        'python -c "from dagnam.resources.deployments import unshare; unshare(d)"',
+    ],
+)
+def test_switching_shared_serving_is_denied(command: str) -> None:
     assert _denied(command)
 
 

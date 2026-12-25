@@ -179,3 +179,14 @@ def test_rate_reads_the_class() -> None:
 
     out = inference_mod.rate("gpu-a", client=_Client())  # pyright: ignore[reportArgumentType]
     assert out["class"] == "gpu-a"
+
+
+def test_token_rates_reads_the_open_offers() -> None:
+    from dagnam.resources import inference as inference_mod
+
+    class _Client:
+        def list_token_rates(self):
+            return {"items": [], "next_cursor": None}
+
+    out = inference_mod.token_rates(client=_Client())  # pyright: ignore[reportArgumentType]
+    assert out["items"] == []

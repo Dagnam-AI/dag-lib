@@ -97,6 +97,16 @@ class InferenceClientMixin(BaseDagnamClient):
         """``GET /v2/inference/{id}/schema``: ``{input_schema, output_schema, examples}``."""
         return self._inference_request("GET", deployment_id, "/schema", timeout=timeout)
 
+    def list_token_rates(self) -> JsonObject:
+        """What shared serving costs by the token, per open offer. ``GET /v2/inference/token-rates``."""
+        resp = self._request(
+            "GET",
+            f"{self.api_url}/v2/inference/token-rates",
+            raise_for=raise_for_generic,
+            allow_redirects=ALLOW_REDIRECTS,
+        )
+        return response_json_object(resp)
+
     def inference_rate(self, gpu_class: str) -> JsonObject:
         """What an hour of one GPU class costs. ``GET /v2/inference/rates/{class}``."""
         resp = self._request(

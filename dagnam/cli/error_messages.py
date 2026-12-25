@@ -127,6 +127,15 @@ def price_changed_report(exc: BaseException) -> ErrorReport:
     fields = [("Detail", moved.message)]
     if moved.credits_per_hour is not None:
         fields.append(("New price", f"{moved.credits_per_hour} credits per hour"))
+    if moved.offer is not None:
+        fields.append(
+            (
+                "In force",
+                f"offer {moved.offer}: {moved.tokens_in} credits per million input tokens,"
+                f" {moved.tokens_out} per million output tokens; a wake-up at most"
+                f" {moved.wake_fee_credits_max} credits",
+            )
+        )
     return ErrorReport(
         title="the price moved since you looked",
         fields=fields,

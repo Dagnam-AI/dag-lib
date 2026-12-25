@@ -3,6 +3,33 @@
 from dagnam._core.exceptions_platform import ComputeNotSelectableError
 from dagnam._types import JsonObject, ensure_json_array, ensure_json_object
 
+ISOLATION_SENTENCES = {
+    "shared-isolation-1": (
+        "Other customers' fine-tunes run in the same process. Dagnam keeps your prompts, answers "
+        "and fine-tune apart from theirs, but their traffic can slow your answers. Choose "
+        "Dedicated if you need a GPU of your own."
+    ),
+}
+"""The isolation statement a switch to shared serving accepts, by ``sentence_version``."""
+
+
+def _format_shared(shared: JsonObject) -> str:
+    """The terms of shared serving on a row, and the flags that accept exactly them."""
+    version = str(shared["sentence_version"])
+    statement = ISOLATION_SENTENCES.get(
+        version, f"read isolation statement {version} on the website before you accept it"
+    )
+    return (
+        f"  or shared, pay per token: {shared['tokens_in']} credits per million input tokens and"
+        f" {shared['tokens_out']} credits per million output tokens; a call after"
+        f" {shared['idle_window_seconds']} seconds idle wakes it and pays for the start, at most"
+        f" {shared['wake_fee_credits_max']} credits\n"
+        f"  {statement}\n"
+        f"  to accept: --accept {version} --offer {shared['offer']}"
+        f" --tokens-in {shared['tokens_in']} --tokens-out {shared['tokens_out']}"
+        f" --wake-fee-max {shared['wake_fee_credits_max']}"
+    )
+
 
 def format_option(row: JsonObject) -> str:
     label = f"{row['class']}:{row['gpu_count']}"
@@ -13,6 +40,9 @@ def format_option(row: JsonObject) -> str:
     price = f"{row['credits_per_hour']} credits/hour"
     if row.get("credits_min") is not None:
         price += f", {row['credits_min']}-{row['credits_max']} credits estimated"
+    shared = row.get("shared")
+    if isinstance(shared, dict):
+        return f"{label} {price}\n{_format_shared(shared)}"
     return f"{label} {price}"
 
 

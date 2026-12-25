@@ -51,7 +51,8 @@ irreversible, or is public** you MUST first show a plan and get explicit user co
 before executing:
 - **Spends:** create, resume, restart or restore a training job (charged up front), start a
   fine-tune or an evaluation, deploy, create a deployment revision, resume or keep warm a
-  deployment, attach, detach or delete a serving pool, run batch or streaming
+  deployment, attach, detach or delete a serving pool, switch a deployment to or from shared
+  serving (the user accepts its token price and isolation statement), run batch or streaming
   inference (a single prediction needs no approval), run a workload audit (`dagnam audit run`, which uploads, trains and serves).
 - **Destroys:** delete anything (dataset, project or version, training job, deployment, hub
   model, file or version, saved Playground session), revoke a project's share link, cancel a

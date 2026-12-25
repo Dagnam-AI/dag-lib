@@ -15,9 +15,10 @@ from dagnam._core.exceptions import (
     DeploymentNotFoundError,
     DeploymentStateError,
     DeploymentValidationError,
+    InsufficientCreditsError,
     QuotaExceededError,
 )
-from dagnam._core.exceptions_platform import DeploymentKeyError
+from dagnam._core.exceptions_platform import DeploymentKeyError, PriceChangedError
 from dagnam._types import JsonObject
 
 if TYPE_CHECKING:
@@ -354,3 +355,85 @@ def test_a_refused_revision_names_no_key(client: DagnamClient, rmock: RequestsMo
     with pytest.raises(APIError) as refused:
         client.create_deployment_revision("d1", {"model_version_id": "mv"}, idempotency_key="k-1")
     assert "k-1" not in str(refused.value)
+
+
+SHARED_TERMS: JsonObject = {
+    "accept": "shared-isolation-1",
+    "offer": "demo-pool",
+    "tokens_in": 11,
+    "tokens_out": 22,
+    "wake_fee_credits_max": 3,
+}
+
+
+def _share(client: DagnamClient) -> None:
+    client.set_deployment_shared(
+        "d/1",
+        accept="shared-isolation-1",
+        offer="demo-pool",
+        tokens_in=11,
+        tokens_out=22,
+        wake_fee_credits_max=3,
+    )
+
+
+def test_shared_serving_is_switched_on_with_the_accepted_terms_and_off(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.put(f"{BASE}/d%2F1/shared", status_code=202)
+    rmock.delete(f"{BASE}/d1/shared", status_code=202)
+
+    _share(client)
+    assert rmock.last_request.json() == SHARED_TERMS
+    client.unset_deployment_shared("d1")
+    assert rmock.last_request.method == "DELETE"
+
+
+def test_a_moved_token_price_names_the_terms_in_force(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.put(
+        f"{BASE}/d%2F1/shared",
+        status_code=409,
+        headers=PROBLEM,
+        json={
+            "code": "price_changed",
+            "detail": "The price changed since you looked. Look again and confirm.",
+            "status": 409,
+            "offer": "demo-pool",
+            "tokens_in": 12,
+            "tokens_out": 23,
+            "wake_fee_credits_max": 4,
+        },
+    )
+    with pytest.raises(PriceChangedError) as moved:
+        _share(client)
+    found = moved.value
+    assert (found.offer, found.tokens_in, found.tokens_out, found.wake_fee_credits_max) == (
+        "demo-pool",
+        12,
+        23,
+        4,
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "raised"),
+    [
+        (402, "insufficient_credits", InsufficientCreditsError),
+        (409, "serving_pool", DeploymentStateError),
+        (422, "invalid_request", DeploymentValidationError),
+        (404, "not_found", DeploymentNotFoundError),
+    ],
+)
+def test_a_refused_switch_is_typed_and_keeps_the_platforms_words(
+    client: DagnamClient, rmock: RequestsMocker, status: int, code: str, raised: type[Exception]
+) -> None:
+    _problem(rmock, "PUT", f"{BASE}/d%2F1/shared", status, code)
+    _problem(rmock, "DELETE", f"{BASE}/d1/shared", status, code)
+    with pytest.raises(raised) as put:
+        _share(client)
+    with pytest.raises(raised):
+        client.unset_deployment_shared("d1")
+    if raised is not DeploymentNotFoundError:
+        assert "the platform's words" in str(put.value)

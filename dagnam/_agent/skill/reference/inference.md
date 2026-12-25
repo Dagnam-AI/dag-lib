@@ -16,6 +16,8 @@ log a deployment key.
 - `dagnam inference health <deployment_id> [--json] [--output]`: deployment health/readiness.
 - `DAGNAM_API_KEY=<deployment key> dagnam inference stream <deployment_id> (--input '<json>' | --input-file PATH) [--json]`: tokens as they are generated; the input is at most 65536 bytes.
 
+- `dagnam inference rates --tokens`: what shared serving costs by the token, per open offer (account key; free).
+
 `--timeout` is whole seconds (default 1110). A first call after idle can take several minutes
 while the deployment starts, so do not lower it: a call given up on is still billed. Retry
 on a 503 with `Retry-After`. Do not retry a timed-out call blindly: the platform may still
@@ -27,6 +29,11 @@ Pass the model input itself (for example `{"text": "..."}`); the SDK sends it as
 - `dagnam.inference_batch(deployment_id, inputs, api_key=deployment_key, timeout=1110) -> dict`: `{predictions, latency_ms}`.
 - `dagnam.inference_stream(deployment_id, inputs, api_key=deployment_key)`: streamed events.
 - `dagnam.deployment_health(deployment_id, api_key=deployment_key) -> dict`: readiness/health snapshot.
+- `dagnam.resources.inference.token_rates() -> dict`: one page of shared offers, each with `model`, `class`, `tokens_in`, `tokens_out` (credits per million tokens), `wake_fee_credits_max` and `idle_window_seconds`.
+
+A deployment on shared serving takes chat, Messages and Responses calls only (the client of the
+last section), not `predict`. Its calls are billed by the token; see Shared serving in
+`reference/deployments.md`.
 
 ## Recipe
 ```python

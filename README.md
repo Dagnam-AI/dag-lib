@@ -386,6 +386,14 @@ on (a lower `timeout=` or `--timeout`) is still billed. Retry on a 503 with `Ret
 True)` (`dagnam deployments warm <id> --on`) keeps one container running to avoid
 the cold start; it costs for as long as it is on.
 
+### Pay by the token on a shared GPU
+
+Where a shared offer is open for its base model, a running fine-tune can be served from a GPU
+that Dagnam shares between customers. `dagnam deployments options <version-id>` prints the two
+token prices, the wake fee, the isolation statement and the flags that accept them;
+`dagnam deployments shared <id> ...` switches, and `--off` switches back.
+`dagnam inference rates --tokens` lists the open offers.
+
 ### Use a deployed model from Claude Code or Codex
 
 ```bash
@@ -935,8 +943,8 @@ The hook asks before these, as CLI commands and as SDK calls:
 
 - **Spends:** creating, resuming, restarting or restoring a training job, fine-tuning,
   evaluating, deploying, a new deployment revision, resuming a deployment or keeping it warm,
-  attaching, detaching or deleting a serving pool, batch and streaming inference, and a
-  workload audit.
+  attaching, detaching or deleting a serving pool, switching a deployment to or from shared
+  serving, batch and streaming inference, and a workload audit.
 - **Destroys:** deleting or cancelling anything, rotating a deployment key, revoking a
   project's share link, and `dagnam agent uninstall`.
 - **Publishes or acts in your name:** publishing to the Hub, making anything `public` or

@@ -37,7 +37,7 @@ _GAP = r"\s+"
 # CLI: each command group and its verbs that need a yes.
 _CLI_VERBS = {
     "training": "create|delete|cancel|resume|restart|restore",
-    "deployments?": rf"create|delete|deploy-version|resume|pool{_GAP}(?:attach|detach|delete)",
+    "deployments?": rf"create|delete|deploy-version|resume|shared|pool{_GAP}(?:attach|detach|delete)",
     "projects?": rf"delete|bulk-delete|versions{_GAP}delete|shares{_GAP}revoke",
     "dataset": "delete",
     "playground": "delete",
@@ -63,6 +63,7 @@ _MODIFIERS = (
 _SDK_MODULE_CALLS = (
     r"(?:foundation|evaluations)\s*\.\s*(?:evaluate|submit)\b",  # called or only passed on
     r"deployments?\s*\.\s*(?:create|delete)",
+    r"deployment(?:s|_pools)?\s*\.\s*(?:un)?share\b",  # billed by the token, or a container
     r"training\s*\.\s*(?:create|delete)",
     # ``resume`` and ``restart`` are plain words, so passed on they need the module in front
     r"(?:dagnam|training|deployments?)\s*\.\s*(?:resume|restart)\b",
@@ -71,8 +72,8 @@ _SDK_MODULE_CALLS = (
     r"hub(?:_lineage|_files)?\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
     r"hub_publish\s*\.\s*(?:publish|finalize)",  # its ``create_payload`` only builds a dict
     # a function imported from one of these by its bare name says nothing where it is called
-    r"resources\s*\.\s*(?:foundation|evaluations|deployments|training|projects|project_versions"
-    r"|playground|hub|hub_publish|hub_lineage|hub_files)\s+import\b"
+    r"resources\s*\.\s*(?:foundation|evaluations|deployments|deployment_pools|training|projects"
+    r"|project_versions|playground|hub|hub_publish|hub_lineage|hub_files)\s+import\b"
     # the classes that only name a model to score call nothing
     r"(?!\s+(?:(?:VersionRef|CatalogueRef|RunRef)[ \t]*,?[ \t]*)+(?:[;\n]|$))",
 )
@@ -89,6 +90,7 @@ _SDK_NAMES = (
     r"inference_(?:batch|stream)\b",
     # a pool starts or moves a paid container
     "attach_(?:deployment_)?pool|detach_(?:deployment_)?pool|delete_(?:serving_)?pool",
+    "set_deployment_shared",  # also inside ``unset_deployment_shared``
     # destroys
     "delete_dataset|delete_deployment|delete_hub_model|delete_model_entry|delete_project",
     "delete_training_jobs|delete_audit|bulk_delete|purge_model_version|rotate_deployment_key",

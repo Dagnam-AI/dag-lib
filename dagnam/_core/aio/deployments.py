@@ -17,6 +17,7 @@ from dagnam._core.client.deployments import (
     given,
     key_was_redacted,
     pool_path,
+    shared_body,
     unanswered_create,
     version_body,
 )
@@ -257,6 +258,36 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         await self._request(
             "DELETE",
             deployment_path(deployment_id, "/pool"),
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
+        )
+
+    async def set_deployment_shared(
+        self,
+        deployment_id: str,
+        *,
+        accept: str,
+        offer: str,
+        tokens_in: int,
+        tokens_out: int,
+        wake_fee_credits_max: int,
+    ) -> None:
+        await self._request(
+            "PUT",
+            deployment_path(deployment_id, "/shared"),
+            json=shared_body(
+                accept=accept,
+                offer=offer,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                wake_fee_credits_max=wake_fee_credits_max,
+            ),
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
+        )
+
+    async def unset_deployment_shared(self, deployment_id: str) -> None:
+        await self._request(
+            "DELETE",
+            deployment_path(deployment_id, "/shared"),
             raise_for=lambda r: raise_for_deployment(r, deployment_id),
         )
 

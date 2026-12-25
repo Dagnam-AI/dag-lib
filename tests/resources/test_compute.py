@@ -87,3 +87,40 @@ def test_no_gpu_class_or_count_is_hard_coded() -> None:
                     "T4",
                     "L4",
                 }, path
+
+
+SHARED_ROW: JsonObject = {
+    "class": "demo",
+    "gpu_count": 1,
+    "selectable": True,
+    "credits_per_hour": 100,
+    "shared": {
+        "offer": "demo-pool",
+        "tokens_in": 11,
+        "tokens_out": 22,
+        "wake_fee_credits_max": 3,
+        "idle_window_seconds": 300,
+        "sentence_version": "shared-isolation-1",
+    },
+}
+
+
+def test_a_shared_row_prints_the_price_the_isolation_sentence_and_the_flags() -> None:
+    first, rest = format_option(SHARED_ROW).split("\n", 1)
+    assert first == "demo:1 100 credits/hour"
+    assert "11 credits per million input tokens and 22 credits per million output" in rest
+    assert "at most 3 credits" in rest
+    assert "300 seconds" in rest
+    assert "Other customers' fine-tunes run in the same process." in rest
+    assert (
+        "--accept shared-isolation-1 --offer demo-pool --tokens-in 11 --tokens-out 22 --wake-fee-max 3"
+        in rest
+    )
+
+
+def test_an_isolation_sentence_this_release_does_not_know_is_not_made_up() -> None:
+    shared = SHARED_ROW["shared"]
+    assert isinstance(shared, dict)
+    said = format_option({**SHARED_ROW, "shared": {**shared, "sentence_version": "v9"}})
+    assert "Other customers'" not in said
+    assert "read isolation statement v9 on the website before you accept it" in said

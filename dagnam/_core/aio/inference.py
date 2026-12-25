@@ -106,6 +106,10 @@ class AsyncInferenceMixin(BaseAsyncDagnamClient):
     async def schema(self, deployment_id: str, timeout: int | None = None) -> JsonObject:
         return await self._inference_request("GET", deployment_id, "/schema", timeout=timeout)
 
+    async def list_token_rates(self) -> JsonObject:
+        resp = await self._request("GET", "/v2/inference/token-rates", raise_for=raise_for_generic)
+        return response_json_object(resp)
+
     async def inference_rate(self, gpu_class: str) -> JsonObject:
         resp = await self._request(
             "GET",

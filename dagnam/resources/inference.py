@@ -142,6 +142,20 @@ def rate(
     return resolve_client(client, api_key, api_url).inference_rate(gpu_class)
 
 
+def token_rates(
+    *,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """What shared serving costs by the token: the open offers, as one page.
+
+    Each item has ``model``, ``class``, ``tokens_in`` and ``tokens_out`` (credits per million
+    tokens), ``wake_fee_credits_max`` and ``idle_window_seconds``. Empty while nothing is open.
+    """
+    return resolve_client(client, api_key, api_url).list_token_rates()
+
+
 def openai_base_url(api_url: Optional[str] = None) -> str:
     """The base URL to give an OpenAI-compatible client; nothing is requested."""
     return f"{get_api_url(override=api_url).rstrip('/')}/v1"

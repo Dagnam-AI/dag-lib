@@ -50,10 +50,12 @@ class ClientTooOldError(APIError):
 
 
 class PriceChangedError(APIError):
-    """The price moved between looking at the options and creating the run (``409 price_changed``).
+    """The price moved between looking at the options and asking for it (``409 price_changed``).
 
-    ``rate_id`` is the rate now in force and ``credits_per_hour`` what the whole row costs an
-    hour at it. Look at the options again and confirm; nothing was started or charged.
+    For GPU time, ``rate_id`` is the rate now in force and ``credits_per_hour`` what the whole row
+    costs an hour at it. For shared serving, ``offer``, ``tokens_in`` and ``tokens_out`` (credits
+    per million tokens) and ``wake_fee_credits_max`` are the terms in force. Look at the options
+    again and confirm; nothing was started or charged.
     """
 
     def __init__(
@@ -62,10 +64,18 @@ class PriceChangedError(APIError):
         *,
         rate_id: str | None = None,
         credits_per_hour: int | None = None,
+        offer: str | None = None,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
+        wake_fee_credits_max: int | None = None,
         request_id: str | None = None,
     ) -> None:
         self.rate_id = rate_id
         self.credits_per_hour = credits_per_hour
+        self.offer = offer
+        self.tokens_in = tokens_in
+        self.tokens_out = tokens_out
+        self.wake_fee_credits_max = wake_fee_credits_max
         super().__init__(409, message, code="price_changed", request_id=request_id)
 
 

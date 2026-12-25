@@ -20,6 +20,14 @@ from dagnam._core.sse import SSEEvent
 from dagnam._types import JsonMapping, JsonObject
 from dagnam.resources import compute as compute_choice
 from dagnam.resources.deployment_operations import DeploymentOperation, accepted
+from dagnam.resources.deployment_pools import (
+    attach_pool,
+    delete_pool,
+    detach_pool,
+    list_pools,
+    share,
+    unshare,
+)
 from dagnam.resources.inference import inference_stream
 
 
@@ -380,66 +388,6 @@ def resume(
 
 
 # ---------------------------------------------------------------------------
-# Serving pools
-# ---------------------------------------------------------------------------
-
-
-def attach_pool(
-    deployment_id: str,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Serve a deployment from your workspace's pool of its base model. **This costs credits.**
-
-    The pool is made if there is none, and the deployment keeps its own container
-    until the pool serves. A pooled deployment takes chat, Messages and Responses
-    calls only, and cannot be kept warm. One that cannot be pooled is a
-    :class:`~dagnam.DeploymentStateError` saying why. Answers the pool.
-    """
-    return resolve_client(client, api_key, api_url).attach_deployment_pool(deployment_id)
-
-
-def detach_pool(
-    deployment_id: str,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> None:
-    """Give a pooled deployment its own container again. **That container costs credits.**
-
-    Accepted at once; the pool serves it until its own container does.
-    """
-    resolve_client(client, api_key, api_url).detach_deployment_pool(deployment_id)
-
-
-def list_pools(
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Your workspace's serving pools, oldest first, as one page."""
-    return resolve_client(client, api_key, api_url).list_serving_pools()
-
-
-def delete_pool(
-    pool_id: str,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> None:
-    """Delete a pool: each of its deployments gets its own container again.
-
-    Accepted at once; the pool goes once they serve on their own.
-    """
-    resolve_client(client, api_key, api_url).delete_serving_pool(pool_id)
-
-
-# ---------------------------------------------------------------------------
 # Streaming predict
 # ---------------------------------------------------------------------------
 
@@ -484,5 +432,7 @@ __all__ = [
     "resume",
     "revisions",
     "set_warm",
+    "share",
+    "unshare",
     "update",
 ]

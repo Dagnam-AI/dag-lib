@@ -66,6 +66,16 @@ def test_a_moved_price_says_to_look_again() -> None:
     assert "New price" not in _plain(PriceChangedError("Look again."))
 
 
+def test_a_moved_token_price_names_the_terms_in_force() -> None:
+    moved = PriceChangedError(
+        "Look again.", offer="demo-pool", tokens_in=12, tokens_out=23, wake_fee_credits_max=4
+    )
+    text = " ".join(_plain(moved).split())
+    assert "offer demo-pool" in text
+    assert "12 credits per million input tokens, 23 per million output tokens" in text
+    assert "at most 4 credits" in text
+
+
 @pytest.mark.parametrize(
     ("reason", "title"),
     [
