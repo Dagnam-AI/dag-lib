@@ -204,6 +204,14 @@ def test_an_unbound_column_of_gapped_numbers_is_refused_not_dropped(
         load_sources(_pooled(None))
 
 
+def test_an_empty_bound_input_column_is_a_data_plan_error(server_mode: Path) -> None:
+    _table(server_mode, A, "x,label\n,cat\n,dog\n")
+    with pytest.raises(
+        DataPlanError, match=r"Source 0: No numeric feature columns were selected from \['x'\]"
+    ):
+        load_sources(_pooled("x"))
+
+
 def test_unbound_columns_with_no_number_are_left_out_of_the_pool(server_mode: Path) -> None:
     # An empty column, one of ``NA`` only, a NaN one and a header's trailing comma.
     _table(server_mode, A, "a,b,c,d,label,\n1,,NA,NaN,cat,\n2,,NA,NaN,dog,\n")

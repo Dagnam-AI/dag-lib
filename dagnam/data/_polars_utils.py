@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class GapError(ValueError):
-    """An empty number cell or class label: nothing is trained on it."""
+    """An empty number cell or class label, or no number column: nothing is trained on."""
 
 
 #: What a cell of a number column says when it holds no number.
@@ -86,7 +86,7 @@ def numeric_features(
     *,
     stored: str = "csv",
 ) -> npt.NDArray[np.generic]:
-    """The number columns among ``candidates`` as one matrix, with no gap in it.
+    """The number columns among ``candidates`` as one matrix, at least one, with no gap in it.
 
     A column of words, or with no number at all, is left out. A number column with a
     gap is refused. In a CSV or TSV (``stored`` is the dataset's format) that includes
@@ -97,6 +97,11 @@ def numeric_features(
         for name in candidates:
             if name not in numeric and (row := _gap_in_numbers(df[name])) is not None:
                 raise _number_gap("input", name, row)
+    if not numeric:
+        raise GapError(
+            f"No numeric feature columns were selected from {candidates[:5]} and the binding "
+            "has no supported input transform"
+        )
     values = np.asarray(df.select(numeric).to_numpy(), dtype=dtype)
     _require_finite("input", numeric, values)
     return values
@@ -228,13 +233,7 @@ def materialize_feature_matrix(
     ):
         raise ValueError("A picture column of a table is read by dagnam.load_sources(plan) only.")
 
-    matrix = numeric_features(df, candidates, np.float32, stored=stored)
-    if not matrix.shape[1]:
-        raise ValueError(
-            "No numeric feature columns were selected and the binding has no supported "
-            "input transform"
-        )
-    return matrix
+    return numeric_features(df, candidates, np.float32, stored=stored)
 
 
 def encode_label_series(series: pl.Series, class_names: list[str] | None) -> npt.NDArray[np.int64]:

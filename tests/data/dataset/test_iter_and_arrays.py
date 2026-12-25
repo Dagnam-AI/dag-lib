@@ -252,6 +252,10 @@ class TestGapsWithoutADataPlan:
         with pytest.raises(ValueError, match=said):
             getattr(self._dataset(tmp_path, rows), method)()
 
+    def test_a_table_with_no_number_column_left_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="No numeric feature columns"):
+            self._dataset(tmp_path, ",cat\n,dog\n").to_arrays()
+
     def test_columns_with_no_number_are_left_out(self, tmp_path: Path) -> None:
         features, _ = self._dataset(tmp_path, "1,cat\n2,dog\n").to_arrays()
         (tmp_path / "data.csv").write_text("a,b,label,\n1,,cat,\n2,,dog,\n", encoding="utf-8")
