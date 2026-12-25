@@ -12,6 +12,19 @@ import sys
 from typing import Any, NamedTuple
 
 
+def sdk_version() -> str:
+    """The installed SDK's version, for the source a batch of events names."""
+    try:
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            return version("dagnam")
+        except PackageNotFoundError:
+            return "0+unknown"
+    except Exception:
+        return "0+unknown"
+
+
 class UploadTarget(NamedTuple):
     """The run, the token its uploader sends, and how to get a fresh one."""
 

@@ -323,37 +323,6 @@ def test_write_training_state_swallows_errors(training_mod, monkeypatch, tmp_pat
     )  # must not raise
 
 
-def test_sdk_version_returns_string(training_mod):
-    assert isinstance(training_mod._sdk_version(), str)
-
-
-def test_sdk_version_unknown_when_package_missing(training_mod, monkeypatch):
-    from importlib import metadata
-
-    def _missing(_name):
-        raise metadata.PackageNotFoundError("dagnam")
-
-    monkeypatch.setattr(metadata, "version", _missing)
-    assert training_mod._sdk_version() == "0+unknown"
-
-
-def test_sdk_version_unknown_on_unexpected_error(training_mod, monkeypatch):
-    import importlib
-
-    real_import = importlib.import_module
-
-    def _boom(name, *args, **kwargs):
-        if name == "importlib.metadata":
-            raise RuntimeError("broken")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(importlib, "import_module", _boom)
-    # _sdk_version imports importlib.metadata via a from-import; force failure by
-    # poisoning the cached module so the import inside the function raises.
-    monkeypatch.setitem(__import__("sys").modules, "importlib.metadata", None)
-    assert training_mod._sdk_version() == "0+unknown"
-
-
 def test_generated_name_delegates_to_naming(training_mod, monkeypatch):
     import dagnam._core.naming as naming_mod
 

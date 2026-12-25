@@ -117,7 +117,8 @@ def test_a_run_stays_alive_after_reporting_stopped(
 
     client = _Client(AuthError("bad batch"))
     assert _attach(path, monkeypatch, Slow(polls=1, on_poll=_metric_writer(path)), client) == 0
-    assert client.batches[1:] == [[{"type": "heartbeat"}]] * 2
+    # Two while the command runs, and the one before the ending.
+    assert client.batches[1:] == [[{"type": "heartbeat"}]] * 3
 
 
 @pytest.mark.parametrize(("code", "status"), [(0, "completed"), (7, "failed")])
@@ -161,8 +162,8 @@ def test_a_quiet_command_sends_a_heartbeat_every_minute(
     process = _Process(polls=5, on_poll=lambda: None)
 
     assert _attach(tmp_path / "events.jsonl", monkeypatch, process, client) == 0
-    # Five polls 30 s apart: a heartbeat at 60 s and at 120 s.
-    assert [[e["type"] for e in batch] for batch in client.batches] == [["heartbeat"]] * 2
+    # Five polls 30 s apart: a heartbeat at 60 s and at 120 s, and one before the ending.
+    assert [[e["type"] for e in batch] for batch in client.batches] == [["heartbeat"]] * 3
 
 
 def test_ctrl_c_kills_a_command_that_ignores_terminate(
@@ -226,7 +227,8 @@ def test_what_the_command_writes_before_the_first_read_is_sent(
         poll_interval=0,
         retry_initial_interval=0,
     )
-    assert [event["step"] for batch in client.batches for event in batch] == steps
+    sent = [event for batch in client.batches for event in batch]
+    assert [event["step"] for event in sent if event["type"] != "heartbeat"] == steps
 
 
 def test_a_command_whose_wait_takes_no_timeout_is_still_waited_for(

@@ -17,6 +17,7 @@ reporting must not crash a training script.
 from __future__ import annotations
 
 import atexit
+from collections.abc import Callable
 import datetime
 import json
 import multiprocessing
@@ -40,6 +41,7 @@ _stream_finalized = False
 _run_failed = False
 _error_summary: str | None = None  # why, as report_error was told
 _finalize_registered = False
+_crashed: Callable[[], bool] = bool  # `bool()` is False until a run is watched
 _warned_keys: set[str] = set()
 
 
@@ -333,18 +335,6 @@ def _online_context() -> bool:
     return True
 
 
-def _sdk_version() -> str:
-    try:
-        from importlib.metadata import PackageNotFoundError, version
-
-        try:
-            return version("dagnam")
-        except PackageNotFoundError:
-            return "0+unknown"
-    except Exception:
-        return "0+unknown"
-
-
 def _start_uploader(project_id: str, framework: str, name: str) -> None:
     """Register a local run (or attach to a platform job) and start its uploader."""
     global _stream_finalized, _uploader_stop, _uploader_thread, _run_offset
@@ -393,7 +383,7 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
             run_id,
             source={
                 "kind": source_kind,
-                "sdk_version": _sdk_version(),
+                "sdk_version": registration_mod.sdk_version(),
                 "schema_version": SCHEMA_VERSION,
             },
             refresh_client=refresh_client,
@@ -430,12 +420,13 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
 def _finalize_stream() -> None:
     """Emit one local terminal event, then stop after the uploader drains."""
     global _stream_finalized
-    attached = "DAGNAM_ATTACH_JOB_ID" in os.environ  # writes failures only: its exit code decides
+    attached = "DAGNAM_ATTACH_JOB_ID" in os.environ  # writes reported failures only
     reporting = _uploader_thread is not None or (attached and _run_failed)
     if os.environ.get("DAGNAM_INTERNAL") or _stream_finalized or not reporting:
         return
     _stream_finalized = True
-    event = {"type": "failed" if _run_failed else "complete", "timestamp": _utcnow_iso()}
+    failed = _run_failed or _crashed()
+    event = {"type": "failed" if failed else "complete", "timestamp": _utcnow_iso()}
     if _error_summary:
         event["technical_summary"] = _error_summary
     _write_event(event)
@@ -447,8 +438,9 @@ def _finalize_stream() -> None:
 
 def _register_finalize() -> None:
     """Write the run's ending at exit, once per process however often ``init()`` runs."""
-    global _finalize_registered
+    global _finalize_registered, _crashed
     if not _finalize_registered:
+        _crashed = __import__("dagnam._core.crash_watch", fromlist=["watch"]).watch()
         atexit.register(_finalize_stream)
         _finalize_registered = True
 

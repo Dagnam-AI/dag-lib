@@ -255,7 +255,7 @@ def test_attach_retries_upload_errors_while_child_continues(
         uploaded.append(events)
         return {"accepted": len(events), "duplicates": 0}
 
-    client = SimpleNamespace(upload_training_events=upload)
+    client = SimpleNamespace(upload_training_events=upload, end_run=lambda *_a, **_k: None)
 
     code = run_training_attach(
         job_id="job-1",
@@ -267,7 +267,7 @@ def test_attach_retries_upload_errors_while_child_continues(
     )
 
     assert code == 0
-    assert attempts == 2
+    assert attempts == 3  # the refused batch, its retry, and the heartbeat before the ending
     assert uploaded[0][0]["event_id"] == "job-1:0"
 
 

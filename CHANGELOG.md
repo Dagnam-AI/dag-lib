@@ -128,7 +128,12 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 - The `--stage` help of `dagnam hub publish` says it is not accepted with `--registry-version`.
 - After `dagnam projects create`, the suggested next step saves a design first, then starts a run.
 - `dagnam training attach <job> -- python train.py` no longer opens a second local run for the
-  script it starts, and no longer says the run's ending was not recorded after it was.
+  script it starts, and no longer says the run's ending was not recorded after it was. A command
+  that exits 0 before it reported anything completes its run, and the ending is tried again when
+  the platform is busy or cannot be reached.
+- A training script that dies on an uncaught exception no longer shows its run as completed. A
+  script that leaves with `sys.exit(n)` still does, unless it is the command of
+  `dagnam training attach <job> -- <command>`.
 - `dagnam training save-model` on a run whose model can never be saved (a run on your own
   machine, for one) says "this run's model cannot be saved" instead of telling you to wait a few
   minutes and retry.

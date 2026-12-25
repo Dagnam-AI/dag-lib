@@ -9,8 +9,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from typing import Any
 
+from dagnam._core._retry import TRANSIENT_STATUS
 from dagnam._core.auth import get_api_key, get_api_url
 from dagnam._core.client import DagnamClient
 from dagnam._core.config import get_config_value
@@ -203,6 +205,30 @@ def run_training_attach(
                 with contextlib.suppress(Exception):
                     sink.send([{"type": "heartbeat"}])
 
+    def end_the_run(exit_code: int) -> None:
+        # No idempotency key, so the client sends once; a repeat is safe, a run ends once.
+        delay = retry_initial_interval
+        attempt = 1
+        while True:
+            try:
+                if not exit_code:  # no report yet means a pending run, which cannot complete
+                    sink.send([{"type": "heartbeat"}])
+                sink.end("failed" if exit_code else "completed", exit_code)
+                return
+            except Exception as exc:
+                if isinstance(exc, APIError) and exc.status_code == 409:
+                    sys.stderr.write(
+                        f"Dagnam: the run is already marked as ended (exit code {exit_code}).\n"
+                    )
+                    return
+                transient = isinstance(exc, APIError) and exc.status_code in TRANSIENT_STATUS
+                if not transient or attempt >= final_upload_attempts:
+                    sys.stderr.write(f"Dagnam: the run's ending was not recorded ({exc}).\n")
+                    return
+            time.sleep(delay)
+            delay = min(delay * 2, retry_max_interval)
+            attempt += 1
+
     def terminate_child() -> None:
         if process is None:
             return  # pragma: no cover -- unreachable: sole caller (L220) guards `process is not None`; `process` is assigned only at L147/151
@@ -275,16 +301,7 @@ def run_training_attach(
         process_reaped = True
         # Inside the job the platform's runner ends the run, not this process.
         if os.environ.get("DAGNAM_JOB_ID") != job_id:
-            try:
-                sink.end("completed" if exit_code == 0 else "failed", exit_code)
-            except Exception as exc:
-                if not (isinstance(exc, APIError) and exc.status_code == 409):
-                    sys.stderr.write(f"Dagnam: the run's ending was not recorded ({exc}).\n")
-                elif exit_code:  # its own `failed` line, or the platform, got there first
-                    sys.stderr.write(
-                        f"Dagnam: the run had already ended, so exit code {exit_code} "
-                        "was not recorded.\n"
-                    )
+            end_the_run(exit_code)
         return exit_code
     except UploadRetriesExhaustedError:
         return 1
