@@ -44,7 +44,7 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   The docstrings of the matching methods say it too.
 - Hub publishing accepts the `qwen` and `qwen-research` (no commercial use) licences.
 - A Hub report takes the reason `intimate_image`, for an intimate image shared without consent.
-- `dagnam usage` shows promotional credits (for CPU training and evaluation runs only) and when they expire, or
+- `dagnam usage` shows promotional credits (for training and evaluation runs on a CPU only) and when they expire, or
   why none were added. A credit refusal they cannot pay for says so, and
   `InsufficientCreditsError.promo_credits_cpu_only` is then true.
 - `dagnam training allowed-strategies` shows `Download only` for a strategy that no plan upgrade

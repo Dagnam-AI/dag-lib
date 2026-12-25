@@ -185,7 +185,7 @@ def test_usage_shows_promotional_credits_and_when_they_expire(
     )
     day = format_local(expires)
     assert (
-        f"{balance} promotional {noun}, for CPU training and evaluation runs only. Expires {day}."
+        f"{balance} promotional {noun}, for training and evaluation runs on a CPU only. Expires {day}."
         in out
     )
     assert "No promotional credits" not in out
@@ -218,3 +218,18 @@ def test_usage_says_nothing_about_promotion_otherwise(
     run_cli: CliRunner, capsys: StrCapture, credits: dict[str, object]
 ) -> None:
     assert "promotional" not in _usage_out(run_cli, capsys, credits)
+
+
+@pytest.mark.parametrize(
+    ("credits", "line"),
+    [
+        ({"held": 48, "promo": None}, "Held: 48 (including any promotional credits)"),
+        ({"held": 0, "promo": None}, "Held: 0"),
+        ({"held": 48}, "Held: 48"),
+    ],
+    ids=["a run holds some", "nothing held", "a platform without promotional credits"],
+)
+def test_usage_says_the_held_figure_may_hold_promotional_credits(
+    run_cli: CliRunner, capsys: StrCapture, credits: dict[str, object], line: str
+) -> None:
+    assert line in _usage_out(run_cli, capsys, credits).splitlines()

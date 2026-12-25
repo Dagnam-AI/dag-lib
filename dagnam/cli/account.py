@@ -280,7 +280,7 @@ def _promo_line(credits: dict[str, object]) -> str | None:
         balance = promo.get("balance", "-")
         noun = "credit" if balance == 1 else "credits"
         return (
-            f"{balance} promotional {noun}, for CPU training and evaluation runs only. "
+            f"{balance} promotional {noun}, for training and evaluation runs on a CPU only. "
             f"Expires {format_local(promo.get('expires_at'))}."
         )
     return _PROMO_DENIED.get(str(credits.get("promo_denial")))
@@ -294,8 +294,14 @@ def _render_usage(snapshot: object) -> str:
     lines = [f"Plan: {plan_name}"]
     credits = snapshot.get("credits")
     if isinstance(credits, dict):
+        # A promo lot leaves out what runs hold, and is null when they hold all of it.
+        note = (
+            " (including any promotional credits)"
+            if "promo" in credits and credits.get("held")
+            else ""
+        )
         lines.extend(
-            f"{key.capitalize()}: {credits.get(key, '-')}"
+            f"{key.capitalize()}: {credits.get(key, '-')}{note if key == 'held' else ''}"
             for key in ("included", "purchased", "held", "balance", "available")
         )
         if promo_line := _promo_line(credits):

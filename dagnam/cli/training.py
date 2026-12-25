@@ -388,7 +388,7 @@ def _render_strategies(result: object) -> str:
     rows: list[dict[str, object]] = []
     for label, available in sorted(data.items()):
         tier = required_tiers.get(label)
-        download_only = not available and not tier and isinstance(raw_tiers, dict)
+        download_only = not tier and isinstance(raw_tiers, dict)
         rows.append(
             {
                 "strategy": label,

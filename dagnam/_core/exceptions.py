@@ -441,7 +441,7 @@ class InsufficientCreditsError(QuotaExceededError):
     caller is not the account's owner). ``next_steps`` are the platform's tokens for what to do
     about it (for example ``request_credits``, ``top_up_credits``, ``add_payment_method``,
     ``reduce_job_size``). ``promo_credits_cpu_only`` is true when the account holds promotional
-    credits, which pay for CPU training and evaluation runs only and so not for this work.
+    credits, which pay for training and evaluation runs on a CPU only and so not for this work.
 
     A subclass of :class:`QuotaExceededError` so existing ``except QuotaExceededError`` handlers
     still catch it.
