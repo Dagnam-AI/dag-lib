@@ -230,14 +230,18 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         *,
         idempotency_key: str | None = None,
     ) -> JsonObject:
-        return await self._deployment_object(
-            "POST",
-            deployment_path(deployment_id, "/revisions"),
-            deployment_id=deployment_id,
-            json_body=payload,
-            idempotent=True,
-            idempotency_key=idempotency_key,
-        )
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            return await self._deployment_object(
+                "POST",
+                deployment_path(deployment_id, "/revisions"),
+                deployment_id=deployment_id,
+                json_body=payload,
+                idempotent=True,
+                idempotency_key=key,
+            )
+        except APIError as exc:
+            raise unanswered_create(exc, key, "revision") from exc
 
     async def get_deployment_health_full(self, deployment_id: str) -> JsonObject:
         return await self._deployment_object(

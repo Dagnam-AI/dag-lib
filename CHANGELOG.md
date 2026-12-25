@@ -18,6 +18,7 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   `create_revision` take `kv_cache` (`"fp8"`), and `create_revision` takes `idle_window_seconds`.
   The CLI takes `--kv-cache` on `deployments options` and `deploy-version`, and has the new
   `dagnam deployments create-revision` with `--idle-window-seconds`.
+  A revision with no answer now names the idempotency key to re-run with.
 - `dagnam audit scan --where path=value` (jsonl and csv, repeatable) keeps only the rows that
   hold every value; `scan_export` and `read_traces` take the same as `where`.
 - Serving pools: `dagnam.deployments.list_pools`, `attach_pool`, `detach_pool` and

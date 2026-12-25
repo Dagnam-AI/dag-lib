@@ -5,12 +5,40 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING
 
-from dagnam.cli.common import print_json
+from dagnam.cli.common import add_collection_output_args, print_json
+from dagnam.cli.presentation import Column, emit_result, render_table
 from dagnam.cli.project_versions import add_page_args, read_pages
 
 if TYPE_CHECKING:
     from dagnam._types import JsonObject
     from dagnam.cli.common import SubParsersAction
+
+
+def _render_sessions(result: object) -> str:
+    """One line a session; the saved ``state`` (large, and other members' words) is left out."""
+    data = result if isinstance(result, dict) else {}
+    rows: list[dict[str, object]] = [
+        {
+            **item,
+            "deployment": item.get("deployment_name") or item.get("deployment_id"),
+            "creator": item.get("creator_name") or "-",
+        }
+        for item in data.get("items") or []
+    ]
+    if not rows:
+        return "No sessions found."
+    table = render_table(
+        (
+            Column("ID", "id", 36),
+            Column("Title", "title", 32),
+            Column("Deployment", "deployment", 36),
+            Column("Visibility", "visibility", 10),
+            Column("Creator", "creator", 20),
+        ),
+        rows,
+    )
+    cursor = data.get("next_cursor")
+    return f"{table}\nNext page: --cursor {cursor}" if cursor else table
 
 
 def cmd_playground_list(args: argparse.Namespace) -> None:
@@ -21,7 +49,12 @@ def cmd_playground_list(args: argparse.Namespace) -> None:
             deployment_id=args.deployment_id, mine=args.mine, limit=args.limit, cursor=cursor
         )
 
-    print_json(read_pages(fetch, args))
+    emit_result(
+        read_pages(fetch, args),
+        output=args.output,
+        json_stdout=args.json or args.verbose,
+        render_human=_render_sessions,
+    )
 
 
 def cmd_playground_get(args: argparse.Namespace) -> None:
@@ -54,6 +87,7 @@ def register_playground(subparsers: SubParsersAction) -> None:
         "--mine", action="store_const", const=True, help="Only the sessions you saved."
     )
     add_page_args(listed)
+    add_collection_output_args(listed)
     listed.set_defaults(func=cmd_playground_list)
 
     for name, handler, short_help in (

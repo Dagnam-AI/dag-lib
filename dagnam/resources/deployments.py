@@ -272,7 +272,10 @@ def create_revision(
     Returns the revision as created; the platform activates it asynchronously,
     so poll :func:`revisions` until it reports ``is_active``. Optional members
     are only sent when given: without a ``capacity_policy`` the platform keeps
-    the current one (including a :func:`set_warm` pin). An ``idempotency_key``
+    the current one (including a :func:`set_warm` pin). Nothing else is kept: left
+    out, ``context_window`` is the model's trained one, ``kv_cache`` the engine's
+    own and ``gpu`` the platform's pick, which can change the price; repeat what
+    the current revision has to keep it. An ``idempotency_key``
     makes a re-run replay the same revision; one is minted when omitted.
 
     ``idle_window_seconds`` (60 to 900, a language model only) is how long an idle

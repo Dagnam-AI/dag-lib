@@ -333,3 +333,24 @@ def test_pool_refusals_are_typed(client: DagnamClient, rmock: RequestsMocker) ->
     with pytest.raises(APIError) as held:  # a pool is not a deployment: its refusal keeps the words
         client.delete_serving_pool("p1")
     assert held.value.status_code == 409
+
+
+def test_a_revision_with_no_answer_names_the_key_that_replays_it(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    client._sleep = lambda _s: None
+    rmock.post(f"{BASE}/d1/revisions", exc=requests_lib.ConnectionError("lost"))
+    with pytest.raises(APIError) as minted:
+        client.create_deployment_revision("d1", {"model_version_id": "mv"})
+    key = rmock.last_request.headers["Idempotency-Key"]
+    assert f"idempotency key {key}" in str(minted.value)
+    assert "revision may have been created" in str(minted.value)
+    with pytest.raises(APIError, match="idempotency key k-1"):
+        client.create_deployment_revision("d1", {"model_version_id": "mv"}, idempotency_key="k-1")
+
+
+def test_a_refused_revision_names_no_key(client: DagnamClient, rmock: RequestsMocker) -> None:
+    _problem(rmock, "POST", f"{BASE}/d1/revisions", 403, "insufficient_scope")
+    with pytest.raises(APIError) as refused:
+        client.create_deployment_revision("d1", {"model_version_id": "mv"}, idempotency_key="k-1")
+    assert "k-1" not in str(refused.value)

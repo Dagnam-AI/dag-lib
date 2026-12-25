@@ -11,11 +11,11 @@ if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
 
 
-def add_kv_cache_arg(command: argparse.ArgumentParser) -> None:
+def add_kv_cache_arg(command: argparse.ArgumentParser, note: str = "") -> None:
     command.add_argument(
         "--kv-cache",
         help="'fp8' keeps the KV cache in 8-bit floating point"
-        " (a language model only, where offered).",
+        f" (a language model only, where offered).{note}",
     )
 
 
@@ -66,7 +66,11 @@ def register_serving(deployment_sub: SubParsersAction) -> None:
     revise = deployment_sub.add_parser(
         "create-revision",
         help="Roll a deployment to a model version.",
-        description="Create a revision; it serves once the platform has activated it.",
+        description=(
+            "Create a revision; it serves once the platform has activated it. The current"
+            " revision's GPU, window and KV cache are not kept: repeat the flags, or the GPU"
+            " and price may change."
+        ),
     )
     revise.add_argument("deployment_id", help="ID of the deployment.")
     revise.add_argument("version_id", metavar="VERSION_ID", help="ID of the model version.")
@@ -75,14 +79,18 @@ def register_serving(deployment_sub: SubParsersAction) -> None:
         metavar="CLASS[:COUNT]",
         help="A choice from 'deployments options' (default: the cheapest that holds the model).",
     )
-    revise.add_argument("--context-window", type=int, help="Window to serve, in tokens.")
+    revise.add_argument(
+        "--context-window",
+        type=int,
+        help="Window to serve, in tokens (left out: the model's trained one, not the current).",
+    )
     revise.add_argument(
         "--idle-window-seconds",
         type=int,
         help="Seconds an idle container is kept, 60 to 900 (a language model only);"
         " the idle time is billed (default: 300).",
     )
-    add_kv_cache_arg(revise)
+    add_kv_cache_arg(revise, " Left out: the engine's own, not the current.")
     revise.add_argument(
         "--idempotency-key", help="Re-running with the same key answers the first revision."
     )

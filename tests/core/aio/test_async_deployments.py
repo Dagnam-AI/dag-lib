@@ -221,3 +221,14 @@ async def test_async_pools_and_kv_cache(client: AsyncDagnamClient, mock: RespxMo
     mock.delete("/v2/serving-pools/p2").mock(return_value=httpx.Response(404))
     with pytest.raises(APIError):
         await client.delete_serving_pool("p2")
+
+
+async def test_async_revision_with_no_answer_names_the_key(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    client._async_sleep = _no_sleep
+    mock.post(f"{BASE}/d1/revisions").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError, match="idempotency key k-1"):
+        await client.create_deployment_revision(
+            "d1", {"model_version_id": "mv"}, idempotency_key="k-1"
+        )

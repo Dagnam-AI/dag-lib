@@ -50,11 +50,12 @@ Read / build / generate / preview run freely. For anything that **spends money, 
 irreversible, or is public** you MUST first show a plan and get explicit user confirmation
 before executing:
 - **Spends:** create, resume, restart or restore a training job (charged up front), start a
-  fine-tune or an evaluation, deploy, resume or keep warm a deployment, run batch or streaming
+  fine-tune or an evaluation, deploy, create a deployment revision, resume or keep warm a
+  deployment, attach, detach or delete a serving pool, run batch or streaming
   inference (a single prediction needs no approval), run a workload audit (`dagnam audit run`, which uploads, trains and serves).
 - **Destroys:** delete anything (dataset, project or version, training job, deployment, hub
-  model, file or version), cancel a training job, `audit cancel` / `audit delete`, rotate a
-  deployment key, `agent uninstall`.
+  model, file or version, saved Playground session), revoke a project's share link, cancel a
+  training job, `audit cancel` / `audit delete`, rotate a deployment key, `agent uninstall`.
 - **Publishes or acts in the user's name:** publish to the hub, make anything `public` or
   `unlisted`, link a design to a model, restore a project's share links, review or report a
   model, accept a model's license.

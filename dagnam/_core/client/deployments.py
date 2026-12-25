@@ -84,13 +84,13 @@ def create_may_stand(exc: APIError) -> bool:
     return exc.after_unanswered or in_progress or not 400 <= exc.status_code < 500
 
 
-def unanswered_create(exc: APIError, key: str) -> APIError:
+def unanswered_create(exc: APIError, key: str, made: str = "deployment") -> APIError:
     """``exc`` from a create with no usable answer, naming the key that replays it."""
     if not create_may_stand(exc):
         return exc  # the platform refused it: nothing was made
     error = APIError(
         exc.status_code,
-        f"{exc.message} The deployment may have been created: run the same command again with"
+        f"{exc.message} The {made} may have been created: run the same command again with"
         f" idempotency key {key} to get it instead of making a second one.",
         code=exc.code,
         request_id=exc.request_id,
@@ -344,16 +344,21 @@ class DeploymentsClientMixin(BaseDagnamClient):
 
         The route requires an ``Idempotency-Key``; one is minted when the caller
         gives none, so a retried request replays instead of creating a second
-        revision. Its activation is asynchronous.
+        revision. With no usable answer the error names the key. Its activation is
+        asynchronous.
         """
-        return self._deployment_object(
-            "POST",
-            deployment_path(deployment_id, "/revisions"),
-            deployment_id=deployment_id,
-            json_body=payload,
-            idempotent=True,
-            idempotency_key=idempotency_key,
-        )
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            return self._deployment_object(
+                "POST",
+                deployment_path(deployment_id, "/revisions"),
+                deployment_id=deployment_id,
+                json_body=payload,
+                idempotent=True,
+                idempotency_key=key,
+            )
+        except APIError as exc:
+            raise unanswered_create(exc, key, "revision") from exc
 
     def get_deployment_health_full(self, deployment_id: str) -> JsonObject:
         """The platform's health row. ``GET /v2/deployments/{id}/health``.
