@@ -16,7 +16,7 @@ irreversible; `update` only renames.
 - `dagnam deployments pool attach <deployment_id>`: serve from the workspace's pool of that base. A pooled deployment takes chat, Messages and Responses calls only and cannot be kept warm. **[guardrail: costly]**
 - `dagnam deployments pool detach <deployment_id>` / `dagnam deployments pool delete <pool_id>`: give the deployment(s) their own container again, which is billed. **[guardrail: costly]**
 - `dagnam deployments shared <deployment_id> --accept VERSION --offer OFFER --tokens-in N --tokens-out N --wake-fee-max N`: serve a running deployment from the shared pool, billed by the token (see Shared serving). **[guardrail: costly]**
-- `dagnam deployments shared <deployment_id> --off`: back to a container of its own, which is billed by GPU time. **[guardrail: costly]**
+- `dagnam deployments shared <deployment_id> --off`: back to a container of its own, billed by GPU time from when it starts; the pool serves it until then. **[guardrail: costly]**
 - `dagnam deployments pause <deployment_id>` / `dagnam deployments resume <deployment_id>`: wait until the platform has done it. Resume is **[guardrail: costly]**.
 - `dagnam deployments update <deployment_id> --name NAME`: rename a deployment.
 - `dagnam deployments delete <deployment_id>`: **[guardrail: irreversible]**.
@@ -41,9 +41,11 @@ A LoRA or QLoRA fine-tune of a base that has an open shared offer can be served 
 Dagnam shares between customers, billed by the token instead of by GPU time. It is never the
 default: deploy first, then switch the running deployment.
 
-- **Is it offered?** `deployments options <version_id>` prints it under its row (`shared` in
-  `--json`), only while an offer takes that version. `dagnam inference rates --tokens` lists the
-  open offers.
+- **Is it offered?** `deployments options <version_id> --context-window N` (N: the window the
+  deployment serves; without it an offer for a smaller window is not listed) prints it under its
+  row (`shared` in `--json`), only while an offer takes that version, and also on a row that is
+  unavailable because the workspace is at its GPU cap. `dagnam inference rates --tokens` lists
+  the open offers.
 - **Price:** credits per million input tokens and per million output tokens. Token use is charged
   in whole credits. A call that finds the model asleep (after `idle_window_seconds` without one)
   pays for the start, at most `wake_fee_credits_max`, even if that first call has to be sent again.
@@ -54,7 +56,11 @@ default: deploy first, then switch the running deployment.
   when they accept them. The arguments are exactly what was shown (`sentence_version` is `accept`);
   never fill them in without showing them. If they moved, the call is refused as `price_changed`,
   naming the ones in force: show those and ask again. It is accepted at once, and the
-  deployment's own container serves it until the pool does.
+  deployment's own container serves it, and is billed, until the pool does. Where the options
+  print no `--accept` line, this release cannot show the statement: upgrade it first.
+- **No answer?** An error whose note says the switch may have been made leaves it open: read
+  `serving_mode`, `serving_switching` and `serving_leaving` of `deployments get` before anything
+  else, and tell the user what they say.
 - **Calls:** chat, Messages and Responses only. With no credits left a call is refused (402). An
   offer can close: the deployment is kept, and `--off` gives it a container again.
 - Shared serving cannot be paid from an agent's budget.

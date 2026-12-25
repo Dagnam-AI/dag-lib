@@ -30,7 +30,8 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   `dagnam deployments shared`, `dagnam.resources.inference.token_rates` and
   `dagnam inference rates --tokens`, with the matching client methods. Compute options print a
   shared offer's prices and isolation statement. A `PriceChangedError` of a shared switch carries
-  the offer and token prices in force.
+  the offer and token prices in force. When a switch gets no answer, the error carries a note that
+  it may have been made, and switching back is sent once.
 - Saved Playground sessions: `dagnam.playground` (`contract`, `list_sessions`, `get_session`,
   `create_session`, `update_session`, `delete_session`), `dagnam playground list|get|delete`,
   and the matching client methods.

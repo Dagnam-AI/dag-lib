@@ -12,9 +12,10 @@ from dagnam._core.aio import AsyncDagnamClient
 from dagnam._core.exceptions import (
     APIError,
     DeploymentNotFoundError,
+    DeploymentStateError,
     DeploymentValidationError,
 )
-from dagnam._core.exceptions_platform import DeploymentKeyError
+from dagnam._core.exceptions_platform import DeploymentKeyError, PriceChangedError
 
 if TYPE_CHECKING:
     from tests.typing_helpers import RespxMockRouter
@@ -260,3 +261,45 @@ async def test_async_shared_serving(client: AsyncDagnamClient, mock: RespxMockRo
     mock.delete(f"{BASE}/d2/shared").mock(return_value=missing)
     with pytest.raises(DeploymentNotFoundError):
         await client.unset_deployment_shared("d2")
+
+
+@pytest.mark.parametrize(
+    ("code", "raised"),
+    [("price_changed", PriceChangedError), ("serving_pool", DeploymentStateError)],
+)
+async def test_async_refusal_after_a_lost_switch_answer_says_it_may_have_been_made(
+    client: AsyncDagnamClient, mock: RespxMockRouter, code: str, raised: type[Exception]
+) -> None:
+    client._async_sleep = _no_sleep
+    refused = httpx.Response(
+        409,
+        headers={"Content-Type": "application/problem+json"},
+        json={"code": code, "detail": "the platform's words", "status": 409},
+    )
+    mock.put(f"{BASE}/d1/shared").mock(side_effect=[httpx.ConnectError("lost"), refused])
+    with pytest.raises(raised) as said:
+        await client.set_deployment_shared(
+            "d1", accept="v", offer="o", tokens_in=1, tokens_out=2, wake_fee_credits_max=3
+        )
+    assert "The switch may have been made." in " ".join(said.value.__notes__)
+
+
+async def test_async_switch_back_is_sent_once_and_says_it_may_have_been_made(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    client._async_sleep = _no_sleep
+    route = mock.delete(f"{BASE}/d1/shared").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError) as said:
+        await client.unset_deployment_shared("d1")
+    assert route.call_count == 1
+    assert "The switch may have been made." in " ".join(said.value.__notes__)
+
+
+async def test_async_refused_switch_back_carries_no_note(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    missing = httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    mock.delete(f"{BASE}/d1/shared").mock(return_value=missing)
+    with pytest.raises(DeploymentNotFoundError) as said:
+        await client.unset_deployment_shared("d1")
+    assert not getattr(said.value, "__notes__", ())

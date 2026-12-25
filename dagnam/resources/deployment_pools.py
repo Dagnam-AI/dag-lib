@@ -81,28 +81,36 @@ def share(
 ) -> None:
     """Serve a running deployment from the shared pool, by the token. **This costs credits.**
 
-    Other customers' fine-tunes run in the same process. The arguments are what you
-    read and accept in the ``shared`` member of a row of
+    Other customers' fine-tunes run in the same process; the whole isolation statement is
+    ``dagnam.resources.compute.ISOLATION_SENTENCES[sentence_version]``. The arguments are what
+    you read and accept in the ``shared`` member of a row of
     :func:`~dagnam.resources.deployments.compute_options`: ``accept`` is its
-    ``sentence_version`` (the isolation statement), the rest carry the same names.
-    Prices are credits per million tokens, and a call that wakes the model pays at most
-    ``wake_fee_credits_max`` for the start.
+    ``sentence_version``, the rest carry the same names. Prices are credits per million
+    tokens, and a call that wakes the model pays at most ``wake_fee_credits_max`` for the
+    start. Ask for the options with the ``context_window`` the deployment serves: without it an
+    offer for a smaller window is not listed.
 
-    Accepted at once; the deployment keeps its own container until the pool serves it.
-    Terms that moved since you read them are a :class:`~dagnam.PriceChangedError`
-    naming those in force, and nothing is switched. A deployment that cannot be shared
-    is a :class:`~dagnam.DeploymentStateError` saying why.
+    Accepted at once; the deployment keeps its own container, which is billed, until the pool
+    serves it. Terms that moved since you read them are a :class:`~dagnam.PriceChangedError`
+    naming those in force. A deployment that cannot be shared is a
+    :class:`~dagnam.DeploymentStateError` saying why. After a lost answer the error carries a
+    note that the switch may have been made: read ``serving_mode``, ``serving_switching`` and
+    ``serving_leaving`` of :func:`~dagnam.resources.deployments.get` before trying again.
 
-    >>> options = dagnam.deployments.compute_options("mv_123")["options"]
-    >>> terms = next(row["shared"] for row in options if "shared" in row)
-    >>> dagnam.deployments.share(
-    ...     "dep_1",
-    ...     accept=terms["sentence_version"],
-    ...     offer=terms["offer"],
-    ...     tokens_in=terms["tokens_in"],
-    ...     tokens_out=terms["tokens_out"],
-    ...     wake_fee_credits_max=terms["wake_fee_credits_max"],
-    ... )
+    >>> from dagnam.resources.compute import format_option
+    >>> options = dagnam.deployments.compute_options("mv_123", context_window=8192)["options"]
+    >>> row = next(row for row in options if "shared" in row)
+    >>> print(format_option(row))  # the prices and the isolation statement: read them
+    >>> if input("Accept these terms? [y/N] ") == "y":
+    ...     terms = row["shared"]
+    ...     dagnam.deployments.share(
+    ...         "dep_1",
+    ...         accept=terms["sentence_version"],
+    ...         offer=terms["offer"],
+    ...         tokens_in=terms["tokens_in"],
+    ...         tokens_out=terms["tokens_out"],
+    ...         wake_fee_credits_max=terms["wake_fee_credits_max"],
+    ...     )
     """
     resolve_client(client, api_key, api_url).set_deployment_shared(
         deployment_id,
@@ -123,6 +131,8 @@ def unshare(
 ) -> None:
     """Give a shared deployment its own container again. **That container costs credits.**
 
-    Accepted at once; the shared pool serves it until its own container does.
+    Accepted at once; the shared pool serves it until its own container does. It is sent once:
+    after a lost answer the error carries a note that the switch may have been made, as for
+    :func:`share`.
     """
     resolve_client(client, api_key, api_url).unset_deployment_shared(deployment_id)

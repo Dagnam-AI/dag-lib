@@ -9,6 +9,8 @@ from unittest import mock
 
 import pytest
 
+from dagnam._core.exceptions import APIError
+
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, StrCapture
 
@@ -96,9 +98,13 @@ def test_shared_sends_the_typed_terms_and_off_switches_back(
     fake = SimpleNamespace(share=mock.Mock(), unshare=mock.Mock())
     with mock.patch("dagnam.deployments", fake):
         run_cli(["deployments", "shared", "d1", *_TERMS, *_PRICES])
-        assert "d1" in capsys.readouterr().out
+        on = capsys.readouterr().out
+        assert "d1" in on
+        assert "and is billed, until the pool does" in on
         run_cli(["deployments", "shared", "d1", "--off"])
-        assert "d1" in capsys.readouterr().out
+        off = capsys.readouterr().out
+        assert "d1" in off
+        assert "billed by GPU time" in off
     fake.share.assert_called_once_with(
         "d1",
         accept="shared-isolation-1",
@@ -151,3 +157,14 @@ def test_options_print_the_shared_line_under_its_row(
     first, rest = capsys.readouterr().out.split("\n", 1)
     assert first == "gpu-a:1 100 credits/hour, 4096 token window"
     assert "--offer demo-pool" in rest
+
+
+def test_a_switch_with_no_answer_tells_the_cli_user_it_may_have_been_made(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    lost = APIError(0, "Request failed: lost")
+    lost.add_note("The switch may have been made.")
+    fake = SimpleNamespace(unshare=mock.Mock(side_effect=lost))
+    with mock.patch("dagnam.deployments", fake):
+        run_cli(["deployments", "shared", "d1", "--off"])
+    assert "The switch may have been made." in capsys.readouterr().err

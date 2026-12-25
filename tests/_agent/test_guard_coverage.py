@@ -358,6 +358,8 @@ def test_publishing_and_warming_by_argument_are_denied(command: str) -> None:
         "dagnam deployments shared d1 --accept shared-isolation-1 --offer o",
         'python -c "from dagnam.resources.deployment_pools import share as s; s(d)"',
         'python -c "from dagnam.resources.deployments import unshare; unshare(d)"',
+        'python -c "from dagnam import deployments as d; d.share(x)"',
+        'python -c "from dagnam import deployments as d; d.unshare(x)"',
     ],
 )
 def test_switching_shared_serving_is_denied(command: str) -> None:

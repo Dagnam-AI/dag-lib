@@ -63,7 +63,6 @@ _MODIFIERS = (
 _SDK_MODULE_CALLS = (
     r"(?:foundation|evaluations)\s*\.\s*(?:evaluate|submit)\b",  # called or only passed on
     r"deployments?\s*\.\s*(?:create|delete)",
-    r"deployment(?:s|_pools)?\s*\.\s*(?:un)?share\b",  # billed by the token, or a container
     r"training\s*\.\s*(?:create|delete)",
     # ``resume`` and ``restart`` are plain words, so passed on they need the module in front
     r"(?:dagnam|training|deployments?)\s*\.\s*(?:resume|restart)\b",
@@ -91,6 +90,8 @@ _SDK_NAMES = (
     # a pool starts or moves a paid container
     "attach_(?:deployment_)?pool|detach_(?:deployment_)?pool|delete_(?:serving_)?pool",
     "set_deployment_shared",  # also inside ``unset_deployment_shared``
+    # billed by the token, or a container: by its bare name, so an aliased module counts too
+    r"\.\s*(?:un)?share\b",
     # destroys
     "delete_dataset|delete_deployment|delete_hub_model|delete_model_entry|delete_project",
     "delete_training_jobs|delete_audit|bulk_delete|purge_model_version|rotate_deployment_key",

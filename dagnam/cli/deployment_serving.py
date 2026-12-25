@@ -70,11 +70,15 @@ def cmd_deployments_shared(args: argparse.Namespace) -> None:
         error(
             "Give either --off, or all of --accept, --offer, --tokens-in, --tokens-out and"
             " --wake-fee-max.",
-            hint="dagnam deployments options <version_id> prints them.",
+            hint="dagnam deployments options <version_id> --context-window N prints them"
+            " (N: the window the deployment serves).",
         )
     if args.off:
         dagnam.deployments.unshare(args.deployment_id)
-        print(f"Switching {args.deployment_id} back: shared serves it until its container does.")
+        print(
+            f"Switching {args.deployment_id} back to a container of its own, billed by GPU time"
+            " from when it starts; the shared pool serves it until then."
+        )
         return
     dagnam.deployments.share(
         args.deployment_id,
@@ -84,7 +88,10 @@ def cmd_deployments_shared(args: argparse.Namespace) -> None:
         tokens_out=args.tokens_out,
         wake_fee_credits_max=args.wake_fee_max,
     )
-    print(f"Switching {args.deployment_id} to shared: its container serves it until the pool does.")
+    print(
+        f"Switching {args.deployment_id} to shared: its own container serves it, and is billed,"
+        " until the pool does."
+    )
 
 
 def register_serving(deployment_sub: SubParsersAction) -> None:
@@ -145,9 +152,9 @@ def register_serving(deployment_sub: SubParsersAction) -> None:
         help="Serve from the shared pool, billed by the token.",
         description=(
             "Switch a running deployment to the platform's shared pool, billed by the token, or"
-            " back with --off. Switching on takes the terms 'deployments options' prints: giving"
-            " them accepts its price and its isolation statement. Switching back starts a"
-            " container of its own, which is billed."
+            " back with --off. Switching on takes the terms 'deployments options' prints (pass it"
+            " the --context-window the deployment serves): giving them accepts its price and its"
+            " isolation statement. Switching back starts a container of its own, which is billed."
         ),
     )
     shared.add_argument("deployment_id", help="ID of the deployment.")

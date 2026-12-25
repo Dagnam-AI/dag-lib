@@ -123,4 +123,20 @@ def test_an_isolation_sentence_this_release_does_not_know_is_not_made_up() -> No
     assert isinstance(shared, dict)
     said = format_option({**SHARED_ROW, "shared": {**shared, "sentence_version": "v9"}})
     assert "Other customers'" not in said
-    assert "read isolation statement v9 on the website before you accept it" in said
+    assert "--accept" not in said  # no ready line for a statement that was not shown
+    assert "pip install --upgrade dagnam" in said
+
+
+def test_a_row_that_cannot_be_chosen_still_prints_the_shared_terms() -> None:
+    """A workspace at its GPU cap has no free GPU, and can still switch to shared serving."""
+    row: JsonObject = {**SHARED_ROW, "selectable": False, "reason": "No GPU is free."}
+    first, rest = format_option(row).split("\n", 1)
+    assert first == "demo:1 unavailable: No GPU is free."
+    assert "--offer demo-pool" in rest
+    assert "Other customers' fine-tunes" in rest
+
+
+def test_the_shared_terms_say_what_is_charged_beyond_the_tokens() -> None:
+    said = format_option(SHARED_ROW)
+    assert "even if that first call has to be sent again" in said
+    assert "charged in whole credits" in said

@@ -437,3 +437,61 @@ def test_a_refused_switch_is_typed_and_keeps_the_platforms_words(
         client.unset_deployment_shared("d1")
     if raised is not DeploymentNotFoundError:
         assert "the platform's words" in str(put.value)
+
+
+_SWITCHED = "The switch may have been made."
+
+
+def _noted(error: BaseException) -> bool:
+    note = " ".join(getattr(error, "__notes__", ()))
+    named = ("serving_mode", "serving_switching", "serving_leaving", "dagnam deployments get d")
+    return _SWITCHED in note and all(word in note for word in named)
+
+
+def _problem_answer(status: int, code: str) -> dict[str, object]:
+    body = {"code": code, "detail": "the platform's words", "status": status}
+    return {"status_code": status, "headers": PROBLEM, "json": body}
+
+
+@pytest.mark.parametrize(
+    ("code", "raised"),
+    [("price_changed", PriceChangedError), ("serving_pool", DeploymentStateError)],
+)
+def test_a_refusal_after_a_lost_answer_says_the_switch_may_have_been_made(
+    client: DagnamClient, rmock: RequestsMocker, code: str, raised: type[Exception]
+) -> None:
+    client._sleep = lambda _s: None
+    lost = {"exc": requests_lib.ConnectionError("lost")}
+    rmock.put(f"{BASE}/d%2F1/shared", [lost, _problem_answer(409, code)])
+    with pytest.raises(raised) as said:
+        _share(client)
+    assert _noted(said.value)
+
+
+@pytest.mark.parametrize("switch", ["share", "unshare"])
+def test_a_switch_with_no_answer_says_it_may_have_been_made(
+    client: DagnamClient, rmock: RequestsMocker, switch: str
+) -> None:
+    client._sleep = lambda _s: None
+    rmock.put(f"{BASE}/d%2F1/shared", exc=requests_lib.ConnectionError("lost"))
+    rmock.delete(f"{BASE}/d1/shared", exc=requests_lib.ConnectionError("lost"))
+    with pytest.raises(APIError) as said:
+        _share(client) if switch == "share" else client.unset_deployment_shared("d1")
+    assert _noted(said.value)
+
+
+def test_switching_back_is_sent_once(client: DagnamClient, rmock: RequestsMocker) -> None:
+    """A second send would answer "not on shared serving" for a switch that worked."""
+    client._sleep = lambda _s: None
+    lost = {"exc": requests_lib.ConnectionError("lost")}
+    rmock.delete(f"{BASE}/d1/shared", [lost, _problem_answer(409, "serving_pool")])
+    with pytest.raises(APIError):
+        client.unset_deployment_shared("d1")
+    assert rmock.call_count == 1
+
+
+def test_a_refused_switch_carries_no_note(client: DagnamClient, rmock: RequestsMocker) -> None:
+    _problem(rmock, "PUT", f"{BASE}/d%2F1/shared", 409, "serving_pool")
+    with pytest.raises(DeploymentStateError) as said:
+        _share(client)
+    assert not getattr(said.value, "__notes__", ())

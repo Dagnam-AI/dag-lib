@@ -14,17 +14,27 @@ ISOLATION_SENTENCES = {
 
 
 def _format_shared(shared: JsonObject) -> str:
-    """The terms of shared serving on a row, and the flags that accept exactly them."""
+    """The terms of shared serving, and the flags that accept exactly them.
+
+    No flags for an isolation statement this release cannot show: nobody accepts unread.
+    """
     version = str(shared["sentence_version"])
-    statement = ISOLATION_SENTENCES.get(
-        version, f"read isolation statement {version} on the website before you accept it"
+    statement = ISOLATION_SENTENCES.get(version)
+    terms = (
+        f"  or shared, pay per token (offer {shared['offer']}):"
+        f" {shared['tokens_in']} credits per million input tokens and"
+        f" {shared['tokens_out']} credits per million output tokens, charged in whole credits;"
+        f" a call after {shared['idle_window_seconds']} seconds idle wakes it and pays for the"
+        f" start, at most {shared['wake_fee_credits_max']} credits, even if that first call has"
+        " to be sent again\n"
     )
+    if statement is None:
+        return (
+            f"{terms}  This release cannot show isolation statement {version}: upgrade it"
+            " (pip install --upgrade dagnam) to read and accept it."
+        )
     return (
-        f"  or shared, pay per token: {shared['tokens_in']} credits per million input tokens and"
-        f" {shared['tokens_out']} credits per million output tokens; a call after"
-        f" {shared['idle_window_seconds']} seconds idle wakes it and pays for the start, at most"
-        f" {shared['wake_fee_credits_max']} credits\n"
-        f"  {statement}\n"
+        f"{terms}  {statement}\n"
         f"  to accept: --accept {version} --offer {shared['offer']}"
         f" --tokens-in {shared['tokens_in']} --tokens-out {shared['tokens_out']}"
         f" --wake-fee-max {shared['wake_fee_credits_max']}"
@@ -32,18 +42,23 @@ def _format_shared(shared: JsonObject) -> str:
 
 
 def format_option(row: JsonObject) -> str:
+    """One compute row; a shared serving offer follows on its own lines.
+
+    The offer is printed on a row that cannot be chosen too: a workspace at its GPU cap has no
+    free GPU and can still switch a running deployment to shared serving.
+    """
     label = f"{row['class']}:{row['gpu_count']}"
     if not row["selectable"]:
         said = f"{label} unavailable: {row.get('reason')}"
         suggestion = row.get("suggestion")
-        return f"{said} (suggestion: {suggestion})" if suggestion else said
-    price = f"{row['credits_per_hour']} credits/hour"
-    if row.get("credits_min") is not None:
-        price += f", {row['credits_min']}-{row['credits_max']} credits estimated"
+        if suggestion:
+            said += f" (suggestion: {suggestion})"
+    else:
+        said = f"{label} {row['credits_per_hour']} credits/hour"
+        if row.get("credits_min") is not None:
+            said += f", {row['credits_min']}-{row['credits_max']} credits estimated"
     shared = row.get("shared")
-    if isinstance(shared, dict):
-        return f"{label} {price}\n{_format_shared(shared)}"
-    return f"{label} {price}"
+    return f"{said}\n{_format_shared(shared)}" if isinstance(shared, dict) else said
 
 
 def _no_default(options: JsonObject) -> ComputeNotSelectableError:

@@ -152,6 +152,8 @@ def token_rates(
 
     Each item has ``model``, ``class``, ``tokens_in`` and ``tokens_out`` (credits per million
     tokens), ``wake_fee_credits_max`` and ``idle_window_seconds``. Empty while nothing is open.
+
+    The prices are public, but like every call of this library it needs a configured key.
     """
     return resolve_client(client, api_key, api_url).list_token_rates()
 

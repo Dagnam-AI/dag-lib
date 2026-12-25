@@ -389,9 +389,10 @@ the cold start; it costs for as long as it is on.
 ### Pay by the token on a shared GPU
 
 Where a shared offer is open for its base model, a running fine-tune can be served from a GPU
-that Dagnam shares between customers. `dagnam deployments options <version-id>` prints the two
-token prices, the wake fee, the isolation statement and the flags that accept them;
-`dagnam deployments shared <id> ...` switches, and `--off` switches back.
+that Dagnam shares between customers. `dagnam deployments options <version-id> --context-window N`
+(the window the deployment serves) prints the two token prices, the wake fee, the isolation
+statement and the flags that accept them; `dagnam deployments shared <id> ...` switches, and
+`--off` switches back.
 `dagnam inference rates --tokens` lists the open offers.
 
 ### Use a deployed model from Claude Code or Codex

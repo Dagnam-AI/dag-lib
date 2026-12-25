@@ -55,7 +55,8 @@ class PriceChangedError(APIError):
     For GPU time, ``rate_id`` is the rate now in force and ``credits_per_hour`` what the whole row
     costs an hour at it. For shared serving, ``offer``, ``tokens_in`` and ``tokens_out`` (credits
     per million tokens) and ``wake_fee_credits_max`` are the terms in force. Look at the options
-    again and confirm; nothing was started or charged.
+    again and confirm. This refusal started and charged nothing; on a shared switch, a note on the
+    error says when an earlier send of the same request may have switched.
     """
 
     def __init__(

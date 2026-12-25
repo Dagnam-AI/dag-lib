@@ -1,8 +1,9 @@
 """Synchronous deployments client methods.
 
-Nothing here that costs money is sent twice as two asks: a create carries an
-``Idempotency-Key`` (a transport retry replays it), and ``pause``, ``resume`` and
-the capacity change carry none, so they are never retried.
+A create carries an ``Idempotency-Key``, so a transport retry replays it, and ``pause``,
+``resume`` and the capacity change are never retried. Moving to a pool or to shared serving
+and back carries no key: a repeated ``PUT`` changes nothing and is retried, as is leaving a
+pool; ``DELETE .../shared`` is sent once.
 """
 
 from __future__ import annotations
@@ -110,6 +111,17 @@ def unanswered_create(exc: APIError, key: str, made: str = "deployment") -> APIE
     )
     error.after_unanswered = exc.after_unanswered  # a caller reads it to keep its record
     return error
+
+
+def note_unconfirmed_switch(exc: DagnamError, deployment_id: str) -> None:
+    """Note on ``exc`` that a switch to or from shared serving may have been made, when it may."""
+    stands = create_may_stand(exc) if isinstance(exc, APIError) else exc.after_unanswered
+    if stands:
+        exc.add_note(
+            "The switch may have been made. Before trying again, read serving_mode,"
+            " serving_switching and serving_leaving of the deployment"
+            f" (dagnam deployments get {deployment_id})."
+        )
 
 
 class DeploymentsClientMixin(BaseDagnamClient):
@@ -408,31 +420,47 @@ class DeploymentsClientMixin(BaseDagnamClient):
         tokens_out: int,
         wake_fee_credits_max: int,
     ) -> None:
-        """``PUT /v2/deployments/{id}/shared``: accepted; serve by the token from the shared pool."""
-        self._request(
-            "PUT",
-            f"{self.api_url}{deployment_path(deployment_id, '/shared')}",
-            raise_for=lambda r: raise_for_deployment(r, deployment_id),
-            json=shared_body(
-                accept=accept,
-                offer=offer,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                wake_fee_credits_max=wake_fee_credits_max,
-            ),
-            timeout=DEFAULT_TIMEOUT,
-            allow_redirects=ALLOW_REDIRECTS,
-        )
+        """``PUT /v2/deployments/{id}/shared``: accepted; serve by the token from the shared pool.
+
+        An error whose note says the switch may have been made leaves the outcome open.
+        """
+        try:
+            self._request(
+                "PUT",
+                f"{self.api_url}{deployment_path(deployment_id, '/shared')}",
+                raise_for=lambda r: raise_for_deployment(r, deployment_id),
+                json=shared_body(
+                    accept=accept,
+                    offer=offer,
+                    tokens_in=tokens_in,
+                    tokens_out=tokens_out,
+                    wake_fee_credits_max=wake_fee_credits_max,
+                ),
+                timeout=DEFAULT_TIMEOUT,
+                allow_redirects=ALLOW_REDIRECTS,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_switch(exc, deployment_id)
+            raise
 
     def unset_deployment_shared(self, deployment_id: str) -> None:
-        """``DELETE /v2/deployments/{id}/shared``: accepted; its own container starts."""
-        self._request(
-            "DELETE",
-            f"{self.api_url}{deployment_path(deployment_id, '/shared')}",
-            raise_for=lambda r: raise_for_deployment(r, deployment_id),
-            timeout=DEFAULT_TIMEOUT,
-            allow_redirects=ALLOW_REDIRECTS,
-        )
+        """``DELETE /v2/deployments/{id}/shared``: accepted; its own container starts.
+
+        Sent once: after a lost answer a second send would report "not on shared serving" for a
+        switch that worked.
+        """
+        try:
+            self._request(
+                "DELETE",
+                f"{self.api_url}{deployment_path(deployment_id, '/shared')}",
+                raise_for=lambda r: raise_for_deployment(r, deployment_id),
+                timeout=DEFAULT_TIMEOUT,
+                allow_redirects=ALLOW_REDIRECTS,
+                retry=False,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_switch(exc, deployment_id)
+            raise
 
     def list_serving_pools(self) -> JsonObject:
         """The workspace's pools, in one page. ``GET /v2/serving-pools``."""
