@@ -3,7 +3,7 @@
 Identity, plan, usage, quota, and local config.
 
 ## CLI
-- `dagnam login [--key | --no-browser] [--api-url URL] [--training-metrics-path PATH]` — interactive: authenticate and save credentials. (Tell the user to run this themselves; never fabricate a key.)
+- `dagnam login [--key | --no-browser | --device] [--api-url URL] [--training-metrics-path PATH]` — interactive: authenticate and save credentials; `--device` is for a machine with no browser. (Tell the user to run this themselves; never fabricate a key.)
 - `dagnam register [--age-16-or-older]` creates an account. It asks whether the person is 16 or older; without a terminal it needs the flag. Pass the flag only when the user has said so. Verify your email and run `dagnam login`.
 - `dagnam whoami [--json]` shows your plan, workspace, credential kind and email when available.
 - `dagnam workspace list [--json]` lists memberships. A key sees its own workspace.

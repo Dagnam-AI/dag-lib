@@ -24,6 +24,7 @@ CLIENT_ID = "dagnam-lib"
 _CONNECTION_SECONDS = 5.0
 # A token this close to its end is rotated instead of sent.
 _EXPIRY_MARGIN = 60
+PROOF_REFUSED = "The sign-in proof was refused. Check this computer's clock, then try again."
 
 
 @dataclass(frozen=True, repr=False)
@@ -136,10 +137,16 @@ class Pending:
     listener: socket.socket
 
 
-def begin(api_url: str, web_url: str, *, device_name: str) -> Pending:
+def system_name() -> str:
+    """This computer's platform, as the service names it."""
     system = {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}.get(platform.system())
     if system is None:
         raise AuthError("Unsupported system. Please use an API key.")
+    return system
+
+
+def begin(api_url: str, web_url: str, *, device_name: str) -> Pending:
+    system = system_name()
     key = dpop.new_key()
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
@@ -247,7 +254,8 @@ def _no_netrc(request: requests.PreparedRequest) -> requests.PreparedRequest:
     return request
 
 
-def _post(url: str, form: dict[str, str], headers: dict[str, str]) -> requests.Response:
+def _send(url: str, form: dict[str, str], headers: dict[str, str]) -> requests.Response:
+    """One form post to the sign-in service, whatever it answers."""
     try:
         with requests.Session() as http:
             response = http.post(
@@ -260,6 +268,10 @@ def _post(url: str, form: dict[str, str], headers: dict[str, str]) -> requests.R
             )
     except requests.RequestException:
         raise APIError(0, "Could not reach the sign-in service.") from None
+    return response
+
+
+def _accepted(response: requests.Response) -> requests.Response:
     if response.status_code == 429 or response.status_code >= 500:
         raise APIError(
             response.status_code,
@@ -268,19 +280,25 @@ def _post(url: str, form: dict[str, str], headers: dict[str, str]) -> requests.R
     if response.status_code != 200:
         # Only the fixed code is matched; the server's own text is never repeated.
         if "invalid_dpop_proof" in response.text:
-            raise AuthError(
-                "The sign-in proof was refused. Check this computer's clock, then try again."
-            )
+            raise AuthError(PROOF_REFUSED)
         raise AuthError("Authorization refused. Run dagnam login again.")
     return response
 
 
-def _token(api_url: str, key: dpop.PrivateKey, form: dict[str, str]) -> Session:
+def post(url: str, form: dict[str, str], headers: dict[str, str]) -> requests.Response:
+    return _accepted(_send(url, form, headers))
+
+
+def token_request(api_url: str, key: dpop.PrivateKey, form: dict[str, str]) -> requests.Response:
+    """A token endpoint post with a new proof of ``key``; the caller reads the answer."""
     url = api_url + "/v2/oauth/token"
     proof = dpop.proof(
         key, method="POST", url=url, jti=secrets.token_urlsafe(32), iat=int(time.time())
     )
-    response = _post(url, form, {"DPoP": proof})
+    return _send(url, form, {"DPoP": proof})
+
+
+def session_of(response: requests.Response, key: dpop.PrivateKey, api_url: str) -> Session:
     try:
         match response.json():
             case {
@@ -294,6 +312,10 @@ def _token(api_url: str, key: dpop.PrivateKey, form: dict[str, str]) -> Session:
     except ValueError:
         pass
     raise AuthError("Invalid token response.")
+
+
+def _token(api_url: str, key: dpop.PrivateKey, form: dict[str, str]) -> Session:
+    return session_of(_accepted(token_request(api_url, key, form)), key, api_url)
 
 
 def finish(pending: Pending, *, timeout: float = 300) -> Session:
@@ -355,4 +377,4 @@ def current(token: str) -> str:
 
 
 def revoke(session: Session) -> None:
-    _post(session.api_url + "/v2/oauth/revoke", {"token": session.refresh_token}, {})
+    post(session.api_url + "/v2/oauth/revoke", {"token": session.refresh_token}, {})

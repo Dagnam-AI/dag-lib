@@ -10,13 +10,16 @@ import sys
 from typing import TYPE_CHECKING
 import webbrowser
 
-from dagnam._core import auth, config, credential_store as store, signin
+from dagnam._core import auth, config, credential_store as store, device_signin, signin
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import AuthError, DagnamError
 from dagnam.cli.common import error, print_next_step
 
 if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
+
+# What the sessions list and the new-device mail call this sign-in.
+_DEVICE_NAME = "Dagnam CLI"
 
 DEFAULT_TRAINING_METRICS_PATH = (
     Path.home() / ".dagnam" / "training-metrics" / "dagnam_metrics.jsonl"
@@ -73,11 +76,28 @@ def _browser_session(api_url: str, *, no_browser: bool) -> signin.Session:
     web_url = auth.get_web_url(api_url)
     if not web_url:
         error("No website is known for this API URL. Set DAGNAM_WEB_URL.")
-    pending = signin.begin(api_url, web_url, device_name="Dagnam CLI")
+    pending = signin.begin(api_url, web_url, device_name=_DEVICE_NAME)
     with pending.listener:
-        if no_browser or not webbrowser.open(pending.authorize_url):
+        if no_browser:
             print(pending.authorize_url, flush=True)
+        elif not webbrowser.open(pending.authorize_url):
+            print(pending.authorize_url, flush=True)
+            print(
+                "No browser could be opened here. If yours is on another computer, stop this "
+                "and run: dagnam login --device",
+                file=sys.stderr,
+                flush=True,
+            )
         return signin.finish(pending)
+
+
+def _device_session(api_url: str) -> signin.Session:
+    pending = device_signin.begin(api_url, device_name=_DEVICE_NAME)
+    print(
+        f"Open {pending.verification_uri} and enter the code {pending.user_code}",
+        flush=True,
+    )
+    return device_signin.finish(pending)
 
 
 def cmd_login(
@@ -98,7 +118,11 @@ def cmd_login(
         key = signin.BoundKey(_key_from_prompt(api_url, getpass_func), api_url)
         kind, secret = "key", key.dump()
     else:
-        session = _browser_session(api_url, no_browser=args.no_browser)
+        session = (
+            _device_session(api_url)
+            if args.device
+            else _browser_session(api_url, no_browser=args.no_browser)
+        )
         kind, secret = "session", session.dump()
 
     stored = False
@@ -137,6 +161,11 @@ def register_login(subparsers: SubParsersAction) -> None:
     mode.add_argument("--key", action="store_true", help="Prompt for an API key from Settings.")
     mode.add_argument(
         "--no-browser", action="store_true", help="Print the URL for manual browser sign-in."
+    )
+    mode.add_argument(
+        "--device",
+        action="store_true",
+        help="Type a code in a browser on another computer (SSH, hosted notebooks).",
     )
     login.add_argument("--api-url", help="API base URL (default: https://api.dagnam.ai).")
     login.add_argument(

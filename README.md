@@ -68,6 +68,7 @@ You can also sign in with the CLI, which needs no API key:
 
 ```bash
 dagnam login               # in the browser; --no-browser prints the URL instead
+dagnam login --device      # over SSH or in a hosted notebook: type a code elsewhere
 dagnam login --key         # store an API key
 dagnam logout              # revoke the session; --local only forgets it
 ```

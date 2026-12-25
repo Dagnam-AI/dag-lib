@@ -82,6 +82,7 @@
 /v2/inference/rates/{class}
 /v2/inference/{deployment_id}/predict/stream
 /v2/licences
+/v2/oauth/device
 /v2/oauth/revoke
 /v2/oauth/token
 /v2/plans
