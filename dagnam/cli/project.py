@@ -142,8 +142,11 @@ def cmd_projects_create(args: argparse.Namespace) -> None:
         json_stdout=args.json or args.verbose,
         render_human=_print_project_summary_text,
     )
-    project_id = result.get("id")
-    print_next_step(f"dagnam training create {project_id or '<project-id>'} ...")
+    project_id = result.get("id") or "<project-id>"
+    print_next_step(
+        f"save a design with `dagnam projects architecture {project_id} --diagram @diagram.json "
+        f"--config @config.json`, then start a run with `dagnam training create {project_id} ...`"
+    )
 
 
 def cmd_projects_delete(args: argparse.Namespace) -> None:

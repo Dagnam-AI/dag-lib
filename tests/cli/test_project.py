@@ -280,7 +280,9 @@ def test_projects_create_concise_by_default_and_json(
     first, second = out.split("{", maxsplit=1)
     assert "Project p1" in first
     assert '"id": "p1"' in "{" + second
-    assert "Next: dagnam training create p1 ..." in captured.err
+    design = "dagnam projects architecture p1 --diagram @diagram.json --config @config.json"
+    assert f"Next: save a design with `{design}`" in captured.err
+    assert "then start a run with `dagnam training create p1 ...`" in captured.err
 
 
 def test_projects_duplicate_concise_by_default_and_verbose(

@@ -87,6 +87,10 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 - A command that asks you to confirm (`dagnam dataset delete`, `dagnam agent install`, and the
   others) aborts with its usual message when there is no terminal to type into, instead of
   `unexpected error (EOFError)`.
+- `dagnam dataset preview` saves decoded pictures under a `dagnam-preview` folder in the system
+  temp directory, not in the current directory. `--out` still chooses another folder.
+- The `--stage` help of `dagnam hub publish` says it is not accepted with `--registry-version`.
+- After `dagnam projects create`, the suggested next step saves a design first, then starts a run.
 - `dagnam training attach <job> -- python train.py` no longer opens a second local run for the
   script it starts, and no longer says the run's ending was not recorded after it was.
 - `dagnam training save-model` on a run whose model can never be saved (a run on your own

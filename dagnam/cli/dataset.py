@@ -8,6 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 import re
 import sys
+import tempfile
 from typing import TYPE_CHECKING
 
 import dagnam
@@ -134,7 +135,6 @@ def cmd_dataset_versions(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_download(args: argparse.Namespace) -> None:
-
     dataset_id: str = args.dataset_id
     output_dir = Path(args.output_dir)
     show_progress = not (args.no_progress or not sys.stderr.isatty())
@@ -233,7 +233,8 @@ def _preview_samples(
             )
             out_dir.mkdir(parents=True, exist_ok=True)
             dest = out_dir / filename
-            write_bytes(dest, image_bytes)
+            # Owner only: the default folder is under the temp directory, which others may share.
+            write_bytes(dest, image_bytes, mode=0o600)
             saved.append(dest)
             row[key] = filename
         rows.append(row)
@@ -252,7 +253,6 @@ def _render_preview_table(rows: list[dict[str, object]]) -> str:
 
 
 def cmd_dataset_preview(args: argparse.Namespace) -> None:
-
     # Clamp to the documented 1-100 range so a huge/negative --rows can't be
     # forwarded to the server as an unbounded request.
     rows = max(1, min(100, args.rows))
@@ -267,7 +267,10 @@ def cmd_dataset_preview(args: argparse.Namespace) -> None:
     )
     # ``_preview_samples`` emits exactly one row per sample, so ``rows`` is
     # non-empty iff the backend returned any samples.
-    saved, rows = _preview_samples(samples, args.dataset_id, Path(args.out))
+    out = args.out or Path(
+        tempfile.gettempdir(), "dagnam-preview", _sanitize_component(args.dataset_id)
+    )
+    saved, rows = _preview_samples(samples, args.dataset_id, Path(out))
     for path in saved:
         print(f"Saved image to {path}")
     if rows:
@@ -281,7 +284,6 @@ def cmd_dataset_preview(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_update(args: argparse.Namespace) -> None:
-
     result = dagnam.update_dataset(
         args.dataset_id,
         name=args.name,
@@ -292,7 +294,6 @@ def cmd_dataset_update(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_delete(args: argparse.Namespace) -> None:
-
     confirm_or_abort(
         f"This will permanently delete dataset {args.dataset_id}.",
         assume_yes=args.yes,
@@ -302,7 +303,6 @@ def cmd_dataset_delete(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_roles(args: argparse.Namespace) -> None:
-
     column_roles: dict[str, str] = {}
     for item in args.set:
         column, sep, role = item.partition("=")
@@ -316,7 +316,6 @@ def cmd_dataset_roles(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_upload(args: argparse.Namespace) -> None:
-
     path = Path(args.path)
     if not path.is_file():
         error(f"No such file: {path}")
@@ -421,7 +420,9 @@ def register_dataset(subparsers: SubParsersAction) -> None:
         "--rows", type=int, default=10, help="Number of samples to fetch (1-100, default: 10)."
     )
     dataset_preview.add_argument(
-        "--out", default=".", help="Directory for decoded image samples (default: current dir)."
+        "--out",
+        help="Directory for decoded image samples (default: a dagnam-preview folder in the "
+        "system temp directory).",
     )
     dataset_preview.add_argument(
         "--json", action="store_true", help="Print the raw preview JSON instead of a table."

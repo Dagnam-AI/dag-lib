@@ -266,3 +266,11 @@ def test_derivatives_shows_the_sdk_pre_check_message(
     _refused(
         run_cli, capsys, ["hub", "derivatives", "m1", "--stage", "bogus"], "dagnam.hub.derivatives"
     )
+
+
+def test_stage_help_says_a_registry_version_takes_none(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    with pytest.raises(SystemExit):
+        run_cli(["hub", "publish", "--help"])
+    assert "Not accepted with --registry-version." in " ".join(capsys.readouterr().out.split())

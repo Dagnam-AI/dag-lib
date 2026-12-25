@@ -158,7 +158,8 @@ def register_hub_publish(hub_sub: SubParsersAction) -> None:
         help=(
             "design, pretrained, finetuned, adapter, quantized, merged or distilled (the last "
             "five are post-trained stages; pre-trained and fine-tuned are accepted). Default: "
-            "design when no --file and no --registry-version is given; required with --file."
+            "design when no --file and no --registry-version is given; required with --file. "
+            "Not accepted with --registry-version."
         ),
     )
     add_design_args(publish)

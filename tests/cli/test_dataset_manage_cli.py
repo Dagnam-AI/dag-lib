@@ -95,6 +95,26 @@ def test_preview_decodes_image_samples(
     assert saved[0].read_bytes() == _PNG
 
 
+def test_preview_without_out_saves_under_the_temp_directory(
+    run_cli: CliRunner,
+    capsys: StrCapture,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cwd, temp = tmp_path / "cwd", tmp_path / "temp"
+    cwd.mkdir()
+    temp.mkdir()
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(temp))
+    payload = {"samples": [{"image": base64.b64encode(_PNG).decode()}], "statistics": {}}
+    with mock.patch("dagnam.preview_dataset", mock.Mock(return_value=payload)):
+        run_cli(["dataset", "preview", "../ds-1"])
+    saved = list((temp / "dagnam-preview" / "ds-1").glob("*.png"))
+    assert len(saved) == 1
+    assert list(cwd.iterdir()) == []
+    assert f"Saved image to {saved[0]}" in capsys.readouterr().out
+
+
 def test_preview_multiple_rows_share_columns(run_cli: CliRunner, capsys: StrCapture) -> None:
     payload = {"samples": [{"a": 1, "b": 2}, {"a": 3, "b": 4}], "statistics": {}}
     with mock.patch("dagnam.preview_dataset", mock.Mock(return_value=payload)):

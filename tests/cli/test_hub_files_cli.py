@@ -11,7 +11,7 @@ from unittest import mock
 import pytest
 
 if TYPE_CHECKING:
-    from tests.typing_helpers import CliRunner, StrCapture
+    from tests.typing_helpers import CliRunner, RequestsMocker, StrCapture
 
 
 def test_hub_upload_file(run_cli: CliRunner, capsys: StrCapture, tmp_path: Path) -> None:
@@ -177,6 +177,28 @@ def test_hub_add_from_training(run_cli: CliRunner) -> None:
     with mock.patch("dagnam.hub.add_file_from_training", return_value={"id": "f"}) as m:
         assert run_cli(["hub", "add-from-training", "m1", "j1", "--checkpoint-id", "c"]) == 0
     m.assert_called_once_with("m1", "j1", artifact=None, checkpoint_id="c", version_id=None)
+
+
+def test_add_from_training_with_no_checkpoint_prints_the_platforms_sentence(
+    run_cli: CliRunner,
+    capsys: StrCapture,
+    monkeypatch: pytest.MonkeyPatch,
+    requests_mock: RequestsMocker,
+) -> None:
+    monkeypatch.setenv("DAGNAM_API_KEY", "k")
+    monkeypatch.setenv("DAGNAM_API_URL", "https://api.test")
+    sentence = "This run saved no checkpoint, so there is nothing to attach."
+    requests_mock.post(
+        "https://api.test/v2/hub/models/m1/files/from-training",
+        status_code=409,
+        headers={"Content-Type": "application/problem+json"},
+        json={"status": 409, "code": "run_has_no_checkpoint", "detail": sentence},
+    )
+    assert run_cli(["hub", "add-from-training", "m1", "j1"]) == 1
+    err = capsys.readouterr().err
+    assert sentence in err
+    assert "run_has_no_checkpoint" in err
+    assert "not found" not in err.lower()
 
 
 _TERMS = {"items": [{"licence": "gemma", "terms_url": "https://example.test/gemma"}]}
