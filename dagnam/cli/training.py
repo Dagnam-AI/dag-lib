@@ -381,15 +381,18 @@ def _render_strategies(result: object) -> str:
     # alongside the flat availability entries (free strategies omitted). Pop it
     # out so it never renders as a phantom strategy row, and use it to annotate
     # each locked strategy with the minimum tier that unlocks it.
-    raw_tiers = data.pop("required_tiers", {})
+    # A strategy that is off with no entry is one no upgrade opens: its code is
+    # generated and downloaded only. A platform that sends no map says neither.
+    raw_tiers = data.pop("required_tiers", None)
     required_tiers = raw_tiers if isinstance(raw_tiers, dict) else {}
     rows: list[dict[str, object]] = []
     for label, available in sorted(data.items()):
         tier = required_tiers.get(label)
+        download_only = not available and not tier and isinstance(raw_tiers, dict)
         rows.append(
             {
                 "strategy": label,
-                "available": "Yes" if available else "No",
+                "available": "Yes" if available else "Download only" if download_only else "No",
                 # Tier only matters for a strategy the credential can't use.
                 "tier": str(tier).title() if (not available and tier) else "-",
             }
@@ -399,7 +402,7 @@ def _render_strategies(result: object) -> str:
     return render_table(
         (
             Column("Strategy", "strategy", 24),
-            Column("Available", "available", 9),
+            Column("Available", "available", 13),
             Column("Required Tier", "tier", 13),
         ),
         rows,

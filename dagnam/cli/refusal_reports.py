@@ -63,9 +63,14 @@ def _credit_hints(exc: InsufficientCreditsError) -> list[str]:
 
 def credits_report(exc: BaseException) -> ErrorReport:
     credits = cast("InsufficientCreditsError", exc)
+    fields = [("Detail", str(exc))]
+    if credits.promo_credits_cpu_only:
+        fields.append(
+            ("Note", "Promotional credits pay for CPU training and evaluation runs only.")
+        )
     return ErrorReport(
         title="not enough credits",
-        fields=[("Detail", str(exc))],
+        fields=fields,
         tries=[("", hint) for hint in _credit_hints(credits)],
     )
 

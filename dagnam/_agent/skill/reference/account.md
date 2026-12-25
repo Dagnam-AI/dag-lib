@@ -20,7 +20,7 @@ Identity, plan, usage, quota, and local config.
 ## SDK (`import dagnam`)
 - `dagnam.account.register(email, password, age_16_or_older=True)` creates an account. `age_16_or_older` has no default: pass `True` only when the person has confirmed it.
 - `dagnam.account.entitlements() -> dict` — plan (`plan.display_name` / `plan.code`) and `limits` (a list of `{key, current, limit}`). Use this to surface cost/quota impact in the guardrail.
-- `dagnam.account.credits()` returns available, balance, held, included and purchased credits. Use `credit_history(cursor=None, limit=None)` for the ledger and `usage(from_=None, to=None, meter=None, cursor=None, limit=None)` for metered use; both return `{items, next_cursor}`.
+- `dagnam.account.credits()` returns available, balance, held, included and purchased credits, plus `promo` (`{balance, expires_at}` or `None`: promotional credits, for CPU training and evaluation runs only, in none of the other numbers, so do not rule out a CPU run on `available` alone) and `promo_denial` (`already_granted`, `budget_spent` or `None`: why none were added). Use `credit_history(cursor=None, limit=None)` for the ledger and `usage(from_=None, to=None, meter=None, cursor=None, limit=None)` for metered use; both return `{items, next_cursor}`.
 - `dagnam.account.workspaces()` and `dagnam.account.plans()` return pages.
 - `dagnam.account.storage_quota() -> dict` — storage usage vs. limit.
 - `dagnam.account.api_key_usage(key_id) -> dict` — per-key usage.
@@ -83,4 +83,5 @@ the result of `get_api_key()`, which can also be a session access token.
   invalid or expired.
 - **Credits.** A job the credit balance cannot cover raises
   `dagnam.InsufficientCreditsError` (a `QuotaExceededError`) with
-  `.required_credits` and `.available_credits` set.
+  `.required_credits` and `.available_credits` set. `.promo_credits_cpu_only` is true when the
+  account holds promotional credits, which pay for CPU training and evaluation runs only and so not for this job.

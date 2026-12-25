@@ -209,6 +209,25 @@ def test_training_allowed_strategies_renders_required_tier_for_locked(
     assert cpu_line.strip().endswith("-")
 
 
+def test_training_allowed_strategies_names_a_download_only_strategy(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    body = {
+        "cpu": True,
+        "download_me": False,
+        "locked": False,
+        "required_tiers": {"locked": "pro"},
+    }
+    with mock.patch("dagnam.allowed_strategies", mock.Mock(return_value=body)):
+        run_cli(["training", "allowed-strategies"])
+    lines = capsys.readouterr().out.splitlines()
+    download_line = next(line for line in lines if line.startswith("download_me"))
+    locked_line = next(line for line in lines if line.startswith("locked"))
+    assert "Download only" in download_line
+    assert "No" in locked_line.split()
+    assert "Download only" not in locked_line
+
+
 def test_training_allowed_strategies_empty(run_cli: CliRunner, capsys: StrCapture) -> None:
     with mock.patch("dagnam.allowed_strategies", mock.Mock(return_value={})):
         run_cli(["training", "allowed-strategies"])

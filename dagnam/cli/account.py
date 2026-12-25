@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 import dagnam
 from dagnam._core import config as _cfg, credential_store as store, signin
 from dagnam._core.exceptions import AuthError
-from dagnam.cli.common import error, mask_key, resolve_version
+from dagnam.cli.common import error, format_local, mask_key, resolve_version
 from dagnam.cli.presentation import Column, emit_result, render_table
 from dagnam.cli.project_versions import add_page_args, read_pages
 from dagnam.cli.workspace import register_workspace
@@ -267,6 +267,25 @@ def _remaining_percent(current: object, limit: object) -> str:
     return f"{round(ratio * 100)}%"
 
 
+_PROMO_DENIED = {
+    "already_granted": "No promotional credits were added: this inbox has already had them.",
+    "budget_spent": "No promotional credits were added: all of them have been given out.",
+}
+
+
+def _promo_line(credits: dict[str, object]) -> str | None:
+    """The promotional credits and their expiry, or why none came; None when neither is said."""
+    promo = credits.get("promo")
+    if isinstance(promo, dict):
+        balance = promo.get("balance", "-")
+        noun = "credit" if balance == 1 else "credits"
+        return (
+            f"{balance} promotional {noun}, for CPU training and evaluation runs only. "
+            f"Expires {format_local(promo.get('expires_at'))}."
+        )
+    return _PROMO_DENIED.get(str(credits.get("promo_denial")))
+
+
 def _render_usage(snapshot: object) -> str:
     snapshot = snapshot if isinstance(snapshot, dict) else {}
     plan = snapshot.get("plan")
@@ -279,6 +298,8 @@ def _render_usage(snapshot: object) -> str:
             f"{key.capitalize()}: {credits.get(key, '-')}"
             for key in ("included", "purchased", "held", "balance", "available")
         )
+        if promo_line := _promo_line(credits):
+            lines.append(promo_line)
     if snapshot.get("read_only_grace"):
         lines.append("Status: READ-ONLY GRACE (usage limit reached)")
     if snapshot.get("pending_plan"):

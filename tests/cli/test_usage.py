@@ -8,7 +8,10 @@ from typing import TYPE_CHECKING
 from unittest import mock
 from unittest.mock import patch
 
+import pytest
+
 from dagnam.cli import account as account_mod
+from dagnam.cli.common import format_local
 
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, StrCapture
@@ -158,3 +161,60 @@ def test_history_reads_every_page(run_cli: CliRunner, capsys: StrCapture) -> Non
         assert run_cli(["usage", "--history", "--all", "--json"]) == 0
     assert [i["id"] for i in json.loads(capsys.readouterr().out)["items"]] == ["e1", "e2"]
     assert history.call_args.kwargs["cursor"] == "n"
+
+
+def _usage_out(run_cli: CliRunner, capsys: StrCapture, credits: dict[str, object]) -> str:
+    fake = SimpleNamespace(
+        credits=mock.Mock(return_value=credits),
+        entitlements=mock.Mock(return_value={"plan": {"code": "free"}}),
+    )
+    with mock.patch("dagnam.account", fake):
+        run_cli(["usage"])
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("balance", "noun"), [(12, "credits"), (1, "credit"), (0, "credits")])
+def test_usage_shows_promotional_credits_and_when_they_expire(
+    run_cli: CliRunner, capsys: StrCapture, balance: int, noun: str
+) -> None:
+    expires = "2031-03-15T12:00:00Z"
+    out = _usage_out(
+        run_cli,
+        capsys,
+        {"promo": {"balance": balance, "expires_at": expires}, "promo_denial": "budget_spent"},
+    )
+    day = format_local(expires)
+    assert (
+        f"{balance} promotional {noun}, for CPU training and evaluation runs only. Expires {day}."
+        in out
+    )
+    assert "No promotional credits" not in out
+
+
+@pytest.mark.parametrize(
+    ("denial", "sentence"),
+    [
+        (
+            "already_granted",
+            "No promotional credits were added: this inbox has already had them.",
+        ),
+        (
+            "budget_spent",
+            "No promotional credits were added: all of them have been given out.",
+        ),
+    ],
+)
+def test_usage_says_why_no_promotional_credits_were_added(
+    run_cli: CliRunner, capsys: StrCapture, denial: str, sentence: str
+) -> None:
+    out = _usage_out(run_cli, capsys, {"promo": None, "promo_denial": denial})
+    assert sentence in out
+
+
+@pytest.mark.parametrize(
+    "credits", [{}, {"promo": None, "promo_denial": None}, {"promo_denial": "another_word"}]
+)
+def test_usage_says_nothing_about_promotion_otherwise(
+    run_cli: CliRunner, capsys: StrCapture, credits: dict[str, object]
+) -> None:
+    assert "promotional" not in _usage_out(run_cli, capsys, credits)

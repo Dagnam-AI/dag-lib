@@ -435,7 +435,9 @@ def allowed_strategies(
     """Return the distribution strategies available to the current credential.
 
     A flat ``dict[str, bool]`` mapping each strategy label (e.g. ``"cpu"``,
-    ``"single_gpu"``, ``"multi_gpu_ddp"``) to whether it is available.
+    ``"single_gpu"``, ``"multi_gpu_ddp"``) to whether it is available, plus
+    ``required_tiers`` ``{label: tier}``. A ``False`` label with no entry there
+    is one no upgrade opens: its code is generated and downloaded only.
     """
     resolved = resolve_client(client, api_key, api_url)
     return resolved.get_allowed_strategies()

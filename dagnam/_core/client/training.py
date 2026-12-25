@@ -201,7 +201,8 @@ class TrainingClientMixin(ComputeClientMixin):
         ``GET /v2/training/allowed-strategies`` returns a flat
         ``{strategy_label: available}`` map plus a registry-driven
         ``required_tiers`` ``{strategy_label: tier}`` entry naming the minimum
-        tier that unlocks each *lockable* strategy (free strategies omitted).
+        tier that unlocks a strategy. A strategy that is ``False`` with no entry
+        there is one no upgrade opens: its code is generated and downloaded only.
         The whole object is returned untouched.
         """
         return self._expect_object(self._training_request("GET", "/v2/training/allowed-strategies"))

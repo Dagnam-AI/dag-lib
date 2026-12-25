@@ -189,3 +189,10 @@ def test_try_commands_are_sanitised_too() -> None:
     assert "\x1b" not in out
     assert "\x07" not in out
     assert "run[2K it" in out
+
+
+def test_a_run_promotional_credits_cannot_pay_for_says_so() -> None:
+    exc = InsufficientCreditsError("You are out of credits.", promo_credits_cpu_only=True)
+    out = errors_mod.render_error(exc)
+    assert "Promotional credits pay for CPU training and evaluation runs only." in out
+    assert "Promotional" not in errors_mod.render_error(_credits())

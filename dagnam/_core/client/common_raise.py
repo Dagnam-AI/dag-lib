@@ -179,6 +179,7 @@ def _credits(source: JsonObject, text: str) -> Exception:
         required_credits=required,
         available_credits=_whole(source, "balance"),
         next_steps=tuple(s for s in steps if isinstance(s, str)) if isinstance(steps, list) else (),
+        promo_credits_cpu_only=source.get("promo_credits_cpu_only") is True,
     )
 
 
