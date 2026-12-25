@@ -430,7 +430,8 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
 def _finalize_stream() -> None:
     """Emit one local terminal event, then stop after the uploader drains."""
     global _stream_finalized
-    reporting = _uploader_thread is not None or bool(os.environ.get("DAGNAM_ATTACH_JOB_ID"))
+    attached = "DAGNAM_ATTACH_JOB_ID" in os.environ  # writes failures only: its exit code decides
+    reporting = _uploader_thread is not None or (attached and _run_failed)
     if os.environ.get("DAGNAM_INTERNAL") or _stream_finalized or not reporting:
         return
     _stream_finalized = True

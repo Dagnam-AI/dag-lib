@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import importlib
-import json
 from pathlib import Path
+from typing import override
 
 import pytest
 
@@ -16,11 +16,14 @@ from dagnam.training_attach import run_training_attach
 class _Done:
     """A command that has already exited."""
 
+    def __init__(self, code: int = 0) -> None:
+        self.code = code
+
     def poll(self) -> int:
-        return 0
+        return self.code
 
     def wait(self, timeout: float | None = None) -> int:
-        return 0
+        return self.code
 
 
 class _Client:
@@ -63,54 +66,102 @@ def test_the_command_is_told_which_job_reports_it(
     assert seen["DAGNAM_ATTACH_JOB_ID"] == "job-1"
 
 
+_ENDED = APIError(409, "This job takes no run token or report.")
+
+
 @pytest.mark.parametrize(
-    ("refusal", "said"),
+    ("refusal", "code", "said"),
     [
-        (APIError(409, "This job takes no run token or report."), False),
-        (AuthError("invalid or expired API key"), True),
+        (_ENDED, 0, ""),
+        (_ENDED, 3, "had already ended, so exit code 3 was not recorded"),
+        (AuthError("invalid or expired API key"), 0, "ending was not recorded"),
+        (AuthError("invalid or expired API key"), 3, "ending was not recorded"),
     ],
-    ids=["already-ended", "not-recorded"],
+    ids=["already-ended", "already-ended-failing", "not-recorded", "not-recorded-failing"],
 )
 def test_an_ending_is_reported_missing_only_when_it_is(
     refusal: Exception,
-    said: bool,
+    code: int,
+    said: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.delenv("DAGNAM_JOB_ID", raising=False)
-    monkeypatch.setattr("subprocess.Popen", lambda _command, env: _Done())
+    monkeypatch.setattr("subprocess.Popen", lambda _command, env: _Done(code))
 
-    assert _attach(tmp_path / "events.jsonl", _Client(refusal)) == 0
+    assert _attach(tmp_path / "events.jsonl", _Client(refusal)) == code
 
-    assert ("ending was not recorded" in capsys.readouterr().err) is said
+    err = capsys.readouterr().err
+    assert said in err if said else not err
 
 
-@pytest.mark.parametrize("failed", [False, True], ids=["completed", "failed"])
-def test_an_attached_script_opens_no_run_and_still_writes_its_ending(
-    failed: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+class _Server(_Client):
+    """Ends a run as the platform does: on its first ending, and refuses every later one."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.status: str | None = None
+        self.sent: list[dict[str, object]] = []
+
+    @override
+    def upload_training_events(self, _job_id: str, events: list[dict[str, object]]) -> None:
+        self.sent += events
+        endings = {"complete": "completed", "failed": "failed"}
+        for event in events:
+            self.status = self.status or endings.get(str(event["type"]))
+
+    @override
+    def end_run(self, _job_id: str, *, status: str, exit_code: int = 1) -> None:
+        if self.status is not None:
+            raise _ENDED
+        self.status = status
+
+
+@pytest.mark.parametrize(
+    ("code", "reported", "status"),
+    [(0, False, "completed"), (1, False, "failed"), (1, True, "failed")],
+    ids=["success", "died-without-a-report", "reported-failure"],
+)
+def test_an_attached_script_ends_its_run_as_it_exited(
+    code: int,
+    reported: bool,
+    status: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = tmp_path / "metrics.jsonl"
-    monkeypatch.setenv("DAGNAM_METRICS_PATH", str(path))
-    monkeypatch.setenv("DAGNAM_ATTACH_JOB_ID", "job-1")
-    monkeypatch.delenv("DAGNAM_INTERNAL", raising=False)
+    for name in ("DAGNAM_INTERNAL", "DAGNAM_JOB_ID", "DAGNAM_ATTACH_JOB_ID"):
+        monkeypatch.delenv(name, raising=False)
     import dagnam.training as training
 
     importlib.reload(training)
-    training._reset()
     started: list[object] = []
     at_exit: list[Callable[[], object]] = []
     monkeypatch.setattr(training, "_online_context", lambda: True)
     monkeypatch.setattr(training, "_start_uploader", lambda *args: started.append(args))
     monkeypatch.setattr("atexit.register", at_exit.append)
 
-    training.init(project_id="proj_1")
-    if failed:
-        training.report_error("runtime", "it broke")
-    for run in at_exit[::-1]:
-        run()
+    def script(_command: list[str], env: dict[str, str]) -> _Done:
+        monkeypatch.setenv("DAGNAM_METRICS_PATH", env["DAGNAM_METRICS_PATH"])
+        monkeypatch.setenv("DAGNAM_ATTACH_JOB_ID", env["DAGNAM_ATTACH_JOB_ID"])
+        training._reset()
+        training.init(project_id="proj_1")
+        training.report_log("info", "loading data")
+        if reported:
+            training.report_error("runtime", "it broke")
+        for run in at_exit[::-1]:  # the interpreter leaving, cleanly or on a traceback
+            run()
+        return _Done(code)
 
+    monkeypatch.setattr("subprocess.Popen", script)
+    server = _Server()
+
+    assert _attach(path, server) == code
+
+    assert server.status == status
     assert started == []
-    last = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
-    assert last["type"] == ("failed" if failed else "complete")
+    assert [event["type"] for event in server.sent] == (
+        ["log", "error", "failed"] if reported else ["log"]
+    )
     training._reset()

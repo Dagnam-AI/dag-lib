@@ -278,9 +278,13 @@ def run_training_attach(
             try:
                 sink.end("completed" if exit_code == 0 else "failed", exit_code)
             except Exception as exc:
-                # 409: the command's own last event already ended the run.
                 if not (isinstance(exc, APIError) and exc.status_code == 409):
                     sys.stderr.write(f"Dagnam: the run's ending was not recorded ({exc}).\n")
+                elif exit_code:  # its own `failed` line, or the platform, got there first
+                    sys.stderr.write(
+                        f"Dagnam: the run had already ended, so exit code {exit_code} "
+                        "was not recorded.\n"
+                    )
         return exit_code
     except UploadRetriesExhaustedError:
         return 1
