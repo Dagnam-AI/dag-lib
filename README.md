@@ -604,7 +604,9 @@ its blob export and its UI CSV/JSON exports), LangSmith runs, OpenAI Batch and s
 completions -- Chat Completions or the Responses API --, the trace file the local recorder
 writes (`--source dagnam`, below), and any JSONL, JSON or CSV file through
 `--source jsonl|csv --map target=column`, where a column may be a dotted path into a nested
-record (`--map messages=input.inputBodyJson.messages` reads a Bedrock invocation log). Files
+record (`--map messages=input.inputBodyJson.messages` reads a Bedrock invocation log).
+`--where path=value` (repeatable, same two sources) keeps only the rows that hold every value,
+so `--where span_attributes.type=llm` leaves out a tracer's other spans. Files
 may be gzipped; timestamps may be ISO text or an epoch in seconds, milliseconds, microseconds
 or nanoseconds. The export is streamed, not held in memory (a `.json` document, one JSON
 value, is the exception): one pass discovers the workloads, and two more derive the rows of
@@ -755,8 +757,9 @@ For a `--local-only` audit this machine does the stopping itself. An endpoint st
 deployment cannot be paused, so `dagnam audit cancel` deletes it, and so does a run whose wait for
 it times out: it has never served, and would otherwise come up and be billed.
 
-A run that learns of a cancel asks the platform to cancel again, so an endpoint you resumed by hand
-in the meantime is paused again.
+A run that learns of a cancel reads the platform's receipt and leaves what it lists alone, an
+endpoint you resumed by hand included. It asks for the cancel again only while the receipt does not
+answer for something this directory started, and that second cancel pauses a resumed endpoint too.
 
 **An endpoint that is serving.** On a platform that supports it, `dagnam audit delete` deletes
 nothing while an endpoint of the audit is serving, because deleting it would break any app that

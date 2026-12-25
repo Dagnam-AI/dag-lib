@@ -277,3 +277,49 @@ def test_a_missing_dotted_required_field_is_an_unsupported_export(tmp_path: Path
     records, _ = read_traces(path, source="jsonl", column_map=BEDROCK_MAP)
     with pytest.raises(UnsupportedExportError, match=r"output\.outputBodyJson"):
         next(records)
+
+
+@pytest.mark.parametrize(
+    ("where", "kept"),
+    [
+        ({"span.type": "llm"}, ["1", "3"]),
+        ({"span.type": "llm", "ok": "true"}, ["1"]),
+        ({"span.kind": "llm"}, []),
+    ],
+)
+def test_where_keeps_only_the_rows_that_hold_every_value(
+    tmp_path: Path, where: dict[str, str], kept: list[str]
+) -> None:
+    row = {"ts": "2026-08-01T00:00:00Z", "messages": "hi", "response": "ok"}
+    rows = [
+        {"span": {"type": "tool"}, "trace_id": "0"},  # first, and no model call: not judged
+        {**row, "span": {"type": "llm"}, "ok": True, "trace_id": "1"},
+        {"trace_id": "2"},
+        {**row, "span": {"type": "llm"}, "ok": False, "trace_id": "3"},
+    ]
+    path = tmp_path / "rows.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    records, stats = read_traces(path, source="jsonl", where=where)
+
+    assert [r.trace_id for r in records] == kept
+    assert (stats.rows_seen, stats.rows_malformed) == (len(kept), 0)
+
+
+def test_where_reads_a_csv_header_as_one_column(tmp_path: Path) -> None:
+    path = tmp_path / "rows.csv"
+    path.write_text(
+        "trace_id,ts,messages,response,span.type\n"
+        "1,2026-08-01T00:00:00Z,hi,ok,llm\n"
+        "2,2026-08-01T00:00:00Z,hi,ok,tool\n",
+        encoding="utf-8",
+    )
+
+    records, _ = read_traces(path, source="csv", where={"span.type": "llm"})
+
+    assert [r.trace_id for r in records] == ["1"]
+
+
+def test_where_is_refused_for_a_source_with_a_fixed_format(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="where applies to the jsonl and csv sources only"):
+        read_traces(tmp_path / "x.jsonl", source="openai", where={"a": "b"})

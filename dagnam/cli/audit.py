@@ -24,6 +24,7 @@ from dagnam.cli.audit_scan import (
     cmd_audit_scan,
     parse_map_pair,
     parse_sample_rate,
+    parse_where_pair,
     parse_window,
     retired_live,
     retired_notice,
@@ -235,6 +236,14 @@ def register_audit(subparsers: SubParsersAction) -> None:
         metavar="FIELD=COLUMN",
         help="Map a trace field to one of your columns (jsonl/csv sources); repeatable"
         " (default: none, the source's own field names are used).",
+    )
+    scan.add_argument(
+        "--where",
+        action="append",
+        type=parse_where_pair,
+        metavar="PATH=VALUE",
+        help="Keep only the rows whose column or dotted path holds this value (jsonl/csv"
+        " sources); repeatable, and a row must match every one (default: none, all rows).",
     )
     scan.add_argument(
         "--window",

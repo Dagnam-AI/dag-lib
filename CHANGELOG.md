@@ -18,6 +18,8 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   `create_revision` take `kv_cache` (`"fp8"`), and `create_revision` takes `idle_window_seconds`.
   The CLI takes `--kv-cache` on `deployments options` and `deploy-version`, and has the new
   `dagnam deployments create-revision` with `--idle-window-seconds`.
+- `dagnam audit scan --where path=value` (jsonl and csv, repeatable) keeps only the rows that
+  hold every value; `scan_export` and `read_traces` take the same as `where`.
 - Serving pools: `dagnam.deployments.list_pools`, `attach_pool`, `detach_pool` and
   `delete_pool`, and `dagnam deployments pool list|attach|detach|delete`. The sync and async
   clients have the matching methods.
@@ -97,6 +99,10 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 ### Fixed
 
+- `dagnam audit run`, when its audit is cancelled on the website: it no longer asks for a second
+  cancel when the stored receipt already answers for everything it started (which paused an
+  endpoint resumed by hand), says it is waiting when it does ask, and marks an unscored endpoint
+  the first cancel paused. A halt that is not a cancel stops nothing.
 - Language modelling on a built-in text corpus (WikiText-2) loads again: the loader builds the
   next-token sequences when the data plan asks for them, instead of failing with
   `TypeError: len() of unsized object`.

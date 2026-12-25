@@ -49,6 +49,7 @@ def scan_export(
     *,
     source: Source,
     column_map: Mapping[str, str] | None = None,
+    where: Mapping[str, str] | None = None,
     window_days: int | None = None,
     sample_rate: float = 1.0,
     price_table: Path | None = None,
@@ -59,10 +60,12 @@ def scan_export(
     to plan and derive the rows of the ones worth auditing. ``window_days`` is the window the
     per-day rates assume when the timestamps span less (30 when ``None``); ``sample_rate`` is
     the share of the traffic a sampled export holds, and volume and spend are scaled up by its
-    inverse. ``price_table`` replaces the bundled vendor price table.
+    inverse. ``price_table`` replaces the bundled vendor price table. ``where``
+    (``jsonl`` and ``csv``) keeps only the rows holding those values
+    (:func:`~dagnam.audit.readers.read_traces`).
 
     Raises :class:`NoTracesError` when the export holds no trace, and :class:`ValueError` for
-    a ``column_map`` on a source that takes none, a ``window_days`` under 1, or a
+    a ``column_map`` or ``where`` on a source that takes none, a ``window_days`` under 1, or a
     ``sample_rate`` outside ``(0, 1]``. Reading can also raise
     :class:`~dagnam.audit.readers.UnsupportedExportError` and
     :class:`~dagnam.audit.readers.MalformedExportError`.
@@ -72,9 +75,9 @@ def scan_export(
         raise ValueError(f"window_days must be at least 1; got {days}")
 
     def records() -> Iterator[TraceRecord]:
-        return read_traces(path, source=source, column_map=column_map)[0]
+        return read_traces(path, source=source, column_map=column_map, where=where)[0]
 
-    records_first, stats = read_traces(path, source=source, column_map=column_map)
+    records_first, stats = read_traces(path, source=source, column_map=column_map, where=where)
     found = discover_workloads(records_first, window_days=days, sample_rate=sample_rate)
     if not found:
         raise NoTracesError(f"{path}: no traces to audit")

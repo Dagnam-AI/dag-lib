@@ -51,7 +51,9 @@ def parse_sample_rate(value: str) -> float:
     return rate
 
 
-def parse_map(pairs: Sequence[str] | None) -> dict[str, str] | None:
+def parse_map(
+    pairs: Sequence[str] | None, expects: str = "--map expects field=column"
+) -> dict[str, str] | None:
     """``["field=column", ...]`` -> ``{"field": "column"}``; ``None`` when no pair was given."""
     if not pairs:
         return None
@@ -59,7 +61,7 @@ def parse_map(pairs: Sequence[str] | None) -> dict[str, str] | None:
     for pair in pairs:
         field, sep, column = pair.partition("=")
         if not sep or not field or not column:
-            raise argparse.ArgumentTypeError(f"--map expects field=column, not {pair!r}")
+            raise argparse.ArgumentTypeError(f"{expects}, not {pair!r}")
         mapping[field] = column
     return mapping
 
@@ -67,6 +69,15 @@ def parse_map(pairs: Sequence[str] | None) -> dict[str, str] | None:
 def parse_map_pair(value: str) -> str:
     """One ``--map`` pair as argparse sees it: ``field=column`` is kept as typed, else a usage error."""
     parse_map([value])
+    return value
+
+
+WHERE_EXPECTS = "--where expects path=value"
+
+
+def parse_where_pair(value: str) -> str:
+    """One ``--where`` pair as argparse sees it, checked as a ``--map`` pair is."""
+    parse_map([value], WHERE_EXPECTS)
     return value
 
 
@@ -167,6 +178,11 @@ def cmd_audit_scan(args: argparse.Namespace) -> None:
     out, export, column_map = resolve_audit_dir(args.out), Path(args.export), parse_map(args.map)
     if column_map and args.source not in MAPPABLE_SOURCES:
         fail(args, "--map applies to the jsonl and csv sources only")
+    where = parse_map(args.where, WHERE_EXPECTS)
+    if where and args.source not in MAPPABLE_SOURCES:
+        fail(args, "--where applies to the jsonl and csv sources only")
+    if where and len(where) < len(args.where):
+        fail(args, "--where names a path twice: a row holds one value there")
     if export.is_dir() and args.source != "dagnam":  # the recorder's folder of day files
         fail(args, f"{args.export} is a directory: name the export file")
     if export.exists() and not os.access(export, os.R_OK):
@@ -179,12 +195,14 @@ def cmd_audit_scan(args: argparse.Namespace) -> None:
             export,
             source=args.source,
             column_map=column_map,
+            where=where,
             window_days=args.window,
             sample_rate=args.sample_rate,
             price_table=Path(args.price_table) if args.price_table else None,
         )
     except NoTracesError:
-        fail(args, f"{args.export}: no traces to audit")
+        hint = "; --where kept no row" if where else ""
+        fail(args, f"{args.export}: no traces to audit{hint}")
     except (ExportInputError, FileNotFoundError) as exc:
         fail(args, str(exc))
     except (BadGzipFile, EOFError, zlib.error):
@@ -220,6 +238,7 @@ __all__ = [
     "parse_map",
     "parse_map_pair",
     "parse_sample_rate",
+    "parse_where_pair",
     "parse_window",
     "retired_live",
     "retired_notice",

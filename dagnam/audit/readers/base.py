@@ -127,6 +127,8 @@ class Reader:
     """Judges the first row of an export beyond its fields: why no row of it can be read, if so."""
     reads_directory: bool = False
     """Whether the export may be a directory of files, read in name order, each on its own."""
+    wanted: Callable[[Row], bool] | None = None
+    """``--where``: a row it refuses is left out before it is checked or counted."""
 
 
 # ---- streaming rows ------------------------------------------------------------
@@ -213,6 +215,9 @@ def read_records(
 def _records(path: Path, source: str, reader: Reader, stats: ReadStats) -> Iterator[TraceRecord]:
     shape_checked = False
     for index, row in enumerate(_export_rows(path, reader)):
+        # A line that is no row cannot be asked: it is counted, as malformed.
+        if row is not None and reader.wanted is not None and not reader.wanted(row):
+            continue
         stats.rows_seen += 1
         if row is None:
             stats.note_malformed(index)
