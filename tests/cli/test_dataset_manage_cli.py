@@ -109,7 +109,7 @@ def test_preview_without_out_saves_under_the_temp_directory(
     payload = {"samples": [{"image": base64.b64encode(_PNG).decode()}], "statistics": {}}
     with mock.patch("dagnam.preview_dataset", mock.Mock(return_value=payload)):
         run_cli(["dataset", "preview", "../ds-1"])
-    saved = list((temp / "dagnam-preview" / "ds-1").glob("*.png"))
+    saved = list(temp.glob("dagnam-preview-*/ds-1-sample0-image.png"))
     assert len(saved) == 1
     assert list(cwd.iterdir()) == []
     assert f"Saved image to {saved[0]}" in capsys.readouterr().out

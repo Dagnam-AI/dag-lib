@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from contextlib import suppress
+import math
 from typing import TYPE_CHECKING, Any, cast
 import zlib
 
@@ -27,7 +28,7 @@ _MISSING = frozenset({"", "na", "n/a", "nan", "null", "none", "?"})
 def require_labels(series: pl.Series) -> None:
     """Refuse an empty class label: it would train as a class, maybe one named ``None``."""
     for row, value in enumerate(series.to_list(), 1):
-        if value is None or value == "":
+        if value is None or (isinstance(value, str) and not value.strip()):
             raise GapError(
                 f"target column {series.name!r} has an empty class label, first at row {row}."
             )
@@ -50,37 +51,52 @@ def _require_finite(role: str, columns: Sequence[str], values: npt.NDArray[np.ge
 
 
 def _gap_in_numbers(series: pl.Series) -> int | None:
-    """The first gap of a column read as text only because of its gaps, or holding nothing.
+    """The first gap of a number column that was read as text because of it (``NA``).
 
-    ``None`` for a column with any word in it, and for one with no gap.
+    ``None`` for a column with any word in it, with no gap, or with no number at all.
     """
-    if str(series.dtype) not in ("String", "Null"):
+    if str(series.dtype) != "String":
         return None
     first: int | None = None
+    numbers = False
     for row, value in enumerate(series.to_list()):
         text = "" if value is None else str(value).strip().lower()
-        if text in _MISSING:
-            first = row if first is None else first
-            continue
-        try:
-            float(text)
-        except ValueError:
-            return None
-    return first
+        if text not in _MISSING:
+            try:
+                number = float(text)
+            except ValueError:
+                return None
+            if math.isfinite(number):  # ``Infinity`` and ``-nan`` are gaps too
+                numbers = True
+                continue
+        if first is None:
+            first = row
+    return first if numbers else None
+
+
+def usable_columns(df: pl.DataFrame, candidates: list[str]) -> list[str]:
+    """The number columns among ``candidates`` that hold at least one finite number."""
+    return [c for c in numeric_columns(df, candidates) if df[c].cast(float).is_finite().any()]
 
 
 def numeric_features(
-    df: pl.DataFrame, candidates: list[str], dtype: type[np.float32] | None = None
+    df: pl.DataFrame,
+    candidates: list[str],
+    dtype: type[np.float32] | None = None,
+    *,
+    stored: str = "csv",
 ) -> npt.NDArray[np.generic]:
     """The number columns among ``candidates`` as one matrix, with no gap in it.
 
-    A column of words is left out. A number column with a gap is refused, also one that
-    was read as text because of it (``NA``), and so is a column with no value at all.
+    A column of words, or with no number at all, is left out. A number column with a
+    gap is refused. In a CSV or TSV (``stored`` is the dataset's format) that includes
+    one read as text because of the gap; in JSON, text stays text.
     """
-    numeric = numeric_columns(df, candidates)
-    for name in candidates:
-        if name not in numeric and (row := _gap_in_numbers(df[name])) is not None:
-            raise _number_gap("input", name, row)
+    numeric = usable_columns(df, candidates)
+    if stored.lower() in ("csv", "tsv"):
+        for name in candidates:
+            if name not in numeric and (row := _gap_in_numbers(df[name])) is not None:
+                raise _number_gap("input", name, row)
     values = np.asarray(df.select(numeric).to_numpy(), dtype=dtype)
     _require_finite("input", numeric, values)
     return values
@@ -177,6 +193,8 @@ def materialize_feature_matrix(
     df: pl.DataFrame,
     candidates: list[str],
     binding: dict[str, object] | None = None,
+    *,
+    stored: str = "csv",
 ) -> npt.NDArray[np.generic]:
     """Materialize bound tabular inputs into one framework-neutral matrix.
 
@@ -210,7 +228,7 @@ def materialize_feature_matrix(
     ):
         raise ValueError("A picture column of a table is read by dagnam.load_sources(plan) only.")
 
-    matrix = numeric_features(df, candidates, np.float32)
+    matrix = numeric_features(df, candidates, np.float32, stored=stored)
     if not matrix.shape[1]:
         raise ValueError(
             "No numeric feature columns were selected and the binding has no supported "

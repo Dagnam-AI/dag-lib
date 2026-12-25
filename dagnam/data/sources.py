@@ -25,6 +25,7 @@ from dagnam.data._polars_utils import (
     numeric_columns,
     require_labels,
     tokenize_sizes,
+    usable_columns,
 )
 from dagnam.data.assign import in_range, part, units
 from dagnam.data.class_list import native_class_names
@@ -267,10 +268,10 @@ def _feature_matrix(
             f"Source {source.position}: the input takes pictures, and the dataset has no picture "
             "column there: a table and its pictures come in one ZIP."
         )
-    features = materialize_feature_matrix(df, features_from, source.binding)
+    features = materialize_feature_matrix(df, features_from, source.binding, stored=dataset.format)
     bound = isinstance(source.binding.get("input_column"), str)
-    # What the matrix holds: non-numeric columns are dropped from an unbound table.
-    used = features_from if bound else numeric_columns(df, features_from)
+    # What the matrix holds: columns without numbers are dropped from an unbound table.
+    used = features_from if bound else usable_columns(df, features_from)
     columns.append((bound, tuple(used)))
     return features
 

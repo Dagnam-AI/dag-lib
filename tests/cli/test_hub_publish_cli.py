@@ -269,8 +269,10 @@ def test_derivatives_shows_the_sdk_pre_check_message(
 
 
 def test_stage_help_says_a_registry_version_takes_none(
-    run_cli: CliRunner, capsys: StrCapture
+    run_cli: CliRunner, capsys: StrCapture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # argparse would break ``--registry-version`` at its hyphen on a narrow terminal.
+    monkeypatch.setenv("COLUMNS", "200")
     with pytest.raises(SystemExit):
         run_cli(["hub", "publish", "--help"])
     assert "Not accepted with --registry-version." in " ".join(capsys.readouterr().out.split())

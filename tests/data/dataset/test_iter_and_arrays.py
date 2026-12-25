@@ -13,6 +13,7 @@ import pytest
 
 from dagnam._types import JsonObject, NativeSplit
 from dagnam.data.dataset import DagnamDataset
+from dagnam.data.loaders.csv import table_rows
 
 
 def _meta(fmt: str = "csv", **overrides: object) -> JsonObject:
@@ -250,3 +251,18 @@ class TestGapsWithoutADataPlan:
             pytest.importorskip(module)
         with pytest.raises(ValueError, match=said):
             getattr(self._dataset(tmp_path, rows), method)()
+
+    def test_columns_with_no_number_are_left_out(self, tmp_path: Path) -> None:
+        features, _ = self._dataset(tmp_path, "1,cat\n2,dog\n").to_arrays()
+        (tmp_path / "data.csv").write_text("a,b,label,\n1,,cat,\n2,,dog,\n", encoding="utf-8")
+        ds = DagnamDataset(_meta(filename="data.csv"), tmp_path)
+        ds.feature_schema = {"columns": [{"name": "label", "type": "categorical"}]}
+        assert ds.to_arrays()[0].tolist() == features.tolist()
+
+    def test_a_json_column_of_digit_text_with_a_gap_is_left_out(self, tmp_path: Path) -> None:
+        rows = [{"a": 1, "zip": "94110", "label": "cat"}, {"a": 1, "zip": None, "label": "cat"}]
+        (tmp_path / "data.json").write_text(json.dumps(rows), encoding="utf-8")
+        ds = DagnamDataset(_meta(fmt="json", filename="data.json"), tmp_path)
+        assert ds.to_arrays()[0].tolist() == [[1], [1]]
+        features, _, _ = table_rows(ds, "train", 0.1, 0.1, 42, None, None)
+        assert features.tolist() == [[1.0], [1.0]]

@@ -193,16 +193,31 @@ def test_an_empty_class_label_is_not_the_class_named_none(server_mode: Path, cel
         load_sources(plan(entry))
 
 
-@pytest.mark.parametrize("cell", ["NA", ""])
+@pytest.mark.parametrize("cell", ["NA", "-nan", "Infinity"])
 def test_an_unbound_column_of_gapped_numbers_is_refused_not_dropped(
     server_mode: Path, cell: str
 ) -> None:
-    other = "" if cell == "" else "7"
-    _table(server_mode, A, f"a,b,label\n1,{cell},cat\n3,{other},dog\n")
+    _table(server_mode, A, f"a,b,label\n1,{cell},cat\n3,7,dog\n")
     with pytest.raises(
         DataPlanError, match="input column 'b' has missing or infinite values, first at row 1"
     ):
         load_sources(_pooled(None))
+
+
+def test_unbound_columns_with_no_number_are_left_out_of_the_pool(server_mode: Path) -> None:
+    # An empty column, one of ``NA`` only, a NaN one and a header's trailing comma.
+    _table(server_mode, A, "a,b,c,d,label,\n1,,NA,NaN,cat,\n2,,NA,NaN,dog,\n")
+    _table(server_mode, B, "a,label\n3,cat\n4,dog\n")
+    assert _inputs(_pooled(None, None)) == [[1.0], [2.0], [3.0], [4.0]]
+
+
+def test_a_json_column_of_digit_text_with_a_gap_is_left_out(server_mode: Path) -> None:
+    root = server_mode / A
+    root.mkdir()
+    rows = '{"a": 1, "zip": "94110", "label": "cat"}\n{"a": 2, "zip": null, "label": "dog"}\n'
+    (root / "data.jsonl").write_text(rows, encoding="utf-8")
+    write_sidecar(server_mode, A, root, ["data.jsonl"], format="jsonl")
+    assert _inputs(_pooled(None)) == [[1.0], [2.0]]
 
 
 TOKENS: dict[str, object] = {

@@ -210,13 +210,13 @@ def _sanitize_component(text: object) -> str:
 
 
 def _preview_samples(
-    samples: list[JsonObject], dataset_id: str, out_dir: Path
+    samples: list[JsonObject], dataset_id: str, out_dir: Path | None
 ) -> tuple[list[Path], list[dict[str, object]]]:
     """Split preview samples into saved image files and tabular row dicts.
 
     For each sample field carrying base64 image data, the image is decoded and
-    written under ``out_dir`` with a sanitized filename, and the row records that
-    filename in place of the raw bytes; every other field passes through as-is.
+    written under ``out_dir`` (by default a new private temp folder) with a sanitized
+    filename, which the row records in place of the bytes; other fields pass through.
     """
     saved: list[Path] = []
     rows: list[dict[str, object]] = []
@@ -231,10 +231,10 @@ def _preview_samples(
             filename = (
                 f"{_sanitize_component(dataset_id)}-sample{index}-{_sanitize_component(key)}.{ext}"
             )
+            out_dir = out_dir or Path(tempfile.mkdtemp(prefix="dagnam-preview-"))
             out_dir.mkdir(parents=True, exist_ok=True)
             dest = out_dir / filename
-            # Owner only: the default folder is under the temp directory, which others may share.
-            write_bytes(dest, image_bytes, mode=0o600)
+            write_bytes(dest, image_bytes)
             saved.append(dest)
             row[key] = filename
         rows.append(row)
@@ -267,10 +267,8 @@ def cmd_dataset_preview(args: argparse.Namespace) -> None:
     )
     # ``_preview_samples`` emits exactly one row per sample, so ``rows`` is
     # non-empty iff the backend returned any samples.
-    out = args.out or Path(
-        tempfile.gettempdir(), "dagnam-preview", _sanitize_component(args.dataset_id)
-    )
-    saved, rows = _preview_samples(samples, args.dataset_id, Path(out))
+    out = Path(args.out) if args.out else None
+    saved, rows = _preview_samples(samples, args.dataset_id, out)
     for path in saved:
         print(f"Saved image to {path}")
     if rows:
@@ -421,8 +419,8 @@ def register_dataset(subparsers: SubParsersAction) -> None:
     )
     dataset_preview.add_argument(
         "--out",
-        help="Directory for decoded image samples (default: a dagnam-preview folder in the "
-        "system temp directory).",
+        help="Directory for decoded image samples (default: a new dagnam-preview-* folder "
+        "in the system temp directory).",
     )
     dataset_preview.add_argument(
         "--json", action="store_true", help="Print the raw preview JSON instead of a table."

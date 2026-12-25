@@ -48,7 +48,7 @@ class TestEncodeLabelSeries:
 
 
 class TestGapsAreRefused:
-    @pytest.mark.parametrize("gap", [None, ""])
+    @pytest.mark.parametrize("gap", [None, "", "  "])
     def test_an_empty_label_without_class_names_names_its_column_and_first_row(
         self, gap: str | None
     ) -> None:
@@ -74,16 +74,53 @@ class TestGapsAreRefused:
             encode_label_series(pl.Series("kind", ["Mild", None]), ["None", "Mild"])
 
     def test_a_column_of_words_is_left_out_and_not_refused(self) -> None:
-        frame = pl.DataFrame({"a": [1.0, 2.0], "note": ["NA", "red"], "code": ["7", "8"]})
-        assert materialize_feature_matrix(frame, ["a", "note", "code"]).shape == (2, 1)
+        frame = pl.DataFrame(
+            {
+                "a": [1.0, 2.0],
+                "note": ["NA", "red"],
+                "code": ["7", "8"],
+                "flag": [True, False],
+            }
+        )
+        assert materialize_feature_matrix(frame, ["a", "note", "code", "flag"]).shape == (2, 1)
 
-    @pytest.mark.parametrize("cells", [["5", "n/a"], [None, None]])
+    @pytest.mark.parametrize(
+        "column",
+        [
+            pl.Series("b", [None, None]),
+            pl.Series("b", [None, None], dtype=pl.String),
+            pl.Series("b", ["NA", "none"]),
+            pl.Series("b", ["nan", None]),
+            pl.Series("b", [float("nan"), float("inf")]),
+        ],
+        ids=["null", "empty", "markers", "nan text", "nan numbers"],
+    )
+    def test_a_column_with_no_number_is_left_out_unless_it_is_the_input(
+        self, column: pl.Series
+    ) -> None:
+        frame = pl.DataFrame({"a": [1.0, 2.0]}).with_columns(column)
+        assert materialize_feature_matrix(frame, ["a", "b"]).tolist() == [[1.0], [2.0]]
+        with pytest.raises(ValueError, match="No numeric feature columns"):
+            materialize_feature_matrix(frame, ["b"], {"input_column": "b"})
+
+    @pytest.mark.parametrize(
+        ("cells", "row"),
+        [(["5", "n/a"], 2), (["5", None], 2), (["Infinity", "3"], 1), (["3", "-nan"], 2)],
+    )
     def test_a_column_that_is_text_only_for_its_gaps_is_refused(
-        self, cells: list[str | None]
+        self, cells: list[str | None], row: int
     ) -> None:
         frame = pl.DataFrame({"a": [1.0, 2.0], "b": pl.Series(cells, dtype=pl.String)})
-        with pytest.raises(ValueError, match="input column 'b' has missing or infinite values"):
-            materialize_feature_matrix(frame, ["a", "b"])
+        said = f"input column 'b' has missing or infinite values, first at row {row}"
+        for stored in ("csv", "TSV"):
+            with pytest.raises(ValueError, match=said):
+                materialize_feature_matrix(frame, ["a", "b"], stored=stored)
+
+    @pytest.mark.parametrize("stored", ["json", "jsonl"])
+    def test_a_json_column_of_text_is_never_read_as_numbers(self, stored: str) -> None:
+        frame = pl.DataFrame({"age": [34, 35], "zip": ["94110", None]})
+        matrix = materialize_feature_matrix(frame, ["age", "zip"], stored=stored)
+        assert matrix.tolist() == [[34.0], [35.0]]
 
     def test_the_first_row_with_a_gap_is_the_one_named(self) -> None:
         frame = pl.DataFrame({"a": [1.0, 2.0, None], "b": [1.0, None, 3.0]})
