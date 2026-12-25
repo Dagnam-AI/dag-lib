@@ -30,8 +30,12 @@ GUARDED_CLI = {
     "audit delete": "",
     "audit run": "",
     "dataset delete": "",
+    "deployments create-revision": "",
     "deployments delete": "",
     "deployments deploy-version": "",
+    "deployments pool attach": "",
+    "deployments pool delete": "",
+    "deployments pool detach": "",
     "deployments resume": "",
     "deployments warm": "--on",
     "evaluate": "--scorer accuracy@1",
@@ -65,7 +69,7 @@ FREE_CLI = """
     dataset reports; dataset roles; dataset runs; dataset scan-pii; dataset split-by-ratio;
     dataset split-explicit; dataset update; dataset upload; dataset versions; deployments get;
     deployments harness-config; deployments list; deployments logs; deployments metrics;
-    deployments options; deployments pause; deployments revisions; deployments update;
+    deployments options; deployments pause; deployments pool list; deployments revisions; deployments update;
     evaluations predictions; evaluations show; hub add-from-training; hub derivatives; hub download; hub drafts;
     hub featured; hub files; hub get; hub search; hub star; hub starred; hub trending;
     hub unstar; hub update; hub upload-file; hub use-in-studio; hub versions; inference health;
@@ -93,6 +97,7 @@ GUARDED_SDK = """
     client.delete_project client.delete_project_version client.deploy_model_version
     client.finalize_hub_model client.finalize_hub_model_version client.halt_audit
     client.link_hub_model_design client.open_inference_stream client.predict_batch
+    client.attach_deployment_pool client.delete_serving_pool client.detach_deployment_pool
     client.purge_model_version client.report_hub_model client.restart_training_job
     client.restore_from_checkpoint client.resume_deployment client.resume_training_job
     client.rotate_deployment_key client.set_deployment_warm client.stream_predict
@@ -106,6 +111,7 @@ GUARDED_SDK = """
     datasets.delete_dataset
     deployments.create_revision deployments.delete deployments.deploy_model_version
     deployments.predict_stream deployments.resume deployments.set_warm
+    deployments.attach_pool deployments.delete_pool deployments.detach_pool
     foundation.evaluate foundation.submit
     hub.accept_license hub.accept_recorded_license hub.add_review hub.create hub.create_version
     hub.delete hub.delete_file hub.delete_version hub.finalize hub.finalize_version

@@ -16,6 +16,7 @@ from dagnam._core.client.deployments import (
     deployment_path,
     given,
     key_was_redacted,
+    pool_path,
     unanswered_create,
     version_body,
 )
@@ -96,6 +97,7 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         compute: JsonObject | None = None,
         rate_id: str | None = None,
         context_window: int | None = None,
+        kv_cache: str | None = None,
         idempotency_key: str | None = None,
     ) -> JsonObject:
         """Deploy a registry model version once (see the sync twin)."""
@@ -112,6 +114,7 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
                     compute=compute,
                     rate_id=rate_id,
                     context_window=context_window,
+                    kv_cache=kv_cache,
                 ),
                 raise_for=lambda r: raise_for_deployment(r, "deployment"),
                 idempotent=True,
@@ -240,3 +243,21 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         return await self._deployment_object(
             "GET", deployment_path(deployment_id, "/health"), deployment_id=deployment_id
         )
+
+    async def attach_deployment_pool(self, deployment_id: str) -> JsonObject:
+        return await self._deployment_object(
+            "PUT", deployment_path(deployment_id, "/pool"), deployment_id=deployment_id
+        )
+
+    async def detach_deployment_pool(self, deployment_id: str) -> None:
+        await self._request(
+            "DELETE",
+            deployment_path(deployment_id, "/pool"),
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
+        )
+
+    async def list_serving_pools(self) -> JsonObject:
+        return await self._deployment_object("GET", "/v2/serving-pools")
+
+    async def delete_serving_pool(self, pool_id: str) -> None:
+        await self._request("DELETE", pool_path(pool_id), raise_for=raise_for_generic)

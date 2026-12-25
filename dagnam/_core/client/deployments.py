@@ -42,6 +42,7 @@ def version_body(
     compute: JsonObject | None,
     rate_id: str | None,
     context_window: int | None,
+    kv_cache: str | None = None,
 ) -> JsonObject:
     """The body of ``POST /v2/deployments/from-model-version``; unset members are left out."""
     body: JsonObject = {
@@ -57,7 +58,13 @@ def version_body(
         body["rate_id"] = rate_id
     if context_window is not None:
         body["context_window"] = context_window
+    if kv_cache is not None:
+        body["kv_cache"] = kv_cache
     return body
+
+
+def pool_path(pool_id: str) -> str:
+    return f"/v2/serving-pools/{quote_path_segment(pool_id)}"
 
 
 def key_was_redacted(created: JsonObject, replayed: str | None) -> bool:
@@ -174,6 +181,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
         compute: JsonObject | None = None,
         rate_id: str | None = None,
         context_window: int | None = None,
+        kv_cache: str | None = None,
         idempotency_key: str | None = None,
     ) -> JsonObject:
         """Deploy a registry model version. ``POST /v2/deployments/from-model-version``.
@@ -201,6 +209,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
                     compute=compute,
                     rate_id=rate_id,
                     context_window=context_window,
+                    kv_cache=kv_cache,
                 ),
                 timeout=DEFAULT_TIMEOUT,
                 allow_redirects=ALLOW_REDIRECTS,
@@ -353,4 +362,34 @@ class DeploymentsClientMixin(BaseDagnamClient):
         """
         return self._deployment_object(
             "GET", deployment_path(deployment_id, "/health"), deployment_id=deployment_id
+        )
+
+    def attach_deployment_pool(self, deployment_id: str) -> JsonObject:
+        """Serve from the workspace's pool of the base. ``PUT /v2/deployments/{id}/pool``."""
+        return self._deployment_object(
+            "PUT", deployment_path(deployment_id, "/pool"), deployment_id=deployment_id
+        )
+
+    def detach_deployment_pool(self, deployment_id: str) -> None:
+        """``DELETE /v2/deployments/{id}/pool``: accepted; its own container starts."""
+        self._request(
+            "DELETE",
+            f"{self.api_url}{deployment_path(deployment_id, '/pool')}",
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
+            timeout=DEFAULT_TIMEOUT,
+            allow_redirects=ALLOW_REDIRECTS,
+        )
+
+    def list_serving_pools(self) -> JsonObject:
+        """The workspace's pools, in one page. ``GET /v2/serving-pools``."""
+        return self._deployment_object("GET", "/v2/serving-pools")
+
+    def delete_serving_pool(self, pool_id: str) -> None:
+        """``DELETE /v2/serving-pools/{id}``: accepted; its deployments are detached."""
+        self._request(
+            "DELETE",
+            f"{self.api_url}{pool_path(pool_id)}",
+            raise_for=raise_for_generic,
+            timeout=DEFAULT_TIMEOUT,
+            allow_redirects=ALLOW_REDIRECTS,
         )

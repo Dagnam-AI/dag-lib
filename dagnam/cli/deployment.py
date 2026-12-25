@@ -17,6 +17,7 @@ from dagnam.cli.common import (
     print_json,
     print_next_step,
 )
+from dagnam.cli.deployment_serving import add_kv_cache_arg, register_serving
 from dagnam.cli.harness import register_harness
 from dagnam.cli.presentation import Column, emit_result, render_table
 from dagnam.cli.project_versions import add_page_args, read_pages
@@ -90,7 +91,10 @@ def cmd_deployments_options(args: argparse.Namespace) -> None:
     import dagnam
 
     options = dagnam.deployments.compute_options(
-        args.version_id, context_window=args.context_window, weight_form=args.weight_form
+        args.version_id,
+        context_window=args.context_window,
+        weight_form=args.weight_form,
+        kv_cache=args.kv_cache,
     )
     emit_result(
         options,
@@ -185,6 +189,7 @@ def cmd_deployments_deploy_version(args: argparse.Namespace) -> None:
         gpu=args.gpu,
         context_window=args.context_window,
         warm=args.warm,
+        kv_cache=args.kv_cache,
         idempotency_key=args.idempotency_key,
     )
     # Printed first: the deployment exists and this is its only key, and the write can fail.
@@ -317,6 +322,7 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     deploy_version.add_argument(
         "--warm", action="store_true", help="Keep one container running; it is billed while on."
     )
+    add_kv_cache_arg(deploy_version)
     deploy_version.add_argument(
         "--idempotency-key",
         help="Re-running with the same key answers the first deployment (and replaces its key);"
@@ -367,11 +373,13 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     options.add_argument("version_id", metavar="VERSION_ID", help="ID of the model version.")
     options.add_argument("--context-window", type=int, help="Window to serve, in tokens.")
     options.add_argument("--weight-form", help="Weight form to price.")
+    add_kv_cache_arg(options)
     options.add_argument("--json", action="store_true", help="Print raw JSON.")
     options.add_argument("--output", help="Write the raw JSON to this path.")
     options.set_defaults(func=cmd_deployments_options)
 
     register_harness(deployment_sub)
+    register_serving(deployment_sub)
 
     warm = deployment_sub.add_parser(
         "warm",

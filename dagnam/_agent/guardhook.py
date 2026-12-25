@@ -37,7 +37,7 @@ _GAP = r"\s+"
 # CLI: each command group and its verbs that need a yes.
 _CLI_VERBS = {
     "training": "create|delete|cancel|resume|restart|restore",
-    "deployments?": "create|delete|deploy-version|resume",
+    "deployments?": rf"create|delete|deploy-version|resume|pool{_GAP}(?:attach|detach|delete)",
     "projects?": rf"delete|bulk-delete|versions{_GAP}delete",
     "dataset": "delete",
     "hub": rf"publish|version{_GAP}create|accept-license|delete|delete-file|link-design|review|report",
@@ -85,6 +85,8 @@ _SDK_NAMES = (
     r"dagnam\s+import\s+(?=(?:\([\w\s,]*?|[\w, \t]*?)\b(?:resume|restart)\b)",
     r"predict_(?:batch|stream)\b|stream_predict|open_inference_stream",
     r"inference_(?:batch|stream)\b",
+    # a pool starts or moves a paid container
+    "attach_(?:deployment_)?pool|detach_(?:deployment_)?pool|delete_(?:serving_)?pool",
     # destroys
     "delete_dataset|delete_deployment|delete_hub_model|delete_model_entry|delete_project",
     "delete_training_jobs|delete_audit|bulk_delete|purge_model_version|rotate_deployment_key",

@@ -14,6 +14,13 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 ### Added
 
+- Serving choices: `dagnam.deployments.compute_options`, `deploy_model_version` and
+  `create_revision` take `kv_cache` (`"fp8"`), and `create_revision` takes `idle_window_seconds`.
+  The CLI takes `--kv-cache` on `deployments options` and `deploy-version`, and has the new
+  `dagnam deployments create-revision` with `--idle-window-seconds`.
+- Serving pools: `dagnam.deployments.list_pools`, `attach_pool`, `detach_pool` and
+  `delete_pool`, and `dagnam deployments pool list|attach|detach|delete`. The sync and async
+  clients have the matching methods.
 - `dagnam models push`, `dagnam hub publish` and `dagnam hub update` say, when they make a model
   public or unlisted: "Class names from your data may be downloadable with this model."
   The docstrings of the matching methods say it too.

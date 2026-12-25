@@ -197,3 +197,27 @@ async def test_async_a_refused_read_of_a_replayed_create_still_says_it_may_exist
     with pytest.raises(DeploymentNotFoundError) as exc:
         await client.deploy_model_version("mv", name="n", project_id="p")
     assert exc.value.after_unanswered is True
+
+
+async def test_async_pools_and_kv_cache(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    create = mock.post(f"{BASE}/from-model-version").mock(
+        return_value=httpx.Response(202, json={"id": "d1", "api_key": "dk"})
+    )
+    attach = mock.put(f"{BASE}/d1/pool").mock(return_value=httpx.Response(202, json={"id": "p1"}))
+    detach = mock.delete(f"{BASE}/d1/pool").mock(return_value=httpx.Response(202))
+    listed = mock.get("/v2/serving-pools").mock(
+        return_value=httpx.Response(200, json={"items": [], "next_cursor": None})
+    )
+    deleted = mock.delete("/v2/serving-pools/p1").mock(return_value=httpx.Response(202))
+
+    await client.deploy_model_version("mv", name="n", project_id="p", kv_cache="fp8")
+    assert json.loads(create.calls[0].request.content)["kv_cache"] == "fp8"
+    assert await client.attach_deployment_pool("d1") == {"id": "p1"}
+    await client.detach_deployment_pool("d1")
+    assert (await client.list_serving_pools())["items"] == []
+    await client.delete_serving_pool("p1")
+    assert all(route.called for route in (attach, detach, listed, deleted))
+
+    mock.delete("/v2/serving-pools/p2").mock(return_value=httpx.Response(404))
+    with pytest.raises(APIError):
+        await client.delete_serving_pool("p2")

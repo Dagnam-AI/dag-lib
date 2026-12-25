@@ -9,8 +9,12 @@ irreversible; `update` only renames.
 ## CLI (`dagnam deployments ...`)
 - `dagnam deployments list [--status] [--platform] [--project-id] [--search] [--limit 20] [--cursor C | --all]` (+ `--json/--verbose/--output`): one page of deployments.
 - `dagnam deployments get <deployment_id>`: deployment detail.
-- `dagnam deployments options <version_id> [--context-window N] [--weight-form F] [--json]`: what a model version can be served on, with price, window and how long a cold start takes (it is billed). Free; run it before deploying.
-- `dagnam deployments deploy-version <version_id> --name NAME --project-id ID [--gpu CLASS[:COUNT]] [--context-window N] [--warm] [--idempotency-key K] [--json] [--output PATH]`: deploy a model version in one call. It prints the deployment key once; never echo or log it. Each run without the same `--idempotency-key` is another deployment, and so is a re-run with it once the first is deleted, so do not re-run after an unclear failure without checking `list` first. **[guardrail: costly]**
+- `dagnam deployments options <version_id> [--context-window N] [--weight-form F] [--kv-cache fp8] [--json]`: what a model version can be served on, with price, window and how long a cold start takes (it is billed). Free; run it before deploying.
+- `dagnam deployments deploy-version <version_id> --name NAME --project-id ID [--gpu CLASS[:COUNT]] [--context-window N] [--warm] [--kv-cache fp8] [--idempotency-key K] [--json] [--output PATH]`: deploy a model version in one call. It prints the deployment key once; never echo or log it. Each run without the same `--idempotency-key` is another deployment, and so is a re-run with it once the first is deleted, so do not re-run after an unclear failure without checking `list` first. **[guardrail: costly]**
+- `dagnam deployments create-revision <deployment_id> <version_id> [--gpu CLASS[:COUNT]] [--context-window N] [--kv-cache fp8] [--idle-window-seconds N] [--idempotency-key K]`: roll a deployment to a model version. The idle window (60 to 900, language models only, default 300) is billed. **[guardrail: costly]**
+- `dagnam deployments pool list`: the workspace's serving pools (one engine of a base model shared by several deployments).
+- `dagnam deployments pool attach <deployment_id>`: serve from the workspace's pool of that base. A pooled deployment takes chat, Messages and Responses calls only and cannot be kept warm. **[guardrail: costly]**
+- `dagnam deployments pool detach <deployment_id>` / `dagnam deployments pool delete <pool_id>`: give the deployment(s) their own container again, which is billed. **[guardrail: costly]**
 - `dagnam deployments pause <deployment_id>` / `dagnam deployments resume <deployment_id>`: wait until the platform has done it. Resume is **[guardrail: costly]**.
 - `dagnam deployments update <deployment_id> --name NAME`: rename a deployment.
 - `dagnam deployments delete <deployment_id>`: **[guardrail: irreversible]**.
@@ -21,10 +25,11 @@ irreversible; `update` only renames.
 - `dagnam deployments harness-config <deployment_id> --tool claude-code|codex [--out DIR] [--overwrite]`: the settings that point a coding tool at a deployment. The files name `DAGNAM_DEPLOYMENT_KEY`; the key is never written. A model without tool calling is refused. For Codex the installed `codex` supplies the model catalog entry.
 
 ## SDK (`import dagnam`)
-- `dagnam.deployments.compute_options(model_version_id, context_window=None, weight_form=None)`.
-- `dagnam.deployments.deploy_model_version(model_version_id, name=..., project_id=..., gpu=None, context_window=None, warm=False, idempotency_key=None) -> dict`: **[guardrail]** returns the deployment with its one-time `api_key` and its provision `operation`. It serves once the newest revision reports `is_active`.
+- `dagnam.deployments.compute_options(model_version_id, context_window=None, weight_form=None, kv_cache=None)`.
+- `dagnam.deployments.deploy_model_version(model_version_id, name=..., project_id=..., gpu=None, context_window=None, warm=False, kv_cache=None, idempotency_key=None) -> dict`: **[guardrail]** returns the deployment with its one-time `api_key` and its provision `operation`. It serves once the newest revision reports `is_active`.
 - `dagnam.deployments.list(...)`, `get(id)`, `health(id)`, `metrics(id, ...)`, `logs(id, ...)`, `revisions(id, limit=None, cursor=None)`, `platforms()`. Lists are one page, `{items, next_cursor}`; walk them with `dagnam.iter_items`.
-- `dagnam.deployments.create_revision(id, model_version_id=..., capacity_mode="serverless", capacity_policy=None, gpu=None, ...)`: without a `capacity_policy` the platform keeps the current one (including a warm pin).
+- `dagnam.deployments.create_revision(id, model_version_id=..., capacity_mode="serverless", capacity_policy=None, gpu=None, idle_window_seconds=None, kv_cache=None, ...)`: without a `capacity_policy` the platform keeps the current one (including a warm pin); without `idle_window_seconds` the window is 300.
+- `dagnam.deployments.list_pools()`, `attach_pool(id)`, `detach_pool(id)`, `delete_pool(pool_id)`: serving pools; all but the list are **[guardrail]**.
 - `pause(id)`, `resume(id)`, `delete(id)` and `dagnam.set_warm(id, warm)` return an operation: `op.wait(timeout=300).result()` is the deployment afterwards (for a delete, the finished operation). `result()` raises when the operation failed. None of them is retried for you.
 - `dagnam.deployments.update(id, name=...)` renames.
 

@@ -288,3 +288,48 @@ def test_a_refusal_after_a_send_with_no_answer_leaves_open_that_it_was_made() ->
     error = APIError(403, "refused")
     error.after_unanswered = True
     assert create_may_stand(error) is True
+
+
+def test_a_create_asks_for_the_kv_cache_only_when_named(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.post(f"{BASE}/from-model-version", json=CREATED)
+    client.deploy_model_version("mv", name="n", project_id="p", kv_cache="fp8")
+    assert rmock.last_request.json()["kv_cache"] == "fp8"
+    client.deploy_model_version("mv", name="n", project_id="p")
+    assert "kv_cache" not in rmock.last_request.json()
+
+
+def test_pool_attach_list_detach_and_delete(client: DagnamClient, rmock: RequestsMocker) -> None:
+    pools = f"{API}/v2/serving-pools"
+    rmock.put(f"{BASE}/d1/pool", status_code=202, json={"id": "pool-1", "status": "starting"})
+    rmock.get(pools, json={"items": [{"id": "pool-1"}], "next_cursor": None})
+    rmock.delete(f"{BASE}/d1/pool", status_code=202)
+    rmock.delete(f"{pools}/pool%2F1", status_code=202)
+
+    assert client.attach_deployment_pool("d1")["id"] == "pool-1"
+    assert rmock.last_request.body is None
+    assert client.list_serving_pools()["items"] == [{"id": "pool-1"}]
+    client.detach_deployment_pool("d1")
+    client.delete_serving_pool("pool/1")
+    assert [request.method for request in rmock.request_history] == [
+        "PUT",
+        "GET",
+        "DELETE",
+        "DELETE",
+    ]
+
+
+def test_pool_refusals_are_typed(client: DagnamClient, rmock: RequestsMocker) -> None:
+    _problem(rmock, "PUT", f"{BASE}/d1/pool", 409, "serving_pool")
+    _problem(rmock, "DELETE", f"{BASE}/d1/pool", 404, "not_found")
+    _problem(rmock, "DELETE", f"{API}/v2/serving-pools/p1", 409, "serving_pool")
+
+    with pytest.raises(DeploymentStateError) as refused:
+        client.attach_deployment_pool("d1")
+    assert refused.value.reason == "serving_pool"
+    with pytest.raises(DeploymentNotFoundError):
+        client.detach_deployment_pool("d1")
+    with pytest.raises(APIError) as held:  # a pool is not a deployment: its refusal keeps the words
+        client.delete_serving_pool("p1")
+    assert held.value.status_code == 409

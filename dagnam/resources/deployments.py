@@ -32,6 +32,7 @@ def _compute(
     model_version_id: str,
     gpu: str | None,
     context_window: int | None,
+    kv_cache: str | None,
 ) -> tuple[JsonObject | None, str | None]:
     """The compute member and rate of a named GPU choice; neither when the platform may pick."""
     if gpu is None:
@@ -39,6 +40,8 @@ def _compute(
     payload: JsonObject = {"model_version_id": model_version_id}
     if context_window is not None:
         payload["context_window"] = context_window
+    if kv_cache is not None:
+        payload["kv_cache"] = kv_cache  # a smaller cache changes what fits
     row = compute_choice.pick(client.serving_compute_options(payload), gpu)
     rate = row.get("rate_id")
     return (
@@ -163,11 +166,15 @@ def compute_options(
     *,
     context_window: Optional[int] = None,
     weight_form: Optional[str] = None,
+    kv_cache: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
     """What a model version can be served on, each row priced or refused with a reason.
+
+    ``kv_cache="fp8"`` judges the rows with the KV cache in 8-bit floating point
+    (a language model only).
 
     >>> dagnam.deployments.compute_options("mv_123")["options"]
     """
@@ -176,6 +183,8 @@ def compute_options(
         payload["context_window"] = context_window
     if weight_form is not None:
         payload["weight_form"] = weight_form
+    if kv_cache is not None:
+        payload["kv_cache"] = kv_cache
     return resolve_client(client, api_key, api_url).serving_compute_options(payload)
 
 
@@ -202,6 +211,7 @@ def deploy_model_version(
     gpu: Optional[str] = None,
     context_window: Optional[int] = None,
     warm: bool = False,
+    kv_cache: Optional[str] = None,
     idempotency_key: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -215,7 +225,8 @@ def deploy_model_version(
 
     ``gpu`` is ``CLASS[:COUNT]`` from :func:`compute_options`; a choice that does
     not fit is refused, never replaced. Left out, the platform takes the cheapest
-    that holds the model. Each call is a new deployment; pass the same
+    that holds the model. ``kv_cache="fp8"`` keeps the KV cache in 8-bit floating
+    point (a language model only, where the platform offers it). Each call is a new deployment; pass the same
     ``idempotency_key`` to make a re-run answer the first one (it also replaces
     that deployment's key). Once that deployment is deleted, the same key and
     arguments make a new, billable one.
@@ -225,7 +236,7 @@ def deploy_model_version(
     ... )
     """
     resolved = resolve_client(client, api_key, api_url)
-    choice, rate_id = _compute(resolved, model_version_id, gpu, context_window)
+    choice, rate_id = _compute(resolved, model_version_id, gpu, context_window, kv_cache)
     return resolved.deploy_model_version(
         model_version_id,
         name=name,
@@ -234,6 +245,7 @@ def deploy_model_version(
         compute=choice,
         rate_id=rate_id,
         context_window=context_window,
+        kv_cache=kv_cache,
         idempotency_key=idempotency_key,
     )
 
@@ -248,6 +260,8 @@ def create_revision(
     engine_override: Optional[str] = None,
     gpu: Optional[str] = None,
     context_window: Optional[int] = None,
+    idle_window_seconds: Optional[int] = None,
+    kv_cache: Optional[str] = None,
     idempotency_key: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -260,6 +274,10 @@ def create_revision(
     are only sent when given: without a ``capacity_policy`` the platform keeps
     the current one (including a :func:`set_warm` pin). An ``idempotency_key``
     makes a re-run replay the same revision; one is minted when omitted.
+
+    ``idle_window_seconds`` (60 to 900, a language model only) is how long an idle
+    container is kept, and that time is billed; left out it is 300, whatever an
+    earlier revision asked for. ``kv_cache="fp8"`` is as in :func:`deploy_model_version`.
     """
     resolved = resolve_client(client, api_key, api_url)
     payload: JsonObject = {"model_version_id": model_version_id, "capacity_mode": capacity_mode}
@@ -271,7 +289,11 @@ def create_revision(
         payload["engine_override"] = engine_override
     if context_window is not None:
         payload["context_window"] = context_window
-    choice, rate_id = _compute(resolved, model_version_id, gpu, context_window)
+    if idle_window_seconds is not None:
+        payload["idle_window_seconds"] = idle_window_seconds
+    if kv_cache is not None:
+        payload["kv_cache"] = kv_cache
+    choice, rate_id = _compute(resolved, model_version_id, gpu, context_window, kv_cache)
     if choice is not None:
         payload["compute"] = choice
     if rate_id is not None:
@@ -355,6 +377,66 @@ def resume(
 
 
 # ---------------------------------------------------------------------------
+# Serving pools
+# ---------------------------------------------------------------------------
+
+
+def attach_pool(
+    deployment_id: str,
+    *,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """Serve a deployment from your workspace's pool of its base model. **This costs credits.**
+
+    The pool is made if there is none, and the deployment keeps its own container
+    until the pool serves. A pooled deployment takes chat, Messages and Responses
+    calls only, and cannot be kept warm. One that cannot be pooled is a
+    :class:`~dagnam.DeploymentStateError` saying why. Answers the pool.
+    """
+    return resolve_client(client, api_key, api_url).attach_deployment_pool(deployment_id)
+
+
+def detach_pool(
+    deployment_id: str,
+    *,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> None:
+    """Give a pooled deployment its own container again. **That container costs credits.**
+
+    Accepted at once; the pool serves it until its own container does.
+    """
+    resolve_client(client, api_key, api_url).detach_deployment_pool(deployment_id)
+
+
+def list_pools(
+    *,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """Your workspace's serving pools, oldest first, as one page."""
+    return resolve_client(client, api_key, api_url).list_serving_pools()
+
+
+def delete_pool(
+    pool_id: str,
+    *,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> None:
+    """Delete a pool: each of its deployments gets its own container again.
+
+    Accepted at once; the pool goes once they serve on their own.
+    """
+    resolve_client(client, api_key, api_url).delete_serving_pool(pool_id)
+
+
+# ---------------------------------------------------------------------------
 # Streaming predict
 # ---------------------------------------------------------------------------
 
@@ -380,13 +462,17 @@ def predict_stream(
 
 
 __all__ = [
+    "attach_pool",
     "compute_options",
     "create_revision",
     "delete",
+    "delete_pool",
     "deploy_model_version",
+    "detach_pool",
     "get",
     "health",
     "list",
+    "list_pools",
     "logs",
     "metrics",
     "pause",

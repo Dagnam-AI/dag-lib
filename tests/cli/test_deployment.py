@@ -115,6 +115,7 @@ def test_deployments_deploy_version_prints_the_key_once(
         gpu=None,
         context_window=None,
         warm=False,
+        kv_cache=None,
         idempotency_key=None,
     )
     captured = capsys.readouterr()
@@ -152,6 +153,7 @@ def test_deployments_deploy_version_forwards_flags_and_saves_json(
         gpu=None,
         context_window=None,
         warm=False,
+        kv_cache=None,
         idempotency_key=None,
     )
     assert json.loads(capsys.readouterr().out)["api_key"] == "dep-secret"
