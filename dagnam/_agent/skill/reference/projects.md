@@ -8,6 +8,8 @@ A project holds a model architecture (a DAG) and its version history; you genera
 - `dagnam projects undelete <project_id> [--revoke-share-links | --keep-share-links]` — restore one. A project with live share links needs one of the two flags.
 - `dagnam projects versions list <project_id> [--limit 20] [--cursor C | --all]`; also `versions get|latest|compare|restore|delete`.
 - `dagnam projects update <project_id> [--title T] [--description D | --clear-description] [--framework f] [--visibility v] [--tags a,b]`.
+- `dagnam projects shares list <project_id>`: the project's public share links.
+- `dagnam projects shares revoke <project_id> <share_id>`: the link stops working, for good. **[guardrail: ask first]**
 - `dagnam projects get <project_id>` (+ `--json/--verbose/--output`) — project detail.
 - `dagnam projects create --title TEXT [--framework pytorch] [--description TEXT] [--visibility private] [--json] [--output]` — create a project. Required: `--title`.
 - `dagnam projects delete <project_id>` — delete (can be undone with `undelete`). **[guardrail: ask first]**
@@ -17,6 +19,7 @@ A project holds a model architecture (a DAG) and its version history; you genera
 ## SDK (`import dagnam`)
 - `dagnam.projects.list(limit=20, cursor=None, ...)` (returns `{items, total, next_cursor}`; walk with `dagnam.iter_items`), `list_deleted(...)`, `restore(project_id, revoke_share_links=None)`, `dagnam.projects.get(project_id)`, `dagnam.projects.create(title, framework="pytorch", description=None, visibility="private", tags=None) -> dict`.
 - `dagnam.projects.update(project_id, clear_description=False, **fields)` (a `None` field stays), `dagnam.projects.duplicate(project_id, title=None)`.
+- `dagnam.projects.list_shares(project_id)`, `revoke_share(project_id, share_id)` (**[guardrail: ask first]**).
 - `dagnam.projects.delete(project_id) -> None` — **[guardrail: ask first]**.
 - `dagnam.projects.save_architecture(project_id, diagram_state, architecture_config, *, commit_message=None)` — `commit_message` is **keyword-only** (note the bare `*`); pass it as `commit_message="..."`, never positionally.
 - `dagnam.projects.import_dag(ir, title, framework=..., ...)` / `dagnam.projects.import_dag_existing(project_id, ir, commit_message=None)` — create/update a project from an IR DAG.

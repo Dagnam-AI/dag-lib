@@ -15,6 +15,7 @@ from dagnam._core.client.base import (
 )
 from dagnam._core.client.base_download import ALLOW_REDIRECTS, is_redirect_response
 from dagnam._core.client.common import (
+    raise_for_generic,
     raise_for_project,
     raise_for_upload,
     requests_query_params,
@@ -284,6 +285,30 @@ class ProjectsClientMixin(BaseDagnamClient):
             "DELETE",
             v2("/projects/{id}/datasets/{dataset}", id=project_id, dataset=dataset_id),
             project_id=project_id,
+        )
+
+    def list_project_shares(self, project_id: str) -> JsonObject:
+        """The project's share links, in one page. ``GET /v2/projects/{id}/shares``."""
+        return self._expect_object(
+            self._project_request(
+                "GET", v2("/projects/{id}/shares", id=project_id), project_id=project_id
+            )
+        )
+
+    def revoke_project_share(self, project_id: str, share_id: str) -> None:
+        """``DELETE /v2/projects/{id}/shares/{share_id}``.
+
+        Sent once: after a lost answer a second send would report "not found" for a revoke that
+        worked. A 404 here is the link's as often as the project's, so it stays an ``APIError``.
+        """
+        path = v2("/projects/{id}/shares/{share}", id=project_id, share=share_id)
+        self._request(
+            "DELETE",
+            f"{self.api_url}{path}",
+            raise_for=raise_for_generic,
+            timeout=DEFAULT_TIMEOUT,
+            allow_redirects=ALLOW_REDIRECTS,
+            retry=False,
         )
 
     # ---------------------------------------------------------------- versions

@@ -16,6 +16,7 @@ from dagnam.cli.common import (
     write_json_file,
 )
 from dagnam.cli.presentation import Column, emit_result, render_table
+from dagnam.cli.project_shares import register_project_shares
 from dagnam.cli.project_versions import add_page_args, read_pages, register_project_versions
 
 if TYPE_CHECKING:
@@ -476,3 +477,4 @@ def register_projects(subparsers: SubParsersAction) -> None:
     project_unlink.set_defaults(func=cmd_projects_unlink_dataset)
 
     register_project_versions(project_sub)
+    register_project_shares(project_sub)

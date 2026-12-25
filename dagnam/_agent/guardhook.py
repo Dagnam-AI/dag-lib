@@ -38,7 +38,7 @@ _GAP = r"\s+"
 _CLI_VERBS = {
     "training": "create|delete|cancel|resume|restart|restore",
     "deployments?": rf"create|delete|deploy-version|resume|pool{_GAP}(?:attach|detach|delete)",
-    "projects?": rf"delete|bulk-delete|versions{_GAP}delete",
+    "projects?": rf"delete|bulk-delete|versions{_GAP}delete|shares{_GAP}revoke",
     "dataset": "delete",
     "hub": rf"publish|version{_GAP}create|accept-license|delete|delete-file|link-design|review|report",
     "audit": "run|cancel|delete",
@@ -92,6 +92,7 @@ _SDK_NAMES = (
     "delete_training_jobs|delete_audit|bulk_delete|purge_model_version|rotate_deployment_key",
     "replace_refused_copy|await_clean_files",  # both delete refused uploads
     "cancel_training_job|cancel_audit|halt_audit",
+    r"revoke_(?:project_)?share\b",
     # publishes, shares, or acts in the user's name
     r"finalize_hub_model|create_hub_model\b|link_hub_model_design",
     "add_hub_model_review|report_hub_model",

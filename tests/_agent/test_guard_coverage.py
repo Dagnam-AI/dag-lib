@@ -51,6 +51,7 @@ GUARDED_CLI = {
     "inference stream": "",
     "projects bulk-delete": "",
     "projects delete": "",
+    "projects shares revoke": "",
     "projects undelete": "--keep-share-links",
     "projects versions delete": "",
     "training cancel": "",
@@ -76,7 +77,8 @@ FREE_CLI = """
     inference schema; login; logout; models artifacts; models download; models get;
     models lineage; models list; models push; models task-contract; plans; profile show;
     profile username; projects architecture; projects create; projects deleted;
-    projects duplicate; projects get; projects link-dataset; projects list; projects thumbnail;
+    projects duplicate; projects get; projects link-dataset; projects list; projects shares list;
+    projects thumbnail;
     projects unlink-dataset; projects update; projects versions compare; projects versions get;
     projects versions latest; projects versions list; projects versions restore; register;
     inference run; stream; training allowed-strategies; training attach; training dag; training download-code;
@@ -95,6 +97,7 @@ GUARDED_SDK = """
     client.delete_audit client.delete_dataset client.delete_deployment client.delete_hub_model
     client.delete_hub_model_file client.delete_hub_model_version client.delete_model_entry
     client.delete_project client.delete_project_version client.deploy_model_version
+    client.revoke_project_share
     client.finalize_hub_model client.finalize_hub_model_version client.halt_audit
     client.link_hub_model_design client.open_inference_stream client.predict_batch
     client.attach_deployment_pool client.delete_serving_pool client.detach_deployment_pool
@@ -117,7 +120,7 @@ GUARDED_SDK = """
     hub.delete hub.delete_file hub.delete_version hub.finalize hub.finalize_version
     hub.link_design hub.publish hub.publish_version hub.report
     inference.inference_batch inference.inference_stream
-    projects.bulk_delete projects.delete projects.delete_version
+    projects.bulk_delete projects.delete projects.delete_version projects.revoke_share
     training.cancel_training_job training.create_training_job training.delete_training_jobs
     training.restart training.restore_checkpoint training.resume
 

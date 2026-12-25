@@ -294,3 +294,11 @@ class TestUpdateAndDeleted:
         projects.restore("p1", revoke_share_links=True, client=c)
         c.list_deleted_projects.assert_called_once_with(limit=5, cursor="c")
         c.restore_project.assert_called_once_with("p1", True)
+
+
+def test_share_link_calls_delegate() -> None:
+    client = _client()
+    projects.list_shares("p1", client=client)
+    client.list_project_shares.assert_called_once_with("p1")
+    projects.revoke_share("p1", "s1", client=client)
+    client.revoke_project_share.assert_called_once_with("p1", "s1")

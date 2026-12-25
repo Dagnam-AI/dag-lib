@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from dagnam._core.aio import AsyncDagnamClient
-from dagnam._core.exceptions import ProjectNotFoundError
+from dagnam._core.exceptions import APIError, ProjectNotFoundError
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -138,3 +138,14 @@ async def test_a_retried_copy_or_import_keeps_its_idempotency_key(
     assert len(keys) == 2
     assert keys[0] is not None
     assert keys[0] == keys[1]
+
+
+async def test_async_share_links(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    mock.get("/v2/projects/p1/shares").mock(
+        return_value=httpx.Response(200, json={"items": [], "next_cursor": None})
+    )
+    revoke = mock.delete("/v2/projects/p1/shares/s1").mock(side_effect=httpx.ConnectError("lost"))
+    assert (await client.list_project_shares("p1"))["items"] == []
+    with pytest.raises(APIError):
+        await client.revoke_project_share("p1", "s1")
+    assert revoke.call_count == 1

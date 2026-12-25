@@ -13,7 +13,7 @@ from dagnam._core.aio.base import (
     refuse_second_redirect,
 )
 from dagnam._core.aio.transfer import asend
-from dagnam._core.client.common import raise_for_project, response_json_value
+from dagnam._core.client.common import raise_for_generic, raise_for_project, response_json_value
 from dagnam._core.client.projects import (
     BULK_DELETE_CHUNK,
     no_parts,
@@ -216,6 +216,23 @@ class AsyncProjectsMixin(BaseAsyncDagnamClient):
             "DELETE",
             v2("/projects/{id}/datasets/{dataset}", id=project_id, dataset=dataset_id),
             project_id=project_id,
+        )
+
+    async def list_project_shares(self, project_id: str) -> JsonObject:
+        """The project's share links, in one page. ``GET /v2/projects/{id}/shares``."""
+        return ensure_json_object(
+            await self._project_req(
+                "GET", v2("/projects/{id}/shares", id=project_id), project_id=project_id
+            )
+        )
+
+    async def revoke_project_share(self, project_id: str, share_id: str) -> None:
+        """``DELETE /v2/projects/{id}/shares/{share_id}``, sent once (see the sync twin)."""
+        await self._request(
+            "DELETE",
+            v2("/projects/{id}/shares/{share}", id=project_id, share=share_id),
+            raise_for=raise_for_generic,
+            retry=False,
         )
 
     # ---------------------------------------------------------------- versions

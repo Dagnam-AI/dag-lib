@@ -211,3 +211,34 @@ def test_a_retried_copy_or_import_keeps_its_idempotency_key(
     keys = [r.headers["Idempotency-Key"] for r in rmock.request_history]
     assert len(keys) == 2
     assert keys[0] == keys[1]
+
+
+def test_share_links_are_listed_and_revoked(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(f"{P}/p1/shares", json={"items": [{"id": "s1"}], "next_cursor": None})
+    rmock.delete(f"{P}/p1/shares/s%2F1", status_code=204)
+
+    assert client.list_project_shares("p1")["items"] == [{"id": "s1"}]
+    client.revoke_project_share("p1", "s/1")
+    assert [request.method for request in rmock.request_history] == ["GET", "DELETE"]
+
+
+def test_share_links_of_an_unknown_project_and_a_dead_link(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    problem = {"Content-Type": "application/problem+json"}
+    body = {"code": "not_found", "status": 404}
+    rmock.get(f"{P}/p1/shares", status_code=404, headers=problem, json=body)
+    rmock.delete(f"{P}/p1/shares/s1", status_code=404, headers=problem, json=body)
+
+    with pytest.raises(ProjectNotFoundError):
+        client.list_project_shares("p1")
+    with pytest.raises(APIError) as gone:  # an already revoked link is not a missing project
+        client.revoke_project_share("p1", "s1")
+    assert gone.value.status_code == 404
+
+
+def test_a_lost_revoke_is_not_sent_again(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.delete(f"{P}/p1/shares/s1", exc=requests.ConnectionError("lost"))
+    with pytest.raises(APIError):
+        client.revoke_project_share("p1", "s1")
+    assert rmock.call_count == 1

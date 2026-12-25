@@ -415,6 +415,40 @@ def download_project_thumbnail(
     return resolved.download_project_thumbnail(_stringify_id(project_id), out or ".")
 
 
+# ---------------------------------------------------------------------------
+# Share links
+# ---------------------------------------------------------------------------
+
+
+def list_shares(
+    project_id: str | UUID,
+    *,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """The project's public share links, working ones first: ``{items, next_cursor}``.
+
+    A link is named by its id and the first characters of its token; the whole
+    link was shown only when it was made.
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.list_project_shares(_stringify_id(project_id))
+
+
+def revoke_share(
+    project_id: str | UUID,
+    share_id: str,
+    *,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> None:
+    """Revoke a share link: it stops working at once and cannot be restored."""
+    resolved = resolve_client(client, api_key, api_url)
+    resolved.revoke_project_share(_stringify_id(project_id), share_id)
+
+
 __all__ = [
     "bulk_delete",
     "compare_versions",
@@ -432,9 +466,11 @@ __all__ = [
     "link_dataset",
     "list",
     "list_deleted",
+    "list_shares",
     "list_versions",
     "restore",
     "restore_version",
+    "revoke_share",
     "save_architecture",
     "unlink_dataset",
     "update",
