@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 import time
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from dagnam._core import dpop, signin
 from dagnam._core.exceptions import APIError, AuthError
@@ -15,6 +17,14 @@ if TYPE_CHECKING:
 _GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 # Seconds added to the wait each time the service asks, or cannot answer (RFC 8628 section 3.5).
 _SLOWER = 5
+# The service's codes are two groups of four capital letters: nothing else is printed for one.
+_USER_CODE = re.compile(r"[A-Z]{4}-[A-Z]{4}")
+_REFUSED = "Authorization refused. Run dagnam login --device again."
+_EXPIRED = "The code expired before it was approved. Run dagnam login --device again."
+_MAYBE_APPROVED = (
+    "The sign-in may have been approved. Check your sessions in Settings, "
+    "then run dagnam login --device again."
+)
 
 
 @dataclass(frozen=True, repr=False)
@@ -28,25 +38,35 @@ class Pending:
     key: dpop.PrivateKey
 
 
-def _shown(text: str) -> bool:
-    """Whether a server's text is safe to print: not empty, no terminal control characters."""
-    return bool(text) and text.isprintable()
+def _on_website(address: str, web_url: str) -> bool:
+    """Whether the server's address is safe to print and is a page of ``web_url`` itself.
+
+    The person types their password there, so an API must not be able to choose the site.
+    """
+    given, own = urlsplit(address), urlsplit(web_url)
+    return (
+        address.isprintable()
+        and " " not in address
+        and given.scheme in ("https", "http")
+        # The whole authority, so user info or another port is another site.
+        and (given.scheme, given.netloc) == (own.scheme, own.netloc)
+    )
 
 
-def begin(api_url: str, *, device_name: str) -> Pending:
-    """Ask for a code pair, bound to a new device key."""
+def begin(api_url: str, web_url: str, *, device_name: str) -> Pending:
+    """Ask for a code pair, bound to a new device key, to be typed on ``web_url``."""
     api_url = api_url.rstrip("/")
     key = dpop.new_key()
-    response = signin.post(
-        api_url + "/v2/oauth/device",
-        {
-            "client_id": signin.CLIENT_ID,
-            "dpop_jkt": dpop.thumbprint(key),
-            "device_name": device_name,
-            "platform": signin.system_name(),
-        },
-        {},
-    )
+    form = {
+        "client_id": signin.CLIENT_ID,
+        "dpop_jkt": dpop.thumbprint(key),
+        "device_name": device_name,
+        "platform": signin.system_name(),
+    }
+    try:
+        response = signin.post(api_url + "/v2/oauth/device", form, {})
+    except AuthError:
+        raise AuthError(_REFUSED) from None
     try:
         match response.json():
             case {
@@ -57,9 +77,8 @@ def begin(api_url: str, *, device_name: str) -> Pending:
                 "interval": int(interval),
             } if (
                 device_code
-                and _shown(user_code)
-                and _shown(address)
-                and address.startswith(("https://", "http://"))
+                and _USER_CODE.fullmatch(user_code)
+                and _on_website(address, web_url)
                 and seconds > 0
                 and interval > 0
             ):
@@ -92,29 +111,36 @@ def finish(pending: Pending) -> signin.Session:
     }
     deadline = time.monotonic() + pending.expires_in
     wait = pending.interval
+    # A poll got no usable answer, and nothing since shows that the code is still unspent.
+    lost = False
     while time.monotonic() + wait < deadline:
         time.sleep(wait)
         try:
             response = signin.token_request(pending.api_url, pending.key, form)
-        except APIError:  # unreachable for now: the code still stands
+        except APIError:  # no answer: the service may still have acted on the poll
+            lost = True
             wait += _SLOWER
             continue
         if response.status_code == 200:
             return signin.session_of(response, pending.key, pending.api_url)
         if response.status_code == 429 or response.status_code >= 500:
+            lost = lost or response.status_code >= 500
             wait += _SLOWER
             continue
         match _refusal(response):
             case "authorization_pending":
-                pass
+                lost = False
             case "slow_down":
+                lost = False
                 wait += _SLOWER
             case "access_denied":
                 raise AuthError("Sign-in was refused in the browser.")
             case "expired_token":
                 break
+            case "invalid_grant" if lost:
+                break
             case "invalid_dpop_proof":
                 raise AuthError(signin.PROOF_REFUSED)
             case _:
-                raise AuthError("Authorization refused. Run dagnam login --device again.")
-    raise AuthError("The code expired before it was approved. Run dagnam login --device again.")
+                raise AuthError(_REFUSED)
+    raise AuthError(_MAYBE_APPROVED if lost else _EXPIRED)

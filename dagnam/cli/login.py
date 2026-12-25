@@ -72,11 +72,16 @@ def _key_from_prompt(api_url: str, getpass_func: Callable[[str], str] | None) ->
     return secret
 
 
-def _browser_session(api_url: str, *, no_browser: bool) -> signin.Session:
+def _website(api_url: str) -> str:
+    """The website to sign in on, chosen by this computer and never by the API's answer."""
     web_url = auth.get_web_url(api_url)
     if not web_url:
         error("No website is known for this API URL. Set DAGNAM_WEB_URL.")
-    pending = signin.begin(api_url, web_url, device_name=_DEVICE_NAME)
+    return web_url
+
+
+def _browser_session(api_url: str, *, no_browser: bool) -> signin.Session:
+    pending = signin.begin(api_url, _website(api_url), device_name=_DEVICE_NAME)
     with pending.listener:
         if no_browser:
             print(pending.authorize_url, flush=True)
@@ -92,7 +97,7 @@ def _browser_session(api_url: str, *, no_browser: bool) -> signin.Session:
 
 
 def _device_session(api_url: str) -> signin.Session:
-    pending = device_signin.begin(api_url, device_name=_DEVICE_NAME)
+    pending = device_signin.begin(api_url, _website(api_url), device_name=_DEVICE_NAME)
     print(
         f"Open {pending.verification_uri} and enter the code {pending.user_code}",
         flush=True,

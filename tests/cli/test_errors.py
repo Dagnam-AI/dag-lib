@@ -38,6 +38,7 @@ from dagnam._core.exceptions_platform import (
 )
 from dagnam.cli import errors as errors_mod
 from dagnam.cli.common import DOCS_URL
+from dagnam.cli.presentation import ErrorReport
 
 if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch
@@ -117,7 +118,7 @@ def test_styled_error_label_plain_without_tty() -> None:
 
 
 def test_render_report_aligns_fields_and_tries() -> None:
-    report = errors_mod.ErrorReport(
+    report = ErrorReport(
         title="something broke",
         fields=[("URL", "http://x"), ("Cause", "refused")],
         bullets=["first problem", "second problem"],
@@ -144,7 +145,7 @@ def test_render_report_aligns_fields_and_tries() -> None:
 def test_render_report_sanitizes_server_supplied_escapes() -> None:
     # A hostile backend error body (the Detail field) must not reach the TTY as
     # a live escape; title and bullets are sanitised too.
-    report = errors_mod.ErrorReport(
+    report = ErrorReport(
         title="\x1b]0;pwned\x07broke",
         fields=[("Detail", "\x1b[31mred\x9b2J")],
         bullets=["\x1bhostile bullet"],
@@ -279,6 +280,7 @@ def test_auth_error_suggests_login() -> None:
     assert "Error: authentication failed" in out
     assert "dagnam login" in out
     assert "dagnam login --key" in out
+    assert "dagnam login --device" in out
     assert "browser" in out
 
 

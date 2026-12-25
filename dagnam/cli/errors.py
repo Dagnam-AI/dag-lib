@@ -303,6 +303,7 @@ def _auth_report(exc: BaseException) -> ErrorReport:
         fields=[("Detail", str(exc))],
         tries=[
             ("dagnam login", "sign in through your browser"),
+            ("dagnam login --device", "sign in from a computer with no browser"),
             ("dagnam login --key", "use an API key from Settings"),
             ("dagnam whoami", "check your account and workspace"),
         ],

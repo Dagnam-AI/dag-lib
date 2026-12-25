@@ -12,6 +12,11 @@ ANSWER = {"access_token": "dat_secret", "refresh_token": "drt_secret", "expires_
 LOGIN = ["login", "--device", "--api-url", API]
 
 
+@pytest.fixture(autouse=True, name="website")
+def website_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DAGNAM_WEB_URL", "https://web.test")
+
+
 class Clock:
     """A clock that only moves when the poll sleeps."""
 
@@ -90,10 +95,13 @@ def test_slow_down_lengthens_the_wait(
 def stopped_with(
     run_cli: CliRunner, requests_mock: RequestsMocker, capsys: StrCapture, code: str
 ) -> str:
+    """Fail a device sign-in over a previous login, which must stay saved and unrevoked."""
+    previous = signin.Session("dat_old", "drt_old", 0, dpop.new_key(), API).dump()
+    store.save("session", previous)
     serve(requests_mock, refusal(code), {"json": ANSWER})
     assert run_cli(LOGIN) != 0
-    assert requests_mock.call_count == 2
-    assert store.load() is None
+    assert requests_mock.call_count == 2  # the start and one poll: nothing was revoked
+    assert store.load() == ("session", previous)
     return capsys.readouterr().err
 
 
@@ -122,12 +130,10 @@ def test_device_is_its_own_way_to_sign_in(run_cli: CliRunner, other: str) -> Non
 def test_a_browser_that_cannot_open_names_the_device_flag(
     run_cli: CliRunner,
     requests_mock: RequestsMocker,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: StrCapture,
     flags: list[str],
     named: bool,
 ) -> None:
-    monkeypatch.setenv("DAGNAM_WEB_URL", "https://web.test")
     requests_mock.get(API + "/v2/auth/me", json={})
     session = signin.Session("dat_x", "drt_x", time.time() + 900, dpop.new_key(), API)
     with (
@@ -138,3 +144,48 @@ def test_a_browser_that_cannot_open_names_the_device_flag(
     printed = capsys.readouterr()
     assert "oauth/authorize" in printed.out
     assert ("dagnam login --device" in printed.err) is named
+
+
+def test_an_api_with_no_known_website_is_refused_before_any_request(
+    run_cli: CliRunner,
+    requests_mock: RequestsMocker,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: StrCapture,
+) -> None:
+    monkeypatch.delenv("DAGNAM_WEB_URL")
+    with pytest.raises(SystemExit):
+        run_cli(LOGIN)
+    assert requests_mock.call_count == 0
+    assert "No website is known" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("address", "accepted"),
+    [("https://dagnam.ai/device", True), ("https://dagnam-login.example/device", False)],
+    ids=["the website", "elsewhere"],
+)
+def test_the_hosted_platform_prints_only_its_own_website(
+    run_cli: CliRunner,
+    requests_mock: RequestsMocker,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    capsys: StrCapture,
+    address: str,
+    accepted: bool,
+) -> None:
+    monkeypatch.delenv("DAGNAM_WEB_URL")
+    hosted = "https://api.dagnam.ai"
+    requests_mock.post(
+        hosted + "/v2/oauth/device",
+        json={
+            "device_code": "dac_secret",
+            "user_code": "BCDF-GHJK",
+            "verification_uri": address,
+            "expires_in": 600,
+            "interval": 5,
+        },
+    )
+    requests_mock.post(hosted + "/v2/oauth/token", json=ANSWER)
+    requests_mock.get(hosted + "/v2/auth/me", json={})
+    assert (run_cli(["login", "--device"]) == 0) is accepted
+    assert (address in capsys.readouterr().out) is accepted

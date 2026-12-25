@@ -11,6 +11,7 @@ from dagnam._core import device_signin, dpop
 from dagnam._core.exceptions import APIError, AuthError
 
 API = "https://api.test"
+WEB = "https://web.test"
 DEVICE = API + "/v2/oauth/device"
 TOKEN = API + "/v2/oauth/token"
 STARTED = {
@@ -44,7 +45,7 @@ def refusal(code: str) -> dict[str, object]:
 
 def start(requests_mock: RequestsMocker) -> device_signin.Pending:
     requests_mock.post(DEVICE, json=STARTED)
-    return device_signin.begin(API + "/", device_name="Terminal")
+    return device_signin.begin(API + "/", WEB, device_name="Terminal")
 
 
 def claims(part: str) -> dict[str, object]:
@@ -75,8 +76,18 @@ def test_the_start_names_the_library_and_a_new_key(requests_mock: RequestsMocker
         {"json": {**STARTED, "device_code": ""}},
         {"json": {**STARTED, "user_code": ""}},
         {"json": {**STARTED, "user_code": "\x1b[2J"}},
+        {"json": {**STARTED, "user_code": "BCDF-GHJK and sign in at evil.example"}},
+        {"json": {**STARTED, "user_code": "BCDFGHJK-BCDF"}},
         {"json": {**STARTED, "verification_uri": "javascript:alert(1)"}},
         {"json": {**STARTED, "verification_uri": "https://web.test/\x1b]8;;"}},
+        {"json": {**STARTED, "verification_uri": "https://evil.example/device"}},
+        {"json": {**STARTED, "verification_uri": "https://web.test.evil.example/device"}},
+        {"json": {**STARTED, "verification_uri": "https://web.test@evil.example/device"}},
+        {"json": {**STARTED, "verification_uri": "https://someone@web.test/device"}},
+        {"json": {**STARTED, "verification_uri": "https://web.test/device or evil.example"}},
+        {"json": {**STARTED, "verification_uri": "http://web.test/device"}},
+        {"json": {**STARTED, "verification_uri": "https://web.test:8443/device"}},
+        {"json": {**STARTED, "verification_uri": "https://[web.test/device"}},
         {"json": {**STARTED, "expires_in": 0}},
         {"json": {**STARTED, "interval": 0}},
     ],
@@ -86,8 +97,18 @@ def test_the_start_names_the_library_and_a_new_key(requests_mock: RequestsMocker
         "no device code",
         "no user code",
         "escape in the code",
+        "sentence as the code",
+        "code of another shape",
         "not a web address",
         "escape in the address",
+        "another host",
+        "longer host",
+        "user info before another host",
+        "user info",
+        "a space",
+        "another scheme",
+        "another port",
+        "unreadable address",
         "no life",
         "no interval",
     ],
@@ -97,7 +118,7 @@ def test_a_bad_start_answer_is_refused(
 ) -> None:
     requests_mock.post(DEVICE, **answer)
     with pytest.raises(AuthError, match="Invalid device sign-in response"):
-        device_signin.begin(API, device_name="Terminal")
+        device_signin.begin(API, WEB, device_name="Terminal")
 
 
 def test_each_poll_proves_the_key_with_a_new_proof(requests_mock: RequestsMocker) -> None:
@@ -145,7 +166,7 @@ def test_trouble_reaching_the_service_waits_longer_and_keeps_the_code(
     ("answer", "message"),
     [
         (refusal("invalid_dpop_proof"), "clock"),
-        (refusal("invalid_grant"), "Authorization refused"),
+        (refusal("invalid_grant"), "Authorization refused. Run dagnam login --device"),
         ({"status_code": 400, "text": "server-text"}, "Authorization refused"),
         ({"status_code": 400, "json": {"detail": "server-text"}}, "Authorization refused"),
         ({"status_code": 302, "headers": {"Location": TOKEN}}, "Authorization refused"),
@@ -168,7 +189,7 @@ def test_another_refusal_stops_without_the_server_text(
 
 def test_the_wait_never_runs_past_the_life_of_the_code(requests_mock: RequestsMocker) -> None:
     requests_mock.post(DEVICE, json={**STARTED, "expires_in": 12})
-    pending = device_signin.begin(API, device_name="Terminal")
+    pending = device_signin.begin(API, WEB, device_name="Terminal")
     requests_mock.post(TOKEN, **refusal("authorization_pending"))
     clock = Clock()
     with patch.object(device_signin, "time", clock), pytest.raises(AuthError, match="expired"):
@@ -179,5 +200,61 @@ def test_the_wait_never_runs_past_the_life_of_the_code(requests_mock: RequestsMo
 def test_an_unreachable_start_keeps_the_private_text_out(requests_mock: RequestsMocker) -> None:
     requests_mock.post(DEVICE, exc=requests.ConnectionError("private"))
     with pytest.raises(APIError) as stopped:
-        device_signin.begin(API, device_name="Terminal")
+        device_signin.begin(API, WEB, device_name="Terminal")
     assert "private" not in str(stopped.value)
+
+
+def test_a_refused_start_names_the_device_flag(requests_mock: RequestsMocker) -> None:
+    requests_mock.post(DEVICE, status_code=400, json={"error": "invalid_request"})
+    with pytest.raises(AuthError, match="dagnam login --device"):
+        device_signin.begin(API, WEB, device_name="Terminal")
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [{"exc": requests.ConnectionError("private")}, {"status_code": 502, "text": "bad gateway"}],
+    ids=["no answer", "gateway"],
+)
+@pytest.mark.parametrize("code", ["expired_token", "invalid_grant"])
+def test_a_lost_answer_may_have_been_the_approval(
+    requests_mock: RequestsMocker, lost: dict[str, object], code: str
+) -> None:
+    pending = start(requests_mock)
+    requests_mock.post(TOKEN, [lost, refusal(code)])
+    with (
+        patch.object(device_signin, "time", Clock()),
+        pytest.raises(AuthError, match="may have been approved"),
+    ):
+        device_signin.finish(pending)
+
+
+def test_time_running_out_after_a_lost_answer_says_it_may_be_approved(
+    requests_mock: RequestsMocker,
+) -> None:
+    requests_mock.post(DEVICE, json={**STARTED, "expires_in": 12})
+    pending = device_signin.begin(API, WEB, device_name="Terminal")
+    requests_mock.post(TOKEN, status_code=503, text="down")
+    with (
+        patch.object(device_signin, "time", Clock()),
+        pytest.raises(AuthError, match="may have been approved"),
+    ):
+        device_signin.finish(pending)
+
+
+@pytest.mark.parametrize(
+    "still_there",
+    [refusal("authorization_pending"), refusal("slow_down")],
+    ids=["pending", "slow down"],
+)
+def test_a_later_answer_shows_the_lost_one_approved_nothing(
+    requests_mock: RequestsMocker, still_there: dict[str, object]
+) -> None:
+    pending = start(requests_mock)
+    requests_mock.post(
+        TOKEN, [{"status_code": 503, "text": "down"}, still_there, refusal("expired_token")]
+    )
+    with (
+        patch.object(device_signin, "time", Clock()),
+        pytest.raises(AuthError, match="code expired before it was approved"),
+    ):
+        device_signin.finish(pending)
