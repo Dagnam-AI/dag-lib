@@ -45,7 +45,13 @@ from dagnam.audit.never_served import (
     pause_unconfirmed,
 )
 from dagnam.audit.publish import CANCELLED, DELETED, Publisher, silent
-from dagnam.audit.receipt_rows import ALREADY_STOPPED, NOT_CREATED_HERE, Verdict, decide
+from dagnam.audit.receipt_rows import (
+    ALREADY_STOPPED,
+    NOT_CREATED_HERE,
+    STOPPED,
+    Verdict,
+    decide,
+)
 from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import PlatformClient, required
 
@@ -176,23 +182,62 @@ def _stop_endpoint(
     return "gone", f"endpoint {deployment_id} never served and was deleted"
 
 
-def _walked(client: PlatformClient, audit_id: str, state: AuditState) -> Mapping[str, Any] | None:
+def _held(client: PlatformClient, audit_id: str | None) -> Mapping[str, Any] | None:
+    """The receipt stored before the run: empty when there is none, ``None`` when it cannot be told."""
+    if audit_id is None:
+        return {}
+    try:
+        return client.get_audit_receipt(audit_id)
+    except APIError as exc:
+        return {} if exc.status_code == 404 else None
+    except DagnamError:
+        return None
+
+
+def _walked(
+    client: PlatformClient, audit_id: str, state: AuditState, before: Mapping[str, Any] | None
+) -> Mapping[str, Any] | None:
     """The stored cancel receipt, if it answers for everything this directory has going.
 
     Asking the cancel again walks the audit again, which pauses an endpoint resumed by hand since.
-    It is still asked while something here has no row, or no id to have a row under.
+    It is still asked while something here has no row that answers for it (``blocked`` and unknown
+    rows do not), or no id to have a row under, and when the receipt may be an older cancel's: the
+    platform keeps one across a resume, so only one that differs from ``before`` is this cancel's.
     """
-    if _lost_runs(state) or _unconfirmed(state):
+    if before is None or _lost_runs(state) or _unconfirmed(state):
         return None
     try:
         receipt = client.get_audit_receipt(audit_id)
     except DagnamError:
         return None
-    if receipt.get("schema") != CANCELLED_SCHEMA:
+    if receipt.get("schema") != CANCELLED_SCHEMA or receipt == before:
         return None
-    seen = {str(r.get("id")) for r in receipt_rows(receipt)} | set(state.kept_ids)
-    every = all(made in seen for step in state.all_steps() for _, made in live(step))
+    answered = {
+        str(r.get("id"))
+        for r in receipt_rows(receipt)
+        if decide(r).verdict in (Verdict.DONE, Verdict.KEPT) or r.get("code") == NOT_CREATED_HERE
+    } | set(state.kept_ids)
+    every = all(made in answered for step in state.all_steps() for _, made in live(step))
     return receipt if every else None
+
+
+def _running(client: PlatformClient, rows: list[dict[str, Any]], state: AuditState) -> list[str]:
+    """The endpoints a stored receipt calls stopped that do not read as off now."""
+    called_off = {str(r.get("id")) for r in rows if r.get("status") == STOPPED}
+    found: list[str] = []
+    for step in state.all_steps():
+        for kind, made in live(step):
+            if kind != "deployment" or made not in called_off or made in found:
+                continue
+            try:
+                if client.get_deployment(made).get("status") in OFF_STATUSES:
+                    continue
+            except DeploymentNotFoundError:
+                continue
+            except DagnamError:
+                pass  # not seen to be off
+            found.append(made)
+    return found
 
 
 def stop_cancelled(
@@ -203,12 +248,18 @@ def stop_cancelled(
     sleep: Callable[[float], None],
     error: Exception | None = None,
     notice: Callable[[str], None] = silent,
+    before: Mapping[str, Any] | None = None,
 ) -> None:
-    """Stop what the platform's cancel does not cover, and record the halt with ``error``'s text."""
+    """Stop what the platform's cancel does not cover, and record the halt with ``error``'s text.
+
+    ``before`` is the receipt the audit held before the run (:func:`_held`); without it no stored
+    receipt is trusted.
+    """
     # Only a published audit can be ended by the account, so there is always an id here.
     audit_id = required(state.audit_id, "audit_id")
     said: list[str] = [] if error is None else [f"the run also failed: {error}"]
     receipt: Mapping[str, Any] | None = None
+    stored = False
     if reason == DELETED:
         reason = NOT_FOUND_HALT
         said.append(
@@ -221,7 +272,8 @@ def stop_cancelled(
         except DagnamError as exc:
             said.append(f"its receipt could not be read ({exc})")
     else:
-        receipt = _walked(client, audit_id, state)
+        receipt = _walked(client, audit_id, state, before)
+        stored = receipt is not None
         if receipt is None:
             notice(
                 "the audit was cancelled in your account; waiting for the platform's receipt of"
@@ -241,7 +293,15 @@ def stop_cancelled(
     off: set[str] = set()
     if receipt is not None:
         rows = receipt_rows(receipt)
-        settle_cancel(state, receipt)
+        # Resumed since the walk: it keeps its status here and is named, never recorded paused.
+        running = _running(client, rows, state) if stored else []
+        said += [
+            f"still running, and it may be billing: {_command('deployment', made)}"
+            for made in running
+        ]
+        settle_cancel(
+            state, {**receipt, "entries": [r for r in rows if str(r.get("id")) not in running]}
+        )
         ours = unclaimed(state)
         theirs = {
             str(r.get("id"))
@@ -257,6 +317,7 @@ def stop_cancelled(
             if r.get("kind") == "deployment"
             and r.get("code") == ALREADY_STOPPED
             and r.get("id") in unfailed
+            and str(r.get("id")) not in running
         }
         said += [
             f"the platform could not stop {_named(str(r.get('kind')), str(r.get('id')))}:"
@@ -319,6 +380,9 @@ def guarded(
             halted["detail"] = f"{halted.get('detail', '')}; {said}"
             save_state(audit_dir, state)
 
+    # Read before the run resumes the audit: whatever is stored now is an earlier cancel's.
+    before = None if publisher is None else _held(client, state.audit_id)
+
     def ended() -> str | None:
         if publisher is None:
             return None
@@ -336,7 +400,7 @@ def guarded(
         end = ended()
         if end is None:
             return False
-        stop_cancelled(audit_dir, state, end, client, sleep, error, notice)
+        stop_cancelled(audit_dir, state, end, client, sleep, error, notice, before)
         return True
 
     try:
@@ -345,13 +409,13 @@ def guarded(
         except Exception as exc:
             reason = ended()
             if reason is not None:
-                stop_cancelled(audit_dir, state, reason, client, sleep, exc, notice)
+                stop_cancelled(audit_dir, state, reason, client, sleep, exc, notice, before)
             elif not halted_instead("error", exc):
                 raise
         else:
             reason = ended()
             if reason is not None:
-                stop_cancelled(audit_dir, state, reason, client, sleep, notice=notice)
+                stop_cancelled(audit_dir, state, reason, client, sleep, None, notice, before)
                 return
             if publisher is not None and publisher.stopped and not state.halted:
                 # The run stopped early for it: not a clean finish.

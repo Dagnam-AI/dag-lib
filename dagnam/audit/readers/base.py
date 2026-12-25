@@ -103,13 +103,14 @@ class ReadStats:
 class MalformedExportError(DagnamError):
     """More than :data:`MALFORMED_FATAL_SHARE` of the rows could not be read."""
 
-    def __init__(self, source: str, stats: ReadStats) -> None:
+    def __init__(self, source: str, stats: ReadStats, *, filtered: bool = False) -> None:
         self.source = source
         self.stats = stats
+        note = "; rows left out by --where are not counted" if filtered else ""
         super().__init__(
             f"{source} export: {stats.rows_malformed} of {stats.rows_seen} rows are malformed "
             f"(more than {MALFORMED_FATAL_SHARE:.0%}); first offending row indices: "
-            f"{list(stats.first_malformed)}"
+            f"{list(stats.first_malformed)}{note}"
         )
 
 
@@ -245,7 +246,7 @@ def _records(path: Path, source: str, reader: Reader, stats: ReadStats) -> Itera
         stats.rows_kept += 1
         yield record
     if stats.rows_seen and stats.rows_malformed / stats.rows_seen > MALFORMED_FATAL_SHARE:
-        raise MalformedExportError(source, stats)
+        raise MalformedExportError(source, stats, filtered=reader.wanted is not None)
 
 
 def _check_figures(record: TraceRecord) -> None:

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from dagnam.audit import Message, UnsupportedExportError, read_traces
+from dagnam.audit import MalformedExportError, Message, UnsupportedExportError, read_traces
 from dagnam.audit.readers import generic
 
 # Row counts of ``fixtures/generic_sample.{jsonl,csv}`` (see fixtures/README.md).
@@ -323,3 +323,12 @@ def test_where_reads_a_csv_header_as_one_column(tmp_path: Path) -> None:
 def test_where_is_refused_for_a_source_with_a_fixed_format(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="where applies to the jsonl and csv sources only"):
         read_traces(tmp_path / "x.jsonl", source="openai", where={"a": "b"})
+
+
+def test_a_malformed_export_says_when_where_left_rows_out_of_the_share(tmp_path: Path) -> None:
+    path = tmp_path / "rows.jsonl"
+    path.write_text("not json\n" + '{"kind": "tool"}\n' * 100, encoding="utf-8")
+    records, _ = read_traces(path, source="jsonl", where={"kind": "llm"})
+
+    with pytest.raises(MalformedExportError, match="rows left out by --where are not counted"):
+        list(records)

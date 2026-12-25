@@ -101,9 +101,10 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 ### Fixed
 
 - `dagnam audit run`, when its audit is cancelled on the website: it no longer asks for a second
-  cancel when the stored receipt already answers for everything it started (which paused an
-  endpoint resumed by hand), says it is waiting when it does ask, and marks an unscored endpoint
-  the first cancel paused. A halt that is not a cancel stops nothing.
+  cancel when that cancel's receipt already says everything it started is stopped or kept (which
+  paused an endpoint resumed by hand; such an endpoint is now named as still running). It says it
+  is waiting when it does ask, and marks an unscored endpoint the first cancel paused. A halt that
+  is not a cancel stops nothing.
 - Language modelling on a built-in text corpus (WikiText-2) loads again: the loader builds the
   next-token sequences when the data plan asks for them, instead of failing with
   `TypeError: len() of unsized object`.

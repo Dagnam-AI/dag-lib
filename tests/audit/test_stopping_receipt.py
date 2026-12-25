@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from tests.audit._platform import FakePlatform
 
+from dagnam._core.exceptions import APIError, DagnamError, DeploymentNotFoundError
 from dagnam._types import JsonObject
 from dagnam.audit.candidates import CandidateKind
 from dagnam.audit.publish import CANCELLED, Publisher
@@ -33,8 +35,14 @@ def _state(
     return state
 
 
-def _stop(audit_dir: Path, state: AuditState, platform: FakePlatform) -> None:
-    stop_cancelled(audit_dir, state, CANCELLED, platform, lambda _s: None)
+def _stop(audit_dir: Path, state: AuditState, platform: FakePlatform) -> str:
+    """Stop as a run whose audit held no receipt when it started."""
+    stop_cancelled(audit_dir, state, CANCELLED, platform, lambda _s: None, before={})
+    return str(state.halted)
+
+
+def _endpoint(audit_dir: Path) -> StepState:
+    return load_state(audit_dir).workloads["w1"][CandidateKind.HEAD_TUNE]
 
 
 def _walk_rows(
@@ -68,10 +76,15 @@ def test_an_endpoint_resumed_by_hand_is_not_paused_by_a_second_cancel(
     row: JsonObject = {"kind": "deployment", "id": "dep-1", "status": "stopped"}
     monkeypatch.setattr(platform, "get_audit_receipt", _walk_rows(row))
 
-    _stop(audit_dir, _state(deployment_id="dep-1", deploy_status="running"), platform)
+    state = _state(deployment_id="dep-1", deploy_status="running")
+
+    said = _stop(audit_dir, state, platform)
 
     assert "cancel_audit" not in platform.call_log
     assert platform.paused == []
+    assert (_endpoint(audit_dir).deploy_status, _endpoint(audit_dir).error) == ("running", None)
+    assert "still running, and it may be billing" in said
+    assert "dagnam deployments delete dep-1" in said
 
 
 def test_the_cancel_is_asked_again_for_what_the_stored_receipt_has_no_row_for(
@@ -85,7 +98,9 @@ def test_the_cancel_is_asked_again_for_what_the_stored_receipt_has_no_row_for(
     )
     state = _state(training_job_id="job-1")
 
-    stop_cancelled(audit_dir, state, CANCELLED, platform, lambda _s: None, notice=said.append)
+    stop_cancelled(
+        audit_dir, state, CANCELLED, platform, lambda _s: None, notice=said.append, before={}
+    )
 
     assert "cancel_audit" in platform.call_log
     assert "waiting for the platform's receipt" in said[0]
@@ -101,11 +116,13 @@ def test_an_unscored_endpoint_the_first_walk_paused_is_marked_paused(
         "code": "already_stopped",
     }
     monkeypatch.setattr(platform, "get_audit_receipt", _walk_rows(row))
+    platform.paused.append("dep-1")  # by the first walk
     state = _state(deployment_id="dep-1", deploy_status="running")
 
     _stop(audit_dir, state, platform)
 
-    step = load_state(audit_dir).workloads["w1"][CandidateKind.HEAD_TUNE]
+    step = _endpoint(audit_dir)
+    assert "cancel_audit" not in platform.call_log
     assert step.deploy_status == "paused"
     assert step.error is not None
     assert step.error.startswith("cancelled")
@@ -151,3 +168,111 @@ def test_a_cancel_the_halt_found_already_held_ends_as_cancelled(
 
     assert state.halted is not None
     assert state.halted["reason"] == CANCELLED
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"kind": "training_job", "id": "job-1", "status": "blocked", "code": "failed"},
+        {"kind": "training_job", "id": "job-1", "status": "a_status_from_the_future"},
+    ],
+)
+def test_a_row_that_did_not_stop_it_is_no_answer_and_the_cancel_is_asked_again(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch, row: JsonObject
+) -> None:
+    stored = _walk_rows(row)
+    real = platform.get_audit_receipt
+    monkeypatch.setattr(
+        platform,
+        "get_audit_receipt",
+        lambda a: stored(a) if platform.receipt is None else real(a),
+    )
+
+    _stop(audit_dir, _state(training_job_id="job-1"), platform)
+
+    assert "cancel_audit" in platform.call_log
+
+
+@pytest.mark.parametrize("error", [None, APIError(500, "boom"), DagnamError("offline")])
+def test_an_endpoint_that_cannot_be_read_is_not_recorded_paused(
+    audit_dir: Path,
+    platform: FakePlatform,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception | None,
+) -> None:
+    row: JsonObject = {"kind": "deployment", "id": "dep-1", "status": "stopped"}
+    monkeypatch.setattr(platform, "get_audit_receipt", _walk_rows(row))
+    status = Mock(side_effect=error, return_value={"status": "deploying"})
+    monkeypatch.setattr(platform, "get_deployment", status)
+
+    said = _stop(audit_dir, _state(deployment_id="dep-1", deploy_status="running"), platform)
+
+    assert _endpoint(audit_dir).deploy_status == "running"
+    assert "dagnam deployments delete dep-1" in said
+
+
+def test_an_endpoint_deleted_since_the_walk_is_not_called_running(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row: JsonObject = {"kind": "deployment", "id": "dep-1", "status": "stopped"}
+    job: JsonObject = {"kind": "training_job", "id": "job-1", "status": "stopped"}
+    monkeypatch.setattr(platform, "get_audit_receipt", _walk_rows(job, row))
+    monkeypatch.setattr(
+        platform, "get_deployment", Mock(side_effect=DeploymentNotFoundError("dep-1"))
+    )
+
+    state = _state(training_job_id="job-1", deployment_id="dep-1", deploy_status="running")
+
+    said = _stop(audit_dir, state, platform)
+
+    assert "still running" not in said
+
+
+def _run_that_meets_a_cancel(audit_dir: Path, platform: FakePlatform) -> None:
+    state = _state(deployment_id="dep-1", deploy_status="running")
+    publisher = Publisher(platform, state)
+    with guarded(audit_dir, state, platform, publisher, print, lambda _s: None):
+        platform.audit_halted = True  # Cancel pressed while the run works
+
+
+def test_an_earlier_cancels_receipt_is_not_taken_for_a_later_one(
+    audit_dir: Path, platform: FakePlatform
+) -> None:
+    platform.receipt = {
+        "schema": "dagnam.audit.cancelled/1",
+        "entries": [{"kind": "deployment", "id": "dep-1", "status": "stopped"}],
+        "walk": 0,
+    }
+
+    _run_that_meets_a_cancel(audit_dir, platform)
+
+    assert "cancel_audit" in platform.call_log
+    assert platform.paused == ["dep-1"]
+
+
+@pytest.mark.parametrize("error", [APIError(503, "busy"), DagnamError("offline")])
+def test_no_stored_receipt_is_trusted_when_the_first_read_fails(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    row: JsonObject = {"kind": "deployment", "id": "dep-1", "status": "stopped"}
+    reads = Mock(side_effect=[error, *[_walk_rows(row)("audit-1")] * 3])
+    monkeypatch.setattr(platform, "get_audit_receipt", reads)
+    monkeypatch.setattr(platform, "cancel_audit", _walk_rows(row))
+    asked = Mock(wraps=platform.cancel_audit)
+    monkeypatch.setattr(platform, "cancel_audit", asked)
+
+    _run_that_meets_a_cancel(audit_dir, platform)
+
+    asked.assert_called_once()
+
+
+def test_the_receipt_the_walk_writes_during_the_run_is_taken(
+    audit_dir: Path, platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row: JsonObject = {"kind": "deployment", "id": "dep-1", "status": "stopped"}
+    reads = Mock(side_effect=[APIError(404, "none yet"), _walk_rows(row)("audit-1")])
+    monkeypatch.setattr(platform, "get_audit_receipt", reads)
+
+    _run_that_meets_a_cancel(audit_dir, platform)
+
+    assert "cancel_audit" not in platform.call_log
