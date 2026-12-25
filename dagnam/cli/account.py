@@ -269,7 +269,7 @@ def _remaining_percent(current: object, limit: object) -> str:
 
 _PROMO_DENIED = {
     "already_granted": "No promotional credits were added: this inbox has already had them.",
-    "budget_spent": "No promotional credits were added: all of them have been given out.",
+    "budget_spent": "No promotional credits were added: no more are being given.",
 }
 
 

@@ -200,7 +200,7 @@ def test_usage_shows_promotional_credits_and_when_they_expire(
         ),
         (
             "budget_spent",
-            "No promotional credits were added: all of them have been given out.",
+            "No promotional credits were added: no more are being given.",
         ),
     ],
 )
