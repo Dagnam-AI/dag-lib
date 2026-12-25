@@ -314,7 +314,7 @@ def test_a_cancel_first_met_while_publishing_the_halt_ends_as_cancelled(
     publisher = Publisher(platform, state)
 
     def refused(_reason: str) -> None:
-        publisher.stopped = CANCELLED
+        platform.audit_halted, publisher.stopped = True, CANCELLED
 
     monkeypatch.setattr(publisher, "halt", refused)
 

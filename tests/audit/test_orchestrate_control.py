@@ -194,7 +194,11 @@ def test_a_cancel_read_once_is_the_reason_the_run_keeps(
     def ended_once(_client: object, _audit_id: object) -> str | None:
         return answers.pop() if answers and platform.submits == 1 else None
 
+    def unreadable(_audit_id: str) -> JsonObject:
+        raise APIError(503, "busy")
+
     monkeypatch.setattr("dagnam.audit.orchestrate.account_ended", ended_once)
+    monkeypatch.setattr(platform, "get_audit", unreadable)
     state = run(publisher=Publisher(platform, AuditState()))
     assert state.halted is not None
     assert state.halted["reason"] == "cancelled"

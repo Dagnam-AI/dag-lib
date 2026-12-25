@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from dagnam._core.exceptions import APIError
 from dagnam._types import JsonArray, JsonObject
 
 if TYPE_CHECKING:
@@ -38,6 +39,20 @@ def cancel_walk(platform: FakePlatform) -> JsonObject:
             row.update(status="stopped")
         rows.append(row)
     return {"schema": "dagnam.audit.cancelled/1", "entries": rows}
+
+
+def accept_cancel(platform: FakePlatform) -> JsonObject:
+    """The real route answers an accepted job; the walk's receipt is read afterwards."""
+    walk = platform.call_log.count("cancel_audit")  # no two walks write the same receipt
+    platform.receipt = {**cancel_walk(platform), "walk": walk}
+    return {"job_id": f"job-cancel-{walk}"}
+
+
+def stored_receipt(platform: FakePlatform) -> JsonObject:
+    """``GET .../receipt``: a 404 until a walk has written one."""
+    if platform.receipt is None:
+        raise APIError(404, "no receipt yet")
+    return platform.receipt
 
 
 def halt_status(platform: FakePlatform) -> JsonObject:

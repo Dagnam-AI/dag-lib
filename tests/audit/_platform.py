@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 from typing import Any, override
 
-from tests.audit._platform_cancel import cancel_walk, endpoint_status, halt_status
+from tests.audit import _platform_cancel as walks
 from tests.audit._platform_list import ListsDeployments
 
 from dagnam._core.exceptions import APIError, DeploymentStateError
@@ -123,6 +123,7 @@ class FakePlatform(ListsDeployments):
         self.cancelled_jobs: list[str] = []
         self.kept: set[str] = set()
         self.audit_jobs: list[str] = []
+        self.receipt: JsonObject | None = None
         self.audits: list[dict[str, Any]] = []
         """``create_audit`` payloads, in order."""
         self.candidates: list[tuple[str, dict[str, Any]]] = []
@@ -373,7 +374,7 @@ class FakePlatform(ListsDeployments):
         return self._polls[f"rev:{deployment_id}"] >= self.revision_polls
 
     def status(self, deployment_id: str) -> str:
-        return endpoint_status(self, deployment_id)
+        return walks.endpoint_status(self, deployment_id)
 
     def get_deployment(self, deployment_id: str) -> JsonObject:
         self._log("get_deployment")
@@ -433,17 +434,16 @@ class FakePlatform(ListsDeployments):
         self._publish("get_audit")
         self._gone()
         owner: JsonObject = {} if self.omit_provenance else {"owner_id": self.owner_id}
-        halted = halt_status(self)
-        return {"id": audit_id, **halted, **owner}
+        return {"id": audit_id, **walks.halt_status(self), **owner}
 
     def cancel_audit(self, audit_id: str) -> JsonObject:
         self._publish("cancel_audit")
         self._gone()
         self.audit_halted = True
-        return cancel_walk(self)
+        return walks.accept_cancel(self)
 
     def get_audit_receipt(self, audit_id: str) -> JsonObject:
-        raise APIError(404, "no receipt yet")
+        return walks.stored_receipt(self)
 
     def resume_audit(self, audit_id: str) -> JsonObject:
         """Un-halt the audit; an older platform has no such route."""
