@@ -46,6 +46,7 @@ def tokenize_text(
 ) -> npt.NDArray[np.int32]:
     """Hash-tokenize strings deterministically with zero reserved for padding.
 
+    A missing text (``None``, an empty cell of a table) has no tokens.
     The compiled engine does it when there is one; the loop here is the reference.
     """
     vocab = max(2, num_words)
@@ -56,7 +57,7 @@ def tokenize_text(
     strings = (
         cast("list[str]", texts)
         if type(texts) is list and all(type(text) is str for text in texts)
-        else [str(text) for text in texts]
+        else ["" if text is None else str(text) for text in texts]
     )
     engine = _engine.active()
     # Only a plain ``int`` goes to the engine: a float or numpy vocabulary keeps the loop's answer.

@@ -1,4 +1,4 @@
-"""No row may serve two parts, and sources pool only when their columns line up."""
+"""No row may serve two parts, sources pool only when they line up, and no gap is trained on."""
 
 from __future__ import annotations
 
@@ -125,3 +125,87 @@ def test_a_text_source_and_a_number_source_do_not_pool(server_mode: Path) -> Non
                 source(1, B, split=ALL_TRAIN, input_transform=tokens),
             )
         )
+
+
+def _all_train(*transforms: dict[str, object]) -> dict[str, object]:
+    ids = (A, B)
+    return plan(
+        *(
+            source(i, ids[i], split=ALL_TRAIN, input_transform=transform)
+            for i, transform in enumerate(transforms)
+        )
+    )
+
+
+def _inputs(plan_of: dict[str, object]) -> list[list[float]]:
+    loader: Any = load_sources(plan_of).to_pytorch_loader(num_workers=0, shuffle=False)
+    return [loader.dataset[i][0].tolist() for i in range(len(loader.dataset))]
+
+
+def test_a_clean_number_table_loads(server_mode: Path) -> None:
+    _table(server_mode, A, "a,b,label\n1,2,cat\n3,4,dog\n")
+    assert _inputs(_pooled(None)) == [[1.0, 2.0], [3.0, 4.0]]
+
+
+@pytest.mark.parametrize("cell", ["", "inf"])
+@pytest.mark.parametrize("bound", ["b", None])
+def test_a_missing_or_infinite_number_input_names_its_column_and_first_row(
+    server_mode: Path, bound: str | None, cell: str
+) -> None:
+    # Row 3 has a gap in the first column too: the row that comes first is the one named.
+    _table(server_mode, A, f"a,b,label\n1,2.5,cat\n3,{cell},dog\n,6.5,cat\n")
+    with pytest.raises(
+        DataPlanError, match="input column 'b' has missing or infinite values, first at row 2"
+    ):
+        load_sources(_pooled(bound))
+
+
+@pytest.mark.parametrize("cell", ["", "inf"])
+def test_a_missing_or_infinite_number_target_is_refused_with_one_input(
+    server_mode: Path, cell: str
+) -> None:
+    _table(server_mode, A, f"x,label\n1,2.5\n2,{cell}\n")
+    entry = source(0, A, split=ALL_TRAIN, target_kind="numeric", label_map={})
+    with pytest.raises(
+        DataPlanError, match="target column 'label' has missing or infinite values, first at row 2"
+    ):
+        load_sources(plan(entry))
+
+
+TOKENS: dict[str, object] = {
+    "kind": "tokenize",
+    "params": {"vocab_size": 50, "sequence_length": 2},
+}
+
+
+def test_an_empty_text_cell_is_padding_and_not_the_word_none(server_mode: Path) -> None:
+    _table(server_mode, A, "x,label\n,cat\nNone,dog\n")
+    empty, word = _inputs(_all_train(TOKENS))
+    assert empty == [0, 0]
+    assert word != [0, 0]
+
+
+@pytest.mark.parametrize("member", ["vocab_size", "sequence_length"])
+def test_sources_that_tokenize_differently_are_refused(server_mode: Path, member: str) -> None:
+    _table(server_mode, A, "x,label\nred,cat\n")
+    _table(server_mode, B, "x,label\nred,dog\n")
+    other: dict[str, object] = {
+        "kind": "tokenize",
+        "params": {"vocab_size": 50, "sequence_length": 2, member: 9},
+    }
+    with pytest.raises(DataPlanError, match="same vocab_size and sequence_length"):
+        load_sources(_all_train(TOKENS, other))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [(TOKENS, TOKENS), ({"kind": "tokenize"}, {"kind": "tokenize", "params": {}})],
+    ids=["the same sizes", "none written"],
+)
+def test_sources_that_tokenize_alike_pool(
+    server_mode: Path, first: dict[str, object], second: dict[str, object]
+) -> None:
+    _table(server_mode, A, "x,label\nred,cat\n")
+    _table(server_mode, B, "x,label\nred,dog\n")
+    one, two = _inputs(_all_train(first, second))
+    assert one == two

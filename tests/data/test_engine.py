@@ -180,7 +180,7 @@ class TestDispatch:
     def test_the_engine_gets_every_item_as_text(self, spy: Mock) -> None:
         ids = tokenize_text([None, 7], 2, 50)
         texts, vocab, length, out = spy.encode_text_into.call_args.args
-        assert (texts, vocab, length) == (["None", "7"], 50, 2)
+        assert (texts, vocab, length) == (["", "7"], 50, 2)
         assert out is ids
 
     def test_the_engine_numbers_the_rows(self, spy: Mock) -> None:

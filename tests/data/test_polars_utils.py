@@ -176,6 +176,11 @@ class TestEncodeText:
         assert ids.tolist() == tokenize_text(texts, maxlen=6, num_words=50).tolist()
         assert ids[1].tolist() == [0] * 6
 
+    def test_a_missing_text_has_no_tokens_while_the_word_none_has_one(self) -> None:
+        missing, word = dagnam.encode_text([None, "None"], 50, 3).tolist()
+        assert missing == [0, 0, 0]
+        assert word[0] != 0
+
     def test_one_string_is_refused_rather_than_read_letter_by_letter(self) -> None:
         with pytest.raises(TypeError, match="list of strings"):
             dagnam.encode_text("card", 50, 6)
@@ -188,7 +193,8 @@ def _tokenize_one_write_per_token(
     vocab = max(2, num_words)
     result = np.zeros((len(texts), maxlen), dtype=np.int32)
     for row_index, text in enumerate(texts):
-        for token_index, token in enumerate(str(text).split()[:maxlen]):
+        written = "" if text is None else str(text)
+        for token_index, token in enumerate(written.split()[:maxlen]):
             result[row_index, token_index] = zlib.crc32(token.encode("utf-8")) % (vocab - 1) + 1
     return result
 

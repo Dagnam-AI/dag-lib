@@ -45,6 +45,12 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 ### Changed
 
+- **`dagnam.load_sources` stops on data it used to train on.** An empty or infinite number cell, in
+  the input or the target of a source with one input, raises `DataPlanError` naming the column and
+  the first such row; it used to reach the model as NaN. Pooled text sources with different
+  `vocab_size` or `sequence_length` are refused. An empty text cell now has no tokens, also with
+  named inputs and in `dagnam.encode_text`; it used to be read as the word "None", so train a model
+  on such data again.
 - **A Hub report needs details and a good-faith confirmation.** `dagnam.hub.report` and
   `report_hub_model` on both clients take required `details` and `good_faith` arguments, with no
   defaults, and `dagnam hub report` takes `--details` and `--good-faith`. The platform refuses a

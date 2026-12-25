@@ -72,6 +72,7 @@ def load_sources(plan: Mapping[str, object]) -> DataPool:
             split a dataset does not have, or misses a class name.
     """
     sources = parse_plan(plan)
+    _require_same_tokenizing(sources)
     loaded: list[LoadedSource] = []
     columns: Columns = []
     for source in sources:
@@ -100,6 +101,24 @@ def _require_label_map(source: PlanSource, *, pooled: bool) -> None:
     as_stored = kind in ("numeric", "mask") or "self_supervised" in source.binding
     if pooled and source.label_map is None and not as_stored:
         raise DataPlanError(f"Source {source.position}: pooling classes needs a label_map.")
+
+
+def _require_same_tokenizing(sources: Sequence[PlanSource]) -> None:
+    """Refuse pooled text sources that would give the same words different ids.
+
+    Named inputs are already held to this by ``parse_plan``; a source with one input is not.
+    """
+    sizes: list[tuple[object, object]] = []
+    for source in sources:
+        transform = cast("dict[str, object]", source.binding.get("input_transform") or {})
+        if not source.inputs and transform.get("kind") == "tokenize":
+            params = cast("dict[str, object]", transform.get("params") or {})
+            sizes.append((params.get("vocab_size"), params.get("sequence_length")))
+    if any(other != sizes[0] for other in sizes):
+        raise DataPlanError(
+            "Data plan: every source must tokenize its input with the same vocab_size "
+            "and sequence_length."
+        )
 
 
 def _require_same_shape(loaded: Sequence[LoadedSource]) -> None:
@@ -191,11 +210,8 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
         names = [str(value) for value in df[target].to_list()]
         _require_names(source, names)
         labels = np.array([source.label_map[name] for name in names], dtype=np.int64)
-    # An empty cell of a numeric target comes out as NaN, as it would in an input column.
-    if named is not None and not np.isfinite(labels.astype(np.float64)).all():
-        raise DataPlanError(
-            f"Source {source.position}: target column {target!r} has missing or infinite values."
-        )
+    if labels.dtype.kind == "f":
+        _require_finite(source, "target", [target], labels)
     height = df.height
     declared: Declared = {
         name.lower(): [i for i in rows if 0 <= i < height]
@@ -252,7 +268,24 @@ def _feature_matrix(
     # What the matrix holds: non-numeric columns are dropped from an unbound table.
     used = features_from if bound else numeric_columns(df, features_from)
     columns.append((bound, tuple(used)))
+    if features.dtype.kind == "f":  # token ids are whole numbers, one column giving many
+        _require_finite(source, "input", used, features)
     return features
+
+
+def _require_finite(
+    source: PlanSource, role: str, columns: Sequence[str], values: npt.NDArray[np.generic]
+) -> None:
+    """Refuse a gap: an empty number cell comes out as NaN, which would ruin loss and weights.
+
+    ``values`` has one row per table row and one column per name in ``columns``.
+    """
+    if (gaps := np.argwhere(~np.isfinite(values.astype(np.float64)))).size:
+        row, column = cast("list[int]", gaps[0].tolist())  # the first row with a gap
+        raise DataPlanError(
+            f"Source {source.position}: {role} column {columns[column]!r} has missing or "
+            f"infinite values, first at row {row + 1}."
+        )
 
 
 def _feature_columns(
