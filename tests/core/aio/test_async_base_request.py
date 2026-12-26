@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from unittest import mock
+
 import httpx
 import pytest
 import respx
 
+from dagnam._core import update_notice
 from dagnam._core.aio.base import BaseAsyncDagnamClient
 from dagnam._core.client.common import raise_for_generic
 from dagnam._core.exceptions import APIError
+from dagnam._core.update_notice import HEADER
 from dagnam._core.wire import USER_AGENT
 
 API = "https://api.test"
@@ -263,5 +267,18 @@ async def test_every_async_request_sends_the_client_name() -> None:
             )
             assert custom.status_code == 200
             assert route.calls.last.request.headers["User-Agent"] == USER_AGENT
+    finally:
+        await base._client.aclose()
+
+
+async def test_every_async_answer_is_checked_for_the_latest_version() -> None:
+    base = BaseAsyncDagnamClient(API, "k")
+    try:
+        with respx.mock(base_url=API) as r, mock.patch.object(update_notice, "_latest", None):
+            r.get("/api/v1/ping").mock(
+                return_value=httpx.Response(200, json={}, headers={HEADER: "1.3.0"})
+            )
+            await base._request("GET", "/api/v1/ping")
+            assert update_notice.line("1.2.0") is not None
     finally:
         await base._client.aclose()

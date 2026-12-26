@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING
 from unittest import mock
 
 import pytest
+import requests_mock
+from typing_extensions import override
 
+from dagnam._core import update_notice
+from dagnam._core.update_notice import HEADER
 from dagnam.cli import build_parser, human_size, main
 from dagnam.cli.common import format_ascii_art, resolve_version
 
@@ -177,3 +183,52 @@ def test_account_command_is_gone(capsys: StrCapture) -> None:
         main()
     assert exc.value.code == 2
     assert "unknown command 'account'" in capsys.readouterr().err
+
+
+class _Terminal(io.StringIO):
+    @override
+    def isatty(self) -> bool:
+        return True
+
+
+class TestUpdateNotice:
+    """The line comes last, on a terminal's stderr, and changes nothing else."""
+
+    def _usage(
+        self,
+        monkeypatch: PytestMonkeyPatch,
+        capsys: StrCapture,
+        headers: dict[str, str],
+        status: int = 200,
+    ) -> tuple[int, str, str]:
+        monkeypatch.setenv("DAGNAM_API_KEY", "made-up-key")
+        monkeypatch.setenv("DAGNAM_API_URL", "https://api.test")
+        stderr = _Terminal()
+        monkeypatch.setattr("sys.stderr", stderr)
+        with (
+            mock.patch.object(update_notice, "_latest", None),
+            mock.patch.object(update_notice, "installed_version", return_value="1.2.0"),
+            requests_mock.Mocker() as server,
+        ):
+            server.get(
+                re.compile("https://api.test/"), json={}, headers=headers, status_code=status
+            )
+            code = main(["usage", "--json"])
+        return code, capsys.readouterr().out, stderr.getvalue()
+
+    def test_nothing_is_printed_to_stdout_ever(
+        self, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+    ) -> None:
+        plain = self._usage(monkeypatch, capsys, {})
+        noticed = self._usage(monkeypatch, capsys, {HEADER: "1.3.0"})
+        assert noticed[:2] == plain[:2]
+        assert plain[2] == ""
+        assert noticed[2].startswith("A newer dagnam is available: 1.3.0 (installed: 1.2.0).")
+        assert noticed[2].count("\n") == 1
+
+    def test_the_exit_code_is_unchanged_by_the_notice(
+        self, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+    ) -> None:
+        code, _, err = self._usage(monkeypatch, capsys, {HEADER: "1.3.0"}, status=403)
+        assert code == 1
+        assert err.rstrip("\n").splitlines()[-1].startswith("A newer dagnam is available")

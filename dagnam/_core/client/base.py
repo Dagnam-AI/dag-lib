@@ -14,7 +14,7 @@ import uuid
 
 import requests
 
-from dagnam._core import signin
+from dagnam._core import signin, update_notice
 from dagnam._core._resume import (
     UNAVAILABLE_WAIT_CAP,
     idempotency_in_progress,
@@ -177,6 +177,7 @@ class BaseDagnamClient(StreamMixin):
                         0,
                         f"Request failed: {detail}",
                     ) from None
+                update_notice.note(resp.headers)
                 return resp
 
             def _once() -> requests.Response:
