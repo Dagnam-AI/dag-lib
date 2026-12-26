@@ -14,6 +14,7 @@ import requests
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import APIError, DatasetNotFoundError
+from dagnam._core.exceptions_platform import RolesChangedError
 
 if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
@@ -30,7 +31,10 @@ OPS: list[tuple[Callable[..., object], Callable[[DagnamClient], object]]] = [
     (lambda m, **kw: m.get(PREVIEW, **kw), lambda c: c.preview_dataset("ds-1")),
     (lambda m, **kw: m.patch(DATASET, **kw), lambda c: c.update_dataset("ds-1", name="x")),
     (lambda m, **kw: m.delete(DATASET, **kw), lambda c: c.delete_dataset("ds-1")),
-    (lambda m, **kw: m.patch(ROLES, **kw), lambda c: c.update_dataset_roles("ds-1", {"a": "t"})),
+    (
+        lambda m, **kw: m.patch(ROLES, **kw),
+        lambda c: c.update_dataset_roles("ds-1", {"a": "t"}, roles_version=0),
+    ),
 ]
 
 
@@ -88,18 +92,21 @@ def test_delete_dataset_returns_none(client: DagnamClient, rmock: RequestsMocker
 
 
 def test_update_dataset_roles_sends_json(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(DATASET, json={"id": "ds-1", "roles_version": 3})
     rmock.patch(ROLES, json={"column_roles": {"a": "target"}, "roles_confirmed": True})
     result = client.update_dataset_roles("ds-1", {"a": "target"}, task_type_hint="classification")
     assert result["roles_confirmed"] is True
     assert rmock.last_request.json() == {
         "column_roles": {"a": "target"},
         "task_type_hint": "classification",
+        "roles_version": 3,
     }
 
 
 def test_update_dataset_roles_default_hint_is_null(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
+    rmock.get(DATASET, json={"id": "ds-1", "roles_version": 3})
     rmock.patch(ROLES, json={"column_roles": {"a": "target"}})
     client.update_dataset_roles("ds-1", {"a": "target"})
     assert rmock.last_request.json()["task_type_hint"] is None
@@ -108,6 +115,7 @@ def test_update_dataset_roles_default_hint_is_null(
 def test_update_dataset_roles_403_system_dataset_raises_apierror(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
+    rmock.get(DATASET, json={"id": "ds-1", "roles_version": 3})
     rmock.patch(ROLES, status_code=403, json={"detail": "system dataset"})
     with pytest.raises(APIError) as exc_info:
         client.update_dataset_roles("ds-1", {"a": "target"})
@@ -117,6 +125,7 @@ def test_update_dataset_roles_403_system_dataset_raises_apierror(
 def test_update_dataset_roles_422_invalid_role_raises_apierror(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
+    rmock.get(DATASET, json={"id": "ds-1", "roles_version": 3})
     rmock.patch(ROLES, status_code=422, json={"detail": "bad role"})
     with pytest.raises(APIError) as exc_info:
         client.update_dataset_roles("ds-1", {"a": "nope"})
@@ -176,3 +185,47 @@ def test_clear_description_sends_null(client: DagnamClient, rmock: RequestsMocke
     rmock.patch(DATASET, json={"id": "ds-1"})
     client.update_dataset("ds-1", clear_description=True)
     assert rmock.last_request.json() == {"description": None}
+
+
+def test_roles_save_sends_the_version_it_read(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(DATASET, json={"id": "ds-1", "roles_version": 4})
+    rmock.patch(ROLES, json={"roles_version": 5})
+    client.update_dataset_roles("ds-1", {"a": "target"})
+    assert [r.method for r in rmock.request_history] == ["GET", "PATCH"]
+    assert rmock.last_request.json()["roles_version"] == 4
+
+
+def test_roles_save_with_a_given_version_reads_nothing(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.patch(ROLES, json={})
+    client.update_dataset_roles("ds-1", {"a": "target"}, roles_version=0)
+    assert [r.method for r in rmock.request_history] == ["PATCH"]
+    assert rmock.last_request.json()["roles_version"] == 0
+
+
+def test_roles_save_sends_no_version_when_the_read_names_none(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.get(DATASET, json={"id": "ds-1"})
+    rmock.patch(ROLES, json={})
+    client.update_dataset_roles("ds-1", {"a": "target"})
+    assert "roles_version" not in rmock.last_request.json()
+
+
+def test_a_stale_roles_save_raises_with_the_current_roles(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    current = {"column_roles": {"a": "feature"}, "roles_version": 6}
+    rmock.get(DATASET, json={"id": "ds-1", "roles_version": 5})
+    rmock.patch(
+        ROLES,
+        status_code=409,
+        headers={"Content-Type": "application/problem+json"},
+        json={"code": "roles_changed", "detail": "Saved since.", "current": current},
+    )
+    with pytest.raises(RolesChangedError) as raised:
+        client.update_dataset_roles("ds-1", {"a": "target"})
+    assert raised.value.current == current
+    assert (raised.value.status_code, raised.value.code) == (409, "roles_changed")
+    assert [r.method for r in rmock.request_history] == ["GET", "PATCH"]

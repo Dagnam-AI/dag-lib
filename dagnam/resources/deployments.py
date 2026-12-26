@@ -220,6 +220,7 @@ def deploy_model_version(
     context_window: Optional[int] = None,
     warm: bool = False,
     kv_cache: Optional[str] = None,
+    max_credits: Optional[int] = None,
     idempotency_key: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -239,6 +240,9 @@ def deploy_model_version(
     that deployment's key). Once that deployment is deleted, the same key and
     arguments make a new, billable one.
 
+    ``max_credits`` is the most the deployment may ever be charged: at the limit it is paused
+    until the limit is raised or removed (:func:`update`) and it is resumed.
+
     >>> dep = dagnam.deployments.deploy_model_version(
     ...     "mv_123", name="support-bot", project_id="p_1"
     ... )
@@ -254,6 +258,7 @@ def deploy_model_version(
         rate_id=rate_id,
         context_window=context_window,
         kv_cache=kv_cache,
+        max_credits=max_credits,
         idempotency_key=idempotency_key,
     )
 
@@ -317,14 +322,28 @@ def create_revision(
 def update(
     deployment_id: str,
     *,
-    name: str,
+    name: Optional[str] = None,
+    max_credits: Optional[int] = None,
+    clear_max_credits: bool = False,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Rename a deployment. Serving capacity is managed by the platform."""
+    """Rename a deployment, or set (``max_credits``) or remove (``clear_max_credits``) its limit.
+
+    Only what is given changes. Serving capacity is managed by the platform.
+    """
+    if max_credits is not None and clear_max_credits:
+        raise ValueError("give max_credits or clear_max_credits, not both")
+    payload: JsonObject = {}
+    if name is not None:
+        payload["name"] = name
+    if max_credits is not None or clear_max_credits:
+        payload["max_credits"] = max_credits
+    if not payload:
+        raise ValueError("update needs a name, max_credits or clear_max_credits")
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.update_deployment(_stringify_id(deployment_id), {"name": name})
+    return resolved.update_deployment(_stringify_id(deployment_id), payload)
 
 
 def set_warm(

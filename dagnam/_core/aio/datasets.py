@@ -128,18 +128,34 @@ class AsyncDatasetsMixin(AsyncDatasetOperationsMixin, AsyncDatasetUploadMixin):
         )
 
     async def update_dataset_roles(
-        self, dataset_id: str, column_roles: dict[str, str], task_type_hint: str | None = None
+        self,
+        dataset_id: str,
+        column_roles: dict[str, str],
+        task_type_hint: str | None = None,
+        *,
+        roles_version: int | None = None,
     ) -> JsonObject:
+        """Save the column roles. ``PATCH /v2/datasets/{id}/roles``.
+
+        The save names the ``roles_version`` it was made against; left out, the dataset is read
+        first. Saved by someone else since then, nothing is saved: :class:`RolesChangedError`.
+        """
         if len(column_roles) > 2000:
             raise ValueError("at most 2000 column roles are allowed")
+        version: JsonValue = roles_version
+        if version is None:
+            version = (await self.get_dataset(dataset_id)).get("roles_version")
+        body: JsonObject = {
+            "column_roles": dict[str, JsonValue](column_roles),
+            "task_type_hint": task_type_hint,
+        }
+        if version is not None:
+            body["roles_version"] = version
         return await self._dataset(
             "PATCH",
             v2("/datasets/{d}/roles", d=dataset_id),
             dataset_id,
-            body={
-                "column_roles": dict[str, JsonValue](column_roles),
-                "task_type_hint": task_type_hint,
-            },
+            body=body,
         )
 
     async def download_dataset(

@@ -193,6 +193,7 @@ def cmd_deployments_deploy_version(args: argparse.Namespace) -> None:
         context_window=args.context_window,
         warm=args.warm,
         kv_cache=args.kv_cache,
+        max_credits=args.max_credits,
         idempotency_key=args.idempotency_key,
     )
     # Printed first: the deployment exists and this is its only key, and the write can fail.
@@ -270,7 +271,16 @@ def cmd_deployments_metrics(args: argparse.Namespace) -> None:
 def cmd_deployments_update(args: argparse.Namespace) -> None:
     import dagnam
 
-    print_json(dagnam.deployments.update(args.deployment_id, name=args.name))
+    if args.name is None and args.max_credits is None and not args.no_max_credits:
+        error("Give --name, --max-credits or --no-max-credits.")
+    print_json(
+        dagnam.deployments.update(
+            args.deployment_id,
+            name=args.name,
+            max_credits=args.max_credits,
+            clear_max_credits=args.no_max_credits,
+        )
+    )
 
 
 def cmd_deployments_warm(args: argparse.Namespace) -> None:
@@ -326,6 +336,11 @@ def register_deployments(subparsers: SubParsersAction) -> None:
         "--warm", action="store_true", help="Keep one container running; it is billed while on."
     )
     add_kv_cache_arg(deploy_version)
+    deploy_version.add_argument(
+        "--max-credits",
+        type=int,
+        help="Most this deployment may be charged, in Usage Credits; it is paused at the limit.",
+    )
     deploy_version.add_argument(
         "--idempotency-key",
         help="Re-running with the same key answers the first deployment (and replaces its key);"
@@ -402,8 +417,13 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     warm.set_defaults(func=cmd_deployments_warm)
 
     dep_update = deployment_sub.add_parser(
-        "update", help="Rename a deployment.", description="Rename a deployment."
+        "update",
+        help="Rename a deployment or change its credit limit.",
+        description="Rename a deployment, or set or remove the most it may be charged.",
     )
     dep_update.add_argument("deployment_id", help="ID of the deployment.")
-    dep_update.add_argument("--name", required=True, help="New name.")
+    dep_update.add_argument("--name", help="New name.")
+    cap = dep_update.add_mutually_exclusive_group()
+    cap.add_argument("--max-credits", type=int, help="New limit, in Usage Credits.")
+    cap.add_argument("--no-max-credits", action="store_true", help="Remove the limit.")
     dep_update.set_defaults(func=cmd_deployments_update)

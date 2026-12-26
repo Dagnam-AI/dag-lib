@@ -52,6 +52,9 @@ _CLI_VERBS = {
 _CLI_FLAGS = (
     r"\bevaluate\b(?=.*?--scorer)",  # without --scorer the command only lists what applies
     rf"\bdeployments?{_GAP}warm\b(?=.*?--on\b)",  # --off stops the charge
+    # raising or removing a deployment's credit limit widens what it may spend; a rename is free
+    rf"\bdeployments?{_GAP}update\b(?=.*?--(?:no-)?max-credits\b)",
+    r"\b(?:update_deployment|deployments\s*\.\s*update)\b(?=.*?max_credits)",
 )
 # Arguments that are costly on any command: after a guarded one they are part of it.
 _MODIFIERS = (

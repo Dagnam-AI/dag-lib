@@ -100,6 +100,7 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         rate_id: str | None = None,
         context_window: int | None = None,
         kv_cache: str | None = None,
+        max_credits: int | None = None,
         idempotency_key: str | None = None,
     ) -> JsonObject:
         """Deploy a registry model version once (see the sync twin)."""
@@ -117,6 +118,7 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
                     rate_id=rate_id,
                     context_window=context_window,
                     kv_cache=kv_cache,
+                    max_credits=max_credits,
                 ),
                 raise_for=lambda r: raise_for_deployment(r, "deployment"),
                 idempotent=True,

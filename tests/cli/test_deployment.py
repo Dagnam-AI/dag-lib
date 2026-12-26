@@ -116,6 +116,7 @@ def test_deployments_deploy_version_prints_the_key_once(
         context_window=None,
         warm=False,
         kv_cache=None,
+        max_credits=None,
         idempotency_key=None,
     )
     captured = capsys.readouterr()
@@ -154,6 +155,7 @@ def test_deployments_deploy_version_forwards_flags_and_saves_json(
         context_window=None,
         warm=False,
         kv_cache=None,
+        max_credits=None,
         idempotency_key=None,
     )
     assert json.loads(capsys.readouterr().out)["api_key"] == "dep-secret"
@@ -334,12 +336,12 @@ def test_deployments_list_dict_without_list_items(run_cli: CliRunner, capsys: St
 def test_deployments_update_renames(run_cli: CliRunner, capsys: StrCapture) -> None:
     with mock.patch("dagnam.deployments.update", return_value={"id": "dep-1"}) as m:
         assert run_cli(["deployments", "update", "dep-1", "--name", "n2"]) == 0
-    m.assert_called_once_with("dep-1", name="n2")
+    m.assert_called_once_with("dep-1", name="n2", max_credits=None, clear_max_credits=False)
     assert "dep-1" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
-    "extra", [[], ["--num-instances", "4"], ["--instance-type", "t3.large"], ["--auto-scaling"]]
+    "extra", [["--num-instances", "4"], ["--instance-type", "t3.large"], ["--auto-scaling"]]
 )
 def test_deployments_update_takes_only_a_name(
     run_cli: CliRunner, capsys: StrCapture, extra: list[str]

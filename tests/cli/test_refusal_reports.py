@@ -13,6 +13,7 @@ from dagnam._core.exceptions import (
     PermissionDeniedError,
     QuotaExceededError,
 )
+from dagnam._core.exceptions_platform import RolesChangedError
 from dagnam.cli import errors as errors_mod, refusal_reports
 from dagnam.cli.presentation import ErrorReport
 
@@ -189,3 +190,17 @@ def test_try_commands_are_sanitised_too() -> None:
     assert "\x1b" not in out
     assert "\x07" not in out
     assert "run[2K it" in out
+
+
+def test_roles_saved_since_shows_the_current_roles() -> None:
+    report = errors_mod.render_error(
+        RolesChangedError("Saved since.", current={"column_roles": {"a": "feature"}})
+    )
+    assert "Saved since." in report
+    assert "a=feature" in report
+
+
+def test_roles_saved_since_without_roles_shows_the_sentence_alone() -> None:
+    report = errors_mod.render_error(RolesChangedError("Saved since.", current={}))
+    assert "Saved since." in report
+    assert "Current roles" not in report

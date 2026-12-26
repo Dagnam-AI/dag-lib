@@ -58,6 +58,7 @@ from dagnam._core.exceptions_platform import (
     LicenseAcceptanceRequiredError,
     PlatformTooOldError,
     PriceChangedError,
+    RolesChangedError,
 )
 
 __all__ = [
@@ -102,6 +103,7 @@ __all__ = [
     "ProjectNotFoundError",
     "QuotaExceededError",
     "ResponseError",
+    "RolesChangedError",
     "RunFailedError",
     "StreamError",
     "TrainingJobNotFoundError",

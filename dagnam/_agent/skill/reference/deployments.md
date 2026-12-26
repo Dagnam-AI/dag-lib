@@ -4,13 +4,13 @@ Serve a model version from the registry (**My models** in the web app) as an inf
 endpoint. Fine-tuned models and curated base models can be deployed. A design you trained is
 first saved as a version (`dagnam training save-model <job_id>`); it is served on CPU, and only
 if it takes one input. Deploying a version spends money and `delete` is
-irreversible; `update` only renames.
+irreversible; `update` renames, or changes the credit limit.
 
 ## CLI (`dagnam deployments ...`)
 - `dagnam deployments list [--status] [--platform] [--project-id] [--search] [--limit 20] [--cursor C | --all]` (+ `--json/--verbose/--output`): one page of deployments.
 - `dagnam deployments get <deployment_id>`: deployment detail.
 - `dagnam deployments options <version_id> [--context-window N] [--weight-form F] [--kv-cache fp8] [--json]`: what a model version can be served on, with price, window and how long a cold start takes (it is billed). Free; run it before deploying.
-- `dagnam deployments deploy-version <version_id> --name NAME --project-id ID [--gpu CLASS[:COUNT]] [--context-window N] [--warm] [--kv-cache fp8] [--idempotency-key K] [--json] [--output PATH]`: deploy a model version in one call. It prints the deployment key once; never echo or log it. Each run without the same `--idempotency-key` is another deployment, and so is a re-run with it once the first is deleted, so do not re-run after an unclear failure without checking `list` first. **[guardrail: costly]**
+- `dagnam deployments deploy-version <version_id> --name NAME --project-id ID [--gpu CLASS[:COUNT]] [--context-window N] [--warm] [--kv-cache fp8] [--max-credits N] [--idempotency-key K] [--json] [--output PATH]`: deploy a model version in one call. `--max-credits` pauses the deployment once it has been charged that much. It prints the deployment key once; never echo or log it. Each run without the same `--idempotency-key` is another deployment, and so is a re-run with it once the first is deleted, so do not re-run after an unclear failure without checking `list` first. **[guardrail: costly]**
 - `dagnam deployments create-revision <deployment_id> <version_id> [--gpu CLASS[:COUNT]] [--context-window N] [--kv-cache fp8] [--idle-window-seconds N] [--idempotency-key K]`: roll a deployment to a model version. The idle window (60 to 900, language models only, default 300) is billed. The current revision's GPU, window and KV cache are not kept: repeat the flags (`revisions` shows what it has), or the GPU and price may change. With no answer the error names the idempotency key: re-run with it. **[guardrail: costly]**
 - `dagnam deployments pool list`: the workspace's serving pools (one engine of a base model shared by several deployments).
 - `dagnam deployments pool attach <deployment_id>`: serve from the workspace's pool of that base. A pooled deployment takes chat, Messages and Responses calls only and cannot be kept warm. **[guardrail: costly]**
@@ -18,7 +18,7 @@ irreversible; `update` only renames.
 - `dagnam deployments shared <deployment_id> --accept VERSION --offer OFFER --tokens-in N --tokens-out N --wake-fee-max N`: serve a running deployment from the shared pool, billed by the token (see Shared serving). **[guardrail: costly]**
 - `dagnam deployments shared <deployment_id> --off`: back to a container of its own, billed by GPU time from when it starts; the pool serves it until then. **[guardrail: costly]**
 - `dagnam deployments pause <deployment_id>` / `dagnam deployments resume <deployment_id>`: wait until the platform has done it. Resume is **[guardrail: costly]**.
-- `dagnam deployments update <deployment_id> --name NAME`: rename a deployment.
+- `dagnam deployments update <deployment_id> [--name NAME] [--max-credits N | --no-max-credits]`: rename a deployment, or set or remove the most it may be charged. Changing the limit is **[guardrail: costly]**.
 - `dagnam deployments delete <deployment_id>`: **[guardrail: irreversible]**.
 - `dagnam deployments warm <deployment_id> (--on | --off)`: `--on` keeps one container running; it costs for as long as it is on, so confirm with the user first. 409 if the deployment is not serving yet, 404 if it is not the user's.
 - `dagnam deployments logs <deployment_id> [--level] [--search] [--limit 100] [--cursor C | --all]`.

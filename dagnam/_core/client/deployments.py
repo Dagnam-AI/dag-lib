@@ -44,6 +44,7 @@ def version_body(
     rate_id: str | None,
     context_window: int | None,
     kv_cache: str | None = None,
+    max_credits: int | None = None,
 ) -> JsonObject:
     """The body of ``POST /v2/deployments/from-model-version``; unset members are left out."""
     body: JsonObject = {
@@ -61,6 +62,8 @@ def version_body(
         body["context_window"] = context_window
     if kv_cache is not None:
         body["kv_cache"] = kv_cache
+    if max_credits is not None:
+        body["max_credits"] = max_credits
     return body
 
 
@@ -207,6 +210,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
         rate_id: str | None = None,
         context_window: int | None = None,
         kv_cache: str | None = None,
+        max_credits: int | None = None,
         idempotency_key: str | None = None,
     ) -> JsonObject:
         """Deploy a registry model version. ``POST /v2/deployments/from-model-version``.
@@ -217,7 +221,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
         deployment ends the replay: the same key and body then make a new, billable
         one. A replay carries no key, so one is re-issued through
         :meth:`rotate_deployment_key`, which
-        revokes the earlier one: a caller who replays with its own
+        leaves the earlier one working for 24 hours only: a caller who replays with its own
         ``idempotency_key`` must store the new key.
         """
         key = idempotency_key or str(uuid.uuid4())
@@ -235,6 +239,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
                     rate_id=rate_id,
                     context_window=context_window,
                     kv_cache=kv_cache,
+                    max_credits=max_credits,
                 ),
                 timeout=DEFAULT_TIMEOUT,
                 allow_redirects=ALLOW_REDIRECTS,
@@ -259,8 +264,8 @@ class DeploymentsClientMixin(BaseDagnamClient):
     def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
         """Replace the deployment's key. ``POST /v2/deployments/{id}/rotate-key``.
 
-        Returns ``{key_prefix, api_key}``; the new key is shown only here and
-        the previous one stops working at once.
+        Returns ``{key_prefix, api_key}``; the new key is shown only here. The
+        previous one keeps working for 24 hours.
         """
         return self._deployment_object(
             "POST", deployment_path(deployment_id, "/rotate-key"), deployment_id=deployment_id

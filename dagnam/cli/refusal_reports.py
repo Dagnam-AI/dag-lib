@@ -1,7 +1,7 @@
 """CLI reports for the refusals a server sends about the caller or its plan.
 
 A plan limit or credit shortfall (402), a deployment state or capacity
-conflict (409), and the account-state and permission 403s: each report says
+conflict or a stale save (409), and the account-state and permission 403s: each report says
 why the call was refused and what to do next. :mod:`dagnam.cli.errors`
 dispatches to these by exception type.
 """
@@ -21,7 +21,24 @@ if TYPE_CHECKING:
         InsufficientCreditsError,
         PermissionDeniedError,
     )
-    from dagnam._core.exceptions_platform import LicenseAcceptanceRequiredError
+    from dagnam._core.exceptions_platform import (
+        LicenseAcceptanceRequiredError,
+        RolesChangedError,
+    )
+
+
+def roles_changed_report(exc: BaseException) -> ErrorReport:
+    """Somebody else saved the column roles: say so and show theirs."""
+    refused = cast("RolesChangedError", exc)
+    fields = [("Detail", refused.message)]
+    roles = refused.current.get("column_roles")
+    if isinstance(roles, dict) and roles:
+        fields.append(("Current roles", ", ".join(f"{key}={roles[key]}" for key in roles)))
+    return ErrorReport(
+        title="the column roles changed",
+        fields=fields,
+        tries=[("", "Check the current roles, then run the command again.")],
+    )
 
 
 def quota_report(exc: BaseException) -> ErrorReport:
