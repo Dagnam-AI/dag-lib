@@ -408,3 +408,16 @@ def test_every_answer_is_checked_for_the_latest_version(requests_mock):
     with mock.patch.object(update_notice, "_latest", None):
         _client()._request("GET", "/api/v1/ping", raise_for=raise_for_generic)
         assert update_notice.line("1.2.0") is not None
+
+
+@pytest.mark.parametrize("path", ["/api/v1/moved", "https://other.test/x"])
+def test_another_host_never_names_the_latest_version(requests_mock, path):
+    requests_mock.get(
+        "https://api.test/api/v1/moved",
+        status_code=302,
+        headers={"Location": "https://other.test/x"},
+    )
+    requests_mock.get("https://other.test/x", json={}, headers={HEADER: "9.0.0"})
+    with mock.patch.object(update_notice, "_latest", None):
+        _client()._request("GET", path, raise_for=raise_for_generic)
+        assert update_notice.line("1.2.0") is None

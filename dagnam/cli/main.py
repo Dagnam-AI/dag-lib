@@ -142,9 +142,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Bare ``dagnam``: friendly welcome with the full banner.
         print(format_root_help(banner=True), end="")
         return 0
-    code = run_command(args)
-    update_notice.emit(sys.stderr, now=time.time(), stamp=config.CONFIG_DIR / "update-notice")
-    return code
+    try:
+        return run_command(args)
+    finally:  # some commands leave through ``sys.exit``
+        update_notice.emit(sys.stderr, now=time.time(), stamp=config.CONFIG_DIR / "update-notice")
 
 
 if __name__ == "__main__":

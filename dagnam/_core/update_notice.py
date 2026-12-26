@@ -13,6 +13,8 @@ from pathlib import Path
 import re
 from typing import TextIO
 
+from dagnam._core import config
+from dagnam._core.exceptions import DagnamError
 from dagnam._core.wire import installed_version
 
 HEADER = "dagnam-latest-client"
@@ -59,13 +61,15 @@ def _said_today(stamp: Path, now: float) -> bool:
         return False
 
 
-def emit(stream: TextIO, *, now: float, stamp: Path) -> bool:
+def emit(stream: TextIO | None, *, now: float, stamp: Path) -> bool:
     """Write :func:`line` to a terminal ``stream``, once per day as recorded by ``stamp``.
 
-    True when written. Neither a broken stream nor an unwritable stamp raises.
+    True when written. No stream, a broken one, or an unwritable stamp never raises.
+    ``stream`` is ``None`` when the process has no standard error: ``print(file=None)`` would
+    write to standard output instead.
     """
     text = line(installed_version())
-    if text is None or os.environ.get(OPT_OUT):
+    if stream is None or text is None or os.environ.get(OPT_OUT):
         return False
     try:
         if not stream.isatty() or _said_today(stamp, now):
@@ -73,8 +77,8 @@ def emit(stream: TextIO, *, now: float, stamp: Path) -> bool:
         print(text, file=stream, flush=True)
     except (OSError, ValueError):  # a closed or broken stream
         return False
-    with suppress(OSError):
-        stamp.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with suppress(OSError, DagnamError):
+        config.prepare_directory()  # refuses a settings folder that is linked or someone else's
         stamp.touch(mode=0o600)
         os.utime(stamp, (now, now))
     return True

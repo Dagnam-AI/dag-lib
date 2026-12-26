@@ -282,3 +282,16 @@ async def test_every_async_answer_is_checked_for_the_latest_version() -> None:
             assert update_notice.line("1.2.0") is not None
     finally:
         await base._client.aclose()
+
+
+async def test_another_host_never_names_the_latest_version_async() -> None:
+    base = BaseAsyncDagnamClient(API, "k")
+    try:
+        with respx.mock() as r, mock.patch.object(update_notice, "_latest", None):
+            r.get("https://api.test.other.test/x").mock(
+                return_value=httpx.Response(200, json={}, headers={HEADER: "9.0.0"})
+            )
+            await base._request("GET", ".other.test/x")  # a path that leaves the API's host
+            assert update_notice.line("1.2.0") is None
+    finally:
+        await base._client.aclose()

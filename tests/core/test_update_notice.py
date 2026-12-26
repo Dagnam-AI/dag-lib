@@ -48,7 +48,7 @@ def _emit(stamp: Path, stream: io.StringIO | None = None, now: float = NOW) -> s
 
 def test_an_older_installed_version_gets_one_line_on_stderr(tmp_path: Path) -> None:
     update_notice.note(NEWER)
-    stamp = tmp_path / "home" / "update-notice"
+    stamp = tmp_path / "update-notice"
     assert _emit(stamp) == LINE
     assert stamp.exists()
 
@@ -122,8 +122,7 @@ def test_a_stamp_from_the_future_does_not_silence_the_notice(tmp_path: Path) -> 
 
 def test_an_unwritable_stamp_never_fails_the_command(tmp_path: Path) -> None:
     update_notice.note(NEWER)
-    (tmp_path / "file").write_text("")
-    stamp = tmp_path / "file" / "stamp"  # its parent is a file, so it can never be written
+    stamp = tmp_path / "missing" / "stamp"  # nothing makes this folder, so it is never written
     assert _emit(stamp) == LINE
     assert _emit(stamp) == LINE
 
@@ -147,3 +146,20 @@ def test_importing_and_calling_the_package_prints_nothing(
     captured = capsys.readouterr()
     assert (captured.out, captured.err) == ("", "")
     assert not list(isolated_home.rglob("update-notice"))
+
+
+def test_no_stderr_at_all_writes_nowhere(tmp_path: Path, capsys: StrCapture) -> None:
+    update_notice.note(NEWER)
+    assert update_notice.emit(None, now=NOW, stamp=tmp_path / "stamp") is False
+    assert capsys.readouterr().out == ""
+
+
+def test_a_settings_folder_that_is_refused_gets_no_stamp(tmp_path: Path) -> None:
+    update_notice.note(NEWER)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    linked = tmp_path / "linked"
+    linked.symlink_to(elsewhere, target_is_directory=True)
+    with mock.patch("dagnam._core.config.CONFIG_DIR", linked):
+        assert _emit(linked / "stamp") == LINE
+    assert not list(elsewhere.iterdir())

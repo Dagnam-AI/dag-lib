@@ -155,7 +155,8 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
                     0,
                     f"Connection failed: {detail}",
                 ) from None
-            update_notice.note(resp.headers)
+            if url.startswith(self.api_url + "/"):  # redirects are never followed here
+                update_notice.note(resp.headers)
             return resp
 
         unanswered = False  # an attempt so far may have been carried out

@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import re
+import sys
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -200,11 +201,14 @@ class TestUpdateNotice:
         capsys: StrCapture,
         headers: dict[str, str],
         status: int = 200,
+        *,
+        stderr_open: bool = True,
     ) -> tuple[int, str, str]:
         monkeypatch.setenv("DAGNAM_API_KEY", "made-up-key")
         monkeypatch.setenv("DAGNAM_API_URL", "https://api.test")
         stderr = _Terminal()
-        monkeypatch.setattr("sys.stderr", stderr)
+        # Python leaves ``sys.stderr`` as ``None`` when descriptor 2 is closed (``2>&-``).
+        monkeypatch.setattr("sys.stderr", stderr if stderr_open else None)
         with (
             mock.patch.object(update_notice, "_latest", None),
             mock.patch.object(update_notice, "installed_version", return_value="1.2.0"),
@@ -232,3 +236,25 @@ class TestUpdateNotice:
         code, _, err = self._usage(monkeypatch, capsys, {HEADER: "1.3.0"}, status=403)
         assert code == 1
         assert err.rstrip("\n").splitlines()[-1].startswith("A newer dagnam is available")
+
+    def test_no_stderr_leaves_the_command_as_it_was(
+        self, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+    ) -> None:
+        plain = self._usage(monkeypatch, capsys, {}, stderr_open=False)
+        noticed = self._usage(monkeypatch, capsys, {HEADER: "1.3.0"}, stderr_open=False)
+        assert noticed == plain
+        assert noticed[0] == 0
+
+    def test_a_command_that_exits_by_itself_still_says_it(
+        self, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+    ) -> None:
+        def leave(_args: object) -> None:
+            update_notice.note({HEADER: "1.3.0"})
+            sys.exit(3)
+
+        monkeypatch.setattr("dagnam.cli.account.cmd_usage", leave)
+        with pytest.raises(SystemExit) as left:
+            self._usage(monkeypatch, capsys, {})
+        assert left.value.code == 3
+        assert isinstance(sys.stderr, _Terminal)
+        assert sys.stderr.getvalue().startswith("A newer dagnam is available: 1.3.0 ")

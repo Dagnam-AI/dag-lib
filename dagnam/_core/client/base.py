@@ -177,7 +177,8 @@ class BaseDagnamClient(StreamMixin):
                         0,
                         f"Request failed: {detail}",
                     ) from None
-                update_notice.note(resp.headers)
+                if str(resp.url).startswith(self.api_url + "/"):  # not after a redirect away
+                    update_notice.note(resp.headers)
                 return resp
 
             def _once() -> requests.Response:
