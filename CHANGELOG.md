@@ -14,6 +14,9 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 ### Added
 
+- The `dagnam` command says, in one line on standard error, when a newer version exists: only on
+  a terminal and at most once a day. Set `DAGNAM_NO_UPDATE_NOTICE` to turn it off. Using
+  `dagnam` from Python prints nothing.
 - `dagnam login --device` signs in where no browser can open (SSH, hosted notebooks): it prints
   an address and a code to type in a browser on any computer.
 - `dagnam login` (browser and `--device`) sends the computer's name as the device name, shown
