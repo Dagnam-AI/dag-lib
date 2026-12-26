@@ -945,8 +945,9 @@ code 2 and is **fail-open**, so it can never wedge the agent.
 
 The hook asks before these, as CLI commands and as SDK calls:
 
-- **Spends:** creating, resuming, restarting or restoring a training job, fine-tuning,
-  evaluating, deploying, a new deployment revision, resuming a deployment or keeping it warm,
+- **Spends:** creating, resuming, restarting or restoring a training job, fine-tuning, evaluating,
+  deploying, a new deployment revision, changing or removing a deployment's credit limit (any
+  deployment update that is not plainly a rename), resuming a deployment or keeping it warm,
   attaching, detaching or deleting a serving pool, switching a deployment to or from shared
   serving, batch and streaming inference, and a workload audit.
 - **Destroys:** deleting or cancelling anything, rotating a deployment key, revoking a

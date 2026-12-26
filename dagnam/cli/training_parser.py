@@ -101,6 +101,9 @@ def register_training(subparsers: SubParsersAction) -> None:
                 "refused if the price changed.",
             )
             parser.add_argument("--confirm-resource-warning", action="store_true", default=None)
+            parser.add_argument(
+                "--max-credits", type=int, help="Most this run may be charged, in Usage Credits."
+            )
         else:
             add_collection_output_args(parser)
         if name == "options":

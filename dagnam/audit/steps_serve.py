@@ -21,7 +21,7 @@ from typing import Any
 from dagnam_contracts.audit.verdict import UNRELIABLE_ERROR_SHARE
 from dagnam_contracts.prompts import parse_chat_prompt
 
-from dagnam._core.client.deployments import create_may_stand
+from dagnam._core.client.deployment_notes import create_may_stand
 from dagnam._core.exceptions import (
     APIError,
     DagnamError,

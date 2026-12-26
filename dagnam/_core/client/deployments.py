@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 
-from dagnam._core._resume import IN_PROGRESS_TEXT, created_body
+from dagnam._core._resume import created_body
 from dagnam._core.client.base import DEFAULT_TIMEOUT, BaseDagnamClient
 from dagnam._core.client.base_download import ALLOW_REDIRECTS
 from dagnam._core.client.common import (
@@ -19,6 +19,11 @@ from dagnam._core.client.common import (
     raise_for_generic,
     requests_query_params,
     response_json_object,
+)
+from dagnam._core.client.deployment_notes import (
+    note_unconfirmed_rotation,
+    note_unconfirmed_switch,
+    unanswered_create,
 )
 from dagnam._core.exceptions import APIError, DagnamError
 from dagnam._core.exceptions_platform import DeploymentKeyError
@@ -44,6 +49,7 @@ def version_body(
     rate_id: str | None,
     context_window: int | None,
     kv_cache: str | None = None,
+    max_credits: int | None = None,
 ) -> JsonObject:
     """The body of ``POST /v2/deployments/from-model-version``; unset members are left out."""
     body: JsonObject = {
@@ -61,6 +67,8 @@ def version_body(
         body["context_window"] = context_window
     if kv_cache is not None:
         body["kv_cache"] = kv_cache
+    if max_credits is not None:
+        body["max_credits"] = max_credits
     return body
 
 
@@ -86,42 +94,6 @@ def key_was_redacted(created: JsonObject, replayed: str | None) -> bool:
     return created.get("api_key") is None and (
         replayed == "true" or created.get("secret_redacted") is True
     )
-
-
-def create_may_stand(exc: APIError) -> bool:
-    """Whether a create's error leaves open that the deployment exists.
-
-    Only a refusal closes it, and "a request with this key is in progress" is not one. A refusal
-    of a later send says nothing about an earlier one that had no answer.
-    """
-    in_progress = exc.code == "idempotency_in_progress" or exc.message == IN_PROGRESS_TEXT
-    return exc.after_unanswered or in_progress or not 400 <= exc.status_code < 500
-
-
-def unanswered_create(exc: APIError, key: str, made: str = "deployment") -> APIError:
-    """``exc`` from a create with no usable answer, naming the key that replays it."""
-    if not create_may_stand(exc):
-        return exc  # the platform refused it: nothing was made
-    error = APIError(
-        exc.status_code,
-        f"{exc.message} The {made} may have been created: run the same command again with"
-        f" idempotency key {key} to get it instead of making a second one.",
-        code=exc.code,
-        request_id=exc.request_id,
-    )
-    error.after_unanswered = exc.after_unanswered  # a caller reads it to keep its record
-    return error
-
-
-def note_unconfirmed_switch(exc: DagnamError, deployment_id: str) -> None:
-    """Note on ``exc`` that a switch to or from shared serving may have been made, when it may."""
-    stands = create_may_stand(exc) if isinstance(exc, APIError) else exc.after_unanswered
-    if stands:
-        exc.add_note(
-            "The switch may have been made. Before trying again, read serving_mode,"
-            " serving_switching and serving_leaving of the deployment"
-            f" (dagnam deployments get {deployment_id})."
-        )
 
 
 class DeploymentsClientMixin(BaseDagnamClient):
@@ -207,6 +179,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
         rate_id: str | None = None,
         context_window: int | None = None,
         kv_cache: str | None = None,
+        max_credits: int | None = None,
         idempotency_key: str | None = None,
     ) -> JsonObject:
         """Deploy a registry model version. ``POST /v2/deployments/from-model-version``.
@@ -217,7 +190,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
         deployment ends the replay: the same key and body then make a new, billable
         one. A replay carries no key, so one is re-issued through
         :meth:`rotate_deployment_key`, which
-        revokes the earlier one: a caller who replays with its own
+        leaves the earlier one working for 24 hours only: a caller who replays with its own
         ``idempotency_key`` must store the new key.
         """
         key = idempotency_key or str(uuid.uuid4())
@@ -235,6 +208,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
                     rate_id=rate_id,
                     context_window=context_window,
                     kv_cache=kv_cache,
+                    max_credits=max_credits,
                 ),
                 timeout=DEFAULT_TIMEOUT,
                 allow_redirects=ALLOW_REDIRECTS,
@@ -256,15 +230,25 @@ class DeploymentsClientMixin(BaseDagnamClient):
                 raise DeploymentKeyError(str(created["id"]), exc) from exc
         return created
 
-    def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
+    def rotate_deployment_key(
+        self, deployment_id: str, *, revoke_previous: bool = False
+    ) -> JsonObject:
         """Replace the deployment's key. ``POST /v2/deployments/{id}/rotate-key``.
 
-        Returns ``{key_prefix, api_key}``; the new key is shown only here and
-        the previous one stops working at once.
+        Returns ``{key_prefix, api_key}``; the new key is shown only here. The
+        previous one keeps working for 24 hours, unless ``revoke_previous`` (a leaked key), which
+        ends it at once. Only one previous key is kept: a second rotation ends the one before.
         """
-        return self._deployment_object(
-            "POST", deployment_path(deployment_id, "/rotate-key"), deployment_id=deployment_id
-        )
+        try:
+            return self._deployment_object(
+                "POST",
+                deployment_path(deployment_id, "/rotate-key"),
+                deployment_id=deployment_id,
+                json_body={"revoke_previous": True} if revoke_previous else None,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_rotation(exc, deployment_id)
+            raise
 
     def list_deployment_platforms(self) -> JsonObject:
         """The serving platforms. ``GET /v2/deployment-platforms``."""

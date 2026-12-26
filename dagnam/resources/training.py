@@ -108,6 +108,7 @@ def create_training_job(
     execution_mode: str | None = None,
     audit_id: str | None = None,
     init_from_version_id: str | UUID | None = None,
+    max_credits: int | None = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
@@ -117,7 +118,7 @@ def create_training_job(
     ``init_from_version_id`` starts a platform PyTorch run from the weights of a registry version
     whose design has the same parameters (see :func:`save_model`).
     A platform run ends with a priced pass over the test split; ``final_evaluation=False`` turns it
-    off.
+    off. ``max_credits`` is the most a platform run may be charged; left out, there is no limit.
     """
     resolved = resolve_client(client, api_key, api_url)
 
@@ -147,6 +148,7 @@ def create_training_job(
         "execution_mode": execution_mode,
         "audit_id": audit_id,
         "confirm_resource_warning": confirm_resource_warning,
+        "max_credits": max_credits,
     }
     if max_duration_seconds is not None:
         payload["max_duration_seconds"] = max_duration_seconds

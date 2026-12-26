@@ -285,3 +285,11 @@ def test_create_with_no_gpu_flag_sends_no_compute_member() -> None:
         "project_id": "p",
         "framework": "pytorch",
     }
+
+
+def test_max_credits_is_sent_only_when_given() -> None:
+    client = MagicMock(spec=DagnamClient)
+    create_training_job("p1", client=client)
+    assert "max_credits" not in client.create_training_job.call_args.args[0]
+    create_training_job("p1", max_credits=500, client=client)
+    assert client.create_training_job.call_args.args[0]["max_credits"] == 500

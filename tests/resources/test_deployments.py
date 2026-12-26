@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -139,3 +140,42 @@ def test_a_revision_sends_the_idle_window_and_kv_cache_only_when_named() -> None
         "model_version_id": "mv",
         "capacity_mode": "serverless",
     }
+
+
+def test_a_create_passes_the_credit_cap() -> None:
+    client = _client()
+    deployments.deploy_model_version("mv", name="n", project_id="p", client=client)
+    assert client.deploy_model_version.call_args.kwargs["max_credits"] is None
+    deployments.deploy_model_version("mv", name="n", project_id="p", max_credits=9, client=client)
+    assert client.deploy_model_version.call_args.kwargs["max_credits"] == 9
+
+
+@pytest.mark.parametrize(
+    ("given", "body"),
+    [
+        ({"name": "n"}, {"name": "n"}),
+        ({"max_credits": 9}, {"max_credits": 9}),
+        ({"clear_max_credits": True}, {"max_credits": None}),
+        ({"name": "n", "max_credits": 9}, {"name": "n", "max_credits": 9}),
+    ],
+)
+def test_update_sends_only_what_was_given(given: dict[str, Any], body: dict[str, object]) -> None:
+    client = _client()
+    deployments.update("d1", **given, client=client)
+    client.update_deployment.assert_called_once_with("d1", body)
+
+
+@pytest.mark.parametrize("given", [{}, {"max_credits": 9, "clear_max_credits": True}])
+def test_update_refuses_nothing_to_change_and_a_cap_both_ways(given: dict[str, Any]) -> None:
+    client = _client()
+    with pytest.raises(ValueError, match=r"name|max_credits"):
+        deployments.update("d1", **given, client=client)
+    client.update_deployment.assert_not_called()
+
+
+def test_rotate_key_keeps_the_old_key_unless_told_to_end_it() -> None:
+    client = _client()
+    deployments.rotate_key("d1", client=client)
+    client.rotate_deployment_key.assert_called_with("d1", revoke_previous=False)
+    deployments.rotate_key("d1", revoke_previous=True, client=client)
+    client.rotate_deployment_key.assert_called_with("d1", revoke_previous=True)

@@ -195,10 +195,16 @@ def test_dataset_versions_apierror_exits(
     assert "boom" in err
 
 
+def _no_roles_version(monkeypatch: PytestMonkeyPatch) -> None:
+    """``dataset info`` reads the dataset too, for the roles version."""
+    monkeypatch.setattr("dagnam._core.client.DagnamClient.get_dataset", lambda _self, _id: {})
+
+
 def test_dataset_info(
     run_cli: CliRunner, capsys: StrCapture, monkeypatch: PytestMonkeyPatch
 ) -> None:
     monkeypatch.setenv("DAGNAM_API_KEY", "k")
+    _no_roles_version(monkeypatch)
     with mock.patch(
         "dagnam._core.client.DagnamClient.get_dataset_meta",
         return_value={
@@ -218,6 +224,7 @@ def test_dataset_info_redacts_signed_download_url_by_default(
     run_cli: CliRunner, capsys: StrCapture, monkeypatch: PytestMonkeyPatch
 ) -> None:
     monkeypatch.setenv("DAGNAM_API_KEY", "k")
+    _no_roles_version(monkeypatch)
     with mock.patch(
         "dagnam._core.client.DagnamClient.get_dataset_meta",
         return_value={
@@ -238,6 +245,7 @@ def test_dataset_info_apierror_exits(
     monkeypatch.setenv("DAGNAM_API_KEY", "k")
     from dagnam._core.exceptions import APIError
 
+    _no_roles_version(monkeypatch)
     with mock.patch(
         "dagnam._core.client.DagnamClient.get_dataset_meta",
         side_effect=APIError(500, "boom"),
@@ -298,6 +306,7 @@ def test_dataset_info_writes_output_file(
 ) -> None:
     monkeypatch.setenv("DAGNAM_API_KEY", "k")
     output = tmp_path / "ds.json"
+    _no_roles_version(monkeypatch)
     with mock.patch(
         "dagnam._core.client.DagnamClient.get_dataset_meta",
         return_value={"id": "ds-1", "name": "Iris"},
@@ -310,6 +319,7 @@ def test_dataset_info_json_mode(
     run_cli: CliRunner, capsys: StrCapture, monkeypatch: PytestMonkeyPatch
 ) -> None:
     monkeypatch.setenv("DAGNAM_API_KEY", "k")
+    _no_roles_version(monkeypatch)
     with mock.patch(
         "dagnam._core.client.DagnamClient.get_dataset_meta",
         return_value={"id": "ds-1", "name": "Iris"},

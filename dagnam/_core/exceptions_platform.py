@@ -1,4 +1,4 @@
-"""Errors the platform raises about the version it speaks and the price or compute it refuses."""
+"""Errors the platform raises about its version, a price or compute it refuses, or a stale save."""
 
 from dagnam._core.exceptions import APIError, DagnamError, PermissionDeniedError
 from dagnam._types import JsonObject
@@ -78,6 +78,18 @@ class PriceChangedError(APIError):
         self.tokens_out = tokens_out
         self.wake_fee_credits_max = wake_fee_credits_max
         super().__init__(409, message, code="price_changed", request_id=request_id)
+
+
+class RolesChangedError(APIError):
+    """The column roles were saved since they were read (``409 roles_changed``); nothing was saved.
+
+    ``current`` holds the roles as they are now (``column_roles``, ``roles_version``, ...). Look at
+    them, then save again.
+    """
+
+    def __init__(self, message: str, *, current: JsonObject, request_id: str | None = None) -> None:
+        self.current = current
+        super().__init__(409, message, code="roles_changed", request_id=request_id)
 
 
 class ComputeNotSelectableError(APIError):

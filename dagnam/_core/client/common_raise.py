@@ -39,6 +39,7 @@ from dagnam._core.exceptions_platform import (
     ComputeNotSelectableError,
     LicenseAcceptanceRequiredError,
     PriceChangedError,
+    RolesChangedError,
 )
 from dagnam._types import JsonObject
 
@@ -246,6 +247,13 @@ def _by_code(
             wake_fee_credits_max=_whole(source, "wake_fee_credits_max"),
             request_id=rid,
         )
+    if code == "roles_changed":
+        current = source.get("current")
+        return RolesChangedError(
+            text, current=current if isinstance(current, dict) else {}, request_id=rid
+        )
+    if code == "answer_too_large":  # a 413 about the model's answer, not an upload or a plan
+        return APIError(status, text, code=code, request_id=rid)
     if code == "teardown_in_progress":
         return TeardownInProgressError(409, text, code=code, request_id=rid)
     if code in _UPLOAD_CODES:

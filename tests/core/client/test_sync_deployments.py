@@ -9,7 +9,8 @@ import requests as requests_lib
 
 from dagnam._core._resume import IN_PROGRESS_TEXT
 from dagnam._core.client import DagnamClient
-from dagnam._core.client.deployments import create_may_stand, key_was_redacted
+from dagnam._core.client.deployment_notes import create_may_stand
+from dagnam._core.client.deployments import key_was_redacted
 from dagnam._core.exceptions import (
     APIError,
     DeploymentNotFoundError,

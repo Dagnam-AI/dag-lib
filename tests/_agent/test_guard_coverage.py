@@ -37,6 +37,7 @@ GUARDED_CLI = {
     "deployments pool delete": "",
     "deployments pool detach": "",
     "deployments resume": "",
+    "deployments rotate-key": "",
     "deployments shared": "",
     "deployments warm": "--on",
     "evaluate": "--scorer accuracy@1",
@@ -93,6 +94,7 @@ FREE_CLI = """
 # Reading is free, whatever the surface.
 READ_PREFIXES = ("get_", "list_", "download_")
 GUARDED_SDK = """
+    client.update_deployment deployments.update
     client.accept_hub_license client.accept_recorded_license client.add_hub_model_review
     client.bulk_delete_projects client.bulk_delete_training_jobs client.cancel_audit
     client.cancel_training_job client.create_deployment_revision client.create_evaluation
@@ -117,7 +119,7 @@ GUARDED_SDK = """
 
     datasets.delete_dataset
     deployments.create_revision deployments.delete deployments.deploy_model_version
-    deployments.predict_stream deployments.resume deployments.set_warm
+    deployments.predict_stream deployments.resume deployments.rotate_key deployments.set_warm
     deployments.attach_pool deployments.delete_pool deployments.detach_pool
     deployments.share deployments.unshare
     deployment_pools.attach_pool deployment_pools.delete_pool deployment_pools.detach_pool
@@ -158,7 +160,7 @@ FREE_SDK = """
     client.schema client.serving_compute_options client.split_by_ratio client.star_hub_model
     client.start_dataset_operation client.stream_training_events client.training_compute_options
     client.unlink_dataset client.unstar_hub_model client.update_dataset
-    client.update_dataset_roles client.update_deployment client.update_hub_model
+    client.update_dataset_roles client.update_hub_model
     client.update_model_entry client.update_project client.upload_audit_scan
     client.upload_dataset client.upload_dataset_from_url client.upload_model_artifact
     client.upload_model_file client.upload_project_thumbnail client.upload_run_artifact
@@ -195,7 +197,7 @@ FREE_SDK = """
     datasets.upload datasets.upload_from_url
     deployments.compute_options deployments.get deployments.health deployments.list deployments.logs
     deployments.metrics
-    deployments.pause deployments.platforms deployments.revisions deployments.update
+    deployments.pause deployments.platforms deployments.revisions
     foundation.compute_options foundation.evaluation_compute_options
     hub.add_file_from_training hub.categories hub.derivatives hub.download hub.drafts
     hub.featured hub.get hub.licenses hub.search hub.star hub.starred hub.trending hub.unstar
