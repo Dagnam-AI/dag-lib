@@ -20,6 +20,10 @@ from dagnam._agent import guardhook
         "python -c \"import dagnam; c.update_deployment('d1', body)\"",
         "python -c \"import dagnam; c.update_deployment('d1', {'name': 'x', **extra})\"",
         'python -c "import dagnam; map(dagnam.deployments.update, ids)"',
+        # a name that reads as the end of the call once the quotes are gone
+        "python -c \"import dagnam; dagnam.deployments.update('d1', name='a)', max_credits=5)\"",
+        "python -c \"import dagnam; dagnam.deployments.update('d1', name='a);', **kw)\"",
+        "python -c \"from dagnam import deployments as d; d.update('d1', name='a)', **kw)\"",
         # under another name
         "python -c \"from dagnam import deployments as d; d.update('d1', clear_max_credits=True)\"",
         "python -c \"import dagnam.resources.deployments as d; d.update('d1', max_credits=5)\"",
@@ -43,6 +47,8 @@ def test_changing_a_credit_limit_needs_a_yes(command: str) -> None:
         "python -c \"import dagnam; c.update_deployment('d1', {'name': 'My app'})\"",
         "python -c \"from dagnam import deployments as d; d.update('d1', name='x')\"",
         'python -c "from dagnam import deployments as d; d.list()"',
+        'python -c \'import dagnam; dagnam.deployments.update("d1", name="x")\'',
+        'python -c "import dagnam; dagnam.deployments.update(\\"d1\\", name=\\"x\\")"',
         "dagnam deployments update d1 --name x; echo $?",
     ],
 )
