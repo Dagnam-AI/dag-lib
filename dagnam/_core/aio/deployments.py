@@ -12,14 +12,17 @@ from dagnam._core.client.common import (
     raise_for_generic,
     response_json_object,
 )
+from dagnam._core.client.deployment_notes import (
+    note_unconfirmed_rotation,
+    note_unconfirmed_switch,
+    unanswered_create,
+)
 from dagnam._core.client.deployments import (
     deployment_path,
     given,
     key_was_redacted,
-    note_unconfirmed_switch,
     pool_path,
     shared_body,
-    unanswered_create,
     version_body,
 )
 from dagnam._core.exceptions import APIError, DagnamError
@@ -144,12 +147,16 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
     async def rotate_deployment_key(
         self, deployment_id: str, *, revoke_previous: bool = False
     ) -> JsonObject:
-        return await self._deployment_object(
-            "POST",
-            deployment_path(deployment_id, "/rotate-key"),
-            deployment_id=deployment_id,
-            json_body={"revoke_previous": True} if revoke_previous else None,
-        )
+        try:
+            return await self._deployment_object(
+                "POST",
+                deployment_path(deployment_id, "/rotate-key"),
+                deployment_id=deployment_id,
+                json_body={"revoke_previous": True} if revoke_previous else None,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_rotation(exc, deployment_id)
+            raise
 
     async def list_deployment_platforms(self) -> JsonObject:
         return await self._deployment_object("GET", "/v2/deployment-platforms")

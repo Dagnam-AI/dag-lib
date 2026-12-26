@@ -120,13 +120,13 @@ async def test_roles_save_sends_the_version_it_read_or_was_given(
     assert [json.loads(c.request.content)["roles_version"] for c in save.calls] == [4, 0]
 
 
-async def test_roles_save_sends_no_version_when_the_read_names_none(
+async def test_roles_save_sends_zero_when_the_read_names_no_version(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     mock.get(DATASET).mock(return_value=httpx.Response(200, json={"id": "ds-1"}))
     save = mock.patch(ROLES).mock(return_value=httpx.Response(200, json={}))
     await client.update_dataset_roles("ds-1", {"a": "target"})
-    assert "roles_version" not in json.loads(save.calls[0].request.content)
+    assert json.loads(save.calls[0].request.content)["roles_version"] == 0
 
 
 async def test_a_stale_roles_save_raises_with_the_current_roles(

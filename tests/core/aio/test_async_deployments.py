@@ -327,3 +327,14 @@ async def test_async_rotation_sends_a_body_only_to_end_the_old_key(
     await client.rotate_deployment_key("d1", revoke_previous=True)
     assert rotate.calls[0].request.content == b""
     assert json.loads(rotate.calls[1].request.content) == {"revoke_previous": True}
+
+
+async def test_async_unanswered_rotation_says_the_key_may_have_been_replaced(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    client._async_sleep = _no_sleep
+    route = mock.post(f"{BASE}/d1/rotate-key").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError) as said:
+        await client.rotate_deployment_key("d1")
+    assert route.call_count == 1
+    assert "The key may already have been replaced" in " ".join(said.value.__notes__)

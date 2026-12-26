@@ -14,7 +14,7 @@ import math
 from pathlib import Path
 
 from dagnam._core._retry import parse_retry_after
-from dagnam._core.client.deployments import create_may_stand
+from dagnam._core.client.deployment_notes import create_may_stand
 from dagnam._core.exceptions import (
     APIError,
     AuthError,

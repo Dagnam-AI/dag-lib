@@ -34,10 +34,14 @@ def roles_changed_report(exc: BaseException) -> ErrorReport:
     roles = refused.current.get("column_roles")
     if isinstance(roles, dict) and roles:
         fields.append(("Current roles", ", ".join(f"{key}={roles[key]}" for key in roles)))
+    again = "run the command again"
+    version = refused.current.get("roles_version")
+    if isinstance(version, int):
+        again += f" (--roles-version {version})"
     return ErrorReport(
         title="the column roles changed",
         fields=fields,
-        tries=[("", "Check the current roles, then run the command again.")],
+        tries=[("", f"Check the current roles, then {again}.")],
     )
 
 

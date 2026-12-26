@@ -46,15 +46,24 @@ _CLI_VERBS = {
     "inference": "batch|stream",  # a single ``run`` is free
     "agent": "uninstall",  # removes this guard with the skill
 }
+# A deployment update that is plainly a rename, the only one that asks nothing.
+_NAME_ONLY = (
+    r"\s*\(\s*[\w.-]+\s*,\s*"
+    r"(?:name\s*=\s*[\w .-]*|\{\s*name\s*:\s*[\w .-]*\})\s*\)"
+)
 # Costly only with a flag. The flag may come anywhere later: a separator before it may be part
 # of an argument, which the hook cannot tell, so it counts. Looking ahead consumes nothing, so a
 # free ``evaluate`` or ``warm`` never swallows the command after it.
 _CLI_FLAGS = (
     r"\bevaluate\b(?=.*?--scorer)",  # without --scorer the command only lists what applies
     rf"\bdeployments?{_GAP}warm\b(?=.*?--on\b)",  # --off stops the charge
-    # raising or removing a deployment's credit limit widens what it may spend; a rename is free
-    rf"\bdeployments?{_GAP}update\b(?=.*?--(?:no-)?max-credits\b)",
-    r"\b(?:update_deployment|deployments\s*\.\s*update)\b(?=.*?max_credits)",
+    # A deployment update can raise or remove its credit limit, so anything not plainly a rename
+    # asks: a limit flag, arguments the text does not show, a body or kwargs built first.
+    rf"\bdeployments?{_GAP}update\b(?=.*?--(?:no-)?max-credits\b|[^;&|\n]*?[$`])",
+    r"\b(?:update_deployment|deployments\s*\.\s*update)\b(?!" + _NAME_ONLY + ")",
+    r"\bdeployments\s+as\s+(?P<alias>\w+)\b(?=.*?\b(?P=alias)\s*\.\s*update\b(?!"
+    + _NAME_ONLY
+    + "))",
 )
 # Arguments that are costly on any command: after a guarded one they are part of it.
 _MODIFIERS = (
@@ -65,7 +74,7 @@ _MODIFIERS = (
 # SDK: a call through a resource module.
 _SDK_MODULE_CALLS = (
     r"(?:foundation|evaluations)\s*\.\s*(?:evaluate|submit)\b",  # called or only passed on
-    r"deployments?\s*\.\s*(?:create|delete|rotate_key)",
+    r"deployments?\s*\.\s*(?:create|delete)",
     r"training\s*\.\s*(?:create|delete)",
     # ``resume`` and ``restart`` are plain words, so passed on they need the module in front
     r"(?:dagnam|training|deployments?)\s*\.\s*(?:resume|restart)\b",
@@ -85,6 +94,7 @@ _SDK_NAMES = (
     "create_training_job|create_deployment|deploy_model_version|create_foundation_run",
     "create_evaluation|restart_training_job|resume_training_job|restore_from_checkpoint",
     "resume_deployment|set_deployment_warm|set_warm|run_audit|replay_holdout",
+    r"rotate_key\b",  # by its bare name, so an aliased module counts too
     r"(?:resume|restart)\s*\(|restore_checkpoint\b",
     # ``from dagnam import restart as again``: looked ahead at, so it swallows no other name
     r"dagnam\s+import\s+(?=(?:\([\w\s,]*?|[\w, \t]*?)\b(?:resume|restart)\b)",

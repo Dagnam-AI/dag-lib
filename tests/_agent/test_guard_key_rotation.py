@@ -14,6 +14,7 @@ from dagnam._agent import guardhook
         "dagnam deployments rotate-key d1 --revoke-previous",
         "python -c \"import dagnam; dagnam.deployments.rotate_key('d1', revoke_previous=True)\"",
         'python -c "import dagnam; c.rotate_deployment_key(d)"',
+        "python -c \"from dagnam import deployments as d; d.rotate_key('d1', revoke_previous=True)\"",
     ],
 )
 def test_replacing_a_key_needs_a_yes(command: str) -> None:

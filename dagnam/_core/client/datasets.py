@@ -144,13 +144,13 @@ class DatasetsClientMixin(DatasetOperationsMixin, DatasetUploadMixin):
             raise ValueError("at most 2000 column roles are allowed")
         version: JsonValue = roles_version
         if version is None:
-            version = self.get_dataset(dataset_id).get("roles_version")
+            # Named only to whoever may save; 0 lets the server answer everyone else 403 or 404.
+            version = self.get_dataset(dataset_id).get("roles_version", 0)
         body: JsonObject = {
             "column_roles": dict[str, JsonValue](column_roles),
             "task_type_hint": task_type_hint,
+            "roles_version": version,
         }
-        if version is not None:
-            body["roles_version"] = version
         return self._dataset(
             "PATCH",
             v2("/datasets/{d}/roles", d=dataset_id),

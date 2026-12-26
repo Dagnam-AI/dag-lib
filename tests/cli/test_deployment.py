@@ -343,10 +343,10 @@ def test_deployments_update_renames(run_cli: CliRunner, capsys: StrCapture) -> N
 @pytest.mark.parametrize(
     "extra", [["--num-instances", "4"], ["--instance-type", "t3.large"], ["--auto-scaling"]]
 )
-def test_deployments_update_takes_only_a_name(
+def test_deployments_update_refuses_what_it_does_not_take(
     run_cli: CliRunner, capsys: StrCapture, extra: list[str]
 ) -> None:
-    # Serving capacity is managed by the platform, so a name is all there is to change.
+    # Serving capacity is managed by the platform, so there is no size to change.
     with mock.patch("dagnam.deployments.update") as m, pytest.raises(SystemExit) as exc_info:
         run_cli(["deployments", "update", "dep-1", *extra])
     assert exc_info.value.code == 2

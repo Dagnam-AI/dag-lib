@@ -359,6 +359,9 @@ def rotate_key(
     The previous key keeps working for 24 hours, so apps can move over. For a leaked key pass
     ``revoke_previous=True``: it, and any older one, stops working at once.
 
+    Only one previous key is kept: a second rotation ends the one before at once. After a lost
+    answer, check ``key_prefix`` before rotating again.
+
     >>> dagnam.deployments.rotate_key("dep_abc123", revoke_previous=True)["api_key"]
     """
     resolved = resolve_client(client, api_key, api_url)

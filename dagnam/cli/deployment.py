@@ -214,7 +214,11 @@ def cmd_deployments_rotate_key(args: argparse.Namespace) -> None:
     rotated = dagnam.deployments.rotate_key(
         args.deployment_id, revoke_previous=args.revoke_previous
     )
-    fate = "no longer works" if args.revoke_previous else "keeps working for 24 hours"
+    fate = (
+        "no longer works"
+        if args.revoke_previous
+        else "keeps working for 24 hours; any older key no longer works"
+    )
     emit_result(
         rotated,
         output=None,
@@ -361,7 +365,7 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     deploy_version.add_argument(
         "--max-credits",
         type=int,
-        help="Most this deployment may be charged, in Usage Credits; it is paused at the limit.",
+        help="Most this deployment may be charged, in Usage Credits; it pauses before passing it.",
     )
     deploy_version.add_argument(
         "--idempotency-key",
@@ -422,8 +426,9 @@ def register_deployments(subparsers: SubParsersAction) -> None:
         "rotate-key",
         help="Replace a deployment's key.",
         description=(
-            "Make a new key and print it once. The previous key keeps working for 24 hours; "
-            "for a leaked key add --revoke-previous."
+            "Make a new key and print it once. The previous key keeps working for 24 hours. "
+            "Only one previous key is kept, so rotating again ends the one before at once. "
+            "For a leaked key add --revoke-previous."
         ),
     )
     rotate.add_argument("deployment_id", help="ID of the deployment.")
@@ -458,7 +463,10 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     dep_update = deployment_sub.add_parser(
         "update",
         help="Rename a deployment or change its credit limit.",
-        description="Rename a deployment, or set or remove the most it may be charged.",
+        description=(
+            "Rename a deployment, or set or remove the most it may be charged. "
+            "A pooled or shared deployment takes no limit."
+        ),
     )
     dep_update.add_argument("deployment_id", help="ID of the deployment.")
     dep_update.add_argument("--name", help="New name.")

@@ -80,11 +80,13 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 ### Changed
 
-- Saving column roles (`update_dataset_roles`, `dagnam dataset roles`) now sends the version it
-  read and stops when someone else saved first: `RolesChangedError`, with the current roles.
-  Left out, `roles_version` is read from the dataset just before the save.
-- A rotated deployment key keeps working for 24 hours. For a leaked key pass
-  `revoke_previous=True` to end it at once.
+- Saving column roles (`update_dataset_roles`, `dagnam dataset roles`) now names the
+  `roles_version` it was made against, and a save made since then refuses it: `RolesChangedError`,
+  with the current roles. To cover what you looked at, pass that version (`roles_version=`,
+  `--roles-version`; `dagnam dataset info` shows it). Left out, it is read just before the save,
+  which catches only a save made in that moment, and the key then needs dataset read access.
+- A rotated deployment key keeps working for 24 hours. Only one previous key is kept, so a second
+  rotation ends the one before at once. For a leaked key pass `revoke_previous=True`.
 - `dagnam training get` says why a run stopped, in the platform's words.
 - An `answer_too_large` refusal is an `APIError` with that code, not a plan limit.
 - **A dataset's own loaders stop on gaps too.** `to_pytorch_loader`, `to_tensorflow_dataset`,

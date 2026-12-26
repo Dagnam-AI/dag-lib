@@ -115,11 +115,13 @@ def test_update_dataset_roles_default_hint_is_null(
 def test_update_dataset_roles_403_system_dataset_raises_apierror(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.get(DATASET, json={"id": "ds-1", "roles_version": 3})
+    # whoever may not save the roles is not told their version
+    rmock.get(DATASET, json={"id": "ds-1"})
     rmock.patch(ROLES, status_code=403, json={"detail": "system dataset"})
     with pytest.raises(APIError) as exc_info:
         client.update_dataset_roles("ds-1", {"a": "target"})
     assert exc_info.value.status_code == 403
+    assert rmock.last_request.json()["roles_version"] == 0
 
 
 def test_update_dataset_roles_422_invalid_role_raises_apierror(
@@ -204,13 +206,13 @@ def test_roles_save_with_a_given_version_reads_nothing(
     assert rmock.last_request.json()["roles_version"] == 0
 
 
-def test_roles_save_sends_no_version_when_the_read_names_none(
+def test_roles_save_sends_zero_when_the_read_names_no_version(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
     rmock.get(DATASET, json={"id": "ds-1"})
     rmock.patch(ROLES, json={})
     client.update_dataset_roles("ds-1", {"a": "target"})
-    assert "roles_version" not in rmock.last_request.json()
+    assert rmock.last_request.json()["roles_version"] == 0
 
 
 def test_a_stale_roles_save_raises_with_the_current_roles(
