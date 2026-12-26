@@ -261,14 +261,20 @@ class DeploymentsClientMixin(BaseDagnamClient):
                 raise DeploymentKeyError(str(created["id"]), exc) from exc
         return created
 
-    def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
+    def rotate_deployment_key(
+        self, deployment_id: str, *, revoke_previous: bool = False
+    ) -> JsonObject:
         """Replace the deployment's key. ``POST /v2/deployments/{id}/rotate-key``.
 
         Returns ``{key_prefix, api_key}``; the new key is shown only here. The
-        previous one keeps working for 24 hours.
+        previous one keeps working for 24 hours, unless ``revoke_previous`` (a leaked key), which
+        ends it, and any older one, at once.
         """
         return self._deployment_object(
-            "POST", deployment_path(deployment_id, "/rotate-key"), deployment_id=deployment_id
+            "POST",
+            deployment_path(deployment_id, "/rotate-key"),
+            deployment_id=deployment_id,
+            json_body={"revoke_previous": True} if revoke_previous else None,
         )
 
     def list_deployment_platforms(self) -> JsonObject:

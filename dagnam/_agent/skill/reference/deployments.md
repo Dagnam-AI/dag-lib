@@ -19,6 +19,7 @@ irreversible; `update` renames, or changes the credit limit.
 - `dagnam deployments shared <deployment_id> --off`: back to a container of its own, billed by GPU time from when it starts; the pool serves it until then. **[guardrail: costly]**
 - `dagnam deployments pause <deployment_id>` / `dagnam deployments resume <deployment_id>`: wait until the platform has done it. Resume is **[guardrail: costly]**.
 - `dagnam deployments update <deployment_id> [--name NAME] [--max-credits N | --no-max-credits]`: rename a deployment, or set or remove the most it may be charged. Changing the limit is **[guardrail: costly]**.
+- `dagnam deployments rotate-key <deployment_id> [--revoke-previous] [--json]`: make a new key and print it once; never echo or log it. The previous key keeps working for 24 hours; `--revoke-previous` (a leaked key) ends it at once, so apps still using it fail. **[guardrail: costly]**
 - `dagnam deployments delete <deployment_id>`: **[guardrail: irreversible]**.
 - `dagnam deployments warm <deployment_id> (--on | --off)`: `--on` keeps one container running; it costs for as long as it is on, so confirm with the user first. 409 if the deployment is not serving yet, 404 if it is not the user's.
 - `dagnam deployments logs <deployment_id> [--level] [--search] [--limit 100] [--cursor C | --all]`.

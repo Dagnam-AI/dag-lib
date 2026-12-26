@@ -37,6 +37,7 @@ GUARDED_CLI = {
     "deployments pool delete": "",
     "deployments pool detach": "",
     "deployments resume": "",
+    "deployments rotate-key": "",
     "deployments shared": "",
     "deployments warm": "--on",
     "evaluate": "--scorer accuracy@1",
@@ -117,7 +118,7 @@ GUARDED_SDK = """
 
     datasets.delete_dataset
     deployments.create_revision deployments.delete deployments.deploy_model_version
-    deployments.predict_stream deployments.resume deployments.set_warm
+    deployments.predict_stream deployments.resume deployments.rotate_key deployments.set_warm
     deployments.attach_pool deployments.delete_pool deployments.detach_pool
     deployments.share deployments.unshare
     deployment_pools.attach_pool deployment_pools.delete_pool deployment_pools.detach_pool

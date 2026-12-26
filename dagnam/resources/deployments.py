@@ -346,6 +346,27 @@ def update(
     return resolved.update_deployment(_stringify_id(deployment_id), payload)
 
 
+def rotate_key(
+    deployment_id: str,
+    *,
+    revoke_previous: bool = False,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """Replace a deployment's key; the result carries the new ``api_key`` exactly once.
+
+    The previous key keeps working for 24 hours, so apps can move over. For a leaked key pass
+    ``revoke_previous=True``: it, and any older one, stops working at once.
+
+    >>> dagnam.deployments.rotate_key("dep_abc123", revoke_previous=True)["api_key"]
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.rotate_deployment_key(
+        _stringify_id(deployment_id), revoke_previous=revoke_previous
+    )
+
+
 def set_warm(
     deployment_id: str,
     warm: bool,
@@ -450,6 +471,7 @@ __all__ = [
     "predict_stream",
     "resume",
     "revisions",
+    "rotate_key",
     "set_warm",
     "share",
     "unshare",

@@ -14,6 +14,8 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 
 ### Added
 
+- `dagnam deployments rotate-key` (`--revoke-previous`), `dagnam.deployments.rotate_key`, and
+  `revoke_previous` on `rotate_deployment_key`.
 - A credit limit for a run or a deployment: `max_credits` on `create_training_job`,
   `deploy_model_version` and `deployments.update` (`clear_max_credits` removes it), and
   `--max-credits` on `training create`, `deployments deploy-version` and `deployments update`
@@ -81,7 +83,8 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 - Saving column roles (`update_dataset_roles`, `dagnam dataset roles`) now sends the version it
   read and stops when someone else saved first: `RolesChangedError`, with the current roles.
   Left out, `roles_version` is read from the dataset just before the save.
-- A rotated deployment key keeps working for 24 hours.
+- A rotated deployment key keeps working for 24 hours. For a leaked key pass
+  `revoke_previous=True` to end it at once.
 - `dagnam training get` says why a run stopped, in the platform's words.
 - An `answer_too_large` refusal is an `APIError` with that code, not a plan limit.
 - **A dataset's own loaders stop on gaps too.** `to_pytorch_loader`, `to_tensorflow_dataset`,

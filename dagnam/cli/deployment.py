@@ -208,6 +208,28 @@ def cmd_deployments_deploy_version(args: argparse.Namespace) -> None:
     print_next_step(f"dagnam deployments revisions {deployment.get('id')}")
 
 
+def cmd_deployments_rotate_key(args: argparse.Namespace) -> None:
+    import dagnam
+
+    rotated = dagnam.deployments.rotate_key(
+        args.deployment_id, revoke_previous=args.revoke_previous
+    )
+    fate = "no longer works" if args.revoke_previous else "keeps working for 24 hours"
+    emit_result(
+        rotated,
+        output=None,
+        json_stdout=args.json,
+        render_human=lambda _result: "\n".join(
+            [
+                f"Deployment {args.deployment_id} has a new key. The previous key {fate}.",
+                "Store the new key now; it will not be shown again:",
+                "",
+                f"  {rotated.get('api_key')}",
+            ]
+        ),
+    )
+
+
 def _finished(operation: LongRunningOperation, deployment_id: str) -> object:
     """The operation's result; a wait that runs out does not mean the change failed."""
     try:
@@ -395,6 +417,23 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     options.add_argument("--json", action="store_true", help="Print raw JSON.")
     options.add_argument("--output", help="Write the raw JSON to this path.")
     options.set_defaults(func=cmd_deployments_options)
+
+    rotate = deployment_sub.add_parser(
+        "rotate-key",
+        help="Replace a deployment's key.",
+        description=(
+            "Make a new key and print it once. The previous key keeps working for 24 hours; "
+            "for a leaked key add --revoke-previous."
+        ),
+    )
+    rotate.add_argument("deployment_id", help="ID of the deployment.")
+    rotate.add_argument(
+        "--revoke-previous",
+        action="store_true",
+        help="End the previous key at once, for a leaked one.",
+    )
+    rotate.add_argument("--json", action="store_true", help="Print raw JSON.")
+    rotate.set_defaults(func=cmd_deployments_rotate_key)
 
     register_harness(deployment_sub)
     register_serving(deployment_sub)

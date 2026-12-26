@@ -141,9 +141,14 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
                 raise DeploymentKeyError(str(created["id"]), exc) from exc
         return created
 
-    async def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
+    async def rotate_deployment_key(
+        self, deployment_id: str, *, revoke_previous: bool = False
+    ) -> JsonObject:
         return await self._deployment_object(
-            "POST", deployment_path(deployment_id, "/rotate-key"), deployment_id=deployment_id
+            "POST",
+            deployment_path(deployment_id, "/rotate-key"),
+            deployment_id=deployment_id,
+            json_body={"revoke_previous": True} if revoke_previous else None,
         )
 
     async def list_deployment_platforms(self) -> JsonObject:

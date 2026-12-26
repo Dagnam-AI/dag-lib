@@ -317,3 +317,13 @@ async def test_async_a_create_names_the_credit_cap_only_when_given(
     bodies = [json.loads(c.request.content) for c in create.calls]
     assert "max_credits" not in bodies[0]
     assert bodies[1]["max_credits"] == 500
+
+
+async def test_async_rotation_sends_a_body_only_to_end_the_old_key(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    rotate = mock.post(f"{BASE}/d1/rotate-key").mock(return_value=httpx.Response(200, json={}))
+    await client.rotate_deployment_key("d1")
+    await client.rotate_deployment_key("d1", revoke_previous=True)
+    assert rotate.calls[0].request.content == b""
+    assert json.loads(rotate.calls[1].request.content) == {"revoke_previous": True}

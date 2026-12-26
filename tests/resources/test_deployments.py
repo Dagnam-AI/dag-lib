@@ -171,3 +171,11 @@ def test_update_refuses_nothing_to_change_and_a_cap_both_ways(given: dict[str, A
     with pytest.raises(ValueError, match=r"name|max_credits"):
         deployments.update("d1", **given, client=client)
     client.update_deployment.assert_not_called()
+
+
+def test_rotate_key_keeps_the_old_key_unless_told_to_end_it() -> None:
+    client = _client()
+    deployments.rotate_key("d1", client=client)
+    client.rotate_deployment_key.assert_called_with("d1", revoke_previous=False)
+    deployments.rotate_key("d1", revoke_previous=True, client=client)
+    client.rotate_deployment_key.assert_called_with("d1", revoke_previous=True)

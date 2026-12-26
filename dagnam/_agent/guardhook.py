@@ -37,7 +37,7 @@ _GAP = r"\s+"
 # CLI: each command group and its verbs that need a yes.
 _CLI_VERBS = {
     "training": "create|delete|cancel|resume|restart|restore",
-    "deployments?": rf"create|delete|deploy-version|resume|shared|pool{_GAP}(?:attach|detach|delete)",
+    "deployments?": rf"create|delete|deploy-version|resume|rotate-key|shared|pool{_GAP}(?:attach|detach|delete)",
     "projects?": rf"delete|bulk-delete|versions{_GAP}delete|shares{_GAP}revoke",
     "dataset": "delete",
     "playground": "delete",
@@ -65,7 +65,7 @@ _MODIFIERS = (
 # SDK: a call through a resource module.
 _SDK_MODULE_CALLS = (
     r"(?:foundation|evaluations)\s*\.\s*(?:evaluate|submit)\b",  # called or only passed on
-    r"deployments?\s*\.\s*(?:create|delete)",
+    r"deployments?\s*\.\s*(?:create|delete|rotate_key)",
     r"training\s*\.\s*(?:create|delete)",
     # ``resume`` and ``restart`` are plain words, so passed on they need the module in front
     r"(?:dagnam|training|deployments?)\s*\.\s*(?:resume|restart)\b",
