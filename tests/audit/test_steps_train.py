@@ -15,7 +15,8 @@ from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import APIError, QuotaExceededError
 from dagnam._types import JsonObject
 from dagnam.audit.candidates import HEAD_TUNE, SFT_SMALL, TRAINING_CREDITS_MAX, CandidateKind
-from dagnam.audit.state import AuditState, StepState
+from dagnam.audit.lost_run import is_lost
+from dagnam.audit.state import AuditState, StepState, load_state
 from dagnam.audit.steps import StepContext, replay_file
 from dagnam.audit.steps_train import (
     credits_spent,
@@ -111,15 +112,16 @@ def test_an_unpublished_runs_create_carries_no_audit_id(
     assert "audit_id" not in platform.submitted[0]
 
 
-def test_a_submit_interrupted_after_the_platform_took_it_is_found_by_the_next_run(
-    make_ctx: Callable[..., StepContext], requests_mock: RequestsMocker
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_submit_interrupted_after_the_platform_took_it_makes_no_second_run(
+    make_ctx: Callable[..., StepContext], requests_mock: RequestsMocker, listed: bool
 ) -> None:
     """Ctrl+C between the platform committing the run and ``state.json`` recording it.
 
-    The real client against the platform's own replay rule: the next ``audit
-    run`` sees no ``run_id`` and submits again. Under a random key that was a
-    second paid run and an orphaned first; the audit's client keys the create
-    by its content, so the second ask is answered with the first run.
+    The real client against the platform's own replay rule. A run the job list shows with this
+    audit's id is taken as that job and nothing is sent again, however long ago it was asked.
+    One it does not show yet is asked again, under the same content key, and the platform
+    replays it.
     """
     started: list[str | None] = []
     cache: dict[str | None, JsonObject] = {}
@@ -133,13 +135,24 @@ def test_a_submit_interrupted_after_the_platform_took_it_is_found_by_the_next_ru
         cache[key] = {"run_id": f"run-{len(started)}", "training_job_id": "job-1"}
         raise KeyboardInterrupt  # committed, cached, and the answer never arrives
 
-    requests_mock.get("https://api.test/api/v1/foundation-catalog", json=BASES)
+    job = {
+        "id": "job-1",
+        "status": "running",
+        "audit_id": "audit-1",
+        "inputs": [{"dataset_version_id": "ds-1-v2"}],
+    }
+    requests_mock.get("https://api.test/v2/audits/audit-1", json={"workloads": []})
+    requests_mock.get("https://api.test/v2/registry/foundation-catalog", json={"items": BASES})
     requests_mock.post(
-        "https://api.test/api/v1/training/foundation-runs", status_code=201, json=submit_route
+        "https://api.test/v2/training/foundation-runs", status_code=201, json=submit_route
+    )
+    requests_mock.get(
+        "https://api.test/v2/training/jobs",
+        json={"items": [job] if listed else [], "next_cursor": None},
     )
     # A replayed answer is read back before it is trusted; the run is still there.
     requests_mock.get(
-        "https://api.test/api/v1/training/foundation-runs/run-1", json={"run_id": "run-1"}
+        "https://api.test/v2/training/foundation-runs/run-1", json={"run_id": "run-1"}
     )
 
     def audit_client() -> DagnamClient:
@@ -149,14 +162,16 @@ def test_a_submit_interrupted_after_the_platform_took_it_is_found_by_the_next_ru
         return client
 
     state = _ready()
+    state.audit_id = "audit-1"
+    ctx = make_ctx(client=audit_client())
     with pytest.raises(KeyboardInterrupt):
-        submit(state, make_ctx(client=audit_client()))
-    assert state.workloads["w1"][CandidateKind.HEAD_TUNE].run_id is None
+        submit(state, ctx)
+    assert is_lost(load_state(ctx.audit_dir).workloads["w1"][CandidateKind.HEAD_TUNE])
 
     ctx = make_ctx(client=audit_client())
     step = ctx.step(submit(state, ctx))
 
-    assert (step.run_id, step.training_job_id) == ("run-1", "job-1")
+    assert (step.run_id, step.training_job_id) == (None if listed else "run-1", "job-1")
     assert len(started) == 1  # one run on the platform, and the state names it
 
 

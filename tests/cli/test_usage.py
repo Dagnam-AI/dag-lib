@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest import mock
+from unittest.mock import patch
 
 from dagnam.cli import account as account_mod
 
@@ -42,7 +43,7 @@ def test_usage_format_helpers_cover_units_and_edge_cases() -> None:
     assert account_mod._remaining_percent("n/a", 10) == "-"
 
 
-def test_usage_table(run_cli: CliRunner, capsys: StrCapture) -> None:
+def test_usage_shows_included_purchased_and_held(run_cli: CliRunner, capsys: StrCapture) -> None:
     snapshot = {
         "plan": {"code": "pro", "display_name": "Pro"},
         "read_only_grace": False,
@@ -54,10 +55,16 @@ def test_usage_table(run_cli: CliRunner, capsys: StrCapture) -> None:
             {"key": "training_minutes", "current": 10, "limit": None},
         ],
     }
-    fake = SimpleNamespace(entitlements=mock.Mock(return_value=snapshot))
+    fake = SimpleNamespace(
+        credits=mock.Mock(return_value={"held": 2, "included": 5, "purchased": 4}),
+        entitlements=mock.Mock(return_value=snapshot),
+    )
     with mock.patch("dagnam.account", fake):
         run_cli(["usage"])
     out = capsys.readouterr().out
+    assert "Included: 5" in out
+    assert "Purchased: 4" in out
+    assert "Held: 2" in out
     assert "Plan: Pro" in out
     assert "Limit type" in out
     assert "Meter" in out
@@ -89,16 +96,25 @@ def test_usage_table(run_cli: CliRunner, capsys: StrCapture) -> None:
 
 def test_usage_json(run_cli: CliRunner, capsys: StrCapture) -> None:
     snapshot = {"plan": {"code": "free"}, "limits": []}
-    fake = SimpleNamespace(entitlements=mock.Mock(return_value=snapshot))
+    fake = SimpleNamespace(
+        credits=mock.Mock(return_value={"held": 2, "included": 5, "purchased": 4}),
+        entitlements=mock.Mock(return_value=snapshot),
+    )
     with mock.patch("dagnam.account", fake):
         run_cli(["usage", "--json"])
-    assert json.loads(capsys.readouterr().out) == snapshot
+    assert json.loads(capsys.readouterr().out) == {
+        **snapshot,
+        "credits": {"held": 2, "included": 5, "purchased": 4},
+    }
 
 
 def test_usage_apierror_exits(run_cli: CliRunner, capsys: StrCapture) -> None:
     from dagnam._core.exceptions import APIError
 
-    fake = SimpleNamespace(entitlements=mock.Mock(side_effect=APIError(500, "boom")))
+    fake = SimpleNamespace(
+        credits=mock.Mock(return_value={"held": 2, "included": 5, "purchased": 4}),
+        entitlements=mock.Mock(side_effect=APIError(500, "boom")),
+    )
     with mock.patch("dagnam.account", fake):
         assert run_cli(["usage"]) == 1
     err = capsys.readouterr().err
@@ -113,7 +129,10 @@ def test_usage_read_only_grace_and_pending_plan(run_cli: CliRunner, capsys: StrC
         "pending_plan": "enterprise",
         "limits": [{"key": "jobs", "current": 2, "limit": 5}],
     }
-    fake = SimpleNamespace(entitlements=mock.Mock(return_value=snapshot))
+    fake = SimpleNamespace(
+        credits=mock.Mock(return_value={"held": 2, "included": 5, "purchased": 4}),
+        entitlements=mock.Mock(return_value=snapshot),
+    )
     with mock.patch("dagnam.account", fake):
         run_cli(["usage"])
     out = capsys.readouterr().out
@@ -124,7 +143,18 @@ def test_usage_read_only_grace_and_pending_plan(run_cli: CliRunner, capsys: StrC
 
 def test_usage_no_limits_returns_message(run_cli: CliRunner, capsys: StrCapture) -> None:
     snapshot = {"plan": {"code": "free"}, "limits": []}
-    fake = SimpleNamespace(entitlements=mock.Mock(return_value=snapshot))
+    fake = SimpleNamespace(
+        credits=mock.Mock(return_value={"held": 2, "included": 5, "purchased": 4}),
+        entitlements=mock.Mock(return_value=snapshot),
+    )
     with mock.patch("dagnam.account", fake):
         run_cli(["usage"])
     assert "No limit information returned." in capsys.readouterr().out
+
+
+def test_history_reads_every_page(run_cli: CliRunner, capsys: StrCapture) -> None:
+    pages = [{"items": [{"id": "e1"}], "next_cursor": "n"}, {"items": [{"id": "e2"}]}]
+    with patch("dagnam.account.credit_history", side_effect=pages) as history:
+        assert run_cli(["usage", "--history", "--all", "--json"]) == 0
+    assert [i["id"] for i in json.loads(capsys.readouterr().out)["items"]] == ["e1", "e2"]
+    assert history.call_args.kwargs["cursor"] == "n"

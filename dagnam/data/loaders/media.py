@@ -7,7 +7,7 @@ image_folder_loader and audio_loader. Archives are handled in
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     )
 
 # Standard split folder names recognized by the discovery logic.
-_SPLIT_NAMES = frozenset({"train", "val", "validation", "test", "dev"})
+SPLIT_NAMES = frozenset({"train", "val", "validation", "test", "dev"})
 
 # Image extensions recognized during folder scanning.
 IMAGE_EXTENSIONS = frozenset(
@@ -38,18 +38,11 @@ IMAGE_EXTENSIONS = frozenset(
     }
 )
 
-# Audio extensions recognized during folder scanning.
-AUDIO_EXTENSIONS = frozenset(
-    {
-        ".wav",
-        ".mp3",
-        ".flac",
-        ".ogg",
-        ".aac",
-        ".wma",
-        ".m4a",
-    }
-)
+#: The formats those names stand for. Pillow is given no other to try, whatever a name says.
+IMAGE_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF", "WEBP")
+
+# Audio extensions recognized during folder scanning: what ``soundfile`` decodes.
+AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".flac", ".ogg"})
 
 
 @dataclass(frozen=True)
@@ -70,7 +63,27 @@ class FolderLayout:
     root: Path
 
 
-def discover_class_folders(root: Path) -> FolderLayout:
+def class_folder_names(folder: Path, extensions: frozenset[str]) -> list[str]:
+    """The classes under ``folder``: its folders that hold a file a loader reads, directly.
+
+    The platform counts classes by the same rule, so a change here is a change there too.
+    """
+    return sorted(
+        entry.name
+        for entry in folder.iterdir()
+        if entry.is_dir()
+        and not entry.name.startswith(".")
+        and entry.name != "__MACOSX"
+        and any(
+            file.suffix.lower() in extensions and not file.name.startswith(".") and file.is_file()
+            for file in entry.iterdir()
+        )
+    )
+
+
+def discover_class_folders(
+    root: Path, extensions: frozenset[str] = IMAGE_EXTENSIONS | AUDIO_EXTENSIONS
+) -> FolderLayout:
     """Discover the class-folder layout of a dataset directory.
 
     Handles two layouts:
@@ -91,51 +104,37 @@ def discover_class_folders(root: Path) -> FolderLayout:
     subdirs = sorted(d.name for d in root.iterdir() if d.is_dir() and not d.name.startswith("."))
 
     # Normalize split names for matching
-    split_dirs = [d for d in subdirs if d.lower() in _SPLIT_NAMES]
+    split_dirs = [d for d in subdirs if d.lower() in SPLIT_NAMES]
 
-    if split_dirs:
-        # Verify at least one split dir has class subdirectories
-        all_classes: set[str] = set()
-        valid_splits: list[str] = []
-
-        for split_name in split_dirs:
-            split_path = root / split_name
-            class_dirs = sorted(
-                d.name for d in split_path.iterdir() if d.is_dir() and not d.name.startswith(".")
-            )
-            if class_dirs:
-                all_classes.update(class_dirs)
-                valid_splits.append(split_name)
-
-        if valid_splits:
-            return FolderLayout(
-                has_explicit_splits=True,
-                class_names=sorted(all_classes),
-                splits=sorted(valid_splits),
-                root=root,
-            )
-
-    # Unsplit layout: root/{class}/*.ext
-    class_dirs = sorted(
-        d.name
-        for d in root.iterdir()
-        if d.is_dir() and not d.name.startswith(".") and d.name.lower() not in _SPLIT_NAMES
-    )
-
-    # Verify these are actual class folders (contain files, not just subdirs)
-    valid_classes: list[str] = []
-    for cls_name in class_dirs:
-        cls_path = root / cls_name
-        has_files = any(f.is_file() and not f.name.startswith(".") for f in cls_path.iterdir())
-        if has_files:
-            valid_classes.append(cls_name)
+    # A split folder holds class folders; one that does not is a class, or nothing at all.
+    found = {name: class_folder_names(root / name, extensions) for name in split_dirs}
+    if any(found.values()):
+        return FolderLayout(
+            has_explicit_splits=True,
+            class_names=sorted({name for names in found.values() for name in names}),
+            splits=sorted(split for split, names in found.items() if names),
+            root=root,
+        )
 
     return FolderLayout(
         has_explicit_splits=False,
-        class_names=sorted(valid_classes),
+        class_names=class_folder_names(root, extensions),
         splits=[],
         root=root,
     )
+
+
+def renumber[PathT](
+    samples: Iterable[tuple[PathT, int]], found: Sequence[str], names: Sequence[str]
+) -> list[tuple[PathT, int]]:
+    """Number each sample's class by its place in ``names``, the classes of all the splits.
+
+    A split folder may lack a class, and numbering the folders it does hold would give one number
+    to two classes. ``samples`` are numbered by ``found``; one whose class is not in ``names`` (a
+    hidden folder that an earlier extraction left) is dropped.
+    """
+    number = {name: index for index, name in enumerate(names)}
+    return [(path, number[found[label]]) for path, label in samples if found[label] in number]
 
 
 def scan_class_samples(root: Path) -> tuple[list[tuple[Path, int]], list[str]]:
@@ -180,15 +179,17 @@ def _scan_class_samples_cached(
     scan.
     """
     root = Path(root_str)
-    classes = sorted(
-        entry.name for entry in root.iterdir() if entry.is_dir() and not entry.name.startswith(".")
-    )
+    classes = class_folder_names(root, IMAGE_EXTENSIONS)
     class_to_idx = {name: index for index, name in enumerate(classes)}
     samples: list[tuple[Path, int]] = []
     for class_name in classes:
         class_dir = root / class_name
         for path in sorted(class_dir.iterdir()):
-            if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS:
+            if (
+                path.suffix.lower() in IMAGE_EXTENSIONS
+                and not path.name.startswith(".")
+                and path.is_file()
+            ):
                 samples.append((path, class_to_idx[class_name]))
     return tuple(samples), tuple(classes)
 
@@ -243,30 +244,45 @@ def split_indices(
 
 
 def resolve_split_dir(root: Path, split: str, available: list[str]) -> Path:
-    """Resolve the directory for a requested split, honoring common aliases.
+    """Resolve the directory for a requested split, honoring common aliases and any case.
 
     Direct match wins; otherwise ``val``/``validation``/``test`` fall back to
     their aliases (``validation``/``dev``); failing that, ``train`` is used if
     present. Raises :class:`FileNotFoundError` when nothing matches.
     """
-    if split in available:
-        return root / split
-
     aliases = {
         "val": ["validation", "dev"],
         "validation": ["val"],
         "test": ["dev"],
     }
-    for alias in aliases.get(split, []):
-        if alias in available:
-            return root / alias
-
-    if "train" in available:
-        return root / "train"
+    # ``Train/`` is the train split; a folder spelled exactly wins over one in another case.
+    names = {name.lower(): name for name in available} | {name: name for name in available}
+    for wanted in (split, *aliases.get(split, []), "train"):
+        if wanted in names:
+            return root / names[wanted]
 
     raise FileNotFoundError(
         f"No directory found for split '{split}' in {root}. Available splits: {available}"
     )
+
+
+def scan_split(
+    root: Path,
+    split: str,
+    layout: FolderLayout,
+    scan: Callable[[Path], tuple[list[tuple[Path, int]], list[str]]],
+) -> list[tuple[Path, int]]:
+    """The samples ``scan`` finds in ``split``'s folder, numbered over all the splits.
+
+    ``Train/`` and ``train/`` are one split: the platform counts both.
+    """
+    wanted = resolve_split_dir(root, split, layout.splits).name.lower()
+    return [
+        sample
+        for name in layout.splits
+        if name.lower() == wanted
+        for sample in renumber(*scan(root / name), layout.class_names)
+    ]
 
 
 # Which loaders pass `membership=` and which deliberately do not:

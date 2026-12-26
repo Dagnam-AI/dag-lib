@@ -83,3 +83,8 @@ def test_profile_show_not_found_exits_1(run_cli: CliRunner, capsys: StrCapture) 
     with mock.patch("dagnam.account", fake):
         assert run_cli(["profile", "show", "ghost"]) == 1
     assert "not found" in capsys.readouterr().err
+
+
+def test_profile_username_directs_to_settings(run_cli: CliRunner, capsys: StrCapture) -> None:
+    assert run_cli(["profile", "username", "ada"]) == 0
+    assert "Settings" in capsys.readouterr().out

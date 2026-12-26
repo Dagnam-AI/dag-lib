@@ -1,24 +1,109 @@
 """Code generation — sync SDK surface.
 
-Wraps the ``/api/v1/codegen/*`` routes on top of
-:class:`dagnam.client.DagnamClient`.  The ``generate`` function supports
-an ``async_mode`` flag that returns a
-:class:`~dagnam.lro.LongRunningOperation` polling until the generation
-task reaches ``completed`` or ``failed``.
+The platform answers one synchronous read, ``GET /v2/projects/{id}/code``, with
+``{files, metadata, ir}``. The package directory, the ZIP and ``dag.json`` are
+written on this machine, by :func:`write_package`. The names in the answer are
+server-supplied, so every one is checked before anything is written.
 """
 
 from __future__ import annotations
 
+import io
+import json
 from pathlib import Path
-import tempfile
 from typing import Optional, Union
 import zipfile
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.lro import LongRunningOperation
+from dagnam._core.client.base import safe_download_basename
+from dagnam._core.client.hub import safe_dest
+from dagnam._core.exceptions import ResponseError
+from dagnam._core.files import write_bytes
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject
-from dagnam.data.loaders.archive import safe_extract_zip
+
+IR_FILENAME = "dag.json"
+
+
+def _plain_name(name: str) -> bool:
+    """Whether ``name`` is one file's name on every system.
+
+    No folder, drive, ``..``, NUL or Windows device name, and no trailing dot or space (Windows
+    drops it).
+    """
+    return (
+        bool(name)
+        and "\x00" not in name
+        and name == name.rstrip(" .")
+        and safe_download_basename(name, default="") == name
+    )
+
+
+def _members(package: JsonObject) -> list[tuple[str, bytes]]:
+    """Every file of ``package`` plus ``dag.json``, checked as a whole before any is written."""
+    files, ir = package.get("files"), package.get("ir")
+    if not isinstance(files, list) or ir is None:
+        raise ResponseError(200, "malformed code package: no files or no ir")
+    members: dict[str, bytes] = {}
+    entries: list[tuple[object, object]] = [
+        (entry.get("name"), entry.get("content")) if isinstance(entry, dict) else (None, None)
+        for entry in files
+    ]
+    entries.append((IR_FILENAME, json.dumps(ir, indent=2) + "\n"))
+    for name, content in entries:
+        if not isinstance(name, str) or not isinstance(content, str):
+            raise ResponseError(200, "malformed code package: a file without a name or content")
+        if not _plain_name(name):
+            raise ResponseError(200, f"code package refused: {name!r} is not a plain file name")
+        if name.casefold() in {taken.casefold() for taken in members}:  # one file on macOS
+            raise ResponseError(200, f"code package refused: {name!r} appears twice")
+        try:
+            members[name] = content.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ResponseError(200, f"code package refused: {name!r} is not valid text") from None
+    return list(members.items())
+
+
+def _zip_bytes(members: list[tuple[str, bytes]]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def write_package(package: JsonObject, dest: Union[str, Path], *, as_zip: bool) -> Path:
+    """Write a generated package to ``dest``: a ZIP file, or a directory of files.
+
+    The members are the package's files and ``dag.json`` (its IR). A name that would
+    land outside ``dest`` (a separator, ``..``, or a link already in the directory)
+    is a ``ResponseError`` and nothing is written.
+    """
+    members = _members(package)
+    target = Path(dest)
+    if as_zip:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_bytes(target, _zip_bytes(members))
+        return target
+    target.mkdir(parents=True, exist_ok=True)
+    paths = [(safe_dest(target, name), data) for name, data in members]
+    for path, data in paths:
+        write_bytes(path, data)
+    return target
+
+
+def write_job_zip(package: JsonObject, out: Union[str, Path], stem: str) -> Path:
+    """Write a training run's ``{files, ir}`` as ``<out>/<stem>-code.zip``."""
+    return write_package(package, Path(out) / f"{stem}-code.zip", as_zip=True)
+
+
+def write_job_dag(package: JsonObject, out: Union[str, Path], stem: str) -> Path:
+    """Write the IR of a training run's ``{files, ir}`` as ``<out>/<stem>-dag.json``."""
+    data = dict(_members(package))[IR_FILENAME]
+    target = Path(out) / f"{stem}-dag.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    write_bytes(target, data)
+    return target
 
 
 def generate(
@@ -26,40 +111,17 @@ def generate(
     *,
     framework: str = "pytorch",
     version_id: Optional[str] = None,
-    async_mode: bool = False,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> Union[JsonObject, LongRunningOperation]:
-    """Generate code for a project.
+) -> JsonObject:
+    """Generate code for a project: ``{files, metadata, ir}``.
 
-    When *async_mode* is ``True``, return an LRO that polls
-    ``get_code_status`` until the task reaches ``completed`` or ``failed``.
-
-    >>> result = dagnam.codegen.generate("proj_abc")
-    >>> op = dagnam.codegen.generate("proj_abc", async_mode=True)
-    >>> result = op.wait(timeout=300).result()
+    >>> package = dagnam.codegen.generate("proj_abc")
+    >>> [f["name"] for f in package["files"]]
     """
     resolved = resolve_client(client, api_key, api_url)
-    resp = resolved.generate_code(
-        project_id,
-        framework=framework,
-        version_id=version_id,
-        async_mode=async_mode,
-    )
-    if not async_mode:
-        return resp
-    task_id_value = resp.get("task_id")
-    if not isinstance(task_id_value, str):
-        raise ValueError("Code generation response did not include a string task_id")
-    return LongRunningOperation(
-        poll=lambda: resolved.get_code_status(project_id, task_id_value),
-        success_states={"completed"},
-        failure_states={"failed"},
-        state_key="status",
-        name=f"codegen.generate({project_id})",
-        initial=resp,
-    )
+    return resolved.generate_code(project_id, framework=framework, version_id=version_id)
 
 
 def preview(
@@ -70,14 +132,10 @@ def preview(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonObject | str | None:
-    """Preview generated code without persisting it."""
+) -> JsonObject:
+    """Preview generated code. The same read as :func:`generate`: nothing is stored."""
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.preview_code(
-        project_id,
-        framework=framework,
-        version_id=version_id,
-    )
+    return resolved.preview_code(project_id, framework=framework, version_id=version_id)
 
 
 def validate(
@@ -99,78 +157,33 @@ def download(
     framework: str = "pytorch",
     version_id: Optional[str] = None,
     dest: Optional[Union[str, Path]] = None,
-    show_progress: bool = True,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> Union[Path, bytes]:
-    """Download generated code.
+    """Generate code and save it.
 
-    If *dest* is an existing directory, the generated code archive is
-    downloaded to a temporary file and extracted into *dest*, which is then
-    returned.  If *dest* is a file path, the raw archive is streamed there and
-    the :class:`~pathlib.Path` is returned.  Otherwise the raw bytes are
-    returned.  *show_progress* only applies when streaming to *dest*.
+    An existing directory as *dest* gets the files and ``dag.json`` and is returned.
+    Any other *dest* becomes a ZIP of the same members and is returned. Without
+    *dest* the ZIP bytes are returned.
     """
-    resolved = resolve_client(client, api_key, api_url)
-    if dest is not None:
-        dest = Path(dest)
-        if dest.is_dir():
-            # Convenience: download the archive to a temp file and extract into dest.
-            with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
-                archive_path = Path(tmp.name)
-            try:
-                downloaded = resolved.download_code(
-                    project_id,
-                    framework=framework,
-                    version_id=version_id,
-                    dest_path=archive_path,
-                    show_progress=show_progress,
-                )
-                if not isinstance(downloaded, Path):
-                    raise TypeError("Expected a download path for the temporary archive")
-                with zipfile.ZipFile(downloaded) as zf:
-                    # Hardened extraction: a tampered archive with traversal /
-                    # absolute / symlink members is refused, never written
-                    # outside dest (zip-slip).
-                    safe_extract_zip(zf, dest)
-            finally:
-                archive_path.unlink(missing_ok=True)
-            return dest
-        dest.parent.mkdir(parents=True, exist_ok=True)
-    data = resolved.download_code(
+    package = generate(
         project_id,
         framework=framework,
         version_id=version_id,
-        dest_path=dest,
-        show_progress=show_progress,
+        client=client,
+        api_key=api_key,
+        api_url=api_url,
     )
-    if dest is not None:
-        if not isinstance(data, Path):
-            raise TypeError("Expected generated code download path when destination is provided")
-        return data
-    if not isinstance(data, bytes):
-        raise TypeError("Expected generated code bytes when no destination path is provided")
-    return data
-
-
-def status(
-    project_id: str,
-    task_id: str,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Check the status of a code generation task."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.get_code_status(project_id, task_id)
+    if dest is None:
+        return _zip_bytes(_members(package))
+    return write_package(package, dest, as_zip=not Path(dest).is_dir())
 
 
 __all__ = [
     "download",
     "generate",
     "preview",
-    "status",
     "validate",
+    "write_package",
 ]

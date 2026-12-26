@@ -68,6 +68,8 @@ def isolated_home(
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("DAGNAM_API_KEY", raising=False)
     monkeypatch.delenv("DAGNAM_API_URL", raising=False)
+    monkeypatch.delenv("DAGNAM_WEB_URL", raising=False)
+    monkeypatch.setattr("dagnam._core.credential_store.backend", lambda: None)
     modules = [m for name, m in list(sys.modules.items()) if name.split(".")[0] == "dagnam"]
     for module in modules:
         for attr, value in list(vars(module).items()):
@@ -75,6 +77,16 @@ def isolated_home(
                 moved = home / ".dagnam" / value.relative_to(_REAL_DAGNAM_DIR)
                 monkeypatch.setattr(module, attr, moved)
     return home
+
+
+@pytest.fixture(autouse=True)
+def no_real_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that reaches the browser sign-in fails at once instead of opening a tab and waiting."""
+
+    def _refuse(url: str, *_args: object, **_kwargs: object) -> bool:
+        raise AssertionError("a test tried to open a real browser")
+
+    monkeypatch.setattr("webbrowser.open", _refuse)
 
 
 @pytest.fixture(autouse=True)

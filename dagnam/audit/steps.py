@@ -23,6 +23,7 @@ from dagnam._core.exceptions import PlatformAnswerError
 from dagnam._core.lro import LongRunningOperation
 from dagnam._types import JsonArray, JsonMapping, JsonObject
 from dagnam.audit.candidates import CandidateKind, CandidateSpec
+from dagnam.audit.lost_run import JobListClient
 from dagnam.audit.secrets import SecretStore
 from dagnam.audit.state import AuditState, StepState
 from dagnam.audit.structure import StructureClass
@@ -42,13 +43,13 @@ TASK_TIMEOUT_SECONDS = 300.0
 CONFLICT_STATUS = 409
 """The platform's refusal of a state change: a blocked delete, a refused transition, a halt."""
 
-# ``GET /api/v1/datasets/tasks/{id}`` reports the task queue's own status
-# under ``status`` -- the same spellings ``dagnam.resources.datasets`` accepts.
-TASK_SUCCESS = frozenset({"completed", "ready", "success", "SUCCESS"})
-TASK_FAILURE = frozenset({"failed", "failure", "FAILURE", "cancelled", "revoked", "REVOKED"})
+# ``GET /v2/datasets/{id}/operations/{op}`` statuses. ``rejected`` is an answer (a split the
+# rows do not allow), so it ends the wait like ``succeeded``.
+TASK_SUCCESS = frozenset({"succeeded", "rejected"})
+TASK_FAILURE = frozenset({"failed"})
 
 
-class PlatformClient(Protocol):
+class PlatformClient(JobListClient, Protocol):
     """The ``DagnamClient`` methods the audit drives; a fake implements these and no more."""
 
     api_url: str
@@ -60,14 +61,14 @@ class PlatformClient(Protocol):
         ...
 
     def create_project(self, payload: JsonObject, *, resume_nonce: str | None = None) -> JsonObject:
-        """``POST /api/v1/projects`` (idempotent; the client retries transients).
+        """``POST /v2/projects`` (idempotent; the client retries transients).
 
         ``resume_nonce`` is what lets a create that was interrupted replay its own project.
         """
         ...
 
     def get_credit_balance(self) -> int:
-        """``GET /api/v1/users/me/credits`` -> the balance the replay's cost is measured against."""
+        """The credit balance read -> the balance the replay's cost is measured against."""
         ...
 
     def upload_dataset(
@@ -77,117 +78,145 @@ class PlatformClient(Protocol):
         dataset_type: str,
         format: str,
         description: str | None = None,
-        visibility: str = "private",
-        license: str | None = None,
-        progress_cb: object = None,
-        audit_id: str | None = None,
     ) -> JsonObject:
-        """``POST /api/v1/datasets/`` (multipart); ``audit_id`` has the platform tag the row."""
+        """``POST /v2/datasets/uploads``, the bytes to storage, then complete; the dataset."""
         ...
 
-    def list_datasets(
-        self, type: str = "all", search: str | None = None, audit_id: str | None = None
-    ) -> list[JsonObject]:
-        """``GET /api/v1/datasets/browse``.
-
-        ``search`` matches the name and the description; ``audit_id`` keeps the datasets the
-        platform tagged with that audit.
-        """
+    def list_datasets(self, *, search: str | None = None, cursor: str | None = None) -> JsonObject:
+        """``GET /v2/datasets``, one page; ``search`` matches the name and the description."""
         ...
 
     def get_dataset(self, dataset_id: str) -> JsonObject:
-        """``GET /api/v1/datasets/{id}`` -> the row, with ``analysis_status``/``analysis_error``."""
+        """``GET /v2/datasets/{id}`` -> the row, with ``analysis_status``/``analysis_error``."""
         ...
 
-    def list_dataset_versions(self, dataset_id: str) -> list[JsonObject]:
-        """``GET /api/v1/datasets/{id}/versions``."""
+    def list_dataset_versions(self, dataset_id: str) -> JsonObject:
+        """``GET /v2/datasets/{id}/versions``, one page."""
         ...
 
     def create_explicit_splits(
         self, dataset_id: str, version_id: str, memberships: Mapping[str, Sequence[int]]
     ) -> JsonObject:
-        """``POST .../versions/{vid}/splits/explicit`` -> ``{"task_id"}``."""
+        """Start an ``explicit_split`` operation; its record, with the ``id`` to poll."""
         ...
 
     def scan_pii(
         self, dataset_id: str, version_id: str, policy: Mapping[str, str] | None = None
     ) -> JsonObject:
-        """``POST .../versions/{vid}/pii-scan`` -> ``{"task_id"}``."""
+        """Start a ``pii_scan`` operation; its record, with the ``id`` to poll."""
         ...
 
-    def get_dataset_task_status(self, task_id: str) -> JsonObject:
-        """``GET /api/v1/datasets/tasks/{task_id}``."""
+    def get_dataset_operation(self, dataset_id: str, operation_id: str) -> JsonObject:
+        """``GET /v2/datasets/{id}/operations/{operation}``."""
         ...
 
-    def list_foundation_catalog(self, *, page: int = 1, limit: int = 20) -> JsonArray:
-        """``GET /api/v1/foundation-catalog``."""
+    def list_foundation_catalog(
+        self, *, cursor: str | None = None, limit: int | None = None
+    ) -> JsonObject:
+        """``GET /v2/registry/foundation-catalog``, one page."""
         ...
 
     def create_foundation_run(self, payload: JsonObject) -> JsonObject:
-        """``POST /api/v1/training/foundation-runs`` (idempotent; the client retries transients)."""
+        """``POST /v2/training/foundation-runs`` (idempotent; the client retries transients)."""
         ...
 
     def get_foundation_run(self, run_id: str) -> JsonObject:
-        """``GET /api/v1/training/foundation-runs/{id}``."""
+        """``GET /v2/training/foundation-runs/{id}``."""
         ...
 
-    def create_deployment(self, payload: JsonObject) -> JsonObject:
-        """``POST /api/v1/deployments`` -> the record plus its one-time ``api_key``."""
+    def get_training_job(self, job_id: str) -> JsonObject:
+        """``GET /v2/training/jobs/{id}``."""
         ...
 
-    def create_deployment_revision(
-        self, deployment_id: str, payload: JsonObject, *, idempotency_key: str | None = None
+    def deploy_model_version(
+        self,
+        model_version_id: str,
+        *,
+        name: str,
+        project_id: str,
+        idempotency_key: str | None = None,
     ) -> JsonObject:
-        """``POST /api/v1/deployments/{id}/revisions``."""
+        """``POST /v2/deployments/from-model-version`` -> the record plus its one-time ``api_key``."""
         ...
 
     def get_deployment_revisions(
-        self, deployment_id: str, *, page: int = 1, limit: int = 50
-    ) -> JsonArray:
-        """``GET /api/v1/deployments/{id}/revisions`` (newest first)."""
+        self, deployment_id: str, *, limit: int | None = None, cursor: str | None = None
+    ) -> JsonObject:
+        """``GET /v2/deployments/{id}/revisions`` (one page, newest first)."""
         ...
 
     def pause_deployment(self, deployment_id: str) -> JsonObject:
-        """``POST /api/v1/deployments/{id}/pause``."""
+        """``POST /v2/deployments/{id}/pause``."""
+        ...
+
+    def get_deployment(self, deployment_id: str) -> JsonObject:
+        """``GET /v2/deployments/{id}``."""
+        ...
+
+    def delete_deployment(self, deployment_id: str) -> JsonObject | None:
+        """``DELETE /v2/deployments/{id}``."""
+        ...
+
+    def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
+        """``POST /v2/deployments/{id}/rotate-key`` -> the new ``api_key``, once."""
+        ...
+
+    def list_deployments(
+        self,
+        *,
+        project_id: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> JsonObject:
+        """``GET /v2/deployments``: one page, narrowed to a project and a name substring."""
+        ...
+
+    def cancel_audit(self, audit_id: str) -> JsonObject:
+        """``POST /v2/audits/{id}/cancel``: the platform's own walk over what is the audit's."""
+        ...
+
+    def get_audit_receipt(self, audit_id: str) -> JsonObject:
+        """``GET /v2/audits/{id}/receipt``; a 404 until one exists."""
+        ...
+
+    def cancel_training_job(self, job_id: str) -> JsonObject:
+        """``POST /v2/training/jobs/{id}/cancel``."""
         ...
 
     # -- publishing the audit to the account (dagnam.audit.publish) -------------
 
     def create_audit(self, payload: JsonObject, *, resume_nonce: str | None = None) -> JsonObject:
-        """``POST /api/v1/audits`` -> the audit record (idempotent); its ``id`` is the ``audit_id``.
+        """``POST /v2/audits`` -> the audit record (idempotent); its ``id`` is the ``audit_id``.
 
         ``resume_nonce`` is what lets a create that was interrupted replay its own audit.
         """
         ...
 
     def claim_audit_resources(self, audit_id: str, entries: JsonArray) -> JsonObject:
-        """``POST /api/v1/audits/{id}/claims``: ask the platform to take ids made before the audit."""
+        """``POST /v2/audits/{id}/claims``: ask the platform to take ids made before the audit."""
         ...
 
     def create_audit_candidate(self, audit_id: str, payload: JsonObject) -> JsonObject:
-        """``POST /api/v1/audits/{id}/candidates`` (idempotent per workload x kind)."""
+        """``POST /v2/audits/{id}/candidates`` (idempotent per workload x kind)."""
         ...
 
     def patch_audit_candidate(
         self, audit_id: str, candidate_id: str, payload: JsonObject
     ) -> JsonObject:
-        """``PATCH /api/v1/audits/{id}/candidates/{cid}``: one step of a candidate."""
-        ...
-
-    def get_audit(self, audit_id: str) -> JsonObject:
-        """``GET /api/v1/audits/{id}``: its ``status``; the uniform 404 once it is deleted."""
+        """``PATCH /v2/audits/{id}/candidates/{cid}``: one step of a candidate."""
         ...
 
     def get_project(self, project_id: str) -> JsonObject:
-        """``GET /api/v1/projects/{id}``: the project, with its ``owner_id``."""
+        """``GET /v2/projects/{id}``: the project, with its ``owner_id``."""
         ...
 
     def resume_audit(self, audit_id: str) -> JsonObject:
-        """``POST /api/v1/audits/{id}/resume``: un-halt it for a run starting again."""
+        """``POST /v2/audits/{id}/resume``: un-halt it for a run starting again."""
         ...
 
     def halt_audit(self, audit_id: str, reason: str) -> JsonObject:
-        """``POST /api/v1/audits/{id}/halt``."""
+        """``POST /v2/audits/{id}/halt``."""
         ...
 
 
@@ -210,6 +239,8 @@ class StepContext:
     task_timeout: float = TASK_TIMEOUT_SECONDS
     platform_contracts: str | None = None
     """The ``dagnam-contracts`` version the platform reported before the run; ``None`` if it did not."""
+    notice: Callable[[str], None] = lambda _line: None
+    """Where a step says what the user must hear, such as a refused claim."""
 
     @property
     def workload_dir(self) -> Path:
@@ -352,19 +383,18 @@ def wait_for(
     return op.wait(timeout, sleep=ctx.sleep, now=ctx.now).result()
 
 
-def wait_task(ctx: StepContext, task_id: str) -> JsonObject:
-    """A dataset task's ``result`` object once it settles (empty when it carried none)."""
+def wait_task(ctx: StepContext, dataset_id: str, operation_id: str) -> JsonObject:
+    """A dataset operation's record once it settles."""
     payload = wait_for(
         ctx,
-        lambda: ctx.client.get_dataset_task_status(task_id),
+        lambda: ctx.client.get_dataset_operation(dataset_id, operation_id),
         success=TASK_SUCCESS,
         failure=TASK_FAILURE,
         timeout=ctx.task_timeout,
-        name=f"dataset task {task_id}",
-        error_key=("error", "error_message"),
+        name=f"dataset operation {operation_id}",
+        error_key="error_code",
     )
-    result = payload.get("result")
-    return result if isinstance(result, dict) else {}
+    return dict(payload)
 
 
 __all__ = [

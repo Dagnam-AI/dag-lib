@@ -12,44 +12,7 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parents[2] / "dagnam"
 V1_PREFIX = "/api/v1"
 
-V1_FILES: frozenset[str] = frozenset(
-    {
-        "_core/aio/account.py",
-        "_core/aio/audit.py",
-        "_core/aio/checkpoints.py",
-        "_core/aio/codegen.py",
-        "_core/aio/datasets.py",
-        "_core/aio/deployments.py",
-        "_core/aio/foundation.py",
-        "_core/aio/hub.py",
-        "_core/aio/inference.py",
-        "_core/aio/models.py",
-        "_core/aio/projects.py",
-        "_core/aio/training.py",
-        "_core/client/account.py",
-        "_core/client/audit.py",
-        "_core/client/checkpoints.py",
-        "_core/client/codegen.py",
-        "_core/client/common.py",
-        "_core/client/datasets.py",
-        "_core/client/deployments.py",
-        "_core/client/foundation.py",
-        "_core/client/hub.py",
-        "_core/client/inference.py",
-        "_core/client/models.py",
-        "_core/client/projects.py",
-        "_core/client/training.py",
-        "audit/claims.py",
-        "audit/cleanup_kinds.py",
-        "audit/steps.py",
-        "resources/account.py",
-        "resources/codegen.py",
-        "resources/datasets.py",
-        "resources/deployments.py",
-        "resources/hub.py",
-        "resources/projects.py",
-    }
-)
+V1_FILES: frozenset[str] = frozenset()
 
 
 def _names_a_v1_path(source: str) -> bool:

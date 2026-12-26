@@ -1,4 +1,4 @@
-"""No row may serve two parts, and sources pool only when their columns line up."""
+"""No row may serve two parts, sources pool only when they line up, and no gap is trained on."""
 
 from __future__ import annotations
 
@@ -125,3 +125,150 @@ def test_a_text_source_and_a_number_source_do_not_pool(server_mode: Path) -> Non
                 source(1, B, split=ALL_TRAIN, input_transform=tokens),
             )
         )
+
+
+def _all_train(*transforms: dict[str, object]) -> dict[str, object]:
+    ids = (A, B)
+    return plan(
+        *(
+            source(i, ids[i], split=ALL_TRAIN, input_transform=transform)
+            for i, transform in enumerate(transforms)
+        )
+    )
+
+
+def _inputs(plan_of: dict[str, object]) -> list[list[float]]:
+    loader: Any = load_sources(plan_of).to_pytorch_loader(num_workers=0, shuffle=False)
+    return [loader.dataset[i][0].tolist() for i in range(len(loader.dataset))]
+
+
+def test_a_clean_number_table_loads(server_mode: Path) -> None:
+    _table(server_mode, A, "a,b,label\n1,2,cat\n3,4,dog\n")
+    assert _inputs(_pooled(None)) == [[1.0, 2.0], [3.0, 4.0]]
+
+
+@pytest.mark.parametrize("cell", ["", "inf"])
+@pytest.mark.parametrize("bound", ["b", None])
+def test_a_missing_or_infinite_number_input_names_its_column_and_first_row(
+    server_mode: Path, bound: str | None, cell: str
+) -> None:
+    # Row 3 has a gap in the first column too: the row that comes first is the one named.
+    _table(server_mode, A, f"a,b,label\n1,2.5,cat\n3,{cell},dog\n,6.5,cat\n")
+    with pytest.raises(
+        DataPlanError, match="input column 'b' has missing or infinite values, first at row 2"
+    ):
+        load_sources(_pooled(bound))
+
+
+@pytest.mark.parametrize("cell", ["", "inf"])
+def test_a_missing_or_infinite_number_target_is_refused_with_one_input(
+    server_mode: Path, cell: str
+) -> None:
+    _table(server_mode, A, f"x,label\n1,2.5\n2,{cell}\n")
+    entry = source(0, A, split=ALL_TRAIN, target_kind="numeric", label_map={})
+    with pytest.raises(
+        DataPlanError, match="target column 'label' has missing or infinite values, first at row 2"
+    ):
+        load_sources(plan(entry))
+
+
+def test_an_empty_class_label_is_refused_without_a_label_map_or_class_list(
+    server_mode: Path,
+) -> None:
+    _table(server_mode, A, "x,label\n1,cat\n2,\n")
+    entry = source(0, A, split=ALL_TRAIN, label_map={})
+    with pytest.raises(
+        DataPlanError, match="target column 'label' has an empty class label, first at row 2"
+    ):
+        load_sources(plan(entry))
+
+
+@pytest.mark.parametrize("cell", ["", '""'])
+def test_an_empty_class_label_is_not_the_class_named_none(server_mode: Path, cell: str) -> None:
+    _table(server_mode, A, f"x,label\n1,Mild\n2,{cell}\n")
+    entry = source(0, A, split=ALL_TRAIN, label_map={"None": 0, "Mild": 1})
+    with pytest.raises(
+        DataPlanError, match="target column 'label' has an empty class label, first at row 2"
+    ):
+        load_sources(plan(entry))
+
+
+@pytest.mark.parametrize("cell", ["NA", "-nan", "Infinity"])
+def test_an_unbound_column_of_gapped_numbers_is_refused_not_dropped(
+    server_mode: Path, cell: str
+) -> None:
+    _table(server_mode, A, f"a,b,label\n1,{cell},cat\n3,7,dog\n")
+    with pytest.raises(
+        DataPlanError, match="input column 'b' has missing or infinite values, first at row 1"
+    ):
+        load_sources(_pooled(None))
+
+
+def test_an_empty_bound_input_column_is_a_data_plan_error(server_mode: Path) -> None:
+    _table(server_mode, A, "x,label\n,cat\n,dog\n")
+    with pytest.raises(
+        DataPlanError, match=r"Source 0: No numeric feature columns were selected from \['x'\]"
+    ):
+        load_sources(_pooled("x"))
+
+
+def test_unbound_columns_with_no_number_are_left_out_of_the_pool(server_mode: Path) -> None:
+    # An empty column, one of ``NA`` only, a NaN one and a header's trailing comma.
+    _table(server_mode, A, "a,b,c,d,label,\n1,,NA,NaN,cat,\n2,,NA,NaN,dog,\n")
+    _table(server_mode, B, "a,label\n3,cat\n4,dog\n")
+    assert _inputs(_pooled(None, None)) == [[1.0], [2.0], [3.0], [4.0]]
+
+
+def test_a_json_column_of_digit_text_with_a_gap_is_left_out(server_mode: Path) -> None:
+    root = server_mode / A
+    root.mkdir()
+    rows = '{"a": 1, "zip": "94110", "label": "cat"}\n{"a": 2, "zip": null, "label": "dog"}\n'
+    (root / "data.jsonl").write_text(rows, encoding="utf-8")
+    write_sidecar(server_mode, A, root, ["data.jsonl"], format="jsonl")
+    assert _inputs(_pooled(None)) == [[1.0], [2.0]]
+
+
+TOKENS: dict[str, object] = {
+    "kind": "tokenize",
+    "params": {"vocab_size": 50, "sequence_length": 2},
+}
+
+
+def test_an_empty_text_cell_is_padding_and_not_the_word_none(server_mode: Path) -> None:
+    _table(server_mode, A, "x,label\n,cat\nNone,dog\n")
+    empty, word = _inputs(_all_train(TOKENS))
+    assert empty == [0, 0]
+    assert word != [0, 0]
+
+
+@pytest.mark.parametrize("member", ["vocab_size", "sequence_length"])
+def test_sources_that_tokenize_differently_are_refused(server_mode: Path, member: str) -> None:
+    _table(server_mode, A, "x,label\nred,cat\n")
+    _table(server_mode, B, "x,label\nred,dog\n")
+    other: dict[str, object] = {
+        "kind": "tokenize",
+        "params": {"vocab_size": 50, "sequence_length": 2, member: 9},
+    }
+    with pytest.raises(DataPlanError, match="same vocab_size and sequence_length"):
+        load_sources(_all_train(TOKENS, other))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (TOKENS, TOKENS),
+        ({"kind": "tokenize"}, {"kind": "tokenize", "params": {}}),
+        (
+            {"kind": "tokenize"},
+            {"kind": "tokenize", "params": {"vocab_size": 20000, "sequence_length": 200}},
+        ),
+    ],
+    ids=["the same sizes", "none written", "the defaults written out"],
+)
+def test_sources_that_tokenize_alike_pool(
+    server_mode: Path, first: dict[str, object], second: dict[str, object]
+) -> None:
+    _table(server_mode, A, "x,label\nred,cat\n")
+    _table(server_mode, B, "x,label\nred,dog\n")
+    one, two = _inputs(_all_train(first, second))
+    assert one == two

@@ -23,7 +23,7 @@ from dagnam._types import JsonObject
 from dagnam.audit.candidates import StudentKind
 from dagnam.audit.state import StepState
 from dagnam.audit.steps import error_code
-from dagnam.audit.steps_serve import DEPLOY_RUNNING
+from dagnam.audit.steps_serve import DEPLOY_REQUESTED, DEPLOY_RUNNING
 from dagnam.audit.steps_train import RUN_COMPLETED
 from dagnam.audit.workspace import UnsafeWorkloadsError, read_regular, workload_dir
 
@@ -69,11 +69,11 @@ DONE_BY_STEP: Mapping[str, Callable[[StepState], bool]] = {
     "wait_split": lambda s: bool(s.split_done),
     "pii_scan": lambda s: s.pii_task_id is not None,
     "wait_pii": lambda s: s.pii_agrees is not None,
-    "submit": lambda s: s.run_id is not None,
+    "submit": lambda s: s.run_id is not None or s.training_job_id is not None,
     "wait_run": lambda s: s.run_status == RUN_COMPLETED,
     "resolve_model_version": lambda s: s.model_version_id is not None,
     "create_deployment": lambda s: s.deployment_id is not None,
-    "create_revision": lambda s: s.deploy_status is not None,
+    "create_revision": lambda s: s.deploy_status not in (None, DEPLOY_REQUESTED),
     # ``or s.scored`` mirrors the step's own guard: a candidate that already
     # scored was live once, and a cancel since may have paused that endpoint.
     "wait_active": lambda s: s.deploy_status == DEPLOY_RUNNING or bool(s.scored),

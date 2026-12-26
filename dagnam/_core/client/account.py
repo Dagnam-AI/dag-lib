@@ -1,87 +1,105 @@
-"""Synchronous account / usage client methods.
+"""Account and usage requests."""
 
-Read-only access to the caller's plan, entitlement snapshot, storage quota, and
-per-API-key usage counters. These are the building blocks behind
-``dagnam.account.*`` and the ``dagnam usage`` CLI command.
-"""
-
-from __future__ import annotations
-
-from collections.abc import Callable, Sequence
-
-from dagnam._core.client.base import DEFAULT_TIMEOUT, APIError, BaseDagnamClient, requests
+from dagnam._core.auth import get_web_url
+from dagnam._core.client.base import DEFAULT_TIMEOUT, APIError, requests
 from dagnam._core.client.base_download import ALLOW_REDIRECTS
-from dagnam._core.client.common import (
-    quote_path_segment,
-    raise_for_generic,
-    response_json_object,
-    response_json_value,
+from dagnam._core.client.common import raise_for_generic, response_json_object
+from dagnam._core.client.rejections import annotate_api_error
+from dagnam._core.client.workspaces import WorkspacesMixin
+from dagnam._core.wire import v2
+from dagnam._types import JsonObject, ResponseLike
+
+SIGNUP_PLACE_REQUIRED = (
+    "Could not start the sign-up from here. Create your account at dagnam.ai,"
+    " then sign in with `dagnam login`."
 )
-from dagnam._core.exceptions import AuthError, QuotaExceededError, ResponseError
-from dagnam._types import JsonObject, JsonValue
-
-# The backend's plan refusal codes for creating a key: a plan without API keys
-# answers 403 ``feature_gated``; a plan at its key allowance, 402 ``limit_exceeded``.
-_PLAN_REFUSAL_CODES = frozenset({"feature_gated", "limit_exceeded"})
 
 
-class ApiKeyPlanError(QuotaExceededError):
-    """The caller's plan refused to create an API key (its refusal body says so)."""
+def place_url(api_url: str) -> str | None:
+    """Where the website says where a sign-up comes from; None with no known website."""
+    web = get_web_url(api_url)
+    return f"{web}/place" if web else None
 
 
-def raise_for_api_key_create(resp: requests.Response) -> None:
-    """Map a plan's refusal to create a key to :class:`ApiKeyPlanError`.
-
-    Keyed on the refusal code in the body, so any other 402 or 403 (an
-    unverified email, a suspended account) maps exactly as everywhere else.
-    """
-    if resp.status_code in (402, 403):
-        try:
-            body = response_json_value(resp)
-        except ResponseError:
-            body = None
-        if isinstance(body, dict) and body.get("error") in _PLAN_REFUSAL_CODES:
-            message = body.get("message")
-            raise ApiKeyPlanError(message if isinstance(message, str) else "Plan limit reached")
-    raise_for_generic(resp)
+def place_of(body: object) -> str | None:
+    """The signed place in the website's answer, or None when it holds none."""
+    place = body.get("place") if isinstance(body, dict) else None
+    return place if isinstance(place, str) else None
 
 
-def bootstrap_access_token(body: JsonObject) -> str:
-    """Return the session token from a password login, refusing a 2FA challenge.
-
-    ``POST /api/v1/auth/login`` answers an account with two-factor
-    authentication with a challenge (``two_factor_required: true``) and no
-    token. The CLI cannot complete that challenge, so the caller is sent to the
-    web app instead of failing on a missing field.
-    """
-    if body.get("two_factor_required") is True:
-        raise AuthError(
-            "This account uses two-factor authentication, so it cannot sign in with a "
-            "password here. Sign in at https://dagnam.ai, create an API key in Settings, "
-            "Security, then run `dagnam login`."
-        )
-    token = body.get("access_token")
-    if not isinstance(token, str):
-        raise TypeError("Login response did not include an 'access_token' string")
-    return token
+def raise_for_register(resp: ResponseLike) -> None:
+    """``raise_for_generic``, saying what to do when the platform needs a place it was not sent."""
+    try:
+        raise_for_generic(resp)
+    except APIError as exc:
+        annotate_api_error(exc, resp)
+        if exc.code != "place_confirmation_required":
+            raise
+        raise APIError(
+            exc.status_code, SIGNUP_PLACE_REQUIRED, code=exc.code, request_id=exc.request_id
+        ) from exc
 
 
-class AccountClientMixin(BaseDagnamClient):
-    """Account, entitlement, and usage methods for DagnamClient."""
+def _signup_place(api_url: str) -> str | None:
+    url = place_url(api_url)
+    if url is None:
+        return None
+    try:
+        resp = requests.get(url, timeout=DEFAULT_TIMEOUT, allow_redirects=ALLOW_REDIRECTS)
+        return place_of(resp.json()) if resp.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        return None
 
-    def register(self, email: str, password: str) -> JsonObject:
-        """Create a new account. ``POST /api/v1/auth/register`` (UNAUTHENTICATED).
 
-        Sends ``email``/``password`` as a JSON body; no ``Authorization``
-        header is sent, since this is the account-bootstrap step and no
-        credential exists yet. Returns the created user's public profile.
+def storage_quota(snapshot: JsonObject) -> JsonObject:
+    """``used_bytes`` is all the limit counts: datasets, checkpoints, models and the rest."""
+    limits = snapshot.get("limits")
+    if isinstance(limits, list):
+        for row in limits:
+            if isinstance(row, dict) and row.get("key") == "storage.bytes":
+                return {"used_bytes": row["current"], "limit_bytes": row["limit"]}
+    raise ValueError("Missing storage.bytes limit")
+
+
+def query_params(**values: str | int | None) -> dict[str, str]:
+    """The query parameters that were given."""
+    return {name.rstrip("_"): str(value) for name, value in values.items() if value is not None}
+
+
+def redirected_path(location: str, api_url: str) -> str:
+    """The path of a renamed handle's profile, on this platform only."""
+    path = location.removeprefix(api_url)
+    if not path.startswith("/v2/users/"):
+        raise APIError(308, "The profile moved to an unexpected address.")
+    return path
+
+
+def raise_for_profile(resp: ResponseLike) -> None:
+    if resp.status_code != 308:
+        raise_for_generic(resp)
+
+
+class AccountClientMixin(WorkspacesMixin):
+    def register(self, email: str, password: str, *, age_16_or_older: bool) -> JsonObject:
+        """Create an account without sending a credential.
+
+        ``age_16_or_older`` is the person's own confirmation; the platform refuses without it.
+        The platform may refuse a sign-up by country.
         """
-        url = f"{self.api_url}/api/v1/auth/register"
+        url = f"{self.api_url}/v2/auth/register"
+        body: JsonObject = {
+            "email": email,
+            "password": password,
+            "age_16_or_older": age_16_or_older,
+        }
+        place = _signup_place(self.api_url)
+        if place is not None:
+            body["place"] = place
         try:
             resp = requests.request(
                 "POST",
                 url,
-                json={"email": email, "password": password},
+                json=body,
                 timeout=DEFAULT_TIMEOUT,
                 allow_redirects=ALLOW_REDIRECTS,
             )
@@ -90,120 +108,73 @@ class AccountClientMixin(BaseDagnamClient):
         except requests.Timeout as exc:
             raise APIError(0, f"Request timed out: {exc}") from exc
 
-        raise_for_generic(resp)
+        raise_for_register(resp)
         return response_json_object(resp)
 
-    def login_for_bootstrap(self, email: str, password: str) -> str:
-        """Log in once to obtain a session token, held in memory only.
-
-        ``POST /api/v1/auth/login`` (UNAUTHENTICATED), sent as
-        ``application/x-www-form-urlencoded`` (an OAuth2 password grant)
-        rather than JSON, matching the backend's ``OAuth2PasswordRequestForm``.
-        The password is sent in the request body only - it is never logged,
-        persisted, or returned - and the returned access token is a plain
-        in-memory ``str`` this method never writes to disk. It exists solely
-        to authorize the one-time bootstrap API-key creation that follows it;
-        callers must discard it immediately after use.
-        """
-        url = f"{self.api_url}/api/v1/auth/login"
-        try:
-            resp = requests.request(
-                "POST",
-                url,
-                data={"username": email, "password": password},
-                timeout=DEFAULT_TIMEOUT,
-                allow_redirects=ALLOW_REDIRECTS,
+    def _account_get(self, path: str, params: dict[str, str] | None = None) -> JsonObject:
+        return response_json_object(
+            self._request(
+                "GET", path, params=params, raise_for=raise_for_generic, allow_redirects=False
             )
-        except requests.ConnectionError as exc:
-            raise APIError(0, f"Connection failed: {exc}") from exc
-        except requests.Timeout as exc:
-            raise APIError(0, f"Request timed out: {exc}") from exc
+        )
 
-        raise_for_generic(resp)
-        return bootstrap_access_token(response_json_object(resp))
+    def get_usage(
+        self,
+        from_: str | None = None,
+        to: str | None = None,
+        meter: str | None = None,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> JsonObject:
+        return self._account_get(
+            "/v2/entitlements/usage",
+            query_params(from_=from_, to=to, meter=meter, cursor=cursor, limit=limit),
+        )
 
-    def _account_get(self, path: str) -> JsonValue | str | None:
-        return self._account_write("GET", path)
-
-    def get_entitlements(self) -> JsonObject:
-        """Return the entitlement snapshot. ``GET /api/v1/users/me/entitlements``."""
-        return self._expect_object(self._account_get("/api/v1/users/me/entitlements"))
+    def get_storage_quota(self) -> JsonObject:
+        return storage_quota(self.get_entitlements())
 
     def get_credit_balance(self) -> int:
-        """Return the caller's current credit balance. ``GET /api/v1/users/me/credits``."""
-        body = self._expect_object(self._account_get("/api/v1/users/me/credits"))
+        """Keep the scalar balance for callers tracking a change in spend."""
+        body = self.get_credits()
         balance = body.get("balance")
         if not isinstance(balance, int) or isinstance(balance, bool):
             raise TypeError("Credit balance response did not include a 'balance' integer")
         return balance
 
-    def get_storage_quota(self) -> JsonObject:
-        """Return dataset storage usage. ``GET /api/v1/datasets/storage/quota``."""
-        return self._expect_object(self._account_get("/api/v1/datasets/storage/quota"))
+    def get_me(self) -> JsonObject:
+        return self._account_get("/v2/auth/me")
+
+    def get_credits(self) -> JsonObject:
+        return self._account_get("/v2/entitlements/credits")
+
+    def get_credit_history(
+        self, *, cursor: str | None = None, limit: int | None = None
+    ) -> JsonObject:
+        return self._account_get(
+            "/v2/entitlements/credits/history", query_params(cursor=cursor, limit=limit)
+        )
+
+    def get_entitlements(self) -> JsonObject:
+        return self._account_get("/v2/entitlements/me")
+
+    def get_account_standing(self) -> JsonObject:
+        """Answers any valid credential, whatever its scopes."""
+        return self._account_get("/v2/entitlements/standing")
 
     def get_api_key_usage(self, key_id: str) -> JsonObject:
-        """Return per-key usage. ``GET /api/v1/users/me/api-keys/{key_id}/usage``."""
-        return self._expect_object(
-            self._account_get(f"/api/v1/users/me/api-keys/{quote_path_segment(key_id)}/usage")
-        )
-
-    def create_api_key(
-        self,
-        name: str,
-        scopes: Sequence[str] | None = None,
-        expires_in_days: int | None = None,
-    ) -> JsonObject:
-        """Create an API key. ``POST /api/v1/users/me/api-keys``.
-
-        The route accepts only a browser-session token, never an API key, so
-        the one caller is :func:`dagnam.account.register`, which holds the
-        session token from :meth:`login_for_bootstrap`. The returned object
-        contains the plaintext ``key`` exactly once; the backend never returns
-        it again. ``scopes`` maps to the request's ``permissions`` field
-        (omitted when ``None`` so the backend applies its default).
-        ``expires_in_days`` sets an optional expiry. A plan that refuses keys
-        raises :class:`ApiKeyPlanError`.
-        """
-        body: JsonObject = {"name": name}
-        if scopes is not None:
-            body["permissions"] = list(scopes)
-        if expires_in_days is not None:
-            body["expires_in_days"] = expires_in_days
-        return self._expect_object(
-            self._account_write(
-                "POST", "/api/v1/users/me/api-keys", body, raise_for=raise_for_api_key_create
-            )
-        )
-
-    def _account_write(
-        self,
-        method: str,
-        path: str,
-        json_body: JsonObject | None = None,
-        *,
-        raise_for: Callable[[requests.Response], None] | None = None,
-    ) -> JsonValue | str | None:
-        url = f"{self.api_url}{path}"
-        resp = self._request(
-            method,
-            url,
-            raise_for=raise_for or (lambda r: raise_for_generic(r)),
-            json=json_body,
-            allow_redirects=ALLOW_REDIRECTS,
-        )
-        if not resp.content:
-            return None
-        try:
-            return response_json_value(resp)
-        except ResponseError:
-            return resp.text
+        return self._account_get(v2("/users/me/api-keys/{key_id}/usage", key_id=key_id))
 
     def get_public_profile(self, username: str) -> JsonObject:
-        """Return a user's public profile. ``GET /api/v1/users/{username}/profile``.
-
-        Requires no special permission on the backend, but the SDK still sends
-        the caller's credentials like every other request.
-        """
-        return self._expect_object(
-            self._account_get(f"/api/v1/users/{quote_path_segment(username)}/profile")
+        resp = self._request(
+            "GET",
+            v2("/users/{username}/profile", username=username),
+            raise_for=raise_for_profile,
+            allow_redirects=False,
         )
+        if resp.status_code == 308:
+            return self._account_get(
+                redirected_path(resp.headers.get("Location", ""), self.api_url)
+            )
+        return response_json_object(resp)

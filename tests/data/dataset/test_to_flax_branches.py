@@ -60,12 +60,12 @@ def test_native_to_flax_missing_native_raises() -> None:
         ds._native_to_flax(split="train", batch_size=2, shuffle=False, val_ratio=0.1, seed=0)
 
 
-def test_native_to_flax_tuple_test_without_tuple_test_uses_empty(tmp_path: Path) -> None:
-    """native_train tuple, native_test None → x_test, y_test = (), () (line 55)."""
+def test_native_to_flax_tuple_without_test_is_refused(tmp_path: Path) -> None:
+    """native_train tuple, native_test None: there are no test rows to give."""
     ds = make_native_numpy_ds(tmp_path)
     ds.native_test = None
-    batches = ds.to_flax_dataset(split="test", batch_size=2, shuffle=False)
-    assert batches == []
+    with pytest.raises(ValueError, match="no test split"):
+        ds.to_flax_dataset(split="test", batch_size=2, shuffle=False)
 
 
 def test_native_to_flax_sample_not_tuple_raises() -> None:
@@ -120,14 +120,14 @@ def test_native_to_flax_array_label_materializes() -> None:
 # ---------------------------------------------------------------- _native_flax_dataset else
 
 
-def test_native_flax_dataset_unknown_split_uses_train_fallback() -> None:
-    """split not in {test, train, val} falls to `native_train_flax or []` (line 169)."""
+def test_native_flax_dataset_unknown_split_is_refused() -> None:
+    """An unknown split name never gives the training rows."""
     ds = DagnamDataset(_system_meta("fallback"), data_dir=None)
     ds.native_train_flax = [
         _flax_batch(np.zeros((2, 4), dtype=np.float32), np.zeros(2, dtype=np.int64))
     ]
-    out = ds.native_flax_dataset(split="bogus", batch_size=2, shuffle=False)
-    assert out
+    with pytest.raises(ValueError, match="Unknown split"):
+        ds.native_flax_dataset(split="bogus", batch_size=2, shuffle=False)
 
 
 # ---------------------------------------------------------------- upgrade path

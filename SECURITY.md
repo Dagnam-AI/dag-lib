@@ -6,8 +6,9 @@ Security fixes are provided for the current public release line.
 
 | Version | Supported |
 | --- | --- |
-| `0.7.x` | yes |
-| `< 0.7` | no (please upgrade) |
+| `0.27.x` | yes |
+| `0.25.x` | yes, until `0.27.0` is released |
+| `< 0.25` | no (please upgrade) |
 
 ## Reporting a Vulnerability
 
@@ -29,5 +30,13 @@ coordinate a fix and disclosure timeline based on severity.
 Never include real API keys, presigned dataset URLs, private checkpoint URLs, or
 customer data in bug reports, tests, screenshots, logs, or pull requests.
 
-The SDK looks for credentials in explicit arguments, `DAGNAM_API_KEY`, and
-`~/.dagnam/config.json`. Treat that config file as sensitive.
+Browser login uses a loopback callback, PKCE and a device key. Keep the sign-in URL private.
+Use only trusted API and website URLs. Run `dagnam logout` to revoke the session before
+removing it locally. If revocation fails, retry or end the session from Settings.
+Revoke leaked API keys separately in Settings.
+
+When the optional `keyring` package has a recommended backend, the login lives in the
+system keychain. Otherwise, or when the keychain refuses it, protect `~/.dagnam/credentials.json` like a password.
+The SDK creates it with mode 0600 on POSIX. Windows relies on your profile ACLs.
+Older installations may have a key in `~/.dagnam/config.json` until the next login.
+Keep both files out of version control and logs.

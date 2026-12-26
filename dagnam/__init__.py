@@ -59,6 +59,7 @@ from dagnam.exceptions import (
     InspectionTimeoutError,
     InsufficientCreditsError,
     InvalidURLError,
+    LicenseAcceptanceRequiredError,
     LROFailedError,
     LROTimeoutError,
     ModelError,
@@ -72,7 +73,6 @@ from dagnam.exceptions import (
     ResponseError,
     RunFailedError,
     StreamError,
-    TaskNotFoundError,
     TrainingJobNotFoundError,
     TrainingStateError,
     UploadError,
@@ -85,6 +85,7 @@ from dagnam.resources import (
     foundation,
     hub,
     models,
+    playground,
     projects,
     studio,
 )
@@ -121,6 +122,7 @@ from dagnam.resources.training import (
     restart,
     restore_checkpoint,
     resume,
+    save_model,
     stream_training,
     training_logs,
     training_metrics,
@@ -136,12 +138,13 @@ from dagnam.training import (
     write_training_state,
 )
 
-__version__ = "0.26.0.dev0"
+__version__ = "0.27.0"
 
 if TYPE_CHECKING:
     # Declared for type checkers and ``__all__``; loaded lazily at runtime via
     # ``__getattr__`` (see ``_LAZY_EXPORTS``) to keep import time low.
     from dagnam._core.aio import AsyncDagnamClient
+    from dagnam.data._polars_utils import encode_text
     from dagnam.data.dataset import DagnamDataset
     from dagnam.data.load import load_dataset
     from dagnam.data.sources import load_sources
@@ -151,6 +154,7 @@ _LAZY_EXPORTS = {
     "DagnamDataset": ("dagnam.data.dataset", "DagnamDataset"),
     "load_dataset": ("dagnam.data.load", "load_dataset"),
     "load_sources": ("dagnam.data.sources", "load_sources"),
+    "encode_text": ("dagnam.data._polars_utils", "encode_text"),
 }
 
 __all__ = [
@@ -188,6 +192,7 @@ __all__ = [
     "InvalidURLError",
     "LROFailedError",
     "LROTimeoutError",
+    "LicenseAcceptanceRequiredError",
     "LongRunningOperation",
     "ModelError",
     "ModelNotFoundError",
@@ -200,7 +205,6 @@ __all__ = [
     "ResponseError",
     "RunFailedError",
     "StreamError",
-    "TaskNotFoundError",
     "TrainingEvent",
     "TrainingJobNotFoundError",
     "TrainingStateError",
@@ -223,6 +227,7 @@ __all__ = [
     "download_dag",
     "download_project_thumbnail",
     "enable_debug_logging",
+    "encode_text",
     "estimate_resources",
     "evict_lru",
     "foundation",
@@ -244,6 +249,7 @@ __all__ = [
     "load_metadata",
     "load_sources",
     "models",
+    "playground",
     "preview_dataset",
     "projects",
     "report_error",
@@ -256,6 +262,7 @@ __all__ = [
     "resume",
     "save_checksum",
     "save_metadata",
+    "save_model",
     "set_warm",
     "stream_training",
     "studio",

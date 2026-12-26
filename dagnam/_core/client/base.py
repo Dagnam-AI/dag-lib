@@ -14,6 +14,7 @@ import uuid
 
 import requests
 
+from dagnam._core import signin
 from dagnam._core._resume import (
     UNAVAILABLE_WAIT_CAP,
     idempotency_in_progress,
@@ -23,17 +24,19 @@ from dagnam._core._resume import (
 from dagnam._core._retry import RetryBudget, run_with_retry
 from dagnam._core.client.base_download import scrub_secret_params
 from dagnam._core.client.base_stream import StreamMixin
-from dagnam._core.client.common import build_url, safe_response_text
+from dagnam._core.client.common import build_url
 from dagnam._core.client.rejections import annotate_api_error, register_api_prefix
-from dagnam._core.exceptions import APIError, ResponseError
+from dagnam._core.exceptions import APIError, DagnamError, ResponseError
 from dagnam._core.wire import USER_AGENT
-from dagnam._types import JsonArray, JsonObject, JsonValue, ResponseLike, StatusResponseLike
+from dagnam._types import JsonObject, JsonValue, StatusResponseLike
 
 _HTTP_LOGGER = logging.getLogger("dagnam.http")
 
 DEFAULT_TIMEOUT = 30  # seconds (used for both connect and per-read on non-streaming calls)
-# A first predict after idle waits out a cold start (minutes), so predict calls get a longer read timeout.
-DEFAULT_PREDICT_TIMEOUT = 600  # seconds
+# The platform holds a call for up to 750 s of cold start, then allows 180 s for a prediction or 300 s
+# for a batch. Giving up sooner loses the answer to a start that is still billed, so predict calls wait
+# past the longer of the two.
+DEFAULT_PREDICT_TIMEOUT = 1110  # seconds
 
 
 _WINDOWS_RESERVED_FILENAMES = {
@@ -53,17 +56,13 @@ def is_success_response(response: StatusResponseLike) -> bool:
     return bool(getattr(response, "ok", False))
 
 
-def safe_error_body_from_response(response: ResponseLike) -> str:
-    """Extract a short, log-safe error body from a failed HTTP response."""
-    return safe_response_text(response)
-
-
 class BaseDagnamClient(StreamMixin):
     """Shared transport helpers for the synchronous Dagnam client."""
 
     def __init__(self, api_url: str, api_key: str) -> None:
         self.api_url = api_url.rstrip("/")
         register_api_prefix(self.api_url)
+        signin.check_issuer(api_key, self.api_url)
         self.api_key = api_key
         self.resume_creates = False
         """Let a create this caller repeats find what its first ask made, across processes.
@@ -88,10 +87,18 @@ class BaseDagnamClient(StreamMixin):
         Two clients with the same identity see the same account; a local record of what one saw
         proves nothing about what the other will see.
         """
-        return hashlib.sha256(f"{self.api_url}\n{self.api_key}".encode()).hexdigest()[:16]
+        # The device key stays fixed while its bearer rotates.
+        credential = (
+            self.api_key.thumbprint
+            if isinstance(self.api_key, signin.AccessToken)
+            else self.api_key
+        )
+        return hashlib.sha256(f"{self.api_url}\n{credential}".encode()).hexdigest()[:16]
 
     @override
     def _headers(self) -> dict[str, str]:
+        # Uploads, downloads and streams do not pass through the 401 retry.
+        self.api_key = signin.current(self.api_key)
         return {"Authorization": f"Bearer {self.api_key}", "User-Agent": USER_AGENT}
 
     def _request(
@@ -112,6 +119,7 @@ class BaseDagnamClient(StreamMixin):
         resume_salt: str | None = None,
         confirm: Callable[[requests.Response], bool] | None = None,
         retry: bool = True,
+        authenticated: bool = True,
     ) -> requests.Response:
         """Issue a request with shared transport mapping, status mapping, and retry.
 
@@ -135,16 +143,19 @@ class BaseDagnamClient(StreamMixin):
             if path_or_url.startswith(("http://", "https://"))
             else build_url(self.api_url, path_or_url)
         )
-        req_headers = dict(self._headers())
+        req_headers = dict(self._headers()) if authenticated else {"User-Agent": USER_AGENT}
         if headers:
             req_headers.update(headers)
         method_upper = method.upper()
+        original = self.api_key
+        refreshed = False
         replayed, in_progress = False, False
 
         def send(key: str | None) -> requests.Response:
             sent = req_headers if key is None else {**req_headers, "Idempotency-Key": key}
+            unanswered = False  # an attempt so far may have been carried out
 
-            def _attempt() -> requests.Response:
+            def _send() -> requests.Response:
                 nonlocal replayed, in_progress
                 replayed, in_progress = False, False
                 try:
@@ -159,7 +170,33 @@ class BaseDagnamClient(StreamMixin):
                         allow_redirects=allow_redirects,
                     )
                 except requests.RequestException as exc:
-                    raise APIError(0, f"Request failed: {scrub_secret_params(str(exc))}") from exc
+                    detail = scrub_secret_params(str(exc))
+                    if original:
+                        detail = detail.replace(original, "***")
+                    raise APIError(
+                        0,
+                        f"Request failed: {detail}",
+                    ) from None
+                return resp
+
+            def _once() -> requests.Response:
+                nonlocal refreshed, replayed, in_progress
+                resp = _send()
+                if (
+                    resp.status_code == 401
+                    and not refreshed
+                    and isinstance(original, signin.AccessToken)
+                    # A consumed stream cannot be sent a second time.
+                    and (data is None or isinstance(data, (bytes, str, dict, list, tuple)))
+                    and sent.get("Authorization") == f"Bearer {original}"
+                    and url.startswith(self.api_url + "/")
+                ):
+                    resp.close()
+                    self.api_key = signin.AccessToken.of(signin.refresh(original))
+                    refreshed = True
+                    # Later sends of this call (a replay, a 409 wait) use the new bearer too.
+                    req_headers["Authorization"] = sent["Authorization"] = f"Bearer {self.api_key}"
+                    resp = _send()
                 replayed = resp.headers.get("Idempotency-Replayed") == "true"
                 in_progress = idempotency_in_progress(resp)
                 try:
@@ -171,6 +208,16 @@ class BaseDagnamClient(StreamMixin):
                         exc.retry_after_cap = UNAVAILABLE_WAIT_CAP
                     raise
                 return resp
+
+            def _attempt() -> requests.Response:
+                nonlocal unanswered
+                try:
+                    return _once()
+                except DagnamError as exc:
+                    exc.after_unanswered = unanswered
+                    if isinstance(exc, APIError) and not 400 <= exc.status_code < 500:
+                        unanswered = True
+                    raise
 
             return run_with_retry(
                 _attempt,
@@ -213,17 +260,6 @@ class BaseDagnamClient(StreamMixin):
         if isinstance(value, dict):
             return value
         raise ResponseError(0, f"Expected JSON object, got {type(value).__name__}")
-
-    @staticmethod
-    def _expect_array(value: JsonValue | str | None) -> JsonArray:
-        """Narrow a decoded response body to a JSON array or raise.
-
-        Mirrors ``_expect_object`` for endpoints that return a bare JSON array
-        (e.g. the sessions list) rather than an object.
-        """
-        if isinstance(value, list):
-            return value
-        raise TypeError(f"Expected JSON array, got {type(value).__name__}")
 
 
 def _extract_content_disposition_raw(header: str | None) -> str | None:

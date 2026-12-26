@@ -18,7 +18,10 @@ if TYPE_CHECKING:
 
 def test_training_create_passes_hyperparameters(run_cli: CliRunner, capsys: StrCapture) -> None:
     create = mock.Mock(return_value={"id": "j1", "status": "pending"})
-    with mock.patch("dagnam.create_training_job", create):
+    with (
+        mock.patch("dagnam.create_training_job", create),
+        mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS),
+    ):
         run_cli(
             [
                 "training",
@@ -43,11 +46,11 @@ def test_training_create_passes_hyperparameters(run_cli: CliRunner, capsys: StrC
         )
     kwargs = create.call_args.kwargs
     assert create.call_args.args == ("p1",)
-    assert kwargs["epochs"] == 2
-    assert kwargs["batch_size"] == 32
-    assert kwargs["learning_rate"] == 0.001
-    assert kwargs["optimizer"] == "adam"
-    assert kwargs["training_dataset_id"] == "ds1"
+    assert kwargs["config_overrides"]["epochs"] == 2
+    assert kwargs["config_overrides"]["batch_size"] == 32
+    assert kwargs["config_overrides"]["learning_rate"] == 0.001
+    assert kwargs["config_overrides"]["optimizer"] == "adam"
+    assert kwargs["config_overrides"]["data"] == {"sources": [{"dataset_id": "ds1"}]}
     assert kwargs["max_duration_seconds"] == 600
     assert kwargs["confirm_resource_warning"] is True
     captured = capsys.readouterr()
@@ -59,7 +62,10 @@ def test_training_create_parses_config_overrides_file(run_cli: CliRunner, tmp_pa
     overrides = tmp_path / "cfg.json"
     overrides.write_text('{"logging_config": {"log_frequency": 5}}', encoding="utf-8")
     create = mock.Mock(return_value={"id": "j1"})
-    with mock.patch("dagnam.create_training_job", create):
+    with (
+        mock.patch("dagnam.create_training_job", create),
+        mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS),
+    ):
         run_cli(
             [
                 "training",
@@ -81,7 +87,7 @@ def test_training_create_parses_config_overrides_file(run_cli: CliRunner, tmp_pa
                 f"@{overrides}",
             ]
         )
-    assert create.call_args.kwargs["config_overrides"] == {"logging_config": {"log_frequency": 5}}
+    assert create.call_args.kwargs["config_overrides"]["logging_config"] == {"log_frequency": 5}
 
 
 def test_training_create_bad_config_exits_cleanly(run_cli: CliRunner, capsys: StrCapture) -> None:
@@ -213,7 +219,7 @@ def test_training_logs_dispatches_filters(run_cli: CliRunner, capsys: StrCapture
     logs = mock.Mock(return_value={"items": []})
     with mock.patch("dagnam.training_logs", logs):
         run_cli(["training", "logs", "j1", "--log-level", "error", "--limit", "5"])
-    logs.assert_called_once_with("j1", log_level="error", source=None, page=1, limit=5)
+    logs.assert_called_once_with("j1", log_level="error", source=None, cursor=None, limit=5)
     assert json.loads(capsys.readouterr().out) == {"items": []}
 
 
@@ -227,7 +233,7 @@ def test_training_metrics_dispatches_filters(run_cli: CliRunner, capsys: StrCapt
         epoch_start=None,
         epoch_end=None,
         epoch_summary=True,
-        page=1,
+        cursor=None,
         limit=100,
     )
     assert json.loads(capsys.readouterr().out) == {"items": []}
@@ -271,7 +277,10 @@ def test_training_apierrors_exit(
 ) -> None:
     from dagnam._core.exceptions import APIError
 
-    with mock.patch(f"dagnam.{attr}", mock.Mock(side_effect=APIError(500, "boom"))):
+    with (
+        mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS),
+        mock.patch(f"dagnam.{attr}", mock.Mock(side_effect=APIError(500, "boom"))),
+    ):
         assert run_cli(cmd_args) == 1
     err = capsys.readouterr().err
     assert "the Dagnam API had an internal error (HTTP 500)" in err
@@ -418,7 +427,10 @@ def test_training_more_apierrors_exit(
 ) -> None:
     from dagnam._core.exceptions import APIError
 
-    with mock.patch(f"dagnam.{attr}", mock.Mock(side_effect=APIError(500, "boom"))):
+    with (
+        mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS),
+        mock.patch(f"dagnam.{attr}", mock.Mock(side_effect=APIError(500, "boom"))),
+    ):
         assert run_cli(cmd_args) == 1
     err = capsys.readouterr().err
     assert "the Dagnam API had an internal error (HTTP 500)" in err
@@ -439,3 +451,44 @@ def test_training_get_writes_output_file(run_cli: CliRunner, tmp_path: Path) -> 
     with mock.patch("dagnam.get_training_job", mock.Mock(return_value=payload)):
         run_cli(["training", "get", "j1", "--output", str(output)])
     assert json.loads(output.read_text(encoding="utf-8")) == payload
+
+
+OPTIONS = {
+    "default": {"class": "demo", "gpu_count": 2},
+    "options": [
+        {
+            "class": "demo",
+            "gpu_count": 2,
+            "credits_per_hour": 19,
+            "credits_min": 3,
+            "credits_max": 8,
+            "rate_id": "r",
+            "selectable": True,
+        }
+    ],
+}
+
+
+def test_training_save_model_prints_the_version(run_cli: CliRunner, capsys: StrCapture) -> None:
+    save = mock.Mock(return_value={"version_id": "v1", "status": "ready"})
+    with mock.patch("dagnam.save_model", save):
+        run_cli(["training", "save-model", "j1"])
+    save.assert_called_once_with("j1")
+    assert '"version_id": "v1"' in capsys.readouterr().out
+
+
+def test_training_create_init_from_names_the_version(run_cli: CliRunner) -> None:
+    create = mock.Mock(return_value={"id": "j1"})
+    with (
+        mock.patch("dagnam.create_training_job", create),
+        mock.patch("dagnam.resources.training.compute_options", return_value=OPTIONS),
+    ):
+        run_cli(["training", "create", "p1", "--init-from", "v1"])
+    assert create.call_args.kwargs["init_from_version_id"] == "v1"
+
+
+def test_no_final_evaluation_turns_the_test_pass_off(run_cli: CliRunner) -> None:
+    estimate = mock.Mock(return_value={})
+    with mock.patch("dagnam.estimate_resources", estimate):
+        run_cli(["training", "estimate", "p1", "--no-final-evaluation"])
+    assert estimate.call_args.kwargs["config_overrides"]["final_evaluation"] is False

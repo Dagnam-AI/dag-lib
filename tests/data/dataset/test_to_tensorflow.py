@@ -506,16 +506,15 @@ def test_native_to_tensorflow_raises_without_train() -> None:
         ds._native_to_tensorflow(split="train", batch_size=2, shuffle=False, val_ratio=0.1, seed=0)
 
 
-def test_native_to_tensorflow_tuple_without_test_uses_empty(tmp_path: Path) -> None:
-    """Tuple native_train with no tuple native_test → x_test, y_test = (), ()."""
+def test_native_to_tensorflow_tuple_without_test_is_refused(tmp_path: Path) -> None:
+    """Tuple native_train with no native_test: there are no test rows to give."""
     ds = DagnamDataset(_system_native_meta("imdb"), data_dir=None)
     x_train = np.arange(20).reshape(5, 4).astype(np.float32)
     y_train = np.arange(5).astype(np.int64)
     ds.native_train = _native_split(x_train, y_train)
     ds.native_test = None
-    out = ds._native_to_tensorflow(split="test", batch_size=1, shuffle=False, val_ratio=0.1, seed=0)
-    # test split with empty x/y produces an empty dataset.
-    assert list(out) == []
+    with pytest.raises(ValueError, match="no test split"):
+        ds._native_to_tensorflow(split="test", batch_size=1, shuffle=False, val_ratio=0.1, seed=0)
 
 
 def test_native_to_tensorflow_sample_not_tuple_raises() -> None:
@@ -596,11 +595,11 @@ def test_native_tf_unknown_cardinality_train(tmp_path: Path) -> None:
 
 
 def test_native_tf_test_split_without_any_dataset_raises() -> None:
-    """split='test' with both native_test_tf and native_train_tf None → ds is None."""
+    """split='test' without native_test_tf is refused."""
     ds = DagnamDataset(_system_native_meta("empty-tf"), data_dir=None)
     ds.native_train_tf = None
     ds.native_test_tf = None
-    with pytest.raises(ValueError, match="No native TF dataset for split"):
+    with pytest.raises(ValueError, match="no test split"):
         ds.native_tensorflow_dataset(split="test", batch_size=2, shuffle=False)
 
 

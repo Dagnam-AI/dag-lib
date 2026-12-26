@@ -19,6 +19,9 @@ Two things keep that from swallowing an ask that is meant:
 - A replayed success can name a resource that has been deleted since (the owner
   removed the orphan an interrupted run left). It is therefore confirmed by a read
   of the resource, and one that is gone is stepped past like a replayed refusal.
+  Both steps read the ``Idempotency-Replayed`` header. API v2 sends none, so against it
+  neither runs: an ask repeated within the 24 hours can name a resource deleted since. It
+  never makes a second one.
 - A replay can come back without its body, pointing at the resource it made
   (:func:`created_body` reads it back).
 - The platform answers 409 while the first ask of a key is still in progress, and
@@ -121,10 +124,15 @@ def created_body(
     ``id_key`` -- is read back through ``read``; any other answer is returned as it came, and
     so is a pointer-less one, which nothing can be done about here.
     """
-    if response.headers.get(REPLAYED) != "true" or id_key in body:
-        return body
-    pointer = replay_pointer(response, body)
+    pointer = dropped_body_pointer(response, body, id_key)
     return body if pointer is None else read(pointer)
+
+
+def dropped_body_pointer(response: Any, body: dict[str, Any], id_key: str = "id") -> str | None:
+    """The id to read back for a replay that dropped its body, else ``None``."""
+    if response.headers.get(REPLAYED) != "true" or id_key in body:
+        return None
+    return replay_pointer(response, body)
 
 
 def gone(*typed: type[DagnamError]) -> Callable[[DagnamError], bool]:
@@ -193,7 +201,7 @@ def resume_create[T](
     while attempt < RESUME_ATTEMPTS:
         try:
             result = send(content_key(method, url, body, attempt))
-        except DagnamError:
+        except DagnamError as exc:
             replayed, in_progress = seen()
             if replayed:
                 attempt += 1
@@ -201,6 +209,8 @@ def resume_create[T](
                 sleep(IN_PROGRESS_POLL)
                 waited += IN_PROGRESS_POLL
             else:
+                # "In progress" was a send that may be carried out, whatever refuses this one.
+                exc.after_unanswered = exc.after_unanswered or waited > 0
                 raise
             continue
         if confirm is not None and seen()[0] and not confirm(result):
@@ -221,6 +231,7 @@ __all__ = [
     "confirmed_by",
     "content_key",
     "created_body",
+    "dropped_body_pointer",
     "gone",
     "idempotency_in_progress",
     "idempotency_unavailable",

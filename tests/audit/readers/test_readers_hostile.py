@@ -14,7 +14,15 @@ from typing import cast
 import pytest
 from tests.audit.readers.test_generic import COLUMN_MAP
 
-from dagnam.audit import ReadStats, TraceRecord, read_traces, scan_export
+from dagnam.audit import (
+    ReadStats,
+    ScanResult,
+    TraceRecord,
+    build_scan_report,
+    read_traces,
+    scan_export,
+    write_scan_report,
+)
 from dagnam.audit.readers import ExportInputError, Source, UnsupportedExportError
 from dagnam.audit.readers.base import MalformedRowError
 from dagnam.audit.readers.recorder import to_record
@@ -215,3 +223,128 @@ def test_a_json_document_nested_too_deep_is_one_malformed_row_not_a_crash(tmp_pa
 
     with pytest.raises(UnsupportedExportError):  # the second line is read, the first is not
         _read(path, "jsonl")
+
+
+@pytest.mark.parametrize("huge", ["1" + "0" * 400, "1e400"], ids=["integer", "exponent"])
+def test_a_token_count_no_float_can_hold_is_one_malformed_row(
+    fixtures_dir: Path, tmp_path: Path, huge: str
+) -> None:
+    clean = (fixtures_dir / "generic_sample.jsonl").read_text(encoding="utf-8")
+    first, rest = clean.split("\n", 1)
+    assert '"in_tok": 118' in first
+    (tmp_path / "clean.jsonl").write_text(clean * 4, encoding="utf-8")
+    path = tmp_path / "huge.jsonl"
+    poisoned = first.replace('"in_tok": 118', f'"in_tok": {huge}') + "\n" + rest
+    path.write_text(poisoned + clean * 3, encoding="utf-8")
+
+    scan = scan_export(path, source="jsonl", column_map=COLUMN_MAP)
+    whole, _ = _read(tmp_path / "clean.jsonl", "jsonl")
+    kept, stats = _read(path, "jsonl")
+
+    assert scan.stats.rows_malformed == stats.rows_malformed == 1
+    assert len(kept) == len(whole) - 1
+
+
+def test_token_counts_too_large_to_price_are_one_malformed_row(
+    fixtures_dir: Path, tmp_path: Path
+) -> None:
+    # Each count fits a float, but their sum as an integer does not, and pricing it raised.
+    clean = (fixtures_dir / "openai_sample.jsonl").read_text(encoding="utf-8")
+    first, rest = clean.split("\n", 1)
+    row = json.loads(first)
+    row["response"]["body"]["usage"] = {
+        "input_tokens": 1.7e308,
+        "cache_creation_input_tokens": 1.7e308,
+    }
+    path = tmp_path / "huge.jsonl"
+    path.write_text(json.dumps(row) + "\n" + rest + clean, encoding="utf-8")
+
+    scan = scan_export(path, source="openai")
+
+    assert scan.stats.rows_malformed == 1
+    assert scan.stats.rows_kept == scan.stats.rows_seen - 1
+
+
+def _report_json(scan: ScanResult, out_dir: Path) -> str:
+    """``scan-report.json`` of ``scan``, refused like the publish path refuses it if not finite."""
+    report = build_scan_report(
+        scan.workloads,
+        source=scan.source,
+        window=scan.window,
+        price_table=scan.table,
+        pii_pass_list=[],
+        pii_counts={},
+    )
+    json.dumps(report.to_json(), allow_nan=False)
+    write_scan_report(report, out_dir)
+    return (out_dir / "scan-report.json").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("source", "name", "line", "absurd"),
+    [
+        ("jsonl", "generic_sample.jsonl", 0, {"usd": 1.7e308}),
+        ("jsonl", "generic_sample.jsonl", 0, {"ms": 1e308}),
+        ("openai", "openai_sample.jsonl", 0, {"latency_ms": 1e308}),
+        ("langfuse", "langfuse_sample.jsonl", 1, {"calculatedTotalCost": 1.7e308}),
+        # Seconds: finite as read, infinite once turned into milliseconds.
+        ("langfuse", "langfuse_sample.jsonl", 1, {"endTime": None, "latency": 1e306}),
+        ("langsmith", "langsmith_sample.jsonl", 1, {"total_cost": 1.7e308}),
+        # The largest latency the trace envelope itself accepts.
+        ("dagnam", "recorder_anthropic.jsonl", 0, {"latency_ms": 2**53 - 1}),
+    ],
+    ids=[
+        "generic-cost",
+        "generic-latency",
+        "openai-latency",
+        "langfuse-cost",
+        "langfuse-seconds",
+        "langsmith-cost",
+        "recorder-latency",
+    ],
+)
+def test_an_absurd_cost_or_latency_is_a_malformed_row_and_never_reaches_the_report(
+    fixtures_dir: Path,
+    tmp_path: Path,
+    source: str,
+    name: str,
+    line: int,
+    absurd: dict[str, object],
+) -> None:
+    clean = (fixtures_dir / name).read_text(encoding="utf-8")
+    bad = json.dumps(json.loads(clean.splitlines()[line]) | absurd) + "\n"
+    (tmp_path / "clean.jsonl").write_text(clean * 4, encoding="utf-8")
+    path = tmp_path / "absurd.jsonl"
+    path.write_text(clean * 4 + bad * 2, encoding="utf-8")  # two, so that their sum overflows
+
+    whole = scan_export(
+        tmp_path / "clean.jsonl", source=cast("Source", source), column_map=_map(source)
+    )
+    scan = scan_export(path, source=cast("Source", source), column_map=_map(source))
+
+    assert scan.stats.rows_malformed == whole.stats.rows_malformed + 2
+    assert scan.stats.rows_kept == whole.stats.rows_kept
+    assert "Infinity" not in _report_json(scan, tmp_path / "out")
+
+
+def test_figures_at_the_bound_keep_every_total_finite(tmp_path: Path) -> None:
+    rows = [
+        {
+            "trace_id": str(i),
+            "ts": "2026-08-01T00:00:00Z",
+            "messages": "hi",
+            "response": "ok",
+            "prompt_tokens": 2**53,
+            "completion_tokens": 2**53,
+            "cost_usd": 1e12,
+            "latency_ms": 1e12 if i % 2 else -1e12,  # the widest a percentile interpolates across
+        }
+        for i in range(50)
+    ]
+    path = tmp_path / "a.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    scan = scan_export(path, source="jsonl")
+
+    assert scan.stats.rows_malformed == 0
+    assert "Infinity" not in _report_json(scan, tmp_path / "out")

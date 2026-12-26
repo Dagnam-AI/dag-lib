@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -59,6 +60,7 @@ def read_traces(
     *,
     source: Source,
     column_map: Mapping[str, str] | None = None,
+    where: Mapping[str, str] | None = None,
 ) -> tuple[Iterator[TraceRecord], ReadStats]:
     """Stream the export at ``path`` as :class:`TraceRecord` values.
 
@@ -67,8 +69,16 @@ def read_traces(
     :class:`UnsupportedExportError` when the first row lacks a field the
     source needs, and ends with :class:`MalformedExportError` when more than
     :data:`MALFORMED_FATAL_SHARE` of the rows could not be read.
+
+    ``where`` (``jsonl`` and ``csv``) keeps only the rows whose column or dotted path holds
+    that value, every pair of it; the others are not counted at all.
     """
     factory = READERS.get(source)
     if factory is None:
         raise ValueError(f"unknown source {source!r}; expected one of {', '.join(sorted(READERS))}")
-    return read_records(path, source, factory(column_map))
+    reader = factory(column_map)
+    if where:
+        if source not in MAPPABLE_SOURCES:
+            raise ExportInputError("where applies to the jsonl and csv sources only")
+        reader = replace(reader, wanted=generic.matcher(where))
+    return read_records(path, source, reader)

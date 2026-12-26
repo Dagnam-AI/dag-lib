@@ -14,8 +14,9 @@ from uuid import UUID
 from dagnam._core.client import DagnamClient
 from dagnam._core.client.base import safe_download_basename
 from dagnam._core.client.hub import safe_dest
+from dagnam._core.files import write_bytes
 from dagnam._core.resolver import resolve_client
-from dagnam._types import JsonObject, ensure_json_object
+from dagnam._types import JsonObject, ensure_json_array
 from dagnam.resources.hub_publish import normalize_stage
 
 
@@ -23,7 +24,7 @@ def derivatives(
     model_id: str | UUID,
     *,
     stage: str | list[str] | None = None,
-    page: int = 1,
+    cursor: Optional[str] = None,
     limit: int = 20,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -38,7 +39,7 @@ def derivatives(
     return resolved.list_hub_model_derivatives(
         str(model_id),
         stage=[normalize_stage(item) for item in stages] if stages else None,
-        page=page,
+        cursor=cursor,
         limit=limit,
     )
 
@@ -117,7 +118,7 @@ def download(
         record = next(
             (
                 item
-                for item in resolved.list_hub_model_versions(mid)
+                for item in ensure_json_array(resolved.list_hub_model_versions(mid).get("items"))
                 if isinstance(item, dict) and item.get("id") == version_id
             ),
             None,
@@ -131,7 +132,7 @@ def download(
         target = safe_dest(Path(dest_dir), name)
         target.parent.mkdir(parents=True, exist_ok=True)
         design = resolved.get_hub_model_architecture(mid, str(version["id"]))
-        target.write_text(json.dumps(design, indent=2), encoding="utf-8")
+        write_bytes(target, json.dumps(design, indent=2).encode("utf-8"))
         saved.append(str(target))
     return saved
 
@@ -151,9 +152,6 @@ def use_in_studio(
     published version) are optional.
     """
     resolved = resolve_client(client, api_key, api_url)
-    legacy_use_in_studio = getattr(resolved, "hub_use_in_studio", None)
-    if callable(legacy_use_in_studio):
-        return ensure_json_object(legacy_use_in_studio(str(model_id)))
     options: JsonObject = {
         key: value
         for key, value in (("visibility", visibility), ("version_id", version_id))

@@ -32,6 +32,7 @@ class DatasetMixinBase(Protocol):
     _data: pl.DataFrame | dict[str, list[object]] | list[object] | None
     _native_train: NativeSplit | None
     _native_test: NativeSplit | None
+    native_val: NativeSplit | None
     _native_train_tf: TensorflowDataset | None
     _native_test_tf: TensorflowDataset | None
     _native_train_flax: list[FlaxBatch] | None

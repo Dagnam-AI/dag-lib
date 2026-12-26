@@ -8,9 +8,10 @@ stable number (``random``) or from the dataset's own splits (``declared``).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+import functools
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -18,21 +19,39 @@ import numpy.typing as npt
 from dagnam._core.exceptions import DataPlanError
 from dagnam._types import IndexedDataset
 from dagnam.data._polars_utils import (
+    GapError,
     encode_target_series,
     materialize_feature_matrix,
     numeric_columns,
+    require_labels,
+    tokenize_sizes,
+    usable_columns,
 )
-from dagnam.data.assign import in_range, part, unit
+from dagnam.data.assign import in_range, part, units
+from dagnam.data.class_list import native_class_names
 from dagnam.data.dataset import DagnamDataset
 from dagnam.data.load import load_dataset
 from dagnam.data.loaders.archive import ensure_extracted
 from dagnam.data.loaders.audio.dataset import collect_audio_files
 from dagnam.data.loaders.csv import FEATURE_ROLES
-from dagnam.data.loaders.media import discover_class_folders, scan_class_samples
+from dagnam.data.loaders.media import (
+    AUDIO_EXTENSIONS,
+    IMAGE_EXTENSIONS,
+    discover_class_folders,
+    scan_class_samples,
+)
+from dagnam.data.pictures import (
+    bound_column,
+    bound_pictures,
+    pictures_root,
+    require_no_picture_target,
+)
 from dagnam.data.plan import PlanSource, parse_plan
 from dagnam.data.pool import DataPool, LoadedSource, NativeRow
+from dagnam.data.ports import TABLE_FORMATS, input_arrays, picture_inputs, require_table
 
-_TABLE_FORMATS = ("csv", "tsv", "json", "jsonl")
+if TYPE_CHECKING:
+    import polars as pl
 #: The names a dataset's own splits may use for each part. Narrower than the
 #: loaders' ratio-era aliases on purpose: validation rows never stand in for test.
 _ALIASES = {
@@ -42,6 +61,8 @@ _ALIASES = {
 }
 #: A dataset's own splits: name to row indices, ``None`` when they cannot be used.
 Declared = dict[str, "list[int] | None"]
+#: A source's stable row numbers under a seed, in row order.
+Numbers = Callable[[int], npt.NDArray[np.float64]]
 #: Per table source: whether its input column is bound, and the columns its features hold.
 Columns = list[tuple[bool, tuple[str, ...]]]
 
@@ -55,19 +76,26 @@ def load_sources(plan: Mapping[str, object]) -> DataPool:
             split a dataset does not have, or misses a class name.
     """
     sources = parse_plan(plan)
+    _require_same_tokenizing(sources)
     loaded: list[LoadedSource] = []
     columns: Columns = []
     for source in sources:
         _require_label_map(source, pooled=len(sources) > 1)
         dataset = load_dataset(source.dataset_id, version=source.version, binding=source.binding)
-        loaded.append(_load(source, dataset, columns))
-    if len({item.kind for item in loaded}) > 1:
+        try:
+            loaded.append(_load(source, dataset, columns))
+        except GapError as exc:
+            raise DataPlanError(f"Source {source.position}: {exc}") from exc
+    # A table of pictures is served as a built-in dataset is, but is not stored as one, and the
+    # two need not agree on channels: they do not pool either.
+    if len({(item.kind, item.pictures is None) for item in loaded}) > 1:
         raise DataPlanError(
             "Sources stored differently (tables, class folders, built-in datasets) "
             "cannot be pooled yet."
         )
     _require_same_columns(columns)
     _require_same_shape(loaded)
+    _require_same_pictures(loaded)
     # ``parse_plan`` checked it: the plan's own seed, whatever a source's split uses.
     return DataPool(loaded, cast("int", plan.get("seed", 42)))
 
@@ -82,13 +110,56 @@ def _require_label_map(source: PlanSource, *, pooled: bool) -> None:
         raise DataPlanError(f"Source {source.position}: pooling classes needs a label_map.")
 
 
+def _require_same_tokenizing(sources: Sequence[PlanSource]) -> None:
+    """Refuse pooled text sources that would give the same words different ids.
+
+    Named inputs are already held to this by ``parse_plan``; a source with one input is not.
+    """
+    # A source with named inputs has no ``input_transform``.
+    transforms = [
+        cast("dict[str, object]", source.binding.get("input_transform") or {}) for source in sources
+    ]
+    sizes = [tokenize_sizes(one) for one in transforms if one.get("kind") == "tokenize"]
+    if any(other != sizes[0] for other in sizes):
+        raise DataPlanError(
+            "Data plan: every source must tokenize its input with the same vocab_size "
+            "and sequence_length."
+        )
+
+
 def _require_same_shape(loaded: Sequence[LoadedSource]) -> None:
     shapes = {
         (features.shape[1:], features.dtype.kind, labels.shape[1:], labels.dtype.kind)
         for features, labels in (item.arrays for item in loaded if item.arrays is not None)
     }
-    if len(shapes) > 1:
+    named = {
+        (
+            tuple((name, array.shape[1:], array.dtype.kind) for name, array in inputs.items()),
+            labels.shape[1:],
+            labels.dtype.kind,
+        )
+        for inputs, labels in (item.named for item in loaded if item.named is not None)
+    }
+    pictured = {
+        (labels.shape[1:], labels.dtype.kind)
+        for labels in (item.labels for item in loaded)
+        if labels is not None
+    }
+    if len(shapes) > 1 or len(named) > 1 or len(pictured) > 1:
         raise DataPlanError("Sources do not give features and targets of the same shape.")
+
+
+def _require_same_pictures(loaded: Sequence[LoadedSource]) -> None:
+    """Refuse pooled picture sources whose pictures would reach the model differently.
+
+    Named inputs are already held to this by ``parse_plan``; a source with one input is not.
+    """
+    first, *rest = [item.pictures or {} for item in loaded]
+    for name, transform in first.items():
+        if any(other[name] != transform for other in rest):
+            raise DataPlanError(
+                f"Data plan: input {name!r} must have the same transform in every source."
+            )
 
 
 def _require_same_columns(columns: Columns) -> None:
@@ -105,10 +176,11 @@ def _require_same_columns(columns: Columns) -> None:
 
 
 def _load(source: PlanSource, dataset: DagnamDataset, columns: Columns) -> LoadedSource:
+    require_table(source, dataset.format, native=dataset.native_train is not None)
     if dataset.native_train is not None:
         return _load_native(source, dataset)
     fmt = dataset.format.lower()
-    if fmt in _TABLE_FORMATS:
+    if fmt in TABLE_FORMATS:
         return _load_table(source, dataset, columns)
     if fmt == "image_folder":
         return _load_folder(source, dataset, "image")
@@ -125,17 +197,23 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
     target = source.binding.get("target_column")
     if not isinstance(target, str) or target not in df.columns:
         raise DataPlanError(f"Source {source.position}: the binding names no target column here.")
-    features_from = _feature_columns(source, dataset, df.columns, target)
-    features = materialize_feature_matrix(df, features_from, source.binding)
-    bound = isinstance(source.binding.get("input_column"), str)
-    # What the matrix holds: non-numeric columns are dropped from an unbound table.
-    used = features_from if bound else numeric_columns(df, features_from)
-    columns.append((bound, tuple(used)))
+    picture = None if source.inputs else bound_column(source, dataset)
+    pictured = picture_inputs(source)
+    if picture is not None or pictured:
+        require_no_picture_target(source, dataset)
+    root = pictures_root(dataset) if pictured else None
+    named = input_arrays(source, df, root) if source.inputs else None
+    features = (
+        None
+        if source.inputs or picture is not None
+        else _feature_matrix(source, dataset, df, target, columns)
+    )
     if source.label_map is None:
         labels: npt.NDArray[np.generic] = encode_target_series(
             df[target], dataset.class_names, source.binding
         )
     else:
+        require_labels(df[target])  # ahead of ``str``, which would make an empty cell "None"
         names = [str(value) for value in df[target].to_list()]
         _require_names(source, names)
         labels = np.array([source.label_map[name] for name in names], dtype=np.int64)
@@ -145,15 +223,57 @@ def _load_table(source: PlanSource, dataset: DagnamDataset, columns: Columns) ->
         for name, rows in dataset.split_membership.items()
     }
     identities = [str(i) for i in range(height)]
+    parts = _assign(source, dataset, identities, declared)
+    if picture is not None:
+        shown, rows = bound_pictures(source, dataset, df, picture, labels)
+        return LoadedSource(
+            position=source.position,
+            dataset=shown,
+            binding=source.binding,
+            kind="native",
+            identities=identities,
+            parts=parts,
+            native=[(rows, i, None) for i in range(height)],
+            pictures={"input": cast("dict[str, object]", source.binding["input_transform"])},
+            labels=labels,
+        )
     return LoadedSource(
         position=source.position,
         dataset=dataset,
         binding=source.binding,
-        kind="table",
+        kind="table" if named is None else "ports",
         identities=identities,
-        parts=_assign(source, dataset, identities, declared),
-        arrays=(features, labels),
+        parts=parts,
+        arrays=None if features is None else (features, labels),
+        named=None if named is None else (named, labels),
+        pictures=pictured or None,
     )
+
+
+def _feature_matrix(
+    source: PlanSource,
+    dataset: DagnamDataset,
+    df: pl.DataFrame,
+    target: str,
+    columns: Columns,
+) -> npt.NDArray[np.generic]:
+    """The features of a table source with one input, noting which columns they hold."""
+    features_from = _feature_columns(source, dataset, df.columns, target)
+    transform = cast("dict[str, object]", source.binding.get("input_transform") or {})
+    # Ahead of the matrix maker's own refusal, which sends the reader to ``load_sources``.
+    if transform.get("kind") == "image_resize" and source.binding.get(
+        "input_column"
+    ) not in numeric_columns(df, df.columns):
+        raise DataPlanError(
+            f"Source {source.position}: the input takes pictures, and the dataset has no picture "
+            "column there: a table and its pictures come in one ZIP."
+        )
+    features = materialize_feature_matrix(df, features_from, source.binding, stored=dataset.format)
+    bound = isinstance(source.binding.get("input_column"), str)
+    # What the matrix holds: columns without numbers are dropped from an unbound table.
+    used = features_from if bound else usable_columns(df, features_from)
+    columns.append((bound, tuple(used)))
+    return features
 
 
 def _feature_columns(
@@ -168,7 +288,9 @@ def _feature_columns(
     raw = dataset.raw_meta.get("column_roles")
     roles = raw if isinstance(raw, dict) else {}
     others = [column for column in columns if column != target]
-    return [column for column in others if roles.get(column) in FEATURE_ROLES] or others
+    return [column for column in others if roles.get(column) in FEATURE_ROLES] or [
+        column for column in others if roles.get(column) != "ignore"
+    ]
 
 
 def _require_names(source: PlanSource, names: Sequence[str]) -> None:
@@ -191,14 +313,16 @@ def _folder_files(directory: Path, kind: str) -> list[Path]:
 
 def _load_folder(source: PlanSource, dataset: DagnamDataset, kind: str) -> LoadedSource:
     root = ensure_extracted(dataset.data_dir)
-    layout = discover_class_folders(root)
+    layout = discover_class_folders(root, IMAGE_EXTENSIONS if kind == "image" else AUDIO_EXTENSIONS)
     files: list[Path] = []
     # Row numbers cannot name files, so a membership list is declared but unusable.
     declared: Declared = {name.lower(): None for name in dataset.split_membership}
     if layout.has_explicit_splits:
         for split_dir in layout.splits:
             found = _folder_files(root / split_dir, kind)
-            declared[split_dir.lower()] = list(range(len(files), len(files) + len(found)))
+            # ``Train/`` and ``train/`` are one split.
+            held = declared.get(split_dir.lower()) or []
+            declared[split_dir.lower()] = [*held, *range(len(files), len(files) + len(found))]
             files.extend(found)
     else:
         files = _folder_files(root, kind)
@@ -225,20 +349,23 @@ def _load_native(source: PlanSource, dataset: DagnamDataset) -> LoadedSource:
     test = cast("IndexedDataset | None", dataset.native_test)
     lookup: npt.NDArray[np.int64] | None = None
     if source.label_map is not None:
-        if not dataset.class_names:
+        class_names = native_class_names(source, dataset, train)
+        if not class_names:
             raise DataPlanError(
                 f"Source {source.position}: the dataset has no class names to match."
             )
-        _require_names(source, dataset.class_names)
-        lookup = np.array([source.label_map[n] for n in dataset.class_names], dtype=np.int64)
-    train_count = len(train)
-    test_count = len(test) if test is not None else 0
-    rows: list[NativeRow] = [(train, i, lookup) for i in range(train_count)]
-    declared: Declared = {"train": list(range(train_count))}
-    if test is not None and test_count:
-        rows += [(test, i, lookup) for i in range(test_count)]
-        declared["test"] = list(range(train_count, train_count + test_count))
-    identities = [str(i) for i in range(train_count)] + [str(i) for i in range(test_count)]
+        _require_names(source, class_names)
+        lookup = np.array([source.label_map[n] for n in class_names], dtype=np.int64)
+    rows: list[NativeRow] = []
+    declared: Declared = {}
+    identities: list[str] = []
+    val = cast("IndexedDataset | None", dataset.native_val)
+    for name, own in (("train", train), ("test", test), ("val", val)):
+        if own is None:
+            continue
+        declared[name] = list(range(len(rows), len(rows) + len(own)))
+        rows += [(own, i, lookup) for i in range(len(own))]
+        identities += [str(i) for i in range(len(own))]
     return LoadedSource(
         position=source.position,
         dataset=dataset,
@@ -266,9 +393,7 @@ def _rules(dataset: DagnamDataset) -> dict[str, dict[str, object]]:
     return rules
 
 
-def _rule_rows(
-    source: PlanSource, identities: Sequence[str], rule: Mapping[str, object]
-) -> list[int]:
+def _rule_rows(numbers: Numbers, rule: Mapping[str, object]) -> list[int]:
     seed, low, high = rule.get("seed"), rule.get("from"), rule.get("to")
     if (
         rule.get("method") != "random"
@@ -277,11 +402,7 @@ def _rule_rows(
         or not isinstance(high, int | float)
     ):
         raise DataPlanError("The dataset's split rule needs a newer dagnam.")
-    return [
-        i
-        for i, identity in enumerate(identities)
-        if in_range(unit(seed, source.dataset_id, identity), low, high)
-    ]
+    return [i for i, u in enumerate(numbers(seed).tolist()) if in_range(u, low, high)]
 
 
 def _assign(
@@ -291,12 +412,18 @@ def _assign(
     rules = _rules(dataset)
     split = source.split
     who = f"Source {source.position}"
+
+    # Each row is hashed once per seed. ``typed``: a seed of ``true`` is not the seed ``1``.
+    @functools.lru_cache(typed=True)
+    def numbers(seed: int) -> npt.NDArray[np.float64]:
+        return units(seed, source.dataset_id, identities)
+
     if not declared and not rules:
         if split.method == "declared" or split.shares is None:
             raise DataPlanError(f"{who}: the dataset has no splits of its own.")
         assigned: dict[str, list[int]] = {name: [] for name in source.parts}
-        for i, identity in enumerate(identities):
-            where = part(unit(split.seed, source.dataset_id, identity), split.shares)
+        for i, u in enumerate(numbers(split.seed).tolist()):
+            where = part(u, split.shares)
             if where in assigned:
                 assigned[where].append(i)
         return assigned
@@ -313,7 +440,7 @@ def _assign(
                 return rows
         for alias in _ALIASES[wanted]:
             if alias in rules:
-                return _rule_rows(source, identities, rules[alias])
+                return _rule_rows(numbers, rules[alias])
         return None
 
     carved: dict[str, list[int]] = {}
@@ -328,7 +455,8 @@ def _assign(
             raise DataPlanError(
                 f"{who}: the dataset ships its own splits; shares cannot be given for it."
             )
-        cut = {i for i in train if unit(split.seed, source.dataset_id, identities[i]) < share}
+        drawn = numbers(split.seed).tolist()
+        cut = {i for i in train if drawn[i] < share}
         carved = {
             "train": [i for i in train if i not in cut],
             "val": [i for i in train if i in cut],

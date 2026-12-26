@@ -13,7 +13,12 @@ import httpx
 import pytest
 
 from dagnam._core.aio import AsyncDagnamClient
-from dagnam._core.exceptions import APIError, AuthError, TrainingJobNotFoundError
+from dagnam._core.exceptions import (
+    APIError,
+    AuthError,
+    LROTimeoutError,
+    TrainingJobNotFoundError,
+)
 
 if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch, RespxMockRouter
@@ -27,31 +32,26 @@ pytestmark = pytest.mark.anyio
 async def test_async_training_full_surface(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs").mock(return_value=httpx.Response(200, json={"id": "j1"}))
-    mock.post("/api/v1/training/jobs/j1/stream-token").mock(
+    mock.post("/v2/training/jobs").mock(return_value=httpx.Response(200, json={"id": "j1"}))
+    mock.post("/v2/training/jobs/j1/run-token").mock(
         return_value=httpx.Response(200, json={"token": "t"})
     )
-    mock.post("/api/v1/training/jobs/j1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "stream-t"})
-    )
-    mock.get("/api/v1/training/jobs/j1").mock(return_value=httpx.Response(200, json={"id": "j1"}))
-    mock.get("/api/v1/training/jobs").mock(return_value=httpx.Response(200, json={"items": []}))
-    mock.post("/api/v1/training/jobs/j1/cancel").mock(
+    mock.get("/v2/training/jobs/j1").mock(return_value=httpx.Response(200, json={"id": "j1"}))
+    mock.get("/v2/training/jobs").mock(return_value=httpx.Response(200, json={"items": []}))
+    mock.post("/v2/training/jobs/j1/cancel").mock(
         return_value=httpx.Response(200, json={"message": "cancelled"})
     )
-    mock.post("/api/v1/training/jobs/bulk-delete").mock(
+    mock.post("/v2/training/jobs/delete").mock(
         return_value=httpx.Response(200, json={"succeeded": 1})
     )
-    mock.get("/api/v1/training/jobs/j1/logs").mock(
+    mock.get("/v2/training/jobs/j1/logs").mock(return_value=httpx.Response(200, json={"items": []}))
+    mock.get("/v2/training/jobs/j1/metrics").mock(
         return_value=httpx.Response(200, json={"items": []})
     )
-    mock.get("/api/v1/training/jobs/j1/metrics").mock(
-        return_value=httpx.Response(200, json={"items": []})
-    )
-    mock.get("/api/v1/training/jobs/j1/metrics/summary").mock(
+    mock.get("/v2/training/jobs/j1/metrics/summary").mock(
         return_value=httpx.Response(200, json={"epochs": 1})
     )
-    mock.post("/api/v1/training/jobs/j1/metrics/events").mock(
+    mock.post("/v2/training/jobs/j1/run/events").mock(
         return_value=httpx.Response(200, json={"accepted": 2, "duplicates": 0})
     )
 
@@ -65,7 +65,6 @@ async def test_async_training_full_surface(
         )
     )["id"] == "j1"
     assert (await client.mint_run_token("j1"))["token"] == "t"
-    assert await client.mint_training_stream_token("j1") == "stream-t"
     assert (await client.get_training_job("j1"))["id"] == "j1"
     assert "items" in await client.list_training_jobs(status="running")
     assert (await client.cancel_training_job("j1"))["message"] == "cancelled"
@@ -79,9 +78,7 @@ async def test_async_training_full_surface(
 async def test_async_register_local_run_payload(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.post("/api/v1/training/jobs").mock(
-        return_value=httpx.Response(200, json={"id": "j1"})
-    )
+    route = mock.post("/v2/training/jobs").mock(return_value=httpx.Response(200, json={"id": "j1"}))
     await client.register_local_run(
         project_id="p1", framework="pytorch", config={"epochs": 3}, max_duration_seconds=120
     )
@@ -101,40 +98,28 @@ async def test_async_create_collection_404_is_apierror(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     # No job_id supplied -> 404 maps to APIError, not TrainingJobNotFoundError.
-    mock.post("/api/v1/training/jobs").mock(return_value=httpx.Response(404, text="missing"))
+    mock.post("/v2/training/jobs").mock(
+        return_value=httpx.Response(
+            404, headers={"Content-Type": "application/problem+json"}, text="missing"
+        )
+    )
     with pytest.raises(APIError):
         await client.create_training_job({"project_id": "p1"})
 
 
 async def test_async_get_training_job_404(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get("/api/v1/training/jobs/missing").mock(return_value=httpx.Response(404))
-    with pytest.raises(TrainingJobNotFoundError):
-        await client.get_training_job("missing")
-
-
-async def test_async_mint_training_stream_token_401_maps_auth_error(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/training/jobs/j1/stream-access-token").mock(return_value=httpx.Response(401))
-    with pytest.raises(AuthError):
-        await client.mint_training_stream_token("j1")
-
-
-async def test_async_mint_training_stream_token_404_maps_job_not_found(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/training/jobs/missing/stream-access-token").mock(
-        return_value=httpx.Response(404)
+    mock.get("/v2/training/jobs/missing").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
     )
     with pytest.raises(TrainingJobNotFoundError):
-        await client.mint_training_stream_token("missing")
+        await client.get_training_job("missing")
 
 
 async def test_async_training_empty_body_raises_type_error(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     # _training_req returns None on an empty body; ensure_json_object rejects it.
-    mock.get("/api/v1/training/jobs").mock(return_value=httpx.Response(204))
+    mock.get("/v2/training/jobs").mock(return_value=httpx.Response(204))
     with pytest.raises(TypeError, match="Expected JSON object"):
         await client.list_training_jobs()
 
@@ -143,7 +128,7 @@ async def test_async_training_non_json_body_raises_type_error(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     # Non-JSON body falls back to resp.text (a str); ensure_json_object rejects it.
-    mock.get("/api/v1/training/jobs").mock(
+    mock.get("/v2/training/jobs").mock(
         return_value=httpx.Response(200, text="plain", headers={"Content-Type": "text/plain"})
     )
     with pytest.raises(TypeError, match="Expected JSON object"):
@@ -153,8 +138,9 @@ async def test_async_training_non_json_body_raises_type_error(
 async def test_async_upload_events_empty_short_circuits(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
+    client.bind_run_token("j1", "run")
     # No HTTP call is made when events is empty.
-    route = mock.post("/api/v1/training/jobs/j1/metrics/events").mock(
+    route = mock.post("/v2/training/jobs/j1/run/events").mock(
         return_value=httpx.Response(200, json={"accepted": 99})
     )
     assert await client.upload_training_events("j1", []) == {"accepted": 0, "duplicates": 0}
@@ -164,7 +150,8 @@ async def test_async_upload_events_empty_short_circuits(
 async def test_async_upload_events_default_source(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.post("/api/v1/training/jobs/j1/metrics/events").mock(
+    client.bind_run_token("j1", "run")
+    route = mock.post("/v2/training/jobs/j1/run/events").mock(
         return_value=httpx.Response(200, json={"accepted": 1, "duplicates": 0})
     )
     await client.upload_training_events("j1", [{"type": "metric"}])
@@ -178,7 +165,8 @@ async def test_async_upload_events_default_source(
 async def test_async_upload_events_custom_source(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.post("/api/v1/training/jobs/j1/metrics/events").mock(
+    client.bind_run_token("j1", "run")
+    route = mock.post("/v2/training/jobs/j1/run/events").mock(
         return_value=httpx.Response(200, json={"accepted": 1, "duplicates": 0})
     )
     await client.upload_training_events("j1", [{"type": "metric"}], source={"kind": "local_stream"})
@@ -190,13 +178,14 @@ async def test_async_upload_events_custom_source(
 async def test_async_upload_events_unknown_sdk_version(
     client: AsyncDagnamClient, mock: RespxMockRouter, monkeypatch: PytestMonkeyPatch
 ) -> None:
+    client.bind_run_token("j1", "run")
     from importlib import metadata
 
     def _missing(_name: str) -> str:
         raise metadata.PackageNotFoundError("dagnam")
 
     monkeypatch.setattr(metadata, "version", _missing)
-    route = mock.post("/api/v1/training/jobs/j1/metrics/events").mock(
+    route = mock.post("/v2/training/jobs/j1/run/events").mock(
         return_value=httpx.Response(200, json={"accepted": 1, "duplicates": 0})
     )
     await client.upload_training_events("j1", [{"type": "metric"}])
@@ -209,7 +198,10 @@ async def test_async_upload_events_unknown_sdk_version(
 async def test_async_upload_events_404_raises_job_not_found(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/metrics/events").mock(return_value=httpx.Response(404))
+    client.bind_run_token("j1", "run")
+    mock.post("/v2/training/jobs/j1/run/events").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
     with pytest.raises(TrainingJobNotFoundError):
         await client.upload_training_events("j1", [{"type": "metric"}])
 
@@ -217,15 +209,12 @@ async def test_async_upload_events_404_raises_job_not_found(
 # ---------------------------------------------------------------- stream_training_events
 
 
-_STREAM_URL = "/api/v1/streaming/training-jobs/j1/stream"
+_STREAM_URL = "/v2/training/jobs/j1/events"
 
 
 async def test_async_stream_training_events(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "stream-t"})
-    )
     body = (
         ": heartbeat\n"
         "event: progress\n"
@@ -249,16 +238,13 @@ async def test_async_stream_training_events(
     assert events[1].data == "done"
     # last_event_id is forwarded as a Last-Event-ID request header.
     assert route.calls[0].request.headers["Last-Event-ID"] == "3"
-    assert route.calls[0].request.url.params["token"] == "stream-t"
+    assert route.calls[0].request.url.params == httpx.QueryParams()
     assert "api_key" not in route.calls[0].request.url.params
 
 
 async def test_async_stream_training_events_no_cursor(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "stream-t"})
-    )
     route = mock.get(_STREAM_URL).mock(
         return_value=httpx.Response(
             200,
@@ -275,14 +261,8 @@ async def test_async_stream_training_reconnects_when_stream_ends_without_termina
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     # A stream that ends WITHOUT a terminal event is a silent drop, not
-    # completion: the client must reconnect (re-minting the token, forwarding
+    # completion: the client must reconnect (forwarding
     # the last event id) rather than return as if the job finished.
-    mock.post("/api/v1/training/jobs/j1/stream-access-token").mock(
-        side_effect=[
-            httpx.Response(200, json={"token": "tok-1"}),
-            httpx.Response(200, json={"token": "tok-2"}),
-        ]
-    )
     route = mock.get(_STREAM_URL).mock(
         side_effect=[
             # First connection drops after one event, no terminal marker.
@@ -303,15 +283,12 @@ async def test_async_stream_training_reconnects_when_stream_ends_without_termina
     assert [e.event for e in events] == ["progress", "complete"]
     assert len(route.calls) == 2  # reconnected
     assert route.calls[1].request.headers["Last-Event-ID"] == "9"  # cursor preserved
-    assert route.calls[1].request.url.params["token"] == "tok-2"  # fresh token
+    assert route.calls[1].request.url.params == httpx.QueryParams()
 
 
 async def test_async_stream_training_404(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.post("/api/v1/training/jobs/missing/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "stream-t"})
-    )
-    mock.get("/api/v1/streaming/training-jobs/missing/stream").mock(
-        return_value=httpx.Response(404)
+    mock.get("/v2/training/jobs/missing/events").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
     )
     with pytest.raises(TrainingJobNotFoundError):
         _ = [e async for e in client.stream_training_events("missing")]
@@ -320,9 +297,6 @@ async def test_async_stream_training_404(client: AsyncDagnamClient, mock: RespxM
 async def test_async_stream_training_auth_error(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "stream-t"})
-    )
     mock.get(_STREAM_URL).mock(return_value=httpx.Response(401))
     with pytest.raises(AuthError):
         _ = [e async for e in client.stream_training_events("j1")]
@@ -331,9 +305,6 @@ async def test_async_stream_training_auth_error(
 async def test_async_stream_training_server_error(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "stream-t"})
-    )
     mock.get(_STREAM_URL).mock(return_value=httpx.Response(500, text="boom"))
     with pytest.raises(APIError):
         _ = [e async for e in client.stream_training_events("j1")]
@@ -342,9 +313,6 @@ async def test_async_stream_training_server_error(
 async def test_async_stream_training_connect_error(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "stream-t"})
-    )
     mock.get(_STREAM_URL).mock(side_effect=httpx.ConnectError("down"))
     with pytest.raises(APIError, match="Connection failed"):
         _ = [e async for e in client.stream_training_events("j1")]
@@ -353,9 +321,6 @@ async def test_async_stream_training_connect_error(
 async def test_async_stream_training_timeout(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "stream-t"})
-    )
     mock.get(_STREAM_URL).mock(side_effect=httpx.ConnectTimeout("slow"))
     with pytest.raises(APIError, match="Request timed out"):
         _ = [e async for e in client.stream_training_events("j1")]
@@ -371,7 +336,7 @@ async def test_async_get_job_retries_transient(
 
     monkeypatch.setattr(client, "_async_sleep", _no_sleep)
     monkeypatch.setattr(client, "_rng", lambda: 1.0)
-    mock.get("/api/v1/training/jobs/j1").mock(
+    mock.get("/v2/training/jobs/j1").mock(
         side_effect=[
             httpx.Response(503, json={}),
             httpx.Response(200, json={"id": "j1"}),
@@ -387,8 +352,10 @@ async def test_async_get_job_404_not_retried(
     async def _no_sleep(_d: float) -> None: ...
 
     monkeypatch.setattr(client, "_async_sleep", _no_sleep)
-    route = mock.get("/api/v1/training/jobs/missing").mock(
-        return_value=httpx.Response(404, json={})
+    route = mock.get("/v2/training/jobs/missing").mock(
+        return_value=httpx.Response(
+            404, headers={"Content-Type": "application/problem+json"}, json={}
+        )
     )
     with pytest.raises(TrainingJobNotFoundError):
         await client.get_training_job("missing")
@@ -398,9 +365,7 @@ async def test_async_get_job_404_not_retried(
 async def test_async_create_job_sends_idempotency_key(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.post("/api/v1/training/jobs").mock(
-        return_value=httpx.Response(201, json={"id": "j1"})
-    )
+    route = mock.post("/v2/training/jobs").mock(return_value=httpx.Response(201, json={"id": "j1"}))
     await client.create_training_job({"project_id": "p1"})
     assert route.calls[-1].request.headers.get("Idempotency-Key")
 
@@ -415,7 +380,7 @@ async def test_async_create_job_409_retries_into_replay(
 
     monkeypatch.setattr(client, "_async_sleep", _no_sleep)
     client._rng = lambda: 1.0
-    route = mock.post("/api/v1/training/jobs").mock(
+    route = mock.post("/v2/training/jobs").mock(
         side_effect=[
             httpx.Response(
                 409, json={"detail": "A request with this Idempotency-Key is in progress"}
@@ -428,3 +393,40 @@ async def test_async_create_job_409_retries_into_replay(
     keys = {c.request.headers.get("Idempotency-Key") for c in route.calls}
     assert len(keys) == 1
     assert next(iter(keys))
+
+
+async def test_async_pause(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    mock.post("/v2/training/jobs/j/pause").mock(return_value=httpx.Response(202, json={"id": "j"}))
+    assert await client.pause_training_job("j") == {"id": "j"}
+
+
+# ---------------------------------------------------------------- save_model
+
+
+async def test_async_save_model_repeats_the_post_until_ready(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    route = mock.post("/v2/training/jobs/j1/model").mock(
+        side_effect=[
+            httpx.Response(200, json={"version_id": "v1", "status": "verifying"}),
+            httpx.Response(200, json={"version_id": "v1", "status": "ready"}),
+        ]
+    )
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    client._async_sleep = no_sleep
+    assert (await client.save_model("j1"))["status"] == "ready"
+    assert route.call_count == 2
+
+
+async def test_async_save_model_times_out_while_verifying(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    mock.post("/v2/training/jobs/j1/model").mock(
+        return_value=httpx.Response(200, json={"version_id": "v1", "status": "verifying"})
+    )
+    assert (await client.save_model("j1", wait=False))["status"] == "verifying"
+    with pytest.raises(LROTimeoutError):
+        await client.save_model("j1", timeout=0)

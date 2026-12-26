@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import patch
 import zipfile
 
 import numpy as np
@@ -16,12 +17,16 @@ from tests.data._plan_helpers import (
     numbered,
     plan,
     source,
+    torch_rows,
     write_csv,
+    write_pets,
     write_sidecar,
+    write_system,
 )
 
 from dagnam import DataPlanError, load_dataset, load_sources
 from dagnam.data.assign import part, unit
+from dagnam.data.loaders.media import FolderLayout
 
 pytest.importorskip("torch")
 pytest.importorskip("torchvision")
@@ -71,39 +76,6 @@ def _wavs(meta_dir: Path, dataset_id: str, classes: tuple[str, ...]) -> None:
     write_sidecar(meta_dir, dataset_id, root, files, format="audio_folder", dataset_type="audio")
 
 
-def _system(
-    meta_dir: Path,
-    dataset_id: str,
-    labels: list[int],
-    test_labels: list[int],
-    class_names: list[str] | None = None,
-) -> None:
-    root = meta_dir / dataset_id
-    root.mkdir()
-    np.savez(
-        root / "data.npz",
-        x=np.arange(len(labels), dtype=np.int64).reshape(-1, 1),
-        y=np.asarray(labels, dtype=np.int64),
-        xt=100 + np.arange(len(test_labels), dtype=np.int64).reshape(-1, 1),
-        yt=np.asarray(test_labels, dtype=np.int64),
-    )
-    write_sidecar(
-        meta_dir,
-        dataset_id,
-        root,
-        [],
-        format="array",
-        source_type="system",
-        file_path=str(root / "data.npz"),
-        layout={"x": {"key": "x", "test_key": "xt"}, "label": {"key": "y", "test_key": "yt"}},
-        class_names=class_names,
-    )
-
-
-def _torch_items(loader: Any) -> list[tuple[Any, Any]]:
-    return [(x, y) for batch_x, batch_y in loader for x, y in zip(batch_x, batch_y, strict=True)]
-
-
 def _tf_items(dataset: Any) -> list[tuple[Any, Any]]:
     return [
         (x, y)
@@ -126,7 +98,7 @@ def _by_value(item: tuple[Any, Any]) -> tuple[int, bytes]:
 
 def _all_frameworks(pool: Any, split: str, **kwargs: Any) -> list[list[tuple[Any, Any]]]:
     return [
-        _torch_items(pool.to_pytorch_loader(split=split, batch_size=2, num_workers=0, **kwargs)),
+        torch_rows(pool.to_pytorch_loader(split=split, batch_size=2, num_workers=0, **kwargs)),
         _tf_items(pool.to_tensorflow_dataset(split=split, batch_size=2, **kwargs)),
         _flax_items(pool.to_flax_dataset(split=split, batch_size=2, **kwargs)),
     ]
@@ -191,9 +163,7 @@ def test_a_pooled_folder_gives_the_same_samples_as_loading_it_alone(
     alone = load_dataset(A)
     ratios: Any = {"val_ratio": 0.0, "test_ratio": 1.0}
     expected = [
-        _torch_items(
-            alone.to_pytorch_loader("test", 4, num_workers=0, image_size=(4, 4), **ratios)
-        ),
+        torch_rows(alone.to_pytorch_loader("test", 4, num_workers=0, image_size=(4, 4), **ratios)),
         _tf_items(alone.to_tensorflow_dataset("test", 4, image_size=(4, 4), **ratios)),
         _flax_items(alone.to_flax_dataset("test", 4, image_size=(4, 4), **ratios)),
     ]
@@ -221,6 +191,25 @@ def test_a_zipped_folder_is_identified_by_the_path_inside_the_dataset(server_mod
     for _ in range(2):
         loader: Any = load_sources(plan(entry)).to_pytorch_loader("test", num_workers=0)
         assert len(loader.dataset) == expected
+
+
+def test_split_folders_that_differ_in_case_pool_as_one(server_mode: Path) -> None:
+    _image_source(server_mode, A, {"cat": 1})
+    root = server_mode / A
+    # A case-insensitive disk holds one of the two, so the folders are stood in for.
+    layout = FolderLayout(True, ["cat"], ["Train", "train"], root)
+    declared = source(0, A, split=DECLARED, roles=["training"], label_map={})
+    with (
+        patch("dagnam.data.sources.discover_class_folders", return_value=layout),
+        patch(
+            "dagnam.data.sources._folder_files",
+            side_effect=lambda folder, _: [folder / "cat" / "0.png"],
+        ),
+    ):
+        pool = load_sources(plan(declared))
+
+    loader: Any = pool.to_pytorch_loader("train", num_workers=0)
+    assert len(loader.dataset) == 2
 
 
 def test_folder_rules_and_split_directories(server_mode: Path) -> None:
@@ -255,7 +244,7 @@ def test_audio_folders_pool(server_mode: Path) -> None:
     _wavs(server_mode, A, ("cat", "dog"))
     _wavs(server_mode, B, ("dog",))
     pool = load_sources(_two(input_column=None, target_column=None, input_transform=SOUND))
-    torch_items = _torch_items(pool.to_pytorch_loader("test", num_workers=0))
+    torch_items = torch_rows(pool.to_pytorch_loader("test", num_workers=0))
     assert [int(y) for _, y in torch_items] == [0, 1, 1]
     assert [x.shape[0] for x, _ in torch_items] == [8, 8, 8]
     for items in (
@@ -266,8 +255,8 @@ def test_audio_folders_pool(server_mode: Path) -> None:
 
 
 def test_built_in_datasets_pool_and_keep_their_own_train_and_test(server_mode: Path) -> None:
-    _system(server_mode, A, [0, 1, 0, 1], [1], class_names=["cat", "dog"])
-    _system(server_mode, B, [0, 1], [0], class_names=["dog", "cat"])
+    write_system(server_mode, A, [0, 1, 0, 1], [1], class_names=["cat", "dog"])
+    write_system(server_mode, B, [0, 1], [0], class_names=["dog", "cat"])
     binding: Any = {"input_column": "x", "target_column": "label"}
     pool = load_sources(
         plan(
@@ -289,7 +278,7 @@ def test_built_in_datasets_pool_and_keep_their_own_train_and_test(server_mode: P
 
 
 def test_the_validation_share_of_a_built_in_train_and_test_pair(server_mode: Path) -> None:
-    _system(server_mode, A, [0] * 40, [1] * 5)
+    write_system(server_mode, A, [0] * 40, [1] * 5)
     carve = {"method": "declared", "shares": {"train": 0.75, "val": 0.25}}
     pool = load_sources(
         plan(source(0, A, split=carve, label_map={}, input_column="x", target_column="label"))
@@ -300,7 +289,7 @@ def test_the_validation_share_of_a_built_in_train_and_test_pair(server_mode: Pat
         ("train", [i for i in range(40) if i not in cut]),
         ("test", [100 + i for i in range(5)]),
     ):
-        items = _torch_items(
+        items = torch_rows(
             pool.to_pytorch_loader(split=split, shuffle=False, num_workers=0, batch_size=1)
         )
         # The built-in loader permutes training rows, so compare the rows, not their order.
@@ -310,19 +299,48 @@ def test_the_validation_share_of_a_built_in_train_and_test_pair(server_mode: Pat
 def test_a_built_in_dataset_without_a_test_set_is_not_tested_on_its_training_set(
     server_mode: Path,
 ) -> None:
-    _system(server_mode, A, [0, 1], [])
+    write_system(server_mode, A, [0, 1], [])
     entry = source(0, A, split=DECLARED, label_map={}, input_column="x")
     with pytest.raises(DataPlanError, match=r"no (val|test) split"):
         load_sources(plan(entry))
 
 
-def test_a_built_in_dataset_needs_class_names_for_a_label_map(server_mode: Path) -> None:
-    _system(server_mode, A, [0, 1], [0])
-    with pytest.raises(DataPlanError, match="class names"):
-        load_sources(plan(source(0, A, split=DECLARED, roles=["training"])))
-    _system(server_mode, B, [0, 1], [0], class_names=["cat", "eel"])
-    with pytest.raises(DataPlanError, match="eel"):
-        load_sources(plan(source(0, B, split=DECLARED, roles=["training"])))
+@pytest.mark.parametrize("target", ["label", "a_generic_name"])
+def test_a_built_in_dataset_is_matched_by_the_values_its_target_column_declares(
+    server_mode: Path, target: str
+) -> None:
+    write_system(
+        server_mode,
+        A,
+        [0, 1],
+        [1, 0],
+        columns=[{"name": "x"}, {"name": "label", "values": ["cat", "dog"]}],
+        column_roles={"label": "target"},
+    )
+    entry = source(
+        0,
+        A,
+        split=DECLARED,
+        roles=["testing"],
+        input_column="x",
+        target_column=target,
+        label_map={"cat": 5, "dog": 3},
+    )
+    pool = load_sources(plan(entry))
+    for items in _all_frameworks(pool, "test"):
+        assert [int(y) for _, y in items] == [3, 5]
+
+
+def test_a_table_of_pictures_and_a_built_in_dataset_cannot_pool(server_mode: Path) -> None:
+    write_pets(server_mode, A, 20)
+    write_system(server_mode, B, [0, 1], [0], class_names=["cat", "dog"])
+    photo: Any = {
+        "input_column": "image",
+        "input_transform": {"kind": "image_resize", "params": {"size": [8, 8]}},
+    }
+    built_in = source(1, B, split=DECLARED, roles=["training", "testing"], input_column="x")
+    with pytest.raises(DataPlanError, match="cannot be pooled"):
+        load_sources(plan(source(0, A, **photo), built_in))
 
 
 def test_sources_stored_differently_cannot_pool(server_mode: Path) -> None:
@@ -373,8 +391,8 @@ def test_an_archive_of_class_folders_loads_twice(server_mode: Path) -> None:
 def test_built_in_targets_that_need_no_numbering_pool_without_a_label_map(
     server_mode: Path,
 ) -> None:
-    _system(server_mode, A, [3], [4])
-    _system(server_mode, B, [5], [6])
+    write_system(server_mode, A, [3], [4])
+    write_system(server_mode, B, [5], [6])
     for kind in ("mask", "identity"):
         entries = [
             source(
@@ -393,5 +411,22 @@ def test_built_in_targets_that_need_no_numbering_pool_without_a_label_map(
                 binding: Any = entry["binding"]
                 binding["self_supervised"] = {"kind": "next_token", "where": "model"}
         pool = load_sources(plan(*entries))
-        items = _torch_items(pool.to_pytorch_loader(shuffle=False, num_workers=0, batch_size=1))
+        items = torch_rows(pool.to_pytorch_loader(shuffle=False, num_workers=0, batch_size=1))
         assert [int(y) for _, y in items] == [3, 5]
+
+
+def test_a_built_in_dataset_hands_its_transform_the_array(server_mode: Path) -> None:
+    write_system(server_mode, A, [0, 1], [1], class_names=["cat", "dog"])
+    seen: list[type] = []
+
+    def look(sample: object) -> object:
+        seen.append(type(sample))
+        return sample
+
+    entry = source(0, A, split=DECLARED, roles=["training", "testing"], input_column="x")
+    loader: Any = load_sources(plan(entry)).to_pytorch_loader(
+        "test", batch_size=1, num_workers=0, transform=look
+    )
+    x, _ = loader.dataset[0]
+    # Only a table's pictures become PIL images.
+    assert (seen, x.tolist()) == ([np.ndarray], [100])

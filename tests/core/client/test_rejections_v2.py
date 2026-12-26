@@ -10,11 +10,16 @@ from tests.core.client.rejection_stubs import (
 
 from dagnam._core.aio import AsyncDagnamClient
 from dagnam._core.client import DagnamClient, common, rejections
+from dagnam._core.client.common_raise import safe_https_url
 from dagnam._core.exceptions import (
     APIError,
     DatasetNotFoundError,
 )
-from dagnam._core.exceptions_platform import ClientTooOldError, PlatformTooOldError
+from dagnam._core.exceptions_platform import (
+    ClientTooOldError,
+    LicenseAcceptanceRequiredError,
+    PlatformTooOldError,
+)
 
 # API v2: a platform and a library of different versions ----------------------------
 
@@ -135,3 +140,55 @@ def test_the_body_cap_counts_one_character_past_it() -> None:
     at_cap = body + " " * (cap - len(body))
     assert rejections._problem_source(_v2(400, text=at_cap)) == {"code": "x"}
     assert rejections._problem_source(_v2(400, text=at_cap + " ")) is None
+
+
+def test_a_license_refusal_names_what_to_accept() -> None:
+    body = (
+        '{"code": "licence_acceptance_required", "detail": "Accept it", "model_id": "m",'
+        ' "licence": "gemma", "terms_url": "https://example.test/terms", "terms_sha256": ""}'
+    )
+    with pytest.raises(LicenseAcceptanceRequiredError) as ei:
+        rejections.check_common(_v2(403, text=body))
+    assert (ei.value.model_id, ei.value.license, ei.value.terms_sha256) == ("m", "gemma", "")
+    assert ei.value.terms_url == "https://example.test/terms"
+
+
+def test_a_license_link_that_is_not_https_is_dropped() -> None:
+    body = '{"code": "licence_acceptance_required", "terms_url": "javascript:alert(1)"}'
+    with pytest.raises(LicenseAcceptanceRequiredError) as ei:
+        rejections.check_common(_v2(403, text=body))
+    assert ei.value.terms_url is None
+
+
+@pytest.mark.parametrize(
+    "url", ["https://x.test/a\n\nTry:", "https://x.test/a b", "https://good.test@evil.test/"]
+)
+def test_a_link_that_could_mislead_is_dropped(url: str) -> None:
+    assert safe_https_url({"u": url}, "u") is None
+
+
+def test_the_license_message_names_the_license_and_its_link() -> None:
+    body = (
+        '{"code": "licence_acceptance_required", "detail": "Accept it",'
+        ' "licence": "gemma", "terms_url": "https://example.test/terms"}'
+    )
+    with pytest.raises(LicenseAcceptanceRequiredError) as ei:
+        rejections.check_common(_v2(403, text=body))
+    assert "License: gemma. Terms: https://example.test/terms" in str(ei.value)
+
+
+def test_a_recorded_license_refusal_names_the_version_and_base() -> None:
+    body = (
+        '{"code": "licence_acceptance_required", "model_id": null, "version_id": "v",'
+        ' "base_model_id": "b", "inherited": true, "licence": "gemma"}'
+    )
+    with pytest.raises(LicenseAcceptanceRequiredError) as ei:
+        rejections.check_common(_v2(403, text=body))
+    owed = ei.value
+    assert owed.inherited is True
+    assert (owed.model_id, owed.version_id, owed.catalog_entry_id, owed.base_model_id) == (
+        None,
+        "v",
+        None,
+        "b",
+    )

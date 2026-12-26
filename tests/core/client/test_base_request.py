@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 import requests
 
+from dagnam._core import auth, credential_store as store, dpop, signin
 from dagnam._core.client.base import BaseDagnamClient
 from dagnam._core.client.common import raise_for_generic
-from dagnam._core.exceptions import APIError, DatasetNotFoundError
+from dagnam._core.exceptions import APIError, AuthError, DatasetNotFoundError
 from dagnam._core.wire import USER_AGENT
 
 _IN_PROGRESS = {"detail": "A request with this Idempotency-Key is in progress"}
@@ -288,3 +291,111 @@ def test_every_request_sends_the_client_name(requests_mock):
     assert requests_mock.last_request.headers["User-Agent"] == USER_AGENT
     assert USER_AGENT.startswith("dagnam/")
     assert c._headers()["User-Agent"] == USER_AGENT
+
+
+def test_a_401_refreshes_once_then_raises(requests_mock) -> None:
+    url = "https://api.test"
+    old = signin.Session("dat_old", "drt_old", time.time() + 900, dpop.new_key(), url)
+    store.save("session", old.dump())
+    client = BaseDagnamClient(url, auth.get_api_key())
+    identity = client.identity
+    requests_mock.get(url + "/v2/auth/me", status_code=401)
+    requests_mock.post(
+        url + "/v2/oauth/token",
+        json={"access_token": "dat_new", "refresh_token": "drt_new", "expires_in": 900},
+    )
+    with pytest.raises(AuthError):
+        client._request("GET", "/v2/auth/me", raise_for=raise_for_generic)
+    assert requests_mock.call_count == 3
+    assert requests_mock.last_request.headers["Authorization"] == "Bearer dat_new"
+    assert client.identity == identity
+
+
+def test_an_api_key_never_refreshes(requests_mock) -> None:
+    client = BaseDagnamClient("https://api.test", "sk_example")
+    requests_mock.get("https://api.test/v2/auth/me", status_code=401)
+    with pytest.raises(AuthError):
+        client._request("GET", "/v2/auth/me", raise_for=raise_for_generic)
+    assert requests_mock.call_count == 1
+
+
+def test_session_bound_to_issuer() -> None:
+    store.save("session", signin.Session("dat_old", "drt_old", 0, dpop.new_key()).dump())
+    with pytest.raises(AuthError):
+        BaseDagnamClient("https://wrong.test", auth.get_api_key())
+
+
+def test_transport_error_does_not_echo_credential(
+    requests_mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = BaseDagnamClient("https://api.test", "sk_private")
+    requests_mock.get(
+        "https://api.test/v2/auth/me", exc=requests.ConnectionError("Bearer sk_private")
+    )
+    with pytest.raises(APIError) as exc:
+        client._request("GET", "/v2/auth/me", raise_for=raise_for_generic, retry=False)
+    assert "sk_private" not in str(exc.value) + caplog.text
+
+
+def test_later_sends_of_one_call_use_the_refreshed_bearer(requests_mock) -> None:
+    """A second send of the same call (here the next idempotency key) carries the new token."""
+    url = "https://api.test"
+    old = signin.Session("dat_old", "drt_old", time.time() + 900, dpop.new_key(), url)
+    store.save("session", old.dump())
+    client = BaseDagnamClient(url, auth.get_api_key())
+    client.resume_creates = True
+    client._sleep = lambda _s: None
+    requests_mock.post(
+        url + "/v2/x",
+        [
+            {"status_code": 401},
+            {"status_code": 201, "headers": {"Idempotency-Replayed": "true"}},
+            {"status_code": 201},
+        ],
+    )
+    requests_mock.post(
+        url + "/v2/oauth/token",
+        json={"access_token": "dat_new", "refresh_token": "drt_new", "expires_in": 900},
+    )
+    client._request(
+        "POST",
+        "/v2/x",
+        json={"a": 1},
+        raise_for=raise_for_generic,
+        resumable=True,
+        confirm=lambda r: r.headers.get("Idempotency-Replayed") != "true",
+    )
+    assert requests_mock.last_request.headers["Authorization"] == "Bearer dat_new"
+
+
+@pytest.mark.parametrize(
+    ("first", "after"),
+    [
+        ({"status_code": 503}, True),
+        ({"exc": requests.ConnectionError("reset")}, True),
+        ({"status_code": 429}, False),  # a refusal: nothing was made by it
+    ],
+)
+def test_an_error_says_whether_an_earlier_send_had_no_answer(requests_mock, first, after):
+    requests_mock.post("https://api.test/api/v1/things", [first, {"status_code": 404}])
+    c = _client()
+
+    def raise_for(r: requests.Response) -> None:
+        from dagnam._core.client.common import raise_for_dataset
+
+        raise_for_dataset(r, "ds1")
+
+    with pytest.raises(DatasetNotFoundError) as exc:
+        c._request("POST", "/api/v1/things", raise_for=raise_for, idempotent=True)
+
+    assert exc.value.after_unanswered is after
+
+
+def test_the_only_send_of_a_call_has_no_earlier_one(requests_mock):
+    requests_mock.post("https://api.test/api/v1/things", status_code=503)
+    c = _client()
+
+    with pytest.raises(APIError) as exc:
+        c._request("POST", "/api/v1/things", raise_for=lambda r: raise_for_generic(r))
+
+    assert exc.value.after_unanswered is False

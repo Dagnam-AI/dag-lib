@@ -62,6 +62,12 @@ def cmd_inference_schema(args: argparse.Namespace) -> None:
     print_json(result)
 
 
+def cmd_inference_rates(_args: argparse.Namespace) -> None:
+    from dagnam.resources import inference as inference_resource
+
+    print_json(inference_resource.token_rates())
+
+
 def cmd_inference_stream(args: argparse.Namespace) -> None:
     import sys
 
@@ -122,8 +128,8 @@ def register_inference(subparsers: SubParsersAction) -> None:
         "inference",
         help="Run inference against a deployment.",
         description=(
-            "Run single or batch inference and check deployment health. "
-            "run, batch and schema need the deployment's own key, not your account key: "
+            "Run single, batch or streamed inference and check deployment health. "
+            "run, batch, schema and stream need the deployment's own key, not your account key: "
             "set DAGNAM_API_KEY to it for those commands."
         ),
     )
@@ -166,6 +172,21 @@ def register_inference(subparsers: SubParsersAction) -> None:
     schema.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
     schema.add_argument("--output", help="Write the JSON response to this path.")
     schema.set_defaults(func=cmd_inference_schema)
+    rates = inference_sub.add_parser(
+        "rates",
+        help="Show what shared serving costs by the token.",
+        description=(
+            "Token prices of the shared offers that are open. Free; it takes your account key,"
+            " not a deployment's."
+        ),
+    )
+    rates.add_argument(
+        "--tokens",
+        action="store_true",
+        required=True,
+        help="Credits per million input and output tokens.",
+    )
+    rates.set_defaults(func=cmd_inference_rates)
     stream = inference_sub.add_parser(
         "stream",
         help="Stream a prediction token-by-token.",

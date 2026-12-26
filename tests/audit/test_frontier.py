@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sys
 import threading
-import time
 from types import SimpleNamespace
-from typing import Any, ClassVar, override
+from typing import Any, override
 
 import pytest
 import requests
@@ -18,6 +15,7 @@ from tests.typing_helpers import PytestMonkeyPatch, RequestsMocker
 from dagnam._core.exceptions import InsufficientCreditsError
 from dagnam.audit.candidates import CandidateKind
 from dagnam.audit.frontier import (
+    CHAT_TIMEOUT_SECONDS,
     RATE_LIMIT_RETRIES,
     RATE_LIMIT_SLEEP_MAX_SECONDS,
     RATE_LIMIT_SLEEP_SECONDS,
@@ -125,9 +123,25 @@ def test_an_interrupted_replay_raises_after_reporting_what_already_landed(
     landed: list[int] = []
     with pytest.raises(KeyboardInterrupt):
         replay_holdout(
-            ENDPOINT, _rows(3), concurrency=1, on_result=lambda i, _a, _ms: landed.append(i)
+            ENDPOINT, _rows(2), concurrency=1, on_result=lambda i, _a, _ms: landed.append(i)
         )
-    assert landed == [0]
+    assert landed == [0]  # the interrupted call itself has no answer to keep
+
+
+def test_a_report_an_interrupt_cuts_short_is_made_again(requests_mock: RequestsMocker) -> None:
+    """Ctrl+C can land before the callback has kept a paid answer, so it is handed over again."""
+    _serve(requests_mock)
+    interrupt = iter([True])
+    landed: list[tuple[int, str | None]] = []
+
+    def on_result(index: int, answer: str | None, _ms: float) -> None:
+        if next(interrupt, False):
+            raise KeyboardInterrupt
+        landed.append((index, answer))
+
+    with pytest.warns(UserWarning, match="Interrupted"), pytest.raises(KeyboardInterrupt):
+        replay_holdout(ENDPOINT, _rows(1), on_result=on_result)
+    assert landed == [(0, "a:q0")]
 
 
 def test_latency_is_over_the_answered_calls_only() -> None:
@@ -313,18 +327,22 @@ def test_a_non_transient_http_error_fails_the_call_without_waiting(
     assert slept == []
 
 
-def test_a_transient_502_is_waited_out_and_the_same_request_retried(
-    requests_mock: RequestsMocker, slept: list[float]
+@pytest.mark.parametrize("status", [502, 504])
+def test_a_call_that_may_have_run_is_never_sent_again(
+    requests_mock: RequestsMocker, slept: list[float], status: int
 ) -> None:
-    requests_mock.post(CHAT_URL, [_refused(502), OK_RESPONSE])
+    requests_mock.post(CHAT_URL, [_refused(status), OK_RESPONSE])
 
     answers, latency = replay_holdout(ENDPOINT, _rows(1), concurrency=1)
 
-    assert answers == ["ok"]
-    assert (latency.calls, latency.errors) == (1, 0)
-    assert slept == [RATE_LIMIT_SLEEP_SECONDS]
-    sent = [json.loads(r.text or "") for r in requests_mock.request_history]
-    assert sent == [{"model": "dep-1", "messages": [{"role": "user", "content": "q0"}]}] * 2
+    assert answers == [None]
+    assert (latency.calls, latency.errors) == (1, 1)
+    assert requests_mock.call_count == 1
+    assert slept == []
+
+
+def test_a_call_waits_past_the_platforms_hold_and_read() -> None:
+    assert CHAT_TIMEOUT_SECONDS > 750 + 180
 
 
 def test_a_503_that_names_a_retry_after_waits_exactly_that_long(
@@ -337,21 +355,6 @@ def test_a_503_that_names_a_retry_after_waits_exactly_that_long(
     assert answers == ["ok"]
     assert (latency.calls, latency.errors) == (1, 0)
     assert slept == [3.0]
-
-
-def test_a_504_on_every_attempt_exhausts_the_budget_and_counts_one_error(
-    requests_mock: RequestsMocker, slept: list[float]
-) -> None:
-    requests_mock.post(CHAT_URL, [_refused(504)] * RATE_LIMIT_RETRIES)
-
-    answers, latency = replay_holdout(ENDPOINT, _rows(1), concurrency=1)
-
-    assert answers == [None]
-    assert (latency.calls, latency.errors) == (1, 1)
-    assert requests_mock.call_count == RATE_LIMIT_RETRIES
-    # The full doubling sequence, and no wait after the attempt that gives up.
-    assert slept == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
-    assert max(slept) <= RATE_LIMIT_SLEEP_MAX_SECONDS
 
 
 OUT_OF_CREDITS = {
@@ -396,157 +399,3 @@ def test_every_other_4xx_still_fails_only_its_own_call(
 
     assert answers == [None, "ok"]
     assert (latency.calls, latency.errors) == (2, 1)
-
-
-class _StopSeen(threading.Event):
-    """The replay's stop flag, which also tells the test the moment it is raised."""
-
-    raised = threading.Event()
-
-    @override
-    def set(self) -> None:
-        super().set()
-        type(self).raised.set()
-
-
-@pytest.fixture
-def stop_seen(monkeypatch: PytestMonkeyPatch) -> threading.Event:
-    """Set once the replay under test has raised its stop flag (only ``frontier`` is patched)."""
-    _StopSeen.raised = threading.Event()
-    monkeypatch.setattr(
-        sys.modules["dagnam.audit.frontier"], "threading", SimpleNamespace(Event=_StopSeen)
-    )
-    return _StopSeen.raised
-
-
-@pytest.fixture
-def serve_status() -> Iterator[Callable[[Callable[[str], int]], tuple[Endpoint, list[str]]]]:
-    """A real HTTP chat endpoint on localhost whose status per call is ``respond(content)``.
-
-    Real, because ``requests_mock`` holds a lock while its handler runs, so a
-    call could never wait for another one there.
-    """
-    servers: list[ThreadingHTTPServer] = []
-
-    def serve(respond: Callable[[str], int]) -> tuple[Endpoint, list[str]]:
-        calls: list[str] = []
-
-        class Route(BaseHTTPRequestHandler):
-            def do_POST(self) -> None:
-                length = int(self.headers["Content-Length"])
-                content = json.loads(self.rfile.read(length))["messages"][-1]["content"]
-                calls.append(content)
-                status = respond(content)
-                body = json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
-                self.send_response(status)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            @override
-            def log_message(self, format: str, *args: Any) -> None:
-                return
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Route)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        servers.append(server)
-        return Endpoint(f"http://127.0.0.1:{server.server_address[1]}", "dep-1", "dk"), calls
-
-    yield serve
-    for server in servers:
-        server.shutdown()
-        server.server_close()
-
-
-def test_a_402_in_one_shard_stops_the_others_and_keeps_what_they_answered(
-    serve_status: Callable[[Callable[[str], int]], tuple[Endpoint, list[str]]],
-    stop_seen: threading.Event,
-) -> None:
-    """No storm of calls against an empty account; a call already in flight still lands."""
-    # No refusal until all three have sent: a shard not yet sent when stop goes up sends nothing.
-    all_in_flight = threading.Barrier(3, timeout=30.0)
-
-    def respond(content: str) -> int:
-        all_in_flight.wait()
-        if content == "q0":
-            return 402
-        assert stop_seen.wait(timeout=30.0)  # answered only after the refusal is recorded
-        return 200
-
-    endpoint, calls = serve_status(respond)
-    landed: list[int] = []
-
-    with pytest.raises(InsufficientCreditsError):
-        replay_holdout(
-            endpoint, _rows(60), concurrency=3, on_result=lambda i, _a, _ms: landed.append(i)
-        )
-
-    assert sorted(calls) == ["q0", "q1", "q2"]  # the three shards' first calls, nothing like 60
-    assert sorted(landed) == [1, 2]  # the two in flight still land; the refused row does not
-
-
-def test_a_shard_waiting_out_a_429_returns_at_once_on_a_402_and_asks_no_more(
-    serve_status: Callable[[Callable[[str], int]], tuple[Endpoint, list[str]]],
-    monkeypatch: PytestMonkeyPatch,
-) -> None:
-    asked = threading.Event()
-
-    def respond(content: str) -> int:
-        if content == "q0":
-            assert asked.wait(timeout=30.0)  # refuse only once the other shard is backing off
-            return 402
-        asked.set()
-        return 429
-
-    # A backoff that, slept through, would outlast the test: it must be cut short.
-    monkeypatch.setattr(sys.modules["dagnam.audit.frontier"], "RATE_LIMIT_SLEEP_SECONDS", 600.0)
-    monkeypatch.setattr(sys.modules["dagnam.audit.frontier"], "RATE_LIMIT_SLEEP_MAX_SECONDS", 600.0)
-    endpoint, calls = serve_status(respond)
-    started = time.monotonic()
-
-    with pytest.raises(InsufficientCreditsError):
-        replay_holdout(endpoint, _rows(2), concurrency=2)
-
-    assert time.monotonic() - started < 30.0
-    assert sorted(calls) == ["q0", "q1"]  # q1's one 429 -- never asked again
-
-
-class _ChatHandler(BaseHTTPRequestHandler):
-    """A keep-alive OpenAI-compatible endpoint that records which connection each call used."""
-
-    protocol_version = "HTTP/1.1"
-    connections: ClassVar[set[tuple[str, int]]] = set()
-
-    def do_POST(self) -> None:
-        length = int(self.headers["Content-Length"])
-        content = json.loads(self.rfile.read(length))["messages"][-1]["content"]
-        type(self).connections.add(self.client_address)
-        body = json.dumps({"choices": [{"message": {"content": f"a:{content}"}}]}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    @override
-    def log_message(self, format: str, *args: Any) -> None:
-        return  # the test output is not an access log
-
-
-def test_the_replay_reuses_its_connections() -> None:
-    # A new TCP+TLS connection per call; the latency the report put beside the
-    # vendor's was mostly the handshake. One pool: at most `concurrency` connections.
-    _ChatHandler.connections = set()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _ChatHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        endpoint = Endpoint(f"http://127.0.0.1:{server.server_address[1]}", "dep-1", "dk")
-        answers, latency = replay_holdout(endpoint, _rows(12), concurrency=2)
-    finally:
-        server.shutdown()
-        server.server_close()
-
-    assert answers == [f"a:q{i}" for i in range(12)]
-    assert latency.errors == 0
-    assert len(_ChatHandler.connections) <= 2

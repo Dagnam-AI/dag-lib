@@ -6,7 +6,7 @@ import argparse
 from typing import TYPE_CHECKING
 
 from dagnam._agent import install as _install
-from dagnam.cli.common import error
+from dagnam.cli.common import error, read_reply
 
 if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
@@ -30,15 +30,17 @@ def cmd_agent_install(args: argparse.Namespace) -> None:
         plan = _install.plan_for(h)
         for dest in (plan.skill_dest, *plan.extra_dests):
             print(f"  {h}: {dest}")
-    if not args.yes and input("Proceed? [y/N] ").strip().lower() not in ("y", "yes"):
+    if not args.yes and read_reply("Proceed? [y/N] ").strip().lower() not in ("y", "yes"):
         print("Aborted. Nothing was installed.")
         return
     method = "symlink" if args.symlink else "copy"
     done: list[str] = []
     try:
         for h in targets:
-            _install.install_harness(h, method=method)
+            result = _install.install_harness(h, method=method)
             done.append(h)
+            if result.runner_error:
+                print(f"The dagnam-runner subagent was not installed: {result.runner_error}")
     except (OSError, ValueError) as exc:
         error(f"{exc}" + (f" Already installed for: {', '.join(done)}." if done else ""))
     print(f"Installed the Dagnam skill for: {', '.join(targets)}")
@@ -54,7 +56,7 @@ def cmd_agent_uninstall(args: argparse.Namespace) -> None:
     targets = _selected(args)
     if not targets:
         error("No supported agent harness detected.")
-    if not args.yes and input(
+    if not args.yes and read_reply(
         f"Remove the Dagnam skill from {', '.join(targets)}? [y/N] "
     ).strip().lower() not in ("y", "yes"):
         print("Aborted. Nothing was removed.")

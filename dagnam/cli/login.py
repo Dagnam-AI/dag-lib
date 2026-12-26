@@ -1,19 +1,20 @@
-"""Login command handler."""
+"""Browser authorization and verified API-key login."""
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
 import getpass
-import json
-import os
 from pathlib import Path
+import platform
 import sys
 from typing import TYPE_CHECKING
+import webbrowser
 
-from dagnam._core.auth import web_url_from_api_url
-from dagnam._types import JsonObject, ensure_json_object
-from dagnam.cli.common import error, format_ascii_art, print_next_step
+from dagnam._core import auth, config, credential_store as store, device_signin, signin
+from dagnam._core.client import DagnamClient
+from dagnam._core.exceptions import AuthError, DagnamError
+from dagnam.cli.common import error, print_next_step
 
 if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
@@ -23,33 +24,92 @@ DEFAULT_TRAINING_METRICS_PATH = (
 )
 
 
-def _lock_down_config_path(config_dir: Path, config_file: Path) -> None:
-    """Verify and restrict POSIX config path ownership and permissions."""
-    if sys.platform == "win32":
-        return
+def _device_name() -> str:
+    """This computer's name, as the approval page, sessions list and new-device mail show it.
 
-    current_uid = os.getuid() if hasattr(os, "getuid") else None
+    The service takes 1 to 64 characters with no control or direction characters.
+    """
+    printable = "".join(filter(str.isprintable, platform.node())).strip()
+    return printable[:64].strip() or "Dagnam CLI"
+
+
+def _previous_session() -> signin.Session | None:
     try:
-        dir_stat = os.stat(config_dir)
-    except OSError as exc:
-        error(f"Could not inspect config directory permissions: {exc}")
+        saved = store.load()
+        return signin.Session.load(saved[1]) if saved and saved[0] == "session" else None
+    except AuthError:
+        # It may still be live, and stays so: say it, as logout does.
+        print(
+            "Note: the previous login could not be read, so it was not ended. "
+            "Check your sessions in Settings.",
+            file=sys.stderr,
+        )
+        return None
 
-    if current_uid is not None and dir_stat.st_uid != current_uid:
-        error(f"Refusing to use config directory not owned by current user: {config_dir}")
 
-    if dir_stat.st_mode & 0o077:
-        try:
-            os.chmod(config_dir, 0o700)
-        except OSError as exc:
-            error(f"Could not restrict config directory permissions: {exc}")
+def _end(session: signin.Session, what: str) -> None:
+    try:
+        signin.revoke(session)
+    except DagnamError:
+        print(f"Note: {what} could not be ended. End it in Settings.", file=sys.stderr)
 
-    if config_file.exists():
-        try:
-            file_stat = os.stat(config_file)
-        except OSError as exc:
-            error(f"Could not inspect config file permissions: {exc}")
-        if current_uid is not None and file_stat.st_uid != current_uid:
-            error(f"Refusing to overwrite config file not owned by current user: {config_file}")
+
+def _signed_in_as(api_url: str, session: signin.Session) -> str:
+    """Name the account, so a sign-in approved by someone else is noticed."""
+    try:
+        email = DagnamClient(api_url, signin.AccessToken.of(session)).get_me().get("email")
+    except DagnamError:
+        email = None
+    return f"Signed in as {email}." if email else "Signed in."
+
+
+def _key_from_prompt(api_url: str, getpass_func: Callable[[str], str] | None) -> str:
+    print("Manage API keys in Settings > Security.")
+    previous = config.load_config()
+    legacy = previous.get("api_key")
+    saved_url = str(previous.get("api_url", "https://api.dagnam.ai")).rstrip("/")
+    if not isinstance(legacy, str) or saved_url != api_url:
+        legacy = ""
+    prompt = "API key (press Enter to move your saved key): " if legacy else "API key: "
+    secret = (getpass_func or getpass.getpass)(prompt).strip() or legacy
+    if not secret:
+        error("API key cannot be empty.")
+    # This route takes a key of any scope, so a narrow key can be stored too.
+    DagnamClient(api_url, secret).get_account_standing()
+    return secret
+
+
+def _website(api_url: str) -> str:
+    """The website to sign in on, chosen by this computer and never by the API's answer."""
+    web_url = auth.get_web_url(api_url)
+    if not web_url:
+        error("No website is known for this API URL. Set DAGNAM_WEB_URL.")
+    return web_url
+
+
+def _browser_session(api_url: str, *, no_browser: bool) -> signin.Session:
+    pending = signin.begin(api_url, _website(api_url), device_name=_device_name())
+    with pending.listener:
+        if no_browser:
+            print(pending.authorize_url, flush=True)
+        elif not webbrowser.open(pending.authorize_url):
+            print(pending.authorize_url, flush=True)
+            print(
+                "No browser could be opened here. If yours is on another computer, stop this "
+                "and run: dagnam login --device",
+                file=sys.stderr,
+                flush=True,
+            )
+        return signin.finish(pending)
+
+
+def _device_session(api_url: str) -> signin.Session:
+    pending = device_signin.begin(api_url, _website(api_url), device_name=_device_name())
+    print(
+        f"Open {pending.verification_uri} and enter the code {pending.user_code}",
+        flush=True,
+    )
+    return device_signin.finish(pending)
 
 
 def cmd_login(
@@ -57,110 +117,71 @@ def cmd_login(
     getpass_func: Callable[[str], str] | None = None,
     input_func: Callable[[str], str] | None = None,
 ) -> None:
-    from dagnam._core import config as _cfg
-    from dagnam._core.client import DagnamClient
-    from dagnam._core.exceptions import DagnamError
-
-    api_url = getattr(args, "api_url", None) or "https://api.dagnam.ai"
-    web_url = web_url_from_api_url(api_url)
-
-    print(f"{format_ascii_art()}\n")
-    print("Log in to Dagnam.\n")
-    print("Don't have an API key yet?")
-    if web_url:
-        print(f"  1. Sign up or log in at  {web_url}")
-        print("  2. Go to  Settings > Security > Personal API Keys")
-        print('  3. Click "Create API Key", copy the sk_... value')
-        print("  4. Paste it below.\n")
+    api_url = auth.get_api_url(override=args.api_url).rstrip("/")
+    # Asked before signing in: an interrupted prompt must not leave a session nobody holds.
+    metrics = args.training_metrics_path
+    if not metrics and sys.stdin is not None and sys.stdin.isatty():
+        metrics = (input_func or input)(
+            f"Training metrics path [{DEFAULT_TRAINING_METRICS_PATH}]: "
+        ).strip()
+    session = None
+    if args.key:
+        # Bound to its API: an interrupted login cannot send it to the previously saved one.
+        key = signin.BoundKey(_key_from_prompt(api_url, getpass_func), api_url)
+        kind, secret = "key", key.dump()
     else:
-        print(f"  1. Open the frontend that talks to {api_url} and sign up there.")
-        print("  2. Settings > Security > Personal API Keys > Create, copy the sk_... value")
-        print("  3. Paste it below.\n")
-
-    api_key = (getpass_func or getpass.getpass)("API key: ")
-    if not api_key.strip():
-        error("API key cannot be empty.")
-
-    # Validate by hitting a normal authenticated endpoint.
-    client = DagnamClient(api_url, api_key)
-    try:
-        client.list_datasets()
-    except DagnamError as exc:
-        settings_url = f"{web_url}/settings?tab=security" if web_url else api_url
-        signup_url = web_url or api_url
-        error(
-            f"Authentication failed: {exc}\n\n"
-            "The key wasn't accepted. Possible causes:\n"
-            f"  - You haven't created a key yet     -> {settings_url}\n"
-            f"  - You don't have an account yet     -> {signup_url}\n"
-            "  - You're pointed at the wrong server (try `dagnam login --api-url <url>`)"
+        session = (
+            _device_session(api_url)
+            if args.device
+            else _browser_session(api_url, no_browser=args.no_browser)
         )
+        kind, secret = "session", session.dump()
 
-    # Persist. On POSIX, lock down the directory (0700) and file (0600) so the
-    # API key isn't world-readable by other local users. chmod is a no-op on
-    # Windows (where filesystem ACLs handle this) so we guard the call.
-    _cfg.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    _lock_down_config_path(_cfg.CONFIG_DIR, _cfg.CONFIG_FILE)
-
-    config: JsonObject = {}
-    if _cfg.CONFIG_FILE.exists():
-        try:
-            config = ensure_json_object(json.loads(_cfg.CONFIG_FILE.read_text(encoding="utf-8")))
-        except (json.JSONDecodeError, OSError):
-            config = {}
-
-    config["api_key"] = api_key
-    if api_url != "https://api.dagnam.ai":
-        config["api_url"] = api_url
-    training_metrics_path = getattr(args, "training_metrics_path", None)
-    if not training_metrics_path:
-        default_path = str(DEFAULT_TRAINING_METRICS_PATH)
-        stdin = getattr(sys, "stdin", None)
-        if stdin is not None and stdin.isatty():
-            entered = (input_func or input)(f"Training metrics path [{default_path}]: ").strip()
-            training_metrics_path = entered or default_path
-        else:
-            training_metrics_path = default_path
-    config["training_metrics_path"] = training_metrics_path
-    print(f"Training metrics path: {training_metrics_path}")
-
-    # Write atomically with restrictive permissions from the start: create the
-    # file via os.open with O_CREAT | O_WRONLY | O_TRUNC and mode 0o600 so the
-    # key never sits on disk with default umask-derived perms.
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    flags |= getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(_cfg.CONFIG_FILE, flags, 0o600)
+    stored = False
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(config, indent=2))
-    except BaseException:
-        # fdopen took ownership of fd on success; on failure before fdopen
-        # returns we'd already have leaked fd, but os.fdopen either succeeds
-        # or raises after wrapping, so a generic guard is enough here.
-        raise
-    if sys.platform != "win32":
-        try:
-            os.chmod(_cfg.CONFIG_FILE, 0o600)
-        except OSError:
-            pass
-    print(f"Credentials saved to {_cfg.CONFIG_FILE}")
+        with store.lock():
+            settings = config.load_config()
+            settings.pop("api_key", None)
+            settings["api_url"] = api_url
+            settings["training_metrics_path"] = (
+                metrics
+                or settings.get("training_metrics_path")
+                or str(DEFAULT_TRAINING_METRICS_PATH)
+            )
+            replaced = _previous_session()
+            if store.save(kind, secret):
+                print(
+                    "Note: the system keychain refused the login; it is saved in "
+                    f"{config.CONFIG_DIR / 'credentials.json'} instead.",
+                    file=sys.stderr,
+                )
+            stored = True
+            # Saved first: an interrupted revoke must not leave the new login half set up.
+            config.save_config(settings)
+            if replaced is not None:
+                _end(replaced, "the session this replaced")
+    finally:
+        if session is not None and not stored:
+            _end(session, "the new session, which was not saved,")
+    print(_signed_in_as(api_url, session) if session else "Signed in.")
     print_next_step("dagnam projects list")
 
 
-def _login(args: argparse.Namespace) -> None:
-    cmd_login(args, getpass.getpass)
-
-
 def register_login(subparsers: SubParsersAction) -> None:
-    """Register the ``login`` command on the top-level subparsers."""
-    login = subparsers.add_parser(
-        "login",
-        help="Authenticate and store an API key.",
-        description="Log in to Dagnam.AI and save credentials to ~/.dagnam/config.json.",
+    login = subparsers.add_parser("login", help="Sign in through a browser or use an API key.")
+    mode = login.add_mutually_exclusive_group()
+    mode.add_argument("--key", action="store_true", help="Prompt for an API key from Settings.")
+    mode.add_argument(
+        "--no-browser", action="store_true", help="Print the URL for manual browser sign-in."
+    )
+    mode.add_argument(
+        "--device",
+        action="store_true",
+        help="Type a code in a browser on another computer (SSH, hosted notebooks).",
     )
     login.add_argument("--api-url", help="API base URL (default: https://api.dagnam.ai).")
     login.add_argument(
         "--training-metrics-path",
         help="Persist the local generated-training metrics JSONL path.",
     )
-    login.set_defaults(func=_login)
+    login.set_defaults(func=cmd_login)

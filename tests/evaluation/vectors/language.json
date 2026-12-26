@@ -1,0 +1,23 @@
+{
+  "source": "hand-computed from the definitions",
+  "inputs": {
+    "tokens": {
+      "predictions": [-0.6931471805599453, -1.3862943611198906],
+      "references": [1, 3]
+    },
+    "hits": {
+      "predictions": [-0.1, -0.2, -0.3, -0.4],
+      "references": [true, false, true, true]
+    },
+    "pairs": {
+      "predictions": [-1.0, -2.0, -3.0],
+      "references": [-2.0, -2.0, -1.0]
+    }
+  },
+  "cases": [
+    {"key": "bits-per-byte@1", "input": "tokens", "params": {}, "value": 0.75},
+    {"key": "perplexity@1", "input": "tokens", "params": {}, "value": 2.8284271247461903},
+    {"key": "preference-accuracy@1", "input": "pairs", "params": {}, "value": 0.3333333333333333},
+    {"key": "token-accuracy@1", "input": "hits", "params": {}, "value": 0.75}
+  ]
+}

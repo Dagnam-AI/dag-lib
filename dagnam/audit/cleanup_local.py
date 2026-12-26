@@ -13,6 +13,7 @@ from contextlib import suppress
 from datetime import UTC, datetime
 import json
 from pathlib import Path
+import shlex
 from typing import Any
 
 from dagnam_contracts.audit import CANCELLED_SCHEMA, DELETED_SCHEMA
@@ -29,7 +30,13 @@ from dagnam.audit.receipt_rows import (
     decide,
 )
 from dagnam.audit.secrets import SECRETS_FILE, SecretStore
-from dagnam.audit.state import DELETED_STATE, AuditState, StepState, save_state
+from dagnam.audit.state import (
+    DELETE_WAITING_STATE,
+    DELETED_STATE,
+    AuditState,
+    StepState,
+    save_state,
+)
 from dagnam.audit.steps_train import RUN_SETTLED
 from dagnam.audit.workspace import (
     UnsafeWorkloadsError,
@@ -53,6 +60,9 @@ RUN_CANCELLED = "cancelled"
 DEPLOY_PAUSED = "paused"
 DEPLOY_DELETED = "deleted"
 """``StepState.deploy_status`` of an endpoint a cancel found deleted (one that never served)."""
+DEPLOY_REQUESTED = "requested"
+"""``StepState.deploy_status`` from just before the create is sent until its answer is read: left
+there, the endpoint may exist although no id of it reached this machine."""
 CANCELLED_ERROR = "cancelled: stopped by `dagnam audit cancel`"
 """``StepState.error`` on a candidate a cancel stopped; ``error_code`` reads ``cancelled``."""
 TERMINAL_RUN = RUN_SETTLED
@@ -109,13 +119,19 @@ def now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def unanswered(audit_id: str | None, verb: str, why: str) -> dict[str, Any]:
-    """The receipt of a ``cancel`` or ``delete`` the platform did not answer: nothing was touched.
+def unanswered(audit_id: str | None, verb: str, why: str, unknown: bool = False) -> dict[str, Any]:
+    """The receipt of a ``cancel`` or ``delete`` the platform gave no receipt for.
 
-    One ``audit`` row, ``blocked [not_answered]``; no remote call was made and no local file is
-    removed, so running the command again is exactly as safe as the first time.
+    One ``audit`` row, ``blocked [not_answered]``; no further remote call is made and no local file is
+    removed, so running the command again is exactly as safe as the first time. ``unknown`` says the
+    platform may have done some or all of it.
     """
     reason = f"the platform did not answer the {verb} ({why}); nothing was touched: run it again"
+    if unknown:
+        reason = (
+            f"the platform did not answer the {verb} with a receipt ({why}); it may have carried it"
+            " out, so the outcome is not known; no local file was removed: run it again"
+        )
     return {
         "schema": CANCELLED_SCHEMA if verb == "cancel" else SCHEMA,
         "deleted_at": now_iso(),
@@ -149,6 +165,58 @@ def live(step: StepState) -> list[tuple[str, str]]:
     if step.deployment_id is not None and step.deploy_status not in (DEPLOY_PAUSED, DEPLOY_DELETED):
         found.append(("deployment", step.deployment_id))
     return found
+
+
+def unanswered_name(step: StepState) -> str | None:
+    """The name of the endpoint ``step`` asked for, if its id never reached this machine."""
+    asked = step.deploy_status == DEPLOY_REQUESTED and step.deployment_id is None
+    if not asked or step.kind is None:
+        return None
+    return f"audit-{step.workload_id}-{step.kind.value}"
+
+
+def unconfirmed(state: AuditState) -> list[tuple[str, str]]:
+    """``(name, model version id)`` of every :func:`unanswered_name` of the audit.
+
+    Two candidates of one kind share a name (a forced rescan retires one): the version tells them
+    apart.
+    """
+    return [
+        (name, str(step.model_version_id))
+        for step in state.all_steps()
+        if (name := unanswered_name(step)) is not None
+    ]
+
+
+def delete_again_command(audit_dir: Path) -> str:
+    """The delete that goes on once every unanswered endpoint has been dealt with."""
+    return f"dagnam audit delete {shlex.quote(str(audit_dir))} --unanswered-dealt-with"
+
+
+def find_command(state: AuditState, name: str) -> str:
+    """The listing that shows the endpoint ``name``: the plain table cuts long names."""
+    return (
+        f"dagnam deployments list --search {shlex.quote(name)} --project-id"
+        f" {shlex.quote(str(state.project_id))} --json"
+    )
+
+
+def unconfirmed_rows(state: AuditState, audit_dir: Path) -> list[dict[str, Any]]:
+    """A ``blocked`` row for each :func:`unconfirmed` endpoint: it may bill, and nothing here stops it."""
+    after = delete_again_command(audit_dir)
+    return [
+        blocked(
+            "deployment",
+            name,
+            "its create was sent and no answer reached this machine, so it may exist and be"
+            " billing, and without its id dagnam cannot stop it: check that `dagnam whoami` shows"
+            f" the account that ran the audit, find it with `{find_command(state, name)}`, and run"
+            " `dagnam deployments delete <its id>` for the one whose model_version_id is"
+            f" {version_id}. Once that search lists none of that version, `{after}` deletes the"
+            " rest",
+        )
+        for name, version_id in unconfirmed(state)
+    ]
 
 
 def mark_cancelled(state: AuditState, stopped: Collection[str], gone: Collection[str] = ()) -> None:
@@ -268,14 +336,21 @@ def _remove_workloads(audit_dir: Path) -> list[dict[str, Any]]:
 
 
 def forget_locally(
-    audit_dir: Path, state: AuditState, *, keep_keys: bool = False, settled: bool = True
+    audit_dir: Path,
+    state: AuditState,
+    *,
+    keep_keys: bool = False,
+    settled: bool = True,
+    waiting: bool = False,
 ) -> list[dict[str, Any]]:
     """Drop the deployment keys and the derived rows; mark the state deleted if all of it went.
 
     ``state.json`` itself stays, with every id it recorded. With ``keep_keys`` -- an endpoint
     is still up, and its key is the only way to call it -- the keys and the rows stay too. The
     state is marked deleted only when ``settled`` (nothing of the audit's is left on the platform)
-    and every local file went. Returns a ``blocked`` row for each local file that is a link, or
+    and every local file went; ``waiting`` (something is kept while a run or a deployment uses it)
+    marks it :data:`~dagnam.audit.state.DELETE_WAITING_STATE` then, so a later delete asks again.
+    Returns a ``blocked`` row for each local file that is a link, or
     sits behind one, and so was not removed: the next ``audit delete`` finishes it.
 
     The key of an endpoint the platform kept (its id is in ``state.kept_ids``, e.g. one the
@@ -301,7 +376,7 @@ def forget_locally(
             left.append(_local_row(LOCAL_KEYS, SECRETS_FILE, exc))
         left += _remove_workloads(audit_dir)
         if settled and not left:
-            state.halted = dict(DELETED_STATE)
+            state.halted = dict(DELETE_WAITING_STATE if waiting else DELETED_STATE)
     save_state(audit_dir, state)
     return left
 
@@ -312,11 +387,14 @@ __all__ = [
     "DELETED_FILE",
     "DEPLOY_DELETED",
     "DEPLOY_PAUSED",
+    "DEPLOY_REQUESTED",
     "GONE",
     "LOCAL_KEYS",
     "LOCAL_WORKLOADS",
     "SCHEMA",
+    "delete_again_command",
     "deleted_elsewhere",
+    "find_command",
     "forget_locally",
     "live",
     "mark_cancelled",
@@ -327,5 +405,8 @@ __all__ = [
     "recorded_ids",
     "settle_cancel",
     "unanswered",
+    "unanswered_name",
+    "unconfirmed",
+    "unconfirmed_rows",
     "write_receipt",
 ]

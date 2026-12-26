@@ -29,6 +29,13 @@ _MAX_ARCHIVE_UNCOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 _MAX_ARCHIVE_MEMBERS = 200_000
 # Written inside ``_extracted/`` once the whole archive is there.
 _COMPLETE = ".dagnam-complete"
+#: The table files a table-with-media archive may hold at its top level.
+TABLE_SUFFIXES = (".csv", ".tsv", ".jsonl")
+#: What the server says of the same archive; the words are the same on purpose.
+TABLE_NOT_FOUND = (
+    "The archive needs exactly one table file (.csv, .tsv or .jsonl), at its top level or in the "
+    "one folder that holds everything."
+)
 # Held by whoever is extracting beside it; the system frees it when a process dies.
 _LOCK = ".dagnam-extract.lock"
 # The folders ``extract_once`` makes for itself, and no others.
@@ -252,9 +259,59 @@ def ensure_extracted(data_dir: Path) -> Path:
     return _extraction_root(extracted_dir)
 
 
+def root_table(data_dir: Path) -> Path | None:
+    """The one table file at the top level of the ZIP in ``data_dir``, extracted once.
+
+    ``None`` when ``data_dir`` holds no ZIP. The top level is the archive's own, or
+    the one folder that holds every file when there is one (hidden files and
+    folders and ``__MACOSX`` do not count): the server's rule. ``ensure_extracted`` steps into
+    a lone folder even when files lie beside it, so its answer is not used here.
+    The table's rows name pictures by their path from the returned file's ``parent``.
+
+    Raises:
+        FileNotFoundError: the top level holds no table file (``.csv``, ``.tsv``
+            or ``.jsonl``, not hidden), or more than one.
+    """
+    if not any(data_dir.glob("*.zip")):
+        return None
+    ensure_extracted(data_dir)
+    top = data_dir / "_extracted"
+    if not top.is_dir():
+        raise FileNotFoundError(TABLE_NOT_FOUND)
+    files = [
+        parts
+        for parts in (path.relative_to(top).parts for path in top.rglob("*") if path.is_file())
+        if parts[0] != "__MACOSX" and not any(part.startswith(".") for part in parts)
+    ]
+    if len({parts[0] for parts in files}) == 1 and len(files[0]) > 1:
+        # One folder holds everything: what compressing a folder makes.
+        top = top / files[0][0]
+    tables = [
+        path
+        for path in top.iterdir()
+        if path.is_file()
+        # Extraction writes no links: a table that is one was put there by something else.
+        and not path.is_symlink()
+        and not path.name.startswith(".")
+        # As the server: such a name is a path from a tool that separates folders that way.
+        and "\\" not in path.name
+        and path.suffix.lower() in TABLE_SUFFIXES
+    ]
+    if len(tables) != 1:
+        raise FileNotFoundError(TABLE_NOT_FOUND)
+    return tables[0]
+
+
+def _left_out(name: str) -> bool:
+    """A hidden file or folder, or what macOS adds at the top: the platform counts none of them."""
+    parts = [part for part in name.split("/") if part not in ("", ".", "..")]
+    return parts[:1] == ["__MACOSX"] or any(part.startswith(".") for part in parts)
+
+
 def _extract_zip_file(path: Path, destination: Path) -> None:
     with zipfile.ZipFile(path, "r") as archive:
-        _write_zip(archive, _checked_zip_members(archive, destination), destination)
+        members = _checked_zip_members(archive, destination)
+        _write_zip(archive, [m for m in members if not _left_out(m.filename)], destination)
 
 
 def _extract_tar_file(path: Path, destination: Path) -> None:
@@ -265,13 +322,22 @@ def _extract_tar_file(path: Path, destination: Path) -> None:
 def _extraction_root(extracted_dir: Path) -> Path:
     """Step into a single top-level wrapper folder.
 
-    A lone folder holding only images or audio is a class, not a wrapper.
+    A lone folder holding only images or audio is a class, not a wrapper. Hidden names and
+    ``__MACOSX``, which an extraction by an earlier release left there, do not count.
     """
-    top_level = [d for d in extracted_dir.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    top_level = [
+        d
+        for d in extracted_dir.iterdir()
+        if d.is_dir() and not d.name.startswith(".") and d.name != "__MACOSX"
+    ]
     if len(top_level) != 1:
         return extracted_dir
     media = IMAGE_EXTENSIONS | AUDIO_EXTENSIONS
-    wraps = any(p.is_dir() or p.suffix.lower() not in media for p in top_level[0].iterdir())
+    wraps = any(
+        p.is_dir() or p.suffix.lower() not in media
+        for p in top_level[0].iterdir()
+        if not p.name.startswith(".")
+    )
     return top_level[0] if wraps else extracted_dir
 
 
@@ -326,6 +392,11 @@ def _checked_zip_members(archive: zipfile.ZipFile, destination: Path) -> list[zi
     members = archive.infolist()
     _validate_archive_size((member.file_size for member in members), len(members))
     for member in members:
+        # A name not flagged UTF-8 (macOS "Compress") is UTF-8 where it decodes as that, else
+        # cp437: the platform's rule. ``orig_filename``, checked against the member's header, stays.
+        if not member.flag_bits & 0x800:
+            with suppress(UnicodeError):
+                member.filename = member.filename.encode("cp437").decode("utf-8")
         _validate_archive_target(destination, member.filename)
         if _zip_member_is_symlink(member):
             raise ValueError(f"Unsafe archive member link: {member.filename}")
@@ -387,6 +458,8 @@ def _safe_extract_tar(archive: tarfile.TarFile, destination: Path) -> None:
 
     writer = _CountedWriter()
     for member in members:
+        if _left_out(member.name):
+            continue
         target = destination / member.name
         if member.isdir():
             _make_folders(destination, target)

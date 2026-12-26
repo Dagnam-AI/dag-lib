@@ -8,10 +8,22 @@ from copy import deepcopy
 from pathlib import Path
 import re
 import sys
+import tempfile
 from typing import TYPE_CHECKING
 
+import dagnam
+from dagnam._core import auth, client as clients
+from dagnam._core.files import write_bytes
+from dagnam._core.pagination import iter_items
 from dagnam._types import JsonObject
-from dagnam.cli.common import add_collection_output_args, confirm_or_abort, error, print_json
+from dagnam.cli.common import (
+    add_collection_output_args,
+    confirm_or_abort,
+    error,
+    print_json,
+    write_json_file,
+)
+from dagnam.cli.dataset_operations import register_operations
 from dagnam.cli.presentation import Column, emit_result, render_table, sanitize_terminal_text
 
 if TYPE_CHECKING:
@@ -33,7 +45,7 @@ _MAX_PREVIEW_IMAGE_B64_CHARS: int = 24 * 1024 * 1024
 
 
 def _render_datasets(result: object) -> str:
-    datasets = result if isinstance(result, list) else []
+    datasets = result.get("items", []) if isinstance(result, dict) else []
     if not datasets:
         return "No datasets found."
     rows = [dataset for dataset in datasets if isinstance(dataset, dict)]
@@ -50,7 +62,7 @@ def _render_datasets(result: object) -> str:
 
 
 def _render_dataset_versions(result: object) -> str:
-    versions = result if isinstance(result, list) else []
+    versions = result.get("items", []) if isinstance(result, dict) else []
     if not versions:
         return "No dataset versions found."
     rows = [version for version in versions if isinstance(version, dict)]
@@ -74,14 +86,29 @@ def _redact_dataset_meta(meta: JsonObject, *, show_download_url: bool) -> JsonOb
 
 
 def cmd_dataset_list(args: argparse.Namespace) -> None:
-    from dagnam._core.auth import get_api_key, get_api_url
-    from dagnam._core.client import DagnamClient
 
-    api_key = get_api_key()
-    api_url = args.api_url or get_api_url()
+    api_key = auth.get_api_key()
+    api_url = args.api_url or auth.get_api_url()
 
-    client = DagnamClient(api_url, api_key)
-    datasets = client.list_datasets(type=args.type, search=args.search)
+    client = clients.DagnamClient(api_url, api_key)
+
+    def fetch(cursor: str | None) -> JsonObject:
+        return client.list_datasets(
+            scope=args.scope,
+            dataset_type=args.type,
+            search=args.search,
+            cursor=cursor,
+            limit=args.limit,
+            source_type=args.source_type,
+            format=args.format,
+            analysis_status=args.analysis_status,
+            sort_by=args.sort_by,
+            order=args.order,
+        )
+
+    datasets = (
+        {"items": list(iter_items(fetch)), "next_cursor": None} if args.all else fetch(args.cursor)
+    )
 
     emit_result(
         datasets,
@@ -92,13 +119,11 @@ def cmd_dataset_list(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_versions(args: argparse.Namespace) -> None:
-    from dagnam._core.auth import get_api_key, get_api_url
-    from dagnam._core.client import DagnamClient
 
-    api_key = get_api_key()
-    api_url = args.api_url or get_api_url()
+    api_key = auth.get_api_key()
+    api_url = args.api_url or auth.get_api_url()
 
-    client = DagnamClient(api_url, api_key)
+    client = clients.DagnamClient(api_url, api_key)
     versions = client.list_dataset_versions(args.dataset_id)
 
     emit_result(
@@ -110,8 +135,6 @@ def cmd_dataset_versions(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_download(args: argparse.Namespace) -> None:
-    import dagnam
-
     dataset_id: str = args.dataset_id
     output_dir = Path(args.output_dir)
     show_progress = not (args.no_progress or not sys.stderr.isatty())
@@ -121,25 +144,19 @@ def cmd_dataset_download(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_info(args: argparse.Namespace) -> None:
-    from dagnam._core.auth import get_api_key, get_api_url
-    from dagnam._core.client import DagnamClient
 
     dataset_id: str = args.dataset_id
 
-    api_key = get_api_key()
-    api_url = get_api_url()
+    api_key = auth.get_api_key()
+    api_url = auth.get_api_url()
 
-    client = DagnamClient(api_url, api_key)
+    client = clients.DagnamClient(api_url, api_key)
     meta = client.get_dataset_meta(dataset_id)
 
     safe_meta = _redact_dataset_meta(meta, show_download_url=args.show_download_url)
     if args.output:
-        from dagnam.cli.common import write_json_file
-
         write_json_file(args.output, safe_meta)
     if args.json:
-        from dagnam.cli.common import print_json
-
         print_json(safe_meta)
         return
     for key, value in safe_meta.items():
@@ -193,13 +210,13 @@ def _sanitize_component(text: object) -> str:
 
 
 def _preview_samples(
-    samples: list[JsonObject], dataset_id: str, out_dir: Path
+    samples: list[JsonObject], dataset_id: str, out_dir: Path | None
 ) -> tuple[list[Path], list[dict[str, object]]]:
     """Split preview samples into saved image files and tabular row dicts.
 
     For each sample field carrying base64 image data, the image is decoded and
-    written under ``out_dir`` with a sanitized filename, and the row records that
-    filename in place of the raw bytes; every other field passes through as-is.
+    written under ``out_dir`` (by default a new private temp folder) with a sanitized
+    filename, which the row records in place of the bytes; other fields pass through.
     """
     saved: list[Path] = []
     rows: list[dict[str, object]] = []
@@ -214,9 +231,10 @@ def _preview_samples(
             filename = (
                 f"{_sanitize_component(dataset_id)}-sample{index}-{_sanitize_component(key)}.{ext}"
             )
+            out_dir = out_dir or Path(tempfile.mkdtemp(prefix="dagnam-preview-"))
             out_dir.mkdir(parents=True, exist_ok=True)
             dest = out_dir / filename
-            dest.write_bytes(image_bytes)
+            write_bytes(dest, image_bytes)
             saved.append(dest)
             row[key] = filename
         rows.append(row)
@@ -235,8 +253,6 @@ def _render_preview_table(rows: list[dict[str, object]]) -> str:
 
 
 def cmd_dataset_preview(args: argparse.Namespace) -> None:
-    import dagnam
-
     # Clamp to the documented 1-100 range so a huge/negative --rows can't be
     # forwarded to the server as an unbounded request.
     rows = max(1, min(100, args.rows))
@@ -251,7 +267,8 @@ def cmd_dataset_preview(args: argparse.Namespace) -> None:
     )
     # ``_preview_samples`` emits exactly one row per sample, so ``rows`` is
     # non-empty iff the backend returned any samples.
-    saved, rows = _preview_samples(samples, args.dataset_id, Path(args.out))
+    out = Path(args.out) if args.out else None
+    saved, rows = _preview_samples(samples, args.dataset_id, out)
     for path in saved:
         print(f"Saved image to {path}")
     if rows:
@@ -265,8 +282,6 @@ def cmd_dataset_preview(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_update(args: argparse.Namespace) -> None:
-    import dagnam
-
     result = dagnam.update_dataset(
         args.dataset_id,
         name=args.name,
@@ -277,8 +292,6 @@ def cmd_dataset_update(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_delete(args: argparse.Namespace) -> None:
-    import dagnam
-
     confirm_or_abort(
         f"This will permanently delete dataset {args.dataset_id}.",
         assume_yes=args.yes,
@@ -288,8 +301,6 @@ def cmd_dataset_delete(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_roles(args: argparse.Namespace) -> None:
-    import dagnam
-
     column_roles: dict[str, str] = {}
     for item in args.set:
         column, sep, role = item.partition("=")
@@ -303,8 +314,6 @@ def cmd_dataset_roles(args: argparse.Namespace) -> None:
 
 
 def cmd_dataset_upload(args: argparse.Namespace) -> None:
-    import dagnam
-
     path = Path(args.path)
     if not path.is_file():
         error(f"No such file: {path}")
@@ -318,11 +327,10 @@ def cmd_dataset_upload(args: argparse.Namespace) -> None:
         visibility=args.visibility,
         license=args.license,
     )
-    print_json(result)
+    print_json(result.initial() if args.no_wait else result.wait().result())
 
 
 def cmd_dataset_import_url(args: argparse.Namespace) -> None:
-    import dagnam
 
     op = dagnam.datasets.upload_from_url(
         args.url,
@@ -346,16 +354,23 @@ def register_dataset(subparsers: SubParsersAction) -> None:
         description="List, inspect, and download datasets from Dagnam.AI.",
     )
     dataset_sub = dataset.add_subparsers(dest="dataset_command", required=True)
+    register_operations(dataset_sub)
     dataset_list = dataset_sub.add_parser(
         "list", help="List datasets.", description="List available datasets."
     )
     dataset_list.add_argument("--api-url", help="Override the API base URL.")
     dataset_list.add_argument(
         "--type",
-        default="all",
-        help="Filter by dataset type: image, text, audio, video, tabular, custom, or all.",
+        help="Filter by dataset type: image, text, audio, video, tabular, or custom.",
     )
     dataset_list.add_argument("--search", help="Filter by name/description substring.")
+    dataset_list.add_argument("--scope", choices=["mine", "workspace", "all"], default="all")
+    dataset_list.add_argument("--limit", type=int)
+    for flag in ("source-type", "format", "analysis-status", "sort-by", "order"):
+        dataset_list.add_argument("--" + flag)
+    group = dataset_list.add_mutually_exclusive_group()
+    group.add_argument("--cursor")
+    group.add_argument("--all", action="store_true")
     add_collection_output_args(dataset_list)
     dataset_list.set_defaults(func=cmd_dataset_list)
     dataset_versions = dataset_sub.add_parser(
@@ -403,7 +418,9 @@ def register_dataset(subparsers: SubParsersAction) -> None:
         "--rows", type=int, default=10, help="Number of samples to fetch (1-100, default: 10)."
     )
     dataset_preview.add_argument(
-        "--out", default=".", help="Directory for decoded image samples (default: current dir)."
+        "--out",
+        help="Directory for decoded image samples (default: a new dagnam-preview-* folder "
+        "in the system temp directory).",
     )
     dataset_preview.add_argument(
         "--json", action="store_true", help="Print the raw preview JSON instead of a table."
@@ -454,12 +471,16 @@ def register_dataset(subparsers: SubParsersAction) -> None:
     dataset_upload.add_argument(
         "--type", required=True, help="Dataset type (e.g. tabular, image, audio)."
     )
-    dataset_upload.add_argument("--format", required=True, help="File format (e.g. csv, parquet).")
+    dataset_upload.add_argument("--format", required=True, help="File format (e.g. csv, json).")
     dataset_upload.add_argument("--description", help="Dataset description.")
     dataset_upload.add_argument(
         "--visibility", default="private", help="public or private (default: private)."
     )
     dataset_upload.add_argument("--license", help="Dataset license identifier.")
+    dataset_upload.add_argument("--no-wait", action="store_true")
+    dataset_upload.add_argument(
+        "--json", action="store_true", help="Accepted for scripts; the output is always JSON."
+    )
     dataset_upload.set_defaults(func=cmd_dataset_upload)
     dataset_import = dataset_sub.add_parser(
         "import-url",

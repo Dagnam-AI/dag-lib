@@ -89,8 +89,8 @@ def test_inference_accepts_explicit_file_flags(
         run_cli(["inference", "run", "dep-1", "--input-file", str(input_path)])
         run_cli(["inference", "batch", "dep-1", "--inputs-file", str(inputs_path)])
 
-    infer.assert_called_once_with("dep-1", {"input": "hello"}, timeout=600)
-    infer_batch.assert_called_once_with("dep-1", [{"input": "hello"}], timeout=600)
+    infer.assert_called_once_with("dep-1", {"input": "hello"}, timeout=1110)
+    infer_batch.assert_called_once_with("dep-1", [{"input": "hello"}], timeout=1110)
     assert "ok" in capsys.readouterr().out
 
 
@@ -103,7 +103,7 @@ def test_inference_json_file_flags_accept_utf8_bom(
     with mock.patch("dagnam.inference", return_value={"ok": True}) as infer:
         run_cli(["inference", "run", "dep-1", "--input-file", str(input_path)])
 
-    infer.assert_called_once_with("dep-1", {"input": "hello"}, timeout=600)
+    infer.assert_called_once_with("dep-1", {"input": "hello"}, timeout=1110)
     assert "ok" in capsys.readouterr().out
 
 
@@ -300,10 +300,10 @@ def test_inference_stream_bad_json_input_exits(run_cli: CliRunner) -> None:
         run_cli(["inference", "stream", "dep-1", "--input", "not-json"])
 
 
-def test_inference_run_waits_ten_minutes_by_default(run_cli: CliRunner) -> None:
+def test_inference_run_waits_past_the_hold_by_default(run_cli: CliRunner) -> None:
     with mock.patch("dagnam.inference", return_value={}) as infer:
         run_cli(["inference", "run", "dep-1", "--input", '{"x":1}'])
-    infer.assert_called_once_with("dep-1", {"x": 1}, timeout=600)
+    infer.assert_called_once_with("dep-1", {"x": 1}, timeout=1110)
 
 
 def test_inference_run_passes_timeout_through(run_cli: CliRunner) -> None:
@@ -312,10 +312,10 @@ def test_inference_run_passes_timeout_through(run_cli: CliRunner) -> None:
     infer.assert_called_once_with("dep-1", {"x": 1}, timeout=45)
 
 
-def test_inference_batch_waits_ten_minutes_by_default(run_cli: CliRunner) -> None:
+def test_inference_batch_waits_past_the_hold_by_default(run_cli: CliRunner) -> None:
     with mock.patch("dagnam.inference_batch", return_value=[]) as infer:
         run_cli(["inference", "batch", "dep-1", "--inputs", "[1]"])
-    infer.assert_called_once_with("dep-1", [1], timeout=600)
+    infer.assert_called_once_with("dep-1", [1], timeout=1110)
 
 
 def test_inference_batch_passes_timeout_through(run_cli: CliRunner) -> None:
@@ -343,3 +343,18 @@ def test_inference_timeout_must_be_a_positive_integer(
         run_cli(["inference", command_args[0], "dep-1", *command_args[1:], "--timeout", bad])
     assert exc_info.value.code == 2
     assert "--timeout" in capsys.readouterr().err
+
+
+def test_rates_prints_the_token_rates(run_cli: CliRunner, capsys: StrCapture) -> None:
+    page = {"items": [{"model": "m", "tokens_in": 11, "tokens_out": 22}], "next_cursor": None}
+    with mock.patch("dagnam.resources.inference.token_rates", return_value=page) as read:
+        run_cli(["inference", "rates", "--tokens"])
+    read.assert_called_once_with()
+    assert json.loads(capsys.readouterr().out) == page
+
+
+def test_rates_needs_to_be_told_which(run_cli: CliRunner, capsys: StrCapture) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        run_cli(["inference", "rates"])
+    assert stopped.value.code == 2
+    assert "--tokens" in capsys.readouterr().err

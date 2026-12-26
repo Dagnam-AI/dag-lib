@@ -278,6 +278,90 @@ def test_allows_reading_a_training_job(
 @pytest.mark.parametrize(
     "command",
     [
+        "dagnam hub accept-license m1 --license gemma",
+        "python -c \"import dagnam; dagnam.hub.accept_recorded_license('g', version_id='v')\"",
+        "python -c \"import dagnam; dagnam.hub.accept_license('m1', 'gemma')\"",
+    ],
+)
+def test_accepting_a_license_needs_confirmation(command: str) -> None:
+    assert guardhook._blocked(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dagnam hub \\\n  accept-license m1 --license gemma",
+        "curl -X POST https://api.dagnam.ai/v2/hub/models/m1/licence-acceptance",
+    ],
+)
+def test_other_shapes_of_accepting_a_license_are_denied(
+    command: str, monkeypatch: PytestMonkeyPatch, capsys: StrCapture
+) -> None:
+    event = {"tool_input": {"command": command}}
+    _assert_blocked(_run(event, monkeypatch, capsys))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dagnam evaluate --version v --dataset-version d --project p --scorer accuracy@1",
+        "dagnam evaluate --run j \\\n  --dataset-version d --scorer mae@1 --project p --yes",
+        "python -c \"import dagnam; dagnam.foundation.evaluate(project_id='p')\"",
+        'python -c "import dagnam; c.create_evaluation({})  # dagnam"',
+    ],
+)
+def test_starting_an_evaluation_needs_confirmation(command: str) -> None:
+    assert guardhook._blocked(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dagnam evaluate --version v --dataset-version d",
+        "dagnam evaluations show r1",
+        "python -c \"import dagnam; dagnam.foundation.get_evaluation('e1')\"",
+    ],
+)
+def test_reading_evaluations_is_free(command: str) -> None:
+    assert not guardhook._blocked(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python -c \"import dagnam; dagnam.foundation.submit(project_id='p')\"",
+        'python -c "import dagnam; c.create_foundation_run({})  # dagnam"',
+    ],
+)
+def test_starting_a_fine_tune_needs_confirmation(command: str) -> None:
+    assert guardhook._blocked(command)
+
+
+def test_reading_a_fine_tune_is_free() -> None:
+    command = "python -c \"import dagnam; dagnam.foundation.get_run('r1')\""
+    assert not guardhook._blocked(command)
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("dagnam inference run d1 --input '{}'", False),
+        ('python -c "import dagnam; dagnam.inference(d, x)"', False),
+        ('python -c "import dagnam; dagnam.DagnamClient(u, k).predict(d, x)"', False),
+        ("dagnam inference batch d1 --inputs '[]'", True),
+        ("dagnam inference stream d1 --input '{}'", True),
+        ('python -c "import dagnam; dagnam.inference_batch(d, x)"', True),
+        ('python -c "import dagnam; dagnam.inference_stream(d, x)"', True),
+        ('python -c "import dagnam; c.predict_batch(d, x)"', True),
+    ],
+)
+def test_only_a_single_prediction_runs_without_approval(command: str, asks: bool) -> None:
+    assert guardhook._blocked(command) is asks
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
         "dagnam projects update 1 --visibility public",
         "dagnam projects update 1 --visibility  'public'",
         "dagnam training \\\n  create --project p",

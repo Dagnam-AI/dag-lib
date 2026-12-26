@@ -21,6 +21,7 @@ def _parse(*argv: str) -> argparse.Namespace:
     [
         (("stream", "j1"), training.cmd_stream),
         (("training", "get", "j1"), training.cmd_training_get),
+        (("training", "save-model", "j1"), training.cmd_training_save_model),
         (("training", "list"), training.cmd_training_list),
         (("training", "cancel", "j1"), training.cmd_training_cancel),
         (("training", "restart", "j1"), training.cmd_training_restart),
@@ -48,9 +49,9 @@ def test_create_and_estimate_take_the_hyperparameters() -> None:
     created = _parse("training", "create", "p1", *flags)
     assert created.func is training.cmd_training_create
     assert (created.project_id, created.epochs, created.framework) == ("p1", 3, "pytorch")
-    estimate = _parse("training", "estimate", *flags)
+    estimate = _parse("training", "estimate", "p1", *flags)
     assert estimate.func is training.cmd_training_estimate
-    assert estimate.train_split == pytest.approx(0.8)
+    assert estimate.train_split is None
 
 
 def test_resume_takes_exactly_one_job_id() -> None:

@@ -30,14 +30,14 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_restart_returns_new_job(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.post("/api/v1/training/jobs/j1/restart").mock(
+    mock.post("/v2/training/jobs/j1/restart").mock(
         return_value=httpx.Response(201, json={"id": "j2"})
     )
     assert (await client.restart_training_job("j1"))["id"] == "j2"
 
 
 async def test_restart_402_raises_quota(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.post("/api/v1/training/jobs/j1/restart").mock(
+    mock.post("/v2/training/jobs/j1/restart").mock(
         return_value=httpx.Response(402, json={"detail": "plan limit"})
     )
     with pytest.raises(QuotaExceededError):
@@ -47,7 +47,9 @@ async def test_restart_402_raises_quota(client: AsyncDagnamClient, mock: RespxMo
 async def test_restart_404_raises_not_found(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/restart").mock(return_value=httpx.Response(404))
+    mock.post("/v2/training/jobs/j1/restart").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
     with pytest.raises(TrainingJobNotFoundError):
         await client.restart_training_job("j1")
 
@@ -56,7 +58,7 @@ async def test_restart_404_raises_not_found(
 
 
 async def test_restore_returns_new_job(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.post("/api/v1/training/jobs/j1/checkpoints/c1/restore").mock(
+    mock.post("/v2/training/jobs/j1/checkpoints/c1/restore").mock(
         return_value=httpx.Response(201, json={"id": "j2"})
     )
     assert (await client.restore_from_checkpoint("j1", "c1"))["id"] == "j2"
@@ -65,8 +67,8 @@ async def test_restore_returns_new_job(client: AsyncDagnamClient, mock: RespxMoc
 async def test_restore_404_raises_not_found(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/checkpoints/c1/restore").mock(
-        return_value=httpx.Response(404)
+    mock.post("/v2/training/jobs/j1/checkpoints/c1/restore").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
     )
     with pytest.raises(TrainingJobNotFoundError):
         await client.restore_from_checkpoint("j1", "c1")
@@ -75,7 +77,7 @@ async def test_restore_404_raises_not_found(
 async def test_restore_422_raises_apierror(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/checkpoints/c1/restore").mock(
+    mock.post("/v2/training/jobs/j1/checkpoints/c1/restore").mock(
         return_value=httpx.Response(422, json={"detail": "checkpoint too old"})
     )
     with pytest.raises(APIError) as exc_info:
@@ -95,7 +97,7 @@ async def test_estimate_posts_config(client: AsyncDagnamClient, mock: RespxMockR
         "warnings": [],
         "recommendations": [],
     }
-    route = mock.post("/api/v1/training/estimate-resources").mock(
+    route = mock.post("/v2/training/estimate-resources").mock(
         return_value=httpx.Response(200, json=payload)
     )
     assert await client.estimate_training_resources({"epochs": 2}) == payload
@@ -105,7 +107,7 @@ async def test_estimate_posts_config(client: AsyncDagnamClient, mock: RespxMockR
 async def test_estimate_422_raises_apierror(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/estimate-resources").mock(
+    mock.post("/v2/training/estimate-resources").mock(
         return_value=httpx.Response(422, json={"detail": "invalid config"})
     )
     with pytest.raises(APIError) as exc_info:
@@ -120,9 +122,7 @@ async def test_allowed_strategies_returns_flat_map(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     body = {"cpu": True, "single_gpu": True, "multi_gpu_ddp": False}
-    mock.get("/api/v1/training/allowed-strategies").mock(
-        return_value=httpx.Response(200, json=body)
-    )
+    mock.get("/v2/training/allowed-strategies").mock(return_value=httpx.Response(200, json=body))
     assert await client.get_allowed_strategies() == body
 
 
@@ -135,15 +135,13 @@ async def test_allowed_strategies_passes_through_required_tiers(
         "multi_gpu_ddp": False,
         "required_tiers": {"multi_gpu_ddp": "pro"},
     }
-    mock.get("/api/v1/training/allowed-strategies").mock(
-        return_value=httpx.Response(200, json=body)
-    )
+    mock.get("/v2/training/allowed-strategies").mock(return_value=httpx.Response(200, json=body))
     assert await client.get_allowed_strategies() == body
 
 
 async def test_allowed_strategies_401_raises_autherror(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.get("/api/v1/training/allowed-strategies").mock(return_value=httpx.Response(401))
+    mock.get("/v2/training/allowed-strategies").mock(return_value=httpx.Response(401))
     with pytest.raises(AuthError):
         await client.get_allowed_strategies()

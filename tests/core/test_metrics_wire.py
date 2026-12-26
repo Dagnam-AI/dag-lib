@@ -36,11 +36,19 @@ def _refusal(event: dict[str, Any]) -> str | None:
     for key in ("gpu_memory_used", "gpu_memory_total", "memory_used", "memory_total"):
         if event.get(key) is not None and not isinstance(event[key], int):
             return f"{key} is not an integer"
+        if event.get(key) is not None and event[key] < 0:
+            return f"{key} is negative"
+    for key in ("gpu_utilization", "cpu_percent"):
+        value = event.get(key)
+        if value is not None and not (isinstance(value, (int, float)) and 0 <= value <= 100):
+            return f"{key} is not a percent"
     if event["type"] == "metric":
         if event.get("epoch") is None or event.get("step") is None or not event["metrics"]:
             return "metric without epoch, step and metrics"
         if any(len(name) > 100 for name in event["metrics"]):
             return "metric name too long"
+        if len(event["metrics"]) > 256:
+            return "too many metrics"
     return None
 
 
@@ -129,7 +137,39 @@ def test_a_metric_with_nothing_numeric_is_reported_as_text(metrics: object):
     assert {e["type"] for e in sent} == {"log"}
 
 
-def test_a_data_record_stays_in_the_log() -> None:
-    # The ingest endpoint refuses a whole request over one unknown type: never upload it.
+def test_a_data_record_is_uploaded() -> None:
     record = {"event_id": "job:0", "type": "data", "position": 0, "rows": {}, "fingerprint": {}}
-    assert wire_events(record) == []
+    assert wire_events(record) == [record]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("cpu_percent", 340.0), ("gpu_utilization", -1), ("memory_used", -5)],
+)
+def test_an_out_of_range_reading_is_dropped_and_the_rest_is_sent(key: str, value: float):
+    event = {"event_id": "run:0", "type": "system", "gpu_memory_total": 8, key: value}
+
+    sent = wire_events(event)
+
+    assert [_refusal(item) for item in sent] == [None, None]
+    assert sent[0] == {"event_id": "run:0", "type": "system", "gpu_memory_total": 8}
+    assert f"{key}={value} could not be sent" in sent[1]["message"]
+
+
+@pytest.mark.parametrize(("value", "wired"), [(0, 0), (100, 100), (99.5, 99.5), ("50", 50.0)])
+def test_a_percent_in_range_is_sent_as_a_number(value: object, wired: float):
+    event = {"event_id": "run:0", "type": "system", "cpu_percent": value}
+
+    assert wire_events(event) == [{**event, "cpu_percent": wired}]
+
+
+def test_more_metrics_than_one_event_holds_are_split():
+    metrics = {f"m{i}": float(i) for i in range(600)}
+    event = {"event_id": "run:0", "type": "metric", "epoch": 0, "step": 0, "metrics": metrics}
+
+    sent = wire_events(event)
+
+    assert [_refusal(item) for item in sent] == [None, None, None]
+    assert [len(item["metrics"]) for item in sent] == [256, 256, 88]
+    assert [item["event_id"] for item in sent] == ["run:0", "run:0:1", "run:0:2"]
+    assert {name: v for item in sent for name, v in item["metrics"].items()} == metrics

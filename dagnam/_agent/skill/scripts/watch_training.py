@@ -2,6 +2,8 @@
 
 Usage: ``python watch_training.py <job_id>``
 
+Watch the new job ID after a resume or restore.
+
 Exit code: 0 complete (or the stream ended with the job still running), 1 failed or
 cancelled, 3 paused because the account could not fund the next stretch (add credits, then
 ``dagnam training resume <job_id>``).

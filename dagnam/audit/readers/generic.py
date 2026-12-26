@@ -13,6 +13,7 @@ counts to 0, ``latency_ms`` to 0, the rest to ``None``). ``messages`` may be
 a chat message list, a JSON string encoding one, or a plain prompt string;
 ``response_tool_calls`` a list of objects or a JSON string encoding one; an
 explicit ``system`` column wins over system turns found in ``messages``.
+A ``where`` map of ``{path: value}`` keeps only the rows that hold all of them (:func:`matcher`).
 ``response`` is the answer text, or a reply (a message, a Chat Completions or
 Responses object, a list of blocks or items) as an object or as JSON text: a
 reply is read the way every other source's is, reasoning dropped, and an
@@ -21,7 +22,7 @@ answer that is JSON itself stays its text.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import fields
 import json
 
@@ -70,6 +71,23 @@ def _prompt(value: object) -> object:
         return _decoded(value)
     except MalformedRowError:
         return value
+
+
+def matcher(where: Mapping[str, str]) -> Callable[[Row], bool]:
+    """Whether a row holds every ``path: value`` of ``where``.
+
+    A path is read as a mapped column is: the exact name, else dotted. A value that is not text
+    is compared as JSON writes it (``true``, ``3``); a missing one matches nothing.
+    """
+
+    def holds(row: Row, path: str, expected: str) -> bool:
+        value = field(row, path)
+        if value is None:
+            return False
+        written = value if isinstance(value, str) else json.dumps(value, default=str)
+        return written == expected
+
+    return lambda row: all(holds(row, path, expected) for path, expected in where.items())
 
 
 def _is_text_parts(value: object) -> bool:

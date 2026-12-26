@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,7 +17,6 @@ from dagnam._core.client.base import (
     is_success_response,
     parse_content_disposition_filename,
     safe_download_basename,
-    safe_error_body_from_response,
 )
 from dagnam._core.client.base_download import _progress_disabled, is_redirect_response
 from dagnam._core.client.common import raise_for_dataset
@@ -282,17 +280,6 @@ def test_is_redirect_response_non_int_status() -> None:
     assert not is_redirect_response(_RedirectStub(None, {"Location": "https://s3/x"}))
 
 
-def test_safe_error_body_from_response_delegates_to_common(client: DagnamClient) -> None:
-    class _R:
-        headers: ClassVar[dict[str, str]] = {"Content-Type": "text/plain"}
-        content = b"err"
-        text = "err"
-
-    # Intentionally partial response fake (no status_code); the helper only
-    # touches headers/text/content.
-    assert safe_error_body_from_response(_R()) == "err"  # pyright: ignore[reportArgumentType]
-
-
 def test_raise_for_status_maps_401_to_autherror() -> None:
     # The sync dataset calls no longer carry their own status mapper — they use
     # the shared one, so the mapping is asserted against that single path.
@@ -487,3 +474,18 @@ def test_get_stream_no_auth_scrubs_token_on_timeout(monkeypatch: PytestMonkeyPat
 )
 def test_safe_download_basename(raw: str, expected: str) -> None:
     assert safe_download_basename(raw, default="DEF") == expected
+
+
+def test_a_download_cut_short_leaves_the_old_file(
+    tmp_path: Path, monkeypatch: PytestMonkeyPatch
+) -> None:
+    monkeypatch.setattr(base_mod, "resolve_max_download_bytes", lambda: 4)
+    dest = tmp_path / "model.bin"
+    dest.write_bytes(b"old")
+    with pytest.raises(base_mod.DownloadTooLargeError):
+        BaseDagnamClient._stream_response_to_file(
+            _FakeResp([b"xx", b"xx", b"xx"], content_length=None),  # pyright: ignore[reportArgumentType]
+            dest,
+            show_progress=False,
+        )
+    assert [(p.name, p.read_bytes()) for p in tmp_path.iterdir()] == [("model.bin", b"old")]

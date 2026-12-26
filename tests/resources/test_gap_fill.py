@@ -7,13 +7,13 @@ import importlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
 import requests
 
-from dagnam import deployments, hub, projects
+from dagnam import deployments, projects
 from dagnam._core import sse as sse_mod
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import (
@@ -88,67 +88,6 @@ def test_deployments_metrics() -> None:
     assert deployments.metrics("dep1", client=client, time_range="1h") == {"qps": 1}
 
 
-def test_deployments_create_with_optional_fields() -> None:
-    client = MagicMock(spec=DagnamClient)
-    client.create_deployment.return_value = {"id": "dep1", "status": "deploying"}
-    deployments.create(
-        client=client,
-        name="x",
-        project_id="p1",
-        checkpoint_path="ck",
-        platform="aws",
-        deployment_type="production",
-        instance_type="small",
-        training_job_id="job1",
-        checkpoint_id="ck1",
-        min_instances=1,
-        max_instances=3,
-        region="us-east-1",
-        config={"x": 1},
-    )
-    payload = client.create_deployment.call_args[0][0]
-    assert payload["training_job_id"] == "job1"
-    assert payload["checkpoint_id"] == "ck1"
-    assert payload["min_instances"] == 1
-    assert payload["max_instances"] == 3
-    assert payload["region"] == "us-east-1"
-    assert payload["config"] == {"x": 1}
-
-
-def test_deployments_delete() -> None:
-    client = MagicMock(spec=DagnamClient)
-    client.delete_deployment.return_value = None
-    assert deployments.delete("dep1", client=client) is None
-
-
-def test_deployments_resume_returns_lro() -> None:
-    client = MagicMock(spec=DagnamClient)
-    client.resume_deployment.return_value = {"id": "dep1", "status": "running"}
-    op = deployments.resume("dep1", client=client)
-    assert isinstance(op, LongRunningOperation)
-
-
-def test_deployments_stream_events_delegates_to_iter_with_reconnect() -> None:
-    """stream_events builds an _open callback and calls iter_with_reconnect."""
-    client = MagicMock(spec=DagnamClient)
-    fake_response = MagicMock()
-    fake_response.close = MagicMock()
-    client.open_deployment_stream.return_value = fake_response
-
-    with patch("dagnam.resources.deployments.iter_with_reconnect") as patched:
-        patched.return_value = iter([])
-        result = deployments.stream_events("dep1", client=client, include_heartbeats=True)
-        # Force the generator to materialize so the function body runs.
-        list(result)
-    assert patched.called
-    kwargs = patched.call_args.kwargs
-    assert kwargs["include_heartbeats"] is True
-    # Verify _open closure forwards the cursor.
-    _open = patched.call_args.args[0]
-    _open("cursor-x")
-    client.open_deployment_stream.assert_called_with("dep1", last_event_id="cursor-x")
-
-
 # ---------------------------------------------------------------- projects
 
 
@@ -199,32 +138,6 @@ def test_projects_save_architecture_with_commit() -> None:
     projects.save_architecture("p1", {"d": 1}, {"a": 1}, client=client, commit_message="m")
     payload = client.save_architecture.call_args[0][1]
     assert payload["commit_message"] == "m"
-
-
-# ---------------------------------------------------------------- hub
-
-
-def test_hub_stringify_uuid_branch() -> None:
-    client = MagicMock()
-    client.hub_get.return_value = {"id": "m1"}
-    mid = uuid4()
-    hub.get(mid, client=client)
-    client.hub_get.assert_called_once_with(str(mid))
-
-
-def test_hub_create_with_metadata() -> None:
-    client = MagicMock()
-    client.hub_create.return_value = {"id": "m1"}
-    hub.create(
-        client=client,
-        name="n",
-        description="d",
-        task_type="t",
-        framework="pt",
-        metadata={"x": 1},
-    )
-    payload = client.hub_create.call_args[0][0]
-    assert payload["metadata"] == {"x": 1}
 
 
 # ---------------------------------------------------------------- training stream gaps

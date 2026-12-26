@@ -267,3 +267,70 @@ def test_a_gzip_export_damaged_in_the_middle_says_it_is_damaged(
 
     assert _scan(run_cli, tmp_path, str(broken), "--source", "jsonl") == 1
     assert _error_line(capsys) == f"Error: {broken} is not a complete gzip file: re-export it"
+
+
+def test_a_price_table_with_a_negative_price_is_refused_and_nothing_is_written(
+    run_cli: CliRunner, tmp_path: Path, capsys: StrCapture
+) -> None:
+    export = tmp_path / "priced.jsonl"
+    export.write_text(
+        '{"trace_id": "t1", "ts": "2026-08-01T00:00:00Z", "model": "m",'
+        ' "messages": [{"role": "user", "content": "hi"}], "response": "yes"}\n',
+        encoding="utf-8",
+    )
+    table = tmp_path / "prices.json"
+    table.write_text(
+        '{"version": "x", "as_of": "2026-09-01", "rows": {"m": {"input_per_m": -1,'
+        ' "output_per_m": 1, "cached_input_per_m": null, "cheaper_variant": null}}}',
+        encoding="utf-8",
+    )
+
+    status = _scan(run_cli, tmp_path, str(export), "--source", "jsonl", "--price-table", str(table))
+
+    assert status == 1
+    assert "has a price that is not a finite number >= 0" in _error_line(capsys)
+    assert not (tmp_path / "audit").exists()
+
+
+@pytest.mark.parametrize(
+    ("source", "pairs", "said"),
+    [
+        ("langfuse", ["a=b"], "--where applies to the jsonl and csv sources only"),
+        ("jsonl", ["a=b", "a=c"], "--where names a path twice: a row holds one value there"),
+    ],
+)
+def test_a_where_that_cannot_apply_says_so(
+    run_cli: CliRunner,
+    export: Path,
+    tmp_path: Path,
+    capsys: StrCapture,
+    source: str,
+    pairs: list[str],
+    said: str,
+) -> None:
+    flags = [part for pair in pairs for part in ("--where", pair)]
+
+    status = _scan(run_cli, tmp_path, str(export), "--source", source, *flags)
+
+    assert status == 1
+    assert _error_line(capsys) == f"Error: {said}"
+
+
+def test_a_where_that_keeps_no_row_says_which_flag_to_check(
+    run_cli: CliRunner, export: Path, tmp_path: Path, capsys: StrCapture
+) -> None:
+    status = _scan(
+        run_cli, tmp_path, str(export), "--source", "jsonl", "--where", "trace_id=nobody"
+    )
+
+    assert status == 1
+    assert _error_line(capsys).endswith("no traces to audit; --where kept no row")
+
+
+def test_a_where_without_a_value_is_a_usage_error(
+    run_cli: CliRunner, export: Path, tmp_path: Path, capsys: StrCapture
+) -> None:
+    status = _scan(run_cli, tmp_path, str(export), "--source", "jsonl", "--where", "trace_id")
+
+    assert status == 2
+    assert "--where expects path=value, not 'trace_id'" in capsys.readouterr().err

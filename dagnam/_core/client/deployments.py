@@ -1,284 +1,331 @@
-"""Synchronous deployments client methods."""
+"""Synchronous deployments client methods.
+
+A create carries an ``Idempotency-Key``, so a transport retry replays it, and ``pause``,
+``resume`` and the capacity change are never retried. Moving to a pool or to shared serving
+and back carries no key: a repeated ``PUT`` changes nothing and is retried, as is leaving a
+pool; ``DELETE .../shared`` is sent once.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import uuid
 
-from dagnam._core._resume import confirmed_by, created_body, gone
-from dagnam._core.client.base import DEFAULT_TIMEOUT, APIError, BaseDagnamClient, requests
-from dagnam._core.client.base_download import (
-    ALLOW_REDIRECTS,
-    SSE_READ_TIMEOUT,
-    STREAM_CONNECT_TIMEOUT,
-)
+from dagnam._core._resume import IN_PROGRESS_TEXT, created_body
+from dagnam._core.client.base import DEFAULT_TIMEOUT, BaseDagnamClient
+from dagnam._core.client.base_download import ALLOW_REDIRECTS
 from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_deployment,
+    raise_for_generic,
     requests_query_params,
     response_json_object,
-    response_json_value,
-    stream_query_params,
 )
-from dagnam._core.exceptions import DeploymentNotFoundError, ResponseError
-from dagnam._types import JsonArray, JsonObject, JsonValue, QueryParams, ensure_json_array
+from dagnam._core.exceptions import APIError, DagnamError
+from dagnam._core.exceptions_platform import DeploymentKeyError
+from dagnam._types import JsonObject, JsonValue, QueryParams
+
+
+def deployment_path(deployment_id: str, suffix: str = "") -> str:
+    return f"/v2/deployments/{quote_path_segment(deployment_id)}{suffix}"
+
+
+def given(**values: str | int | None) -> dict[str, str | int]:
+    """The query of one request: only what was given."""
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def version_body(
+    model_version_id: str,
+    *,
+    name: str,
+    project_id: str,
+    warm: bool,
+    compute: JsonObject | None,
+    rate_id: str | None,
+    context_window: int | None,
+    kv_cache: str | None = None,
+) -> JsonObject:
+    """The body of ``POST /v2/deployments/from-model-version``; unset members are left out."""
+    body: JsonObject = {
+        "model_version_id": model_version_id,
+        "name": name,
+        "project_id": project_id,
+    }
+    if warm:
+        body["warm"] = True
+    if compute is not None:
+        body["compute"] = compute
+    if rate_id is not None:
+        body["rate_id"] = rate_id
+    if context_window is not None:
+        body["context_window"] = context_window
+    if kv_cache is not None:
+        body["kv_cache"] = kv_cache
+    return body
+
+
+def shared_body(
+    *, accept: str, offer: str, tokens_in: int, tokens_out: int, wake_fee_credits_max: int
+) -> JsonObject:
+    """The body of ``PUT /v2/deployments/{id}/shared``: the terms the caller was shown."""
+    return {
+        "accept": accept,
+        "offer": offer,
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+        "wake_fee_credits_max": wake_fee_credits_max,
+    }
+
+
+def pool_path(pool_id: str) -> str:
+    return f"/v2/serving-pools/{quote_path_segment(pool_id)}"
+
+
+def key_was_redacted(created: JsonObject, replayed: str | None) -> bool:
+    """Whether a create answered an earlier ask's deployment, without its one-time key."""
+    return created.get("api_key") is None and (
+        replayed == "true" or created.get("secret_redacted") is True
+    )
+
+
+def create_may_stand(exc: APIError) -> bool:
+    """Whether a create's error leaves open that the deployment exists.
+
+    Only a refusal closes it, and "a request with this key is in progress" is not one. A refusal
+    of a later send says nothing about an earlier one that had no answer.
+    """
+    in_progress = exc.code == "idempotency_in_progress" or exc.message == IN_PROGRESS_TEXT
+    return exc.after_unanswered or in_progress or not 400 <= exc.status_code < 500
+
+
+def unanswered_create(exc: APIError, key: str, made: str = "deployment") -> APIError:
+    """``exc`` from a create with no usable answer, naming the key that replays it."""
+    if not create_may_stand(exc):
+        return exc  # the platform refused it: nothing was made
+    error = APIError(
+        exc.status_code,
+        f"{exc.message} The {made} may have been created: run the same command again with"
+        f" idempotency key {key} to get it instead of making a second one.",
+        code=exc.code,
+        request_id=exc.request_id,
+    )
+    error.after_unanswered = exc.after_unanswered  # a caller reads it to keep its record
+    return error
+
+
+def note_unconfirmed_switch(exc: DagnamError, deployment_id: str) -> None:
+    """Note on ``exc`` that a switch to or from shared serving may have been made, when it may."""
+    stands = create_may_stand(exc) if isinstance(exc, APIError) else exc.after_unanswered
+    if stands:
+        exc.add_note(
+            "The switch may have been made. Before trying again, read serving_mode,"
+            " serving_switching and serving_leaving of the deployment"
+            f" (dagnam deployments get {deployment_id})."
+        )
 
 
 class DeploymentsClientMixin(BaseDagnamClient):
     """Deployments resource methods for DagnamClient."""
-
-    def _deployment_request(
-        self,
-        method: str,
-        path: str,
-        *,
-        deployment_id: str | None = None,
-        params: QueryParams | None = None,
-        json_body: JsonValue = None,
-        timeout: int = DEFAULT_TIMEOUT,
-        idempotent: bool = False,
-        idempotency_key: str | None = None,
-    ) -> JsonValue | str | None:
-        """Issue an authenticated request against a deployment route.
-
-        Maps transport errors to ``APIError(0, …)``, translates status
-        codes through :func:`_common.raise_for_deployment`, and decodes
-        JSON on success.  Returns ``None`` for empty bodies (e.g. 204).
-
-        ``idempotent=True`` mints an ``Idempotency-Key`` (unless an explicit
-        ``idempotency_key`` is given) so a transient failure on a create POST
-        retries into a server-side replay instead of a duplicate deployment.
-        """
-        url = f"{self.api_url}{path}"
-        resp = self._request(
-            method,
-            url,
-            raise_for=lambda r: raise_for_deployment(r, deployment_id or "deployment"),
-            params=requests_query_params(params),
-            json=json_body,
-            timeout=timeout,
-            allow_redirects=ALLOW_REDIRECTS,
-            idempotent=idempotent,
-            idempotency_key=idempotency_key,
-        )
-        if not resp.content:
-            return None
-        try:
-            return response_json_value(resp)
-        except ResponseError:
-            return resp.text
 
     def _deployment_object(
         self,
         method: str,
         path: str,
         *,
-        deployment_id: str | None = None,
+        deployment_id: str = "deployment",
         params: QueryParams | None = None,
         json_body: JsonValue = None,
-        timeout: int = DEFAULT_TIMEOUT,
         idempotent: bool = False,
         idempotency_key: str | None = None,
+        retry: bool = True,
     ) -> JsonObject:
-        value = self._deployment_request(
+        """One authenticated deployment request answered with a JSON object."""
+        resp = self._request(
             method,
-            path,
-            deployment_id=deployment_id,
-            params=params,
-            json_body=json_body,
-            timeout=timeout,
+            f"{self.api_url}{path}",
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
+            params=requests_query_params(params),
+            json=json_body,
+            timeout=DEFAULT_TIMEOUT,
+            allow_redirects=ALLOW_REDIRECTS,
             idempotent=idempotent,
             idempotency_key=idempotency_key,
+            retry=retry,
         )
-        if isinstance(value, dict):
-            return value
-        raise TypeError(f"Expected JSON object, got {type(value).__name__}")
+        return response_json_object(resp)
 
     def list_deployments(
         self,
         *,
-        page: int = 1,
-        limit: int = 20,
         status_filter: str | None = None,
         platform: str | None = None,
         project_id: str | None = None,
         search: str | None = None,
-    ) -> JsonObject | str | None:
-        """GET /api/v1/deployments"""
-        params: dict[str, str | int] = {"page": page, "limit": limit}
-        if status_filter is not None:
-            params["status"] = status_filter
-        if platform is not None:
-            params["platform"] = platform
-        if project_id is not None:
-            params["project_id"] = project_id
-        if search is not None:
-            params["search"] = search
-        value = self._deployment_request("GET", "/api/v1/deployments", params=params)
-        if isinstance(value, dict | str) or value is None:
-            return value
-        raise TypeError(f"Expected JSON object, got {type(value).__name__}")
+        sort_by: str | None = None,
+        order: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> JsonObject:
+        """One page of deployments. ``GET /v2/deployments``."""
+        params = given(
+            status=status_filter,
+            platform=platform,
+            project_id=project_id,
+            search=search,
+            sort_by=sort_by,
+            order=order,
+            limit=limit,
+            cursor=cursor,
+        )
+        return self._deployment_object("GET", "/v2/deployments", params=params)
 
     def get_deployment(self, deployment_id: str) -> JsonObject:
-        """GET /api/v1/deployments/{id}"""
+        """``GET /v2/deployments/{id}``."""
         return self._deployment_object(
-            "GET",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}",
-            deployment_id=deployment_id,
+            "GET", deployment_path(deployment_id), deployment_id=deployment_id
         )
 
-    def _post_created_deployment(
-        self,
-        path: str,
-        body: JsonObject,
-        *,
-        idempotency_key: str | None = None,
-        resumable: bool = False,
-        confirm: Callable[[requests.Response], bool] | None = None,
-    ) -> JsonObject:
-        """POST a create route; return the deployment with a usable one-time key.
-
-        The server's idempotency cache never stores the key, so a replayed create
-        (``Idempotency-Replayed: true``) comes back with ``api_key: null``. The
-        caller never saw the original key, so it is re-issued through
-        :meth:`rotate_deployment_key` and merged into the result. That rotation
-        revokes the earlier key: a caller who replays with its own
-        ``idempotency_key`` after storing the first response's key must store
-        the new one.
-        """
+    def serving_compute_options(self, payload: JsonObject) -> JsonObject:
+        """What a model version can be served on. ``POST /v2/deployments/compute-options``."""
         resp = self._request(
             "POST",
-            f"{self.api_url}{path}",
-            raise_for=lambda r: raise_for_deployment(r, "deployment"),
-            json=body,
-            timeout=DEFAULT_TIMEOUT,
-            allow_redirects=ALLOW_REDIRECTS,
-            idempotent=True,
-            idempotency_key=idempotency_key,
-            resumable=resumable,
-            confirm=confirm,
+            f"{self.api_url}/v2/deployments/compute-options",
+            json=payload,
+            allow_redirects=False,
+            raise_for=raise_for_generic,
         )
-        # A replay that dropped its body points at the deployment it made: read it.
-        created = created_body(resp, response_json_object(resp), self.get_deployment)
-        if resp.headers.get("Idempotency-Replayed") == "true" and created.get("api_key") is None:
-            created.update(self.rotate_deployment_key(str(created["id"])))
-        return created
-
-    def create_deployment(self, payload: JsonObject) -> JsonObject:
-        """POST /api/v1/deployments
-
-        Resumable (``resume_creates``): a create asked again replays, the replay is
-        read back (a deployment deleted since is created afresh), and its missing
-        one-time key is rotated into a usable one.
-        """
-        return self._post_created_deployment(
-            "/api/v1/deployments",
-            payload,
-            resumable=True,
-            confirm=confirmed_by(self.get_deployment, gone(DeploymentNotFoundError)),
-        )
+        return response_json_object(resp)
 
     def deploy_model_version(
         self,
         model_version_id: str,
         *,
-        name: str | None = None,
-        project_id: str | None = None,
+        name: str,
+        project_id: str,
+        warm: bool = False,
+        compute: JsonObject | None = None,
+        rate_id: str | None = None,
+        context_window: int | None = None,
+        kv_cache: str | None = None,
         idempotency_key: str | None = None,
     ) -> JsonObject:
-        """POST /api/v1/deployments/from-model-version: deploy a registry model version.
+        """Deploy a registry model version. ``POST /v2/deployments/from-model-version``.
 
-        Creates the deployment and its first serving revision in one call and
-        returns the deployment with its one-time ``api_key``. The revision
-        activates asynchronously; poll :meth:`get_deployment_revisions`. The
-        server names the deployment after the model version and uses the model
-        entry's project unless ``name`` / ``project_id`` are given. An
-        ``Idempotency-Key`` is minted when none is given, so a retried request
-        replays instead of creating a second deployment. A replay rotates the
-        key (see :meth:`_post_created_deployment`), so reusing an explicit
-        ``idempotency_key`` revokes the key an earlier call returned.
+        Answers the deployment, its provision ``operation`` and its ``api_key``,
+        once. An ``Idempotency-Key`` is minted when none is given, so a retried
+        request replays instead of creating a second deployment. Deleting the
+        deployment ends the replay: the same key and body then make a new, billable
+        one. A replay carries no key, so one is re-issued through
+        :meth:`rotate_deployment_key`, which
+        revokes the earlier one: a caller who replays with its own
+        ``idempotency_key`` must store the new key.
         """
-        body: JsonObject = {"model_version_id": model_version_id}
-        if name is not None:
-            body["name"] = name
-        if project_id is not None:
-            body["project_id"] = project_id
-        return self._post_created_deployment(
-            "/api/v1/deployments/from-model-version", body, idempotency_key=idempotency_key
-        )
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            resp = self._request(
+                "POST",
+                f"{self.api_url}/v2/deployments/from-model-version",
+                raise_for=lambda r: raise_for_deployment(r, "deployment"),
+                json=version_body(
+                    model_version_id,
+                    name=name,
+                    project_id=project_id,
+                    warm=warm,
+                    compute=compute,
+                    rate_id=rate_id,
+                    context_window=context_window,
+                    kv_cache=kv_cache,
+                ),
+                timeout=DEFAULT_TIMEOUT,
+                allow_redirects=ALLOW_REDIRECTS,
+                idempotent=True,
+                idempotency_key=key,
+            )
+        except APIError as exc:
+            raise unanswered_create(exc, key) from exc
+        # A replay that dropped its body points at the deployment it made: read it.
+        try:
+            created = created_body(resp, response_json_object(resp), self.get_deployment)
+        except DagnamError as exc:
+            exc.after_unanswered = True  # the replay says it exists: a refused read does not
+            raise
+        if key_was_redacted(created, resp.headers.get("Idempotency-Replayed")):
+            try:
+                created.update(self.rotate_deployment_key(str(created["id"])))
+            except DagnamError as exc:
+                raise DeploymentKeyError(str(created["id"]), exc) from exc
+        return created
 
     def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
-        """POST /api/v1/deployments/{id}/rotate-key: replace the deployment's key.
+        """Replace the deployment's key. ``POST /v2/deployments/{id}/rotate-key``.
 
         Returns ``{key_prefix, api_key}``; the new key is shown only here and
         the previous one stops working at once.
         """
         return self._deployment_object(
-            "POST",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}/rotate-key",
-            deployment_id=deployment_id,
+            "POST", deployment_path(deployment_id, "/rotate-key"), deployment_id=deployment_id
         )
 
-    def validate_deployment(self, payload: JsonObject) -> JsonObject:
-        """Validate a deployment config without creating it. ``POST /api/v1/deployments/validate``."""
-        return self._deployment_object("POST", "/api/v1/deployments/validate", json_body=payload)
-
-    def list_deployment_platforms(self) -> JsonArray:
-        """List serving platforms and capabilities. ``GET /api/v1/deployments-platforms``.
-
-        Note the hyphenated path: this is a sibling of ``/deployments`` on the
-        backend router, not a ``/deployments/platforms`` child route.
-        """
-        return ensure_json_array(self._deployment_request("GET", "/api/v1/deployments-platforms"))
+    def list_deployment_platforms(self) -> JsonObject:
+        """The serving platforms. ``GET /v2/deployment-platforms``."""
+        return self._deployment_object("GET", "/v2/deployment-platforms")
 
     def update_deployment(self, deployment_id: str, payload: JsonObject) -> JsonObject:
-        """PUT /api/v1/deployments/{id}"""
+        """``PATCH /v2/deployments/{id}``: what is named changes."""
         return self._deployment_object(
-            "PUT",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}",
+            "PATCH",
+            deployment_path(deployment_id),
             deployment_id=deployment_id,
             json_body=payload,
         )
 
-    def delete_deployment(self, deployment_id: str) -> JsonObject | None:
-        """DELETE /api/v1/deployments/{id}"""
-        value = self._deployment_request(
+    def delete_deployment(self, deployment_id: str) -> JsonObject:
+        """``DELETE /v2/deployments/{id}``: accepted; answers the teardown operation.
+
+        Sent once: after a lost answer a second send would report "not found" for a delete that
+        worked.
+        """
+        return self._deployment_object(
             "DELETE",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}",
+            deployment_path(deployment_id),
             deployment_id=deployment_id,
+            retry=False,
         )
-        if value is None:
-            return None
-        if isinstance(value, dict):
-            return value
-        raise TypeError(f"Expected JSON object, got {type(value).__name__}")
 
     def set_deployment_warm(self, deployment_id: str, warm: bool) -> JsonObject:
-        """PATCH /api/v1/deployments/{id}/capacity with ``{"warm": warm}``: pin or release a warm container."""
+        """Pin or release a warm container. ``PATCH /v2/deployments/{id}/capacity``."""
         return self._deployment_object(
             "PATCH",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}/capacity",
+            deployment_path(deployment_id, "/capacity"),
             deployment_id=deployment_id,
             json_body={"warm": warm},
         )
 
     def pause_deployment(self, deployment_id: str) -> JsonObject:
+        """``POST /v2/deployments/{id}/pause``: accepted; finishes later."""
         return self._deployment_object(
-            "POST",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}/pause",
-            deployment_id=deployment_id,
+            "POST", deployment_path(deployment_id, "/pause"), deployment_id=deployment_id
         )
 
     def resume_deployment(self, deployment_id: str) -> JsonObject:
+        """``POST /v2/deployments/{id}/resume``: accepted; finishes later."""
         return self._deployment_object(
-            "POST",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}/resume",
+            "POST", deployment_path(deployment_id, "/resume"), deployment_id=deployment_id
+        )
+
+    def get_deployment_operation(self, deployment_id: str, operation_id: str) -> JsonObject:
+        """``GET /v2/deployments/{id}/operations/{operation_id}``."""
+        return self._deployment_object(
+            "GET",
+            deployment_path(deployment_id, f"/operations/{quote_path_segment(operation_id)}"),
             deployment_id=deployment_id,
         )
 
     def get_deployment_metrics(self, deployment_id: str, time_range: str = "24h") -> JsonObject:
+        """``GET /v2/deployments/{id}/metrics``."""
         return self._deployment_object(
             "GET",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}/metrics",
+            deployment_path(deployment_id, "/metrics"),
             deployment_id=deployment_id,
             params={"time_range": time_range},
         )
@@ -289,38 +336,26 @@ class DeploymentsClientMixin(BaseDagnamClient):
         *,
         level: str | None = None,
         search: str | None = None,
-        start_time: str | None = None,
-        end_time: str | None = None,
-        page: int = 1,
-        limit: int = 100,
+        limit: int | None = None,
+        cursor: str | None = None,
     ) -> JsonObject:
-        params: dict[str, str | int] = {"page": page, "limit": limit}
-        if level is not None:
-            params["level"] = level
-        if search is not None:
-            params["search"] = search
-        if start_time is not None:
-            params["start_time"] = start_time
-        if end_time is not None:
-            params["end_time"] = end_time
+        """One page of logs. ``GET /v2/deployments/{id}/logs``."""
         return self._deployment_object(
             "GET",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}/logs",
+            deployment_path(deployment_id, "/logs"),
             deployment_id=deployment_id,
-            params=params,
+            params=given(level=level, search=search, limit=limit, cursor=cursor),
         )
 
     def get_deployment_revisions(
-        self, deployment_id: str, *, page: int = 1, limit: int = 50
-    ) -> JsonArray:
-        """GET /api/v1/deployments/{id}/revisions — revision history, newest first."""
-        return ensure_json_array(
-            self._deployment_request(
-                "GET",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/revisions",
-                deployment_id=deployment_id,
-                params={"page": page, "limit": limit},
-            )
+        self, deployment_id: str, *, limit: int | None = None, cursor: str | None = None
+    ) -> JsonObject:
+        """One page of revisions, newest first. ``GET /v2/deployments/{id}/revisions``."""
+        return self._deployment_object(
+            "GET",
+            deployment_path(deployment_id, "/revisions"),
+            deployment_id=deployment_id,
+            params=given(limit=limit, cursor=cursor),
         )
 
     def create_deployment_revision(
@@ -330,69 +365,113 @@ class DeploymentsClientMixin(BaseDagnamClient):
         *,
         idempotency_key: str | None = None,
     ) -> JsonObject:
-        """POST /api/v1/deployments/{id}/revisions — roll out a new model version.
+        """Roll out a model version. ``POST /v2/deployments/{id}/revisions``.
 
-        The route requires an ``Idempotency-Key``; one is minted when the
-        caller gives none, so a retried request replays instead of creating a
-        second revision. Returns the revision as created (its activation is
-        asynchronous — poll :meth:`get_deployment_revisions`).
+        The route requires an ``Idempotency-Key``; one is minted when the caller
+        gives none, so a retried request replays instead of creating a second
+        revision. With no usable answer the error names the key. Its activation is
+        asynchronous.
         """
-        return self._deployment_object(
-            "POST",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}/revisions",
-            deployment_id=deployment_id,
-            json_body=payload,
-            idempotent=True,
-            idempotency_key=idempotency_key,
-        )
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            return self._deployment_object(
+                "POST",
+                deployment_path(deployment_id, "/revisions"),
+                deployment_id=deployment_id,
+                json_body=payload,
+                idempotent=True,
+                idempotency_key=key,
+            )
+        except APIError as exc:
+            raise unanswered_create(exc, key, "revision") from exc
 
     def get_deployment_health_full(self, deployment_id: str) -> JsonObject:
-        """GET /api/v1/deployments/{id}/health — platform-side health row.
+        """The platform's health row. ``GET /v2/deployments/{id}/health``.
 
-        Distinct from :meth:`deployment_health` which hits the *inference*
-        endpoint.  This returns the deployment's own health_status column.
+        Distinct from :meth:`deployment_health`, which asks the inference route.
         """
         return self._deployment_object(
-            "GET",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}/health",
-            deployment_id=deployment_id,
+            "GET", deployment_path(deployment_id, "/health"), deployment_id=deployment_id
         )
 
-    def mint_deployment_stream_token(self, deployment_id: str) -> str:
-        """Mint a short-lived stream-access token for one deployment's SSE stream."""
-        body = self._deployment_object(
-            "POST",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}/stream-access-token",
-            deployment_id=deployment_id,
+    def attach_deployment_pool(self, deployment_id: str) -> JsonObject:
+        """Serve from the workspace's pool of the base. ``PUT /v2/deployments/{id}/pool``."""
+        return self._deployment_object(
+            "PUT", deployment_path(deployment_id, "/pool"), deployment_id=deployment_id
         )
-        return str(body["token"])
 
-    def open_deployment_stream(
-        self, deployment_id: str, last_event_id: str | None = None
-    ) -> requests.Response:
-        """Open an SSE stream for a deployment.
+    def detach_deployment_pool(self, deployment_id: str) -> None:
+        """``DELETE /v2/deployments/{id}/pool``: accepted; its own container starts."""
+        self._request(
+            "DELETE",
+            f"{self.api_url}{deployment_path(deployment_id, '/pool')}",
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
+            timeout=DEFAULT_TIMEOUT,
+            allow_redirects=ALLOW_REDIRECTS,
+        )
 
-        GET /api/v1/deployments/{id}/stream?token=...
+    def set_deployment_shared(
+        self,
+        deployment_id: str,
+        *,
+        accept: str,
+        offer: str,
+        tokens_in: int,
+        tokens_out: int,
+        wake_fee_credits_max: int,
+    ) -> None:
+        """``PUT /v2/deployments/{id}/shared``: accepted; serve by the token from the shared pool.
+
+        An error whose note says the switch may have been made leaves the outcome open.
         """
-        token = self.mint_deployment_stream_token(deployment_id)
-        url = f"{self.api_url}/api/v1/deployments/{quote_path_segment(deployment_id)}/stream"
-        params = stream_query_params(token)
-        headers = {"Accept": "text/event-stream"}
-        if last_event_id:
-            headers["Last-Event-ID"] = last_event_id
         try:
-            resp = requests.get(
-                url,
-                params=params,
-                headers=headers,
-                stream=True,
-                timeout=(STREAM_CONNECT_TIMEOUT, SSE_READ_TIMEOUT),
+            self._request(
+                "PUT",
+                f"{self.api_url}{deployment_path(deployment_id, '/shared')}",
+                raise_for=lambda r: raise_for_deployment(r, deployment_id),
+                json=shared_body(
+                    accept=accept,
+                    offer=offer,
+                    tokens_in=tokens_in,
+                    tokens_out=tokens_out,
+                    wake_fee_credits_max=wake_fee_credits_max,
+                ),
+                timeout=DEFAULT_TIMEOUT,
                 allow_redirects=ALLOW_REDIRECTS,
             )
-        except requests.ConnectionError as exc:
-            raise APIError(0, f"Connection failed: {exc}") from exc
-        except requests.Timeout as exc:
-            raise APIError(0, f"Request timed out: {exc}") from exc
+        except DagnamError as exc:
+            note_unconfirmed_switch(exc, deployment_id)
+            raise
 
-        raise_for_deployment(resp, deployment_id)
-        return resp
+    def unset_deployment_shared(self, deployment_id: str) -> None:
+        """``DELETE /v2/deployments/{id}/shared``: accepted; its own container starts.
+
+        Sent once: after a lost answer a second send would report "not on shared serving" for a
+        switch that worked.
+        """
+        try:
+            self._request(
+                "DELETE",
+                f"{self.api_url}{deployment_path(deployment_id, '/shared')}",
+                raise_for=lambda r: raise_for_deployment(r, deployment_id),
+                timeout=DEFAULT_TIMEOUT,
+                allow_redirects=ALLOW_REDIRECTS,
+                retry=False,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_switch(exc, deployment_id)
+            raise
+
+    def list_serving_pools(self) -> JsonObject:
+        """The workspace's pools, in one page. ``GET /v2/serving-pools``."""
+        return self._deployment_object("GET", "/v2/serving-pools")
+
+    def delete_serving_pool(self, pool_id: str) -> None:
+        """``DELETE /v2/serving-pools/{id}``: accepted; its deployments are detached."""
+        self._request(
+            "DELETE",
+            f"{self.api_url}{pool_path(pool_id)}",
+            raise_for=raise_for_generic,
+            timeout=DEFAULT_TIMEOUT,
+            allow_redirects=ALLOW_REDIRECTS,
+        )

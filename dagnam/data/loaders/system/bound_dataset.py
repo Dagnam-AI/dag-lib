@@ -37,6 +37,7 @@ class BoundNativeDataset:
         column_roles: dict[str, str] | None = None,
     ) -> None:
         self._store = store
+        self.class_names = store.class_names
         self._input_transform = binding.get("input_transform", {"kind": "identity", "params": {}})
         self._target_transform = binding.get("target_transform", {"kind": "identity", "params": {}})
         roles = column_roles or {}

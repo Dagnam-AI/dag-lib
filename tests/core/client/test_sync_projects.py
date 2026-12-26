@@ -3,196 +3,242 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from unittest import mock
 
 import pytest
 import requests
 
 from dagnam._core.client import DagnamClient
-from dagnam._core.exceptions import (
-    APIError,
-    ProjectNotFoundError,
-)
+from dagnam._core.exceptions import APIError, ProjectNotFoundError, ResponseError
+from dagnam._types import JsonObject, ensure_json_array
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
+P = f"{API}/v2/projects"
 
 
-# ---------------------------------------------------------------- projects client
+def test_list_projects_sends_its_filters(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(P, json={"items": [], "next_cursor": None})
+    assert client.list_projects(search="x", cursor="c1", limit=5)["items"] == []
+    assert rmock.last_request.qs == {"search": ["x"], "cursor": ["c1"], "limit": ["5"]}
+    assert rmock.last_request.headers["Authorization"] == "Bearer k"
 
 
-def test_list_projects(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects", json={"items": []})
-    client.list_projects(search="x")
-    assert rmock.last_request.qs == {"search": ["x"]}
-
-
-def test_get_project(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1", json={"id": "p1"})
+def test_get_project_and_a_missing_one(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(f"{P}/p1", json={"id": "p1"})
+    rmock.get(
+        f"{P}/gone",
+        status_code=404,
+        json={"code": "not_found"},
+        headers={"Content-Type": "application/problem+json"},
+    )
     assert client.get_project("p1") == {"id": "p1"}
-
-
-def test_get_project_404(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/missing", status_code=404)
     with pytest.raises(ProjectNotFoundError):
-        client.get_project("missing")
+        client.get_project("gone")
 
 
-def test_create_update_delete_project(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/projects", json={"id": "p1"})
-    rmock.put(f"{API}/api/v1/projects/p1", json={"id": "p1", "title": "x"})
-    rmock.delete(f"{API}/api/v1/projects/p1", status_code=204, text="")
-    assert client.create_project({}) == {"id": "p1"}
-    assert client.update_project("p1", {"title": "x"})["title"] == "x"
-    assert client.delete_project("p1") is None
+def test_create_sends_an_idempotency_key(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(P, status_code=201, json={"id": "p1"})
+    assert client.create_project({"title": "t"}) == {"id": "p1"}
+    assert rmock.last_request.json() == {"title": "t"}
+    assert rmock.last_request.headers["Idempotency-Key"]
+
+
+def test_update_patches_and_delete_deletes(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.patch(f"{P}/p1", json={"id": "p1"})
+    rmock.delete(f"{P}/p1", status_code=204, text="")
+    client.update_project("p1", {"description": None})
+    assert rmock.last_request.method == "PATCH"
+    assert rmock.last_request.json() == {"description": None}
+    client.delete_project("p1")
+    assert rmock.last_request.method == "DELETE"
+
+
+def test_a_deleted_project_is_listed_and_restored(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.get(f"{P}/deleted", json={"items": [], "next_cursor": None})
+    rmock.post(f"{P}/p1/restore", json={"id": "p1"})
+    client.list_deleted_projects(limit=3, cursor="c")
+    assert rmock.last_request.qs == {"limit": ["3"], "cursor": ["c"]}
+    client.restore_project("p1")
+    assert rmock.last_request.text in (None, "")
+    client.restore_project("p1", revoke_share_links=False)
+    assert rmock.last_request.json() == {"revoke_share_links": False}
 
 
 def test_duplicate_project_with_and_without_title(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.post(f"{API}/api/v1/projects/p1/duplicate", json={"id": "p2"})
+    rmock.post(f"{P}/p1/duplicate", status_code=201, json={"id": "p2"})
     client.duplicate_project("p1", title="copy")
     assert rmock.last_request.json() == {"title": "copy"}
     client.duplicate_project("p1")
-    # No body when title is None
     assert rmock.last_request.text in (None, "")
 
 
-def test_save_architecture(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/projects/p1/save", json={"version_id": "v1"})
-    assert client.save_architecture("p1", {"nodes": []}) == {"version_id": "v1"}
+def test_save_and_import_dag(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(f"{P}/p1/versions", status_code=201, json={"id": "v1"})
+    rmock.post(f"{P}/import-dag", status_code=201, json={"project": {}})
+    rmock.post(f"{P}/p1/import-dag", status_code=201, json={"version": {}})
+    assert client.save_architecture("p1", {"diagram_state": {}}) == {"id": "v1"}
+    assert rmock.last_request.json() == {"diagram_state": {}}
+    assert client.import_dag({"ir": {}}) == {"project": {}}
+    assert client.import_dag_existing("p1", {"ir": {}}) == {"version": {}}
 
 
-def test_import_dag(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/projects/import-dag", json={"id": "p1"})
-    assert client.import_dag({"dag": "..."}) == {"id": "p1"}
+def test_save_refused_as_architecture_invalid_raises_with_the_errors(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    from dagnam._core.exceptions import ArchitectureValidationError
 
-
-def test_import_dag_existing(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/projects/p1/import-dag", json={"id": "p1"})
-    assert client.import_dag_existing("p1", {"dag": "..."}) == {"id": "p1"}
-
-
-def test_bulk_delete_projects(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/projects/bulk-delete", json={"deleted": 2})
-    assert client.bulk_delete_projects(["p1", "p2"]) == {"deleted": 2}
-    assert rmock.last_request.json() == {"project_ids": ["p1", "p2"]}
-
-
-def test_link_unlink_dataset(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/projects/p1/datasets", json={"linked": True})
-    rmock.delete(f"{API}/api/v1/projects/p1/datasets/d1", status_code=204, text="")
-    rmock.get(f"{API}/api/v1/projects/p1/datasets", json={"items": []})
-    assert client.link_dataset("p1", "d1", "train") == {"linked": True}
-    assert rmock.last_request.json() == {"dataset_id": "d1", "role": "train"}
-    assert client.get_project_datasets("p1") == {"items": []}
-    assert client.unlink_dataset("p1", "d1") is None
-
-
-def test_projects_500_raises_apierror(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects", status_code=500, text="boom")
-    client._sleep = lambda _s: None  # 500 is transient on a GET → retried; don't sleep
-    with pytest.raises(APIError):
-        client.list_projects()
-
-
-def test_projects_retries_transient(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(
-        f"{API}/api/v1/projects",
-        [{"status_code": 503}, {"status_code": 200, "json": {"items": []}}],
+    rmock.post(
+        f"{P}/p1/versions",
+        status_code=422,
+        json={"code": "architecture_invalid", "errors": [{"message": "bad", "node_id": "c1"}]},
+        headers={"Content-Type": "application/problem+json"},
     )
-    client._sleep = lambda _s: None
-    client._rng = lambda: 1.0
-    assert client.list_projects() == {"items": []}
-    assert rmock.call_count == 2
+    with pytest.raises(ArchitectureValidationError) as exc:
+        client.save_architecture("p1", {})
+    assert [e.node_id for e in exc.value.errors] == ["c1"]
 
 
-def test_projects_404_not_retried(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1", status_code=404)
-    client._sleep = lambda _s: None
-    with pytest.raises(ProjectNotFoundError):
+def test_bulk_delete_posts_chunks_of_100_and_merges_refusals(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    refusal: JsonObject = {"id": "p100", "code": "not_found"}
+    rmock.post(
+        f"{P}/bulk-delete",
+        [
+            {"json": {"deleted": ["p0"], "refused": []}},
+            {"json": {"deleted": [], "refused": [refusal]}},
+        ],
+    )
+    out = client.bulk_delete_projects([f"p{i}" for i in range(101)])
+    assert out == {"deleted": ["p0"], "refused": [refusal]}
+    sent = [ensure_json_array(r.json()["project_ids"]) for r in rmock.request_history]
+    assert [len(ids) for ids in sent] == [100, 1]
+
+
+def test_linking_datasets(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(f"{P}/p1/datasets", status_code=201, json={"role": "training"})
+    rmock.get(f"{P}/p1/datasets", json={"training": [], "unavailable": []})
+    rmock.delete(f"{P}/p1/datasets/d1", status_code=204, text="")
+    client.link_dataset("p1", "d1", "training")
+    assert rmock.last_request.json() == {"dataset_id": "d1", "role": "training"}
+    assert client.get_project_datasets("p1")["unavailable"] == []
+    client.unlink_dataset("p1", "d1")
+    assert rmock.last_request.path == "/v2/projects/p1/datasets/d1"
+
+
+def test_versions_routes(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(f"{P}/p1/versions", json={"items": [], "next_cursor": None})
+    rmock.get(f"{P}/p1/versions/v1", json={"id": "v1"})
+    rmock.get(f"{P}/p1/versions/latest", json={"id": "v2"})
+    rmock.get(f"{P}/p1/versions/compare", json={"version_a": {}, "version_b": {}})
+    rmock.post(f"{P}/p1/versions/v1/restore", status_code=201, json={"id": "v3"})
+    rmock.delete(f"{P}/p1/versions/v1", status_code=204, text="")
+    client.list_project_versions("p1", limit=2)
+    assert rmock.last_request.qs == {"limit": ["2"]}
+    assert client.get_project_version("p1", "v1")["id"] == "v1"
+    assert client.get_latest_project_version("p1")["id"] == "v2"
+    client.compare_project_versions("p1", "a", "b")
+    assert rmock.last_request.qs == {"version_a": ["a"], "version_b": ["b"]}
+    assert client.restore_project_version("p1", "v1")["id"] == "v3"
+    client.delete_project_version("p1", "v1")
+    assert rmock.last_request.method == "DELETE"
+
+
+def test_a_non_object_answer_is_a_response_error(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.get(f"{P}/p1", text="<html>proxy</html>")
+    with pytest.raises(ResponseError):
         client.get_project("p1")
-    assert rmock.call_count == 1
 
 
-def test_projects_text_response(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects", text="plain", headers={"Content-Type": "text/plain"})
-    assert client.list_projects() == "plain"
+def test_a_path_id_is_one_segment(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(f"{P}/a%2Fb", json={"id": "a/b"})
+    assert client.get_project("a/b")["id"] == "a/b"
+    with pytest.raises(ValueError, match="would change the route"):
+        client.get_project("..")
 
 
-def test_projects_connectionerror_wrapped(client: DagnamClient, rmock: RequestsMocker) -> None:
+def test_a_connection_failure_is_an_api_error(client: DagnamClient, rmock: RequestsMocker) -> None:
     client._sleep = lambda _s: None
-    rmock.get(f"{API}/api/v1/projects", exc=requests.ConnectionError("nope"))
-    with pytest.raises(APIError, match="Request failed"):
-        client.list_projects()
+    rmock.get(f"{P}/p1", exc=requests.ConnectionError("down"))
+    with pytest.raises(APIError):
+        client.get_project("p1")
 
 
-def test_projects_timeout_wrapped(client: DagnamClient, rmock: RequestsMocker) -> None:
-    client._sleep = lambda _s: None
-    rmock.get(f"{API}/api/v1/projects", exc=requests.Timeout("slow"))
-    with pytest.raises(APIError, match="Request failed"):
-        client.list_projects()
+def test_a_bulk_delete_that_fails_late_names_what_is_gone(client: DagnamClient) -> None:
+    answers = [{"deleted": ["p0"], "refused": []}, APIError(500, "boom")]
+    with (
+        mock.patch.object(client, "_project_request", side_effect=answers),
+        pytest.warns(UserWarning, match="p0"),
+        pytest.raises(APIError),
+    ):
+        client.bulk_delete_projects([f"p{i}" for i in range(101)])
 
 
-# ---------------------------------------------------------------- project versions
-
-
-def test_project_versions_surface(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/versions", json={"items": [], "total": 0})
-    rmock.get(f"{API}/api/v1/projects/p1/versions/v1", json={"id": "v1", "version_number": "1.0.0"})
-    rmock.get(f"{API}/api/v1/projects/p1/versions/compare", json={"version_a": {}, "version_b": {}})
-    rmock.post(
-        f"{API}/api/v1/projects/p1/restore/v1",
-        json={"id": "v2", "is_current": True},
-        status_code=201,
-    )
-    rmock.delete(f"{API}/api/v1/projects/p1/versions/v1", status_code=204)
-    rmock.get(f"{API}/api/v1/projects/p1/latest", json={"id": "v2", "is_current": True})
-
-    assert "items" in client.list_project_versions("p1")
-    assert client.get_project_version("p1", "v1")["version_number"] == "1.0.0"
-    assert "version_a" in client.compare_project_versions("p1", "v1", "v2")
-    assert client.restore_project_version("p1", "v1")["is_current"] is True
-    assert client.delete_project_version("p1", "v1") is None
-    assert client.get_latest_project_version("p1")["is_current"] is True
-
-
-def test_list_project_versions_passes_pagination(
-    client: DagnamClient, rmock: RequestsMocker
+@pytest.mark.parametrize(
+    ("path", "create"),
+    [
+        ("/p1/duplicate", lambda c: c.duplicate_project("p1")),
+        ("/import-dag", lambda c: c.import_dag({"ir": {}})),
+        ("/p1/import-dag", lambda c: c.import_dag_existing("p1", {"ir": {}})),
+    ],
+    ids=["duplicate", "import new", "import into"],
+)
+def test_a_retried_copy_or_import_keeps_its_idempotency_key(
+    client: DagnamClient,
+    rmock: RequestsMocker,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    create: Callable[[DagnamClient], object],
 ) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/versions", json={"items": []})
-    client.list_project_versions("p1", page=2, limit=5)
-    qs = rmock.last_request.qs
-    assert qs["page"] == ["2"]
-    assert qs["limit"] == ["5"]
-
-
-def test_compare_project_versions_passes_query(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/versions/compare", json={"version_a": {}, "version_b": {}})
-    client.compare_project_versions("p1", "va", "vb")
-    qs = rmock.last_request.qs
-    assert qs["version_a"] == ["va"]
-    assert qs["version_b"] == ["vb"]
-
-
-def test_get_project_version_404(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.get(f"{API}/api/v1/projects/p1/versions/missing", status_code=404)
-    with pytest.raises(ProjectNotFoundError):
-        client.get_project_version("p1", "missing")
-
-
-def test_create_project_retries_a_blip_into_the_same_idempotency_key(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    """The audit's project create is deduplicated server-side, so a 502 is safe to retry."""
-    client._sleep = lambda _s: None
+    """The platform deduplicates on the key, so a transient failure cannot make a second one."""
+    monkeypatch.setattr(client, "_sleep", lambda _d: None)
     rmock.post(
-        f"{API}/api/v1/projects",
-        [{"status_code": 502, "json": {"detail": "bad gateway"}}, {"json": {"id": "p1"}}],
+        f"{P}{path}",
+        [{"status_code": 502, "json": {}}, {"status_code": 201, "json": {"id": "p2"}}],
     )
-    assert client.create_project({"title": "t"}) == {"id": "p1"}
-    keys = [r.headers.get("Idempotency-Key") for r in rmock.request_history]
+    assert create(client) == {"id": "p2"}
+    keys = [r.headers["Idempotency-Key"] for r in rmock.request_history]
     assert len(keys) == 2
-    assert keys[0] is not None
     assert keys[0] == keys[1]
+
+
+def test_share_links_are_listed_and_revoked(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(f"{P}/p1/shares", json={"items": [{"id": "s1"}], "next_cursor": None})
+    rmock.delete(f"{P}/p1/shares/s%2F1", status_code=204)
+
+    assert client.list_project_shares("p1")["items"] == [{"id": "s1"}]
+    client.revoke_project_share("p1", "s/1")
+    assert [request.method for request in rmock.request_history] == ["GET", "DELETE"]
+
+
+def test_share_links_of_an_unknown_project_and_a_dead_link(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    problem = {"Content-Type": "application/problem+json"}
+    body = {"code": "not_found", "status": 404}
+    rmock.get(f"{P}/p1/shares", status_code=404, headers=problem, json=body)
+    rmock.delete(f"{P}/p1/shares/s1", status_code=404, headers=problem, json=body)
+
+    with pytest.raises(ProjectNotFoundError):
+        client.list_project_shares("p1")
+    with pytest.raises(APIError) as gone:  # an already revoked link is not a missing project
+        client.revoke_project_share("p1", "s1")
+    assert gone.value.status_code == 404
+
+
+def test_a_lost_revoke_is_not_sent_again(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.delete(f"{P}/p1/shares/s1", exc=requests.ConnectionError("lost"))
+    with pytest.raises(APIError):
+        client.revoke_project_share("p1", "s1")
+    assert rmock.call_count == 1

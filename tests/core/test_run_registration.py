@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from importlib import metadata
+import sys
 from typing import Any, ClassVar
 
 import pytest
 
-from dagnam._core.run_registration import upload_target
+from dagnam._core.run_registration import sdk_version, upload_target
 
 
 class _Client:
@@ -17,6 +19,9 @@ class _Client:
     def __init__(self, api_url: str, token: str) -> None:
         self.api_url = api_url
         self.token = token
+
+    def bind_run_token(self, run_id: str, token: str) -> None:
+        self.bound = (run_id, token)
 
     def register_local_run(self, **kwargs: Any) -> dict[str, str]:
         self.calls.append(("register", kwargs))
@@ -66,11 +71,11 @@ def test_a_local_run_is_registered_and_can_refresh_its_token(
     assert (target.run_id, target.token, target.source_kind) == ("run-1", "token-1", "local_stream")
     registered = client.calls[0][1]
     assert (registered["project_id"], registered["framework"]) == ("p1", "pytorch")
-    assert registered["config"]["epochs"] == 3
-    assert registered["config"]["run_name"] == "happy-otter"
+    assert registered["config"] == {"epochs": 3, "run_name": "happy-otter"}
     assert target.refresh_client is not None
     refreshed = target.refresh_client()
     assert (refreshed.api_url, refreshed.token) == ("http://api", "token-2")
+    assert refreshed.bound == ("run-1", "token-2")
 
 
 def test_a_failed_registration_gives_no_target_and_says_why(
@@ -82,3 +87,21 @@ def test_a_failed_registration_gives_no_target_and_says_why(
     client.register_local_run = refuse  # type: ignore[method-assign]
     assert _target(client) is None
     assert "could not register local run (project not found)" in capsys.readouterr().err
+
+
+def test_sdk_version_returns_string() -> None:
+    assert isinstance(sdk_version(), str)
+
+
+def test_sdk_version_unknown_when_package_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _missing(_name: str) -> str:
+        raise metadata.PackageNotFoundError("dagnam")
+
+    monkeypatch.setattr(metadata, "version", _missing)
+    assert sdk_version() == "0+unknown"
+
+
+def test_sdk_version_unknown_on_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A poisoned module makes the import inside the function raise.
+    monkeypatch.setitem(sys.modules, "importlib.metadata", None)
+    assert sdk_version() == "0+unknown"

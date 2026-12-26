@@ -50,6 +50,7 @@ def test_reference_files_exist_for_every_domain() -> None:
         "deployments",
         "inference",
         "hub",
+        "models",
         "account",
         "troubleshooting",
     }
@@ -59,7 +60,7 @@ def test_reference_files_exist_for_every_domain() -> None:
 def test_no_dead_command_references_in_skill_docs() -> None:
     """Every `dagnam <cmd> <sub>` mentioned in SKILL.md/reference must resolve in the parser."""
     valid = _all_subcommands()
-    pattern = re.compile(r"`dagnam (\w[\w-]*(?: \w[\w-]*)?)")
+    pattern = re.compile(r"`dagnam (\w[\w-]*(?: [a-z][\w-]*)?)")
     docs = [_ASSETS / "skill" / "SKILL.md", *(_ASSETS / "skill" / "reference").glob("*.md")]
     bad: list[str] = []
     for doc in docs:

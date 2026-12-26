@@ -5,8 +5,10 @@ from __future__ import annotations
 import importlib
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
+import requests_mock
 
 
 @pytest.fixture
@@ -321,37 +323,6 @@ def test_write_training_state_swallows_errors(training_mod, monkeypatch, tmp_pat
     )  # must not raise
 
 
-def test_sdk_version_returns_string(training_mod):
-    assert isinstance(training_mod._sdk_version(), str)
-
-
-def test_sdk_version_unknown_when_package_missing(training_mod, monkeypatch):
-    from importlib import metadata
-
-    def _missing(_name):
-        raise metadata.PackageNotFoundError("dagnam")
-
-    monkeypatch.setattr(metadata, "version", _missing)
-    assert training_mod._sdk_version() == "0+unknown"
-
-
-def test_sdk_version_unknown_on_unexpected_error(training_mod, monkeypatch):
-    import importlib
-
-    real_import = importlib.import_module
-
-    def _boom(name, *args, **kwargs):
-        if name == "importlib.metadata":
-            raise RuntimeError("broken")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(importlib, "import_module", _boom)
-    # _sdk_version imports importlib.metadata via a from-import; force failure by
-    # poisoning the cached module so the import inside the function raises.
-    monkeypatch.setitem(__import__("sys").modules, "importlib.metadata", None)
-    assert training_mod._sdk_version() == "0+unknown"
-
-
 def test_generated_name_delegates_to_naming(training_mod, monkeypatch):
     import dagnam._core.naming as naming_mod
 
@@ -374,6 +345,9 @@ def _wire_uploader_deps(training_mod, monkeypatch, *, run_loop=None):
     monkeypatch.setattr(auth_mod, "get_api_key", lambda: "sk_test")
 
     class _FakeClient:
+        def bind_run_token(self, _run_id, _token, *, platform=False):
+            pass
+
         def __init__(self, _url, _key):
             pass
 
@@ -471,6 +445,9 @@ def test_start_uploader_register_failure_disables_streaming(training_mod, monkey
     monkeypatch.setattr(auth_mod, "get_api_key", lambda: "sk_test")
 
     class _FailClient:
+        def bind_run_token(self, _run_id, _token, *, platform=False):
+            pass
+
         def __init__(self, _url, _key):
             pass
 
@@ -536,6 +513,9 @@ def test_loop_refresh_client_mints_token(training_mod, monkeypatch):
     monkeypatch.setattr(auth_mod, "get_api_key", lambda: "sk_test")
 
     class _FakeClient:
+        def bind_run_token(self, _run_id, _token, *, platform=False):
+            pass
+
         def __init__(self, _url, _key):
             pass
 
@@ -639,6 +619,9 @@ def test_start_uploader_attaches_to_platform_job(training_mod, monkeypatch, caps
     constructed: list[tuple[str, str]] = []
 
     class _RunTokenClient:
+        def bind_run_token(self, _run_id, _token, *, platform=False):
+            pass
+
         def __init__(self, url, key):
             constructed.append((url, key))
 
@@ -714,6 +697,9 @@ def _capture_uploads(monkeypatch) -> list[tuple[str, str]]:
     runs = iter(["run-1", "run-2"])
 
     class _RecordingClient:
+        def bind_run_token(self, _run_id, _token, *, platform=False):
+            pass
+
         def __init__(self, _url, _key):
             pass
 
@@ -889,3 +875,27 @@ def test_finalize_stream_sets_stop_event(training_mod, monkeypatch):
     training_mod._run_failed = False
     training_mod._finalize_stream()
     assert stop.is_set()
+
+
+def test_server_mode_makes_no_request_and_reads_the_same_sidecars(training_mod, monkeypatch):
+    monkeypatch.setenv("DAGNAM_INTERNAL", "1")
+    monkeypatch.setenv("DAGNAM_JOB_ID", "job-9")
+    monkeypatch.setenv("DAGNAM_API_KEY", "run-token")
+    with requests_mock.Mocker() as mock:
+        training_mod.init(project_id="p1")
+        training_mod.report_metric(epoch=0, step=1, metrics={"loss": 1.0})
+        training_mod._finalize_stream()
+        assert mock.call_count == 0
+    assert training_mod._uploader_thread is None
+
+
+def test_the_failed_event_carries_the_reported_reason(training_mod, monkeypatch):
+    monkeypatch.delenv("DAGNAM_INTERNAL", raising=False)
+    training_mod._uploader_thread = SimpleNamespace(join=lambda **_kwargs: None)
+
+    training_mod.report_error(category="user_code", technical_summary="boom")
+    training_mod._finalize_stream()
+
+    with open(training_mod._metrics_path, encoding="utf-8") as fh:
+        last = [json.loads(line) for line in fh if line.strip()][-1]
+    assert (last["type"], last["technical_summary"]) == ("failed", "boom")

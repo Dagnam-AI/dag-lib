@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 import httpx
 import pytest
 import respx
 
+from dagnam._core import auth, credential_store as store, dpop, signin
 from dagnam._core.aio.base import (
     BaseAsyncDagnamClient,
     _sanitize_filename,
     content_disposition_safe_name,
     parse_content_disposition_filename,
 )
-from dagnam._core.client.common import raise_for_training_job
+from dagnam._core.client.common import raise_for_generic, raise_for_training_job
 from dagnam._core.exceptions import (
     APIError,
     AuthError,
@@ -186,3 +190,45 @@ async def test_base_request_timeout_wraps() -> None:
                 await base._request("GET", "/x")
     finally:
         await base._client.aclose()
+
+
+async def test_async_refreshes_once(requests_mock) -> None:
+    store.save(
+        "session",
+        signin.Session("dat_old", "drt_old", time.time() + 900, dpop.new_key(), API).dump(),
+    )
+    requests_mock.post(
+        API + "/v2/oauth/token",
+        json={"access_token": "dat_new", "refresh_token": "drt_new", "expires_in": 900},
+    )
+    with respx.mock as router:
+        route = router.get(API + "/v2/auth/me").mock(
+            side_effect=[httpx.Response(401), httpx.Response(200)]
+        )
+        async with BaseAsyncDagnamClient(API, auth.get_api_key()) as client:
+            response = await client._request("GET", "/v2/auth/me", raise_for=raise_for_generic)
+        assert response.status_code == 200
+        assert route.calls[-1].request.headers["Authorization"] == "Bearer dat_new"
+    assert requests_mock.call_count == 1
+
+
+async def test_an_expiring_session_is_rotated_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop_thread = threading.get_ident()
+    seen: list[int] = []
+
+    def rotate(_token: str) -> str:
+        seen.append(threading.get_ident())
+        return "fresh"
+
+    monkeypatch.setattr(signin, "expiring", lambda token: token != "fresh")
+    monkeypatch.setattr(signin, "current", rotate)
+    client = BaseAsyncDagnamClient(API, "stale")
+    try:
+        assert await client._auth_headers() == {"Authorization": "Bearer fresh"}
+        assert await client._auth_headers() == {"Authorization": "Bearer fresh"}
+    finally:
+        await client._client.aclose()
+    assert len(seen) == 1
+    assert seen[0] != loop_thread

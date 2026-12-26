@@ -5,16 +5,18 @@ client walks are those of an audit with no platform record, and those the platfo
 claim, because this directory made them before the audit existed. Each walk stops or deletes an
 id, reads it back, and records a row. Three rules keep it from destroying what is not this
 directory's: an id the walk or the platform marked kept (``kept_ids``) is never touched; a dataset
-that a project this directory did not create uses is kept (``in_use_elsewhere``); and a walk in
+that a project this directory did not create uses is kept (``in_use_elsewhere``); a dataset or
+project that a run which is not the audit's uses is kept until that run is gone
+(:func:`~dagnam.audit.lost_run.other_run_row`), and a model version a deployment or a run uses
+(the purge refuses it) until nothing uses it (:func:`waits_on`); and a walk in
 which this key is not PROVEN to see the account proves nothing: not-found is what a key from
 another account is told, and a walk that also lost an id to a 5xx cannot tell the two apart. Only
 what the owner's account alone can produce is proof: this very key's earlier confirmation of a
 deletion (same host and key), a deletion or a stop it just got a positive answer to, a version the
 platform's own purge answered as kept, or a read of a recorded deployment or training run. A
-project, dataset or model version may be public, and a dataset may be linked into another
-account's project, so reading those, or finding a dataset in use elsewhere, proves nothing. The
-caller's word that it is gone (``--already-deleted``) stands in for the proof. An unproven walk
-changes nothing local and marks nothing.
+project, dataset or model version may be public, so reading those, or finding a dataset in use
+elsewhere, proves nothing. The caller's word that it is gone (``--already-deleted``) stands in
+for the proof. An unproven walk changes nothing local and marks nothing.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from typing import Any
 
 from dagnam_contracts.audit import CANCELLED_SCHEMA
 
-from dagnam._core.exceptions import DagnamError, DatasetNotFoundError
+from dagnam._core.exceptions import DagnamError, DatasetNotFoundError, ProjectNotFoundError
 from dagnam.audit.cleanup_kinds import (
     IN_USE_ELSEWHERE,
     KINDS,
@@ -33,19 +35,22 @@ from dagnam.audit.cleanup_kinds import (
     WEIGHTS_SERVED,
     CleanupClient,
     can_read,
-    datasets_in_other_projects,
     delete_one,
 )
 from dagnam.audit.cleanup_local import (
     SCHEMA,
+    delete_again_command,
     forget_locally,
     live,
     now_iso,
     recorded_ids,
     settle_cancel,
     unanswered,
+    unanswered_name,
     write_receipt,
 )
+from dagnam.audit.lost_run import READ_BY_OTHER_RUN, WAITS_FOR_RUNS, other_run_row
+from dagnam.audit.never_served import version_endpoints
 from dagnam.audit.receipt_rows import (
     ALREADY_ABSENT,
     DELETED,
@@ -64,6 +69,16 @@ OWNER_ONLY_READS = frozenset({"deployment", "training_job"})
 """The kinds whose read answers only the owner's account (the rest can be public)."""
 PROJECT_HELD = "project_held"
 """The ``code`` of the project row this client writes while something in it was not removed."""
+
+
+def waits_on(keep_served_weights: bool) -> frozenset[str]:
+    """The row codes a later delete asks about again.
+
+    A purge refused because the version is in use may be for some hours (a run) or for good (a
+    deployment the owner keeps), and the refusal does not say which: it is waited for unless the
+    caller says to leave the version (``keep_served_weights``).
+    """
+    return WAITS_FOR_RUNS if keep_served_weights else WAITS_FOR_RUNS | {WEIGHTS_SERVED}
 
 
 def proven(
@@ -100,9 +115,9 @@ def proven(
 def _answered_positively(row: dict[str, Any]) -> bool:
     """A row only the owner's account can have: a delete or stop that succeeded, or a purge's keep.
 
-    A keep from the platform's own purge (a version a live endpoint serves) is the owner's alone.
+    So is a keep for a listed run: a run list is the workspace's own. A keep from the platform's own purge (a version in use) is the owner's alone.
     The two keeps this client writes itself prove nothing: ``project_held`` and ``in_use_elsewhere``
-    (the latter is read from the caller's own projects, which another account may have made).
+    (the latter is read from links another account may have made).
     """
     status = row.get("status")
     own_keep = row.get("code") in (PROJECT_HELD, IN_USE_ELSEWHERE)
@@ -160,18 +175,24 @@ def cancel_unpublished(
     return {"schema": CANCELLED_SCHEMA, "deleted_at": now_iso(), "entries": entries}
 
 
-class _Links:
-    """Where the owner's datasets are linked, read once and only when a walk reaches a dataset."""
+def _used_elsewhere(client: CleanupClient, dataset_id: str, own_project: str | None) -> bool:
+    """Whether a project other than ``own_project`` links ``dataset_id``; a bad answer raises.
 
-    def __init__(self, client: CleanupClient, own_project: str | None) -> None:
-        self._client, self._own = client, own_project
-        self._found: set[str] | None = None
-
-    def elsewhere(self, dataset_id: str) -> bool:
-        """Whether a project this directory did not create uses ``dataset_id`` (raises if unread)."""
-        if self._found is None:
-            self._found = datasets_in_other_projects(self._client, self._own)
-        return dataset_id in self._found
+    Whether a dataset is somebody's work is not a guess: anything but one whole list of project
+    ids raises, and the caller keeps the dataset. A deleted project counts until it is purged:
+    restoring it brings its links back.
+    """
+    listing = client.get_dataset_projects(dataset_id)
+    items = listing.get("items")
+    if not isinstance(items, list) or listing.get("next_cursor", "") is not None:
+        raise TypeError("the dataset's projects were not one whole list")
+    found: list[str] = []
+    for item in items:
+        project = item.get("project_id") if isinstance(item, dict) else None
+        if not isinstance(project, str):
+            raise TypeError("a project of the dataset had no project_id")
+        found.append(project)
+    return any(project != own_project for project in found)
 
 
 def _kept(kind: str, item_id: str, code: str, reason: str) -> dict[str, Any]:
@@ -179,25 +200,27 @@ def _kept(kind: str, item_id: str, code: str, reason: str) -> dict[str, Any]:
 
 
 def walk(
-    client: CleanupClient, ids: dict[str, list[str]], own_project: str | None
+    client: CleanupClient, ids: dict[str, list[str]], state: AuditState
 ) -> list[dict[str, Any]]:
     """Each id deleted and re-read, children first.
 
-    A dataset another project uses is kept, not deleted; one whose links cannot be read is a
-    ``blocked`` row. The project stays while anything in it was not removed, or weights an
-    endpoint of the owner's still serves were kept.
+    A dataset another project uses is kept, not deleted, and so is a dataset or project that a
+    run the audit does not record uses; one whose links or runs cannot be read is a ``blocked``
+    row. The project stays while anything in it was not removed, or weights a deployment or a run
+    still uses were kept.
     """
+    own_jobs = recorded_ids(state)["training_job"]
     rows: list[dict[str, Any]] = []
-    links = _Links(client, own_project)
     for kind, delete, get, absent in KINDS:
         for item_id in ids[kind]:
-            if kind == "project" and any(_holds_project(r) for r in rows):
-                reason = "left in place: something in it was not removed or is still in use"
-                rows.append(_kept(kind, item_id, PROJECT_HELD, reason))
-            elif kind == "dataset" and (row := _dataset_guard(client, links, item_id)) is not None:
-                rows.append(row)
-            else:
-                rows.append(delete_one(client, kind, delete, get, absent, item_id))
+            row = None
+            if kind == "dataset":
+                row = _dataset_guard(client, item_id, state.project_id) or other_run_row(
+                    client, kind, item_id, own_jobs
+                )
+            elif kind == "project":
+                row = _project_guard(client, item_id, own_jobs, rows)
+            rows.append(row or delete_one(client, kind, delete, get, absent, item_id))
     return rows
 
 
@@ -205,7 +228,34 @@ def _holds_project(row: dict[str, Any]) -> bool:
     return decide(row).verdict is Verdict.LEFT or row.get("code") == WEIGHTS_SERVED
 
 
-def _dataset_guard(client: CleanupClient, links: _Links, item_id: str) -> dict[str, Any] | None:
+def _project_guard(
+    client: CleanupClient, item_id: str, own_jobs: list[str], rows: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """The row of a project that stays, or that is gone although its runs are listed; else ``None``.
+
+    A deleted project's runs are still listed, so a project about to be kept for one is read
+    first: one that is not there is ``already_absent`` and waits for nothing.
+    """
+    if any(_holds_project(r) for r in rows):
+        reason = "left in place: something in it was not removed or is still in use"
+        return _kept("project", item_id, PROJECT_HELD, reason)
+    row = other_run_row(client, "project", item_id, own_jobs)
+    if row is None and any(r.get("code") == READ_BY_OTHER_RUN for r in rows):
+        reason = "left in place: something in it is kept for a run that is not this audit's"
+        row = _kept("project", item_id, READ_BY_OTHER_RUN, reason)
+    if row is not None and row["code"] == READ_BY_OTHER_RUN:
+        try:
+            client.get_project(item_id)
+        except ProjectNotFoundError:
+            return {"kind": "project", "id": item_id, "status": ALREADY_ABSENT}
+        except DagnamError:
+            pass  # unreadable: the keep stands
+    return row
+
+
+def _dataset_guard(
+    client: CleanupClient, item_id: str, own_project: str | None
+) -> dict[str, Any] | None:
     """The row that keeps a dataset another project uses, or says its links could not be read.
 
     A dataset that is not there needs no link check: when the links cannot be read the dataset
@@ -213,7 +263,7 @@ def _dataset_guard(client: CleanupClient, links: _Links, item_id: str) -> dict[s
     host that answers not-found to everything, is told too), never a reason to guess.
     """
     try:
-        if not links.elsewhere(item_id):
+        if not _used_elsewhere(client, item_id, own_project):
             return None
     except (DagnamError, KeyError, TypeError) as exc:
         try:
@@ -245,6 +295,43 @@ def remember(state: AuditState, rows: list[dict[str, Any]], identity: str) -> No
     state.kept_ids += sorted(kept - set(state.kept_ids))
 
 
+def still_listed_rows(
+    state: AuditState, client: CleanupClient, audit_dir: Path
+) -> list[dict[str, Any]]:
+    """A ``blocked`` row for each endpoint still serving what a create that got no answer asked for.
+
+    Matched on the version, not the name: an endpoint renamed since still bills.
+    For ``--unanswered-dealt-with``: a purge the platform refuses because an endpoint serves the
+    version is a ``kept`` row, which fails nothing, so the delete would end with that endpoint
+    billing and its only record gone. A create that cannot be looked up is a row too.
+    """
+    again = delete_again_command(audit_dir)
+    rows: list[dict[str, Any]] = []
+    for step in state.all_steps():
+        if (name := unanswered_name(step)) is None:
+            continue
+        try:
+            found = version_endpoints(client, str(state.project_id), str(step.model_version_id))
+        except DagnamError as exc:
+            why = (
+                f"the platform could not say whether this endpoint is still there ({exc}), so"
+                f" nothing was deleted: run `{again}` again"
+            )
+            rows.append(blocked("deployment", name, why, NOT_ANSWERED))
+            continue
+        rows += [
+            blocked(
+                "deployment",
+                found_id,
+                "the platform still lists this endpoint, which serves the version a create that got"
+                " no answer asked for, and it may be billing: run"
+                f" `dagnam deployments delete {found_id}`, then `{again}`",
+            )
+            for found_id in found
+        ]
+    return rows
+
+
 def delete_unpublished(
     audit_dir: Path,
     client: CleanupClient,
@@ -252,6 +339,7 @@ def delete_unpublished(
     *,
     assume_gone: bool = False,
     include_endpoints: bool = False,
+    keep_served_weights: bool = False,
 ) -> dict[str, Any]:
     """Delete every recorded id of an unpublished audit, write ``deleted.json``, then local files.
 
@@ -262,15 +350,16 @@ def delete_unpublished(
     Each id is deleted and re-read expecting not-found; a refusal, a failure, or a delete that
     still reads back is that id's ``blocked`` row, never the end of the walk. A registry version
     goes through its own purge route (``blocked [platform_only]`` when the platform has none; a
-    version the owner serves from another endpoint is kept), never through the registry entry
+    version a deployment or a run uses is kept), never through the registry entry
     around it. The local rows and keys go unless an endpoint is still up; the state is marked
-    deleted only when nothing is left. When no answer proves the key sees the owner's account
+    deleted only when nothing is left; with something kept while another run or a deployment uses
+    it (:func:`waits_on`) it is marked as waiting instead. When no answer proves the key sees the owner's account
     (every id not found, say) the walk changes nothing local (see the module docstring) unless
     ``assume_gone``.
     """
     ids = recorded_ids(state)
     refuse_if_serving(client, ids["deployment"], include=include_endpoints)
-    rows = walk(client, ids, state.project_id)
+    rows = walk(client, ids, state)
     if rows and not assume_gone and not proven(client, state, rows, ids):
         receipt = none_visible(len(rows), "delete")
         write_receipt(audit_dir, receipt)
@@ -281,7 +370,10 @@ def delete_unpublished(
     left = [r for r in rows if decide(r).verdict is Verdict.LEFT]
     up = any(r.get("kind") == "deployment" for r in left)
     unanswered_id = any(r.get("code") == NOT_ANSWERED for r in rows)
-    local = forget_locally(audit_dir, state, keep_keys=up or unanswered_id, settled=not left)
+    waiting = any(r.get("code") in waits_on(keep_served_weights) for r in rows)
+    local = forget_locally(
+        audit_dir, state, keep_keys=up or unanswered_id, settled=not left, waiting=waiting
+    )
     receipt = {**receipt, "audit_status": "halted" if left or local else "deleted"}
     if local:
         receipt["entries"] = [*rows, *local]
@@ -328,5 +420,6 @@ __all__ = [
     "remember",
     "unclaimed",
     "unclaimed_to_delete",
+    "waits_on",
     "walk",
 ]

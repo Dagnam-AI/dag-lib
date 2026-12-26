@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from tests.audit._chat import Clock, serve_chat, teacher
 from tests.audit._platform import FakePlatform
+from tests.audit._platform_cancel import cancel_walk
 from tests.typing_helpers import RequestsMocker
 
 from dagnam._core.exceptions import APIError, DeploymentNotFoundError, FoundationRunNotFoundError
@@ -167,8 +168,11 @@ def test_a_cancel_on_the_website_stops_a_live_run(
 
     monkeypatch.setattr(platform, "create_foundation_run", create)
     state = run(publisher=Publisher(platform, AuditState()))
-    assert state.halted == {"reason": "cancelled"}
-    assert load_state(audit_dir).halted == {"reason": "cancelled"}
+    assert state.halted is not None
+    assert state.halted["reason"] == "cancelled"
+    assert load_state(audit_dir).halted == state.halted
+    assert "cancel_audit" in platform.call_log  # admitted into the halted audit: the cancel's
+    assert state.workloads["w1"][HEAD].run_status == "cancelled"  # walk stops the run
     assert platform.submits == 1
     assert "get_foundation_run" not in platform.call_log
     assert platform.halts == []
@@ -177,6 +181,30 @@ def test_a_cancel_on_the_website_stops_a_live_run(
     assert resumed.halted is None
     assert platform.resumes[-1] == ("patch_audit_candidate", False)
     assert resumed.workloads["w2"][SFT].scored is True
+
+
+def test_a_cancel_read_once_is_the_reason_the_run_keeps(
+    run: Callable[..., AuditState],
+    audit_dir: Path,
+    platform: FakePlatform,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The read that saw the cancel may be the only one that succeeds."""
+    answers = ["cancelled"]
+
+    def ended_once(_client: object, _audit_id: object) -> str | None:
+        return answers.pop() if answers and platform.submits == 1 else None
+
+    def unreadable(_audit_id: str) -> JsonObject:
+        raise APIError(503, "busy")
+
+    monkeypatch.setattr("dagnam.audit.orchestrate.account_ended", ended_once)
+    monkeypatch.setattr(platform, "get_audit", unreadable)
+    state = run(publisher=Publisher(platform, AuditState()))
+    assert state.halted is not None
+    assert state.halted["reason"] == "cancelled"
+    assert load_state(audit_dir).halted == state.halted
+    assert platform.submits == 1
 
 
 def test_a_cancel_between_two_candidates_stops_before_the_second_opens(
@@ -192,7 +220,8 @@ def test_a_cancel_between_two_candidates_stops_before_the_second_opens(
 
     monkeypatch.setattr(platform, "create_audit_candidate", open_candidate)
     state = run(publisher=Publisher(platform, AuditState()))
-    assert state.halted == {"reason": "cancelled"}
+    assert state.halted is not None
+    assert state.halted["reason"] == "cancelled"
     assert state.workloads["w1"][HEAD].scored is True
     assert platform.call_log.count("upload_dataset") == 1  # w2 never started
 
@@ -274,6 +303,13 @@ def test_an_audit_deleted_during_a_live_run_stops_it(
     assert load_state(audit_dir).halted == state.halted
     assert platform.submits == 1
     assert "get_foundation_run" not in platform.call_log
+
+
+def test_the_default_ceiling_counts_a_lost_run_once(audit_dir: Path) -> None:
+    """Its ceiling is in what was spent; adding it again asked the user to confirm 400, not 200."""
+    state = AuditState()
+    state.candidate("w1", HEAD).run_status = "requested"
+    assert plan_credits(audit_dir, [("w1", StructureClass.ENUM_LABEL)], state) == 200
 
 
 def test_the_default_ceiling_counts_what_the_audit_already_spent(audit_dir: Path) -> None:
@@ -373,3 +409,48 @@ def test_a_deployment_a_cancel_deleted_does_not_halt_the_next_run_on_its_404(
     assert again.halted is None
     skipped = again.workloads["w1"][HEAD]
     assert (skipped.deploy_status, skipped.error) == ("deleted", CANCELLED_ERROR)
+
+
+def test_a_cancel_that_finished_during_the_create_deletes_the_endpoint(
+    run: Callable[..., AuditState],
+    platform: FakePlatform,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cancel's walk could not see it, and a first rollout cannot be paused."""
+    real_deploy = platform.deploy_model_version
+
+    def deploy(model_version_id: str, **kwargs: Any) -> JsonObject:
+        made = real_deploy(model_version_id, **kwargs)
+        platform.audit_halted = True
+        return made
+
+    monkeypatch.setattr(platform, "deploy_model_version", deploy)
+
+    state = run(publisher=Publisher(platform, AuditState()))
+
+    assert state.halted is not None
+    assert state.halted["reason"] == "cancelled"
+    assert platform.deleted == ["dep-1"]
+    assert state.workloads["w1"][HEAD].deploy_status == "deleted"
+
+
+def test_a_resumed_run_takes_the_receipt_of_a_cancel_pressed_after_its_resume(
+    run: Callable[..., AuditState],
+    audit_dir: Path,
+    platform: FakePlatform,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run(wait=False, publisher=Publisher(platform, AuditState()))
+    real_poll = platform.get_foundation_run
+
+    def poll(run_id: str) -> JsonObject:
+        platform.audit_halted = True  # Cancel pressed while w1 trains, and its walk finishes
+        platform.receipt = {**cancel_walk(platform), "walk": 1}
+        return real_poll(run_id)
+
+    monkeypatch.setattr(platform, "get_foundation_run", poll)
+    state = run(publisher=Publisher(platform, load_state(audit_dir)))
+
+    assert state.halted is not None
+    assert state.halted["reason"] == "cancelled"
+    assert "cancel_audit" not in platform.call_log

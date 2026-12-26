@@ -47,7 +47,7 @@ def test_training_restore_prints_and_suggests_stream(
     restore = mock.Mock(return_value={"id": "j2"})
     with mock.patch("dagnam.restore_checkpoint", restore):
         run_cli(["training", "restore", "j1", "c1"])
-    restore.assert_called_once_with("j1", "c1")
+    restore.assert_called_once_with("j1", "c1", optimizer_state=None)
     captured = capsys.readouterr()
     assert '"id": "j2"' in captured.out
     assert "Next: dagnam stream j2" in captured.err
@@ -67,7 +67,8 @@ _ESTIMATE = {
     "estimated_memory_mb": 512,
     "estimated_training_time_seconds": 60,
     "estimated_disk_space_mb": 128,
-    "estimated_cost_usd": 1.5,
+    "credits_min": 3,
+    "credits_max": 7,
     "warnings": ["low memory"],
     "recommendations": ["use a smaller batch"],
 }
@@ -80,6 +81,7 @@ def test_training_estimate_passes_hyperparameters(run_cli: CliRunner, capsys: St
             [
                 "training",
                 "estimate",
+                "p1",
                 "--epochs",
                 "2",
                 "--batch-size",
@@ -95,12 +97,12 @@ def test_training_estimate_passes_hyperparameters(run_cli: CliRunner, capsys: St
             ]
         )
     kwargs = estimate.call_args.kwargs
-    assert kwargs["epochs"] == 2
-    assert kwargs["batch_size"] == 32
-    assert kwargs["training_dataset_id"] == "ds1"
+    assert kwargs["config_overrides"]["epochs"] == 2
+    assert kwargs["config_overrides"]["batch_size"] == 32
+    assert kwargs["config_overrides"]["data"] == {"sources": [{"dataset_id": "ds1"}]}
     out = capsys.readouterr().out
     assert "Estimated memory:   512 MB" in out
-    assert "Estimated cost:     1.5" in out
+    assert "Estimated credits:  3 to 7" in out
     assert "low memory" in out
     assert "use a smaller batch" in out
 
@@ -111,6 +113,7 @@ def test_training_estimate_json_prints_raw(run_cli: CliRunner, capsys: StrCaptur
             [
                 "training",
                 "estimate",
+                "p1",
                 "--epochs",
                 "1",
                 "--batch-size",
@@ -138,6 +141,7 @@ def test_training_estimate_empty_render_has_no_optional_sections(
             [
                 "training",
                 "estimate",
+                "p1",
                 "--epochs",
                 "1",
                 "--batch-size",

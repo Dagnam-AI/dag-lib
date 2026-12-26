@@ -11,13 +11,18 @@ from tests.audit import _receipts as r
 from tests.audit._cleanup import FakeCleanup, as_cleanup_client
 from tests.audit._recorded import HEAD, recorded_state
 
-from dagnam._core.exceptions import APIError, ArchitectureVersionNotFoundError, VersionKeptError
+from dagnam._core.exceptions import APIError, DatasetNotFoundError, VersionKeptError
 from dagnam.audit.cleanup import cancel_audit, delete_audit, delete_unpublished, receipt_rows
-from dagnam.audit.cleanup_kinds import IN_USE_ELSEWHERE, datasets_in_other_projects
+from dagnam.audit.cleanup_kinds import IN_USE_ELSEWHERE
 from dagnam.audit.cleanup_walk import remember
 from dagnam.audit.receipt_rows import exit_status
 from dagnam.audit.secrets import SecretStore
-from dagnam.audit.state import DELETED_STATE, load_state, save_state
+from dagnam.audit.state import (
+    DELETE_WAITING_STATE,
+    DELETED_STATE,
+    load_state,
+    save_state,
+)
 
 
 @pytest.fixture
@@ -240,108 +245,59 @@ class TestDatasetsAnotherProjectUses:
         assert ("delete_dataset", "ds-1") not in platform.call_log
         assert _exit(receipt) == 1
 
-    def test_the_project_list_is_read_page_by_page(self) -> None:
-        platform = FakeCleanup()
-        platform.project_pages = {
-            1: {"items": [{"id": "p1"}], "pages": 3, "total": 3},
-            2: {"items": [{"id": "p2"}], "pages": 3, "total": 3},
-            3: {"items": [{"id": "p3"}], "pages": 3, "total": 3},
-        }
-        platform.project_datasets = {
-            "p1": {"training": [{"id": "d-p1"}], "validation": []},
-            "p2": {"training": [{"id": "d-p2"}]},
-            "p3": {"training": [{"id": "d-p3"}]},
-        }
-
-        found = datasets_in_other_projects(as_cleanup_client(platform), "p2")
-
-        assert found == {"d-p1", "d-p3"}  # p2 is this directory's own project
-
-    @pytest.mark.parametrize(
-        ("listing", "groups"),
-        [
-            ("nope", None),
-            ({"items": None, "pages": 1, "total": 1}, None),
-            ({"pages": 1, "total": 1}, None),
-            ({"items": [{"id": "p1"}], "total": 1}, None),
-            ({"items": [{"id": "p1"}], "pages": "1", "total": 1}, None),
-            ({"items": [{"id": "p1"}], "pages": True, "total": 1}, None),
-            ({"items": [{"id": "p1"}], "pages": 1}, None),
-            ({"items": [{"id": "p1"}], "pages": 1, "total": "1"}, None),
-            ({"items": [{"id": "p1"}], "pages": 1, "total": False}, None),
-            ({"rows": [{"id": "p1"}], "pages": 1, "total": 1}, None),
-            ({"items": ["p1"], "pages": 1, "total": 1}, None),
-            ({"items": [{"name": "no id"}], "pages": 1, "total": 1}, None),
-            ({"items": [{"id": "p1"}], "pages": 1, "total": 1}, {"training": {"id": "ds-1"}}),
-            ({"items": [{"id": "p1"}], "pages": 1, "total": 1}, {"training": ["ds-1"]}),
-            ({"items": [{"id": "p1"}], "pages": 1, "total": 1}, {"training": [{"name": "no id"}]}),
-        ],
-        ids=[
-            "not an object",
-            "items null",
-            "items missing",
-            "no pages",
-            "pages a string",
-            "pages a bool",
-            "no total",
-            "total a string",
-            "total a bool",
-            "list under another key",
-            "entry not an object",
-            "entry without id",
-            "role not a list",
-            "dataset not an object",
-            "dataset without id",
-        ],
-    )
-    def test_an_answer_of_the_wrong_shape_raises_so_the_dataset_is_kept(
-        self, listing: Any, groups: Any
+    def test_a_deleted_project_the_owner_may_restore_keeps_its_dataset(
+        self, local: Path, platform: FakeCleanup
     ) -> None:
-        platform = FakeCleanup()
-        platform.project_pages = {1: listing}
-        if groups is not None:
-            platform.project_datasets = {"p1": groups}
-        with pytest.raises((TypeError, KeyError)):
-            datasets_in_other_projects(as_cleanup_client(platform), None)
+        platform.deleted_projects = {"proj-old": ["ds-2"]}
+
+        receipt = delete_unpublished(local, as_cleanup_client(platform), load_state(local))
+
+        assert _statuses(receipt)[("dataset", "ds-2")] == "kept"
 
     @pytest.mark.parametrize(
         "listing",
         [
-            {"items": None, "pages": 1, "total": 1},
-            {"items": [{"id": "p1"}], "total": 1},
-            {"pages": 1, "total": 1},
+            {"items": None, "next_cursor": None},
+            {"next_cursor": None},
+            {"items": []},
+            {"items": [], "next_cursor": "2"},
+            {"items": ["proj-1"], "next_cursor": None},
+            {"items": [{"name": "no id"}], "next_cursor": None},
+            {"items": [{"project_id": 1}], "next_cursor": None},
         ],
-        ids=["items null", "no pages", "items missing"],
+        ids=[
+            "items null",
+            "items missing",
+            "no cursor",
+            "a further page",
+            "entry not an object",
+            "entry without id",
+            "id not a string",
+        ],
     )
-    def test_a_walk_over_a_malformed_listing_keeps_every_dataset_and_says_why(
+    def test_an_answer_of_the_wrong_shape_keeps_the_dataset_and_says_why(
         self, local: Path, platform: FakeCleanup, listing: dict[str, Any]
     ) -> None:
-        platform.project_pages = {1: listing}
+        platform.dataset_projects = {"ds-1": listing}
 
         receipt = delete_unpublished(local, as_cleanup_client(platform), load_state(local))
 
         statuses = _statuses(receipt)
-        assert statuses[("dataset", "ds-1")] == statuses[("dataset", "ds-2")] == "blocked"
-        assert platform.present["dataset"] == {"ds-1", "ds-2"}
+        assert statuses[("dataset", "ds-1")] == "blocked"
+        assert statuses[("dataset", "ds-2")] == "deleted"
+        assert "ds-1" in platform.present["dataset"]
         assert _exit(receipt) == 1
 
-    def test_the_read_past_the_page_bound_raises_instead_of_ending_with_what_it_has(
-        self, monkeypatch: pytest.MonkeyPatch
+    def test_links_answered_not_found_for_a_dataset_that_still_reads_block_it(
+        self, local: Path, platform: FakeCleanup
     ) -> None:
-        platform = FakeCleanup()
-        platform.project_pages = {
-            n: {"items": [], "pages": 10**6, "total": 1} for n in range(1, 10)
-        }
-        monkeypatch.setattr("dagnam.audit.cleanup_kinds.PROJECT_PAGES", 3)
+        """A platform without the route, or another workspace's dataset: never a delete."""
+        platform.project_reads_fail = DatasetNotFoundError("ds-1")
 
-        with pytest.raises(TypeError, match="more than 3 pages"):
-            datasets_in_other_projects(as_cleanup_client(platform), None)
+        receipt = delete_unpublished(local, as_cleanup_client(platform), load_state(local))
 
-        assert [page for name, page in platform.call_log if name == "list_projects"] == [
-            "1",
-            "2",
-            "3",
-        ]
+        assert _statuses(receipt)[("dataset", "ds-1")] == "blocked"
+        assert ("delete_dataset", "ds-1") not in platform.call_log
 
     def test_a_dataset_that_is_gone_needs_no_link_check_when_the_links_cannot_be_read(
         self, local: Path
@@ -367,20 +323,6 @@ class TestDatasetsAnotherProjectUses:
         assert "could not check whether another project uses it" in row["reason"]
         assert ("delete_dataset", "ds-1") not in platform.call_log
 
-    def test_a_404_on_the_project_list_is_named_as_the_list_not_an_architecture_version(
-        self, local: Path, platform: FakeCleanup, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def missing(**_kw: object) -> object:
-            raise ArchitectureVersionNotFoundError("Not Found")
-
-        monkeypatch.setattr(platform, "list_projects", missing)
-
-        receipt = delete_unpublished(local, as_cleanup_client(platform), load_state(local))
-
-        reason = next(x["reason"] for x in receipt_rows(receipt) if x["id"] == "ds-1")
-        assert "GET /api/v1/projects answered not found" in reason
-        assert "Architecture" not in reason
-
 
 KEPT_ROW = {
     "error": "weights_served",
@@ -391,7 +333,7 @@ KEPT_ROW = {
 
 
 class TestWeightsAnEndpointServes:
-    def test_the_purge_refusal_is_kept_not_blocked_and_the_delete_finishes(
+    def test_the_purge_refusal_is_kept_not_blocked_and_the_delete_waits_for_it(
         self, local: Path, platform: FakeCleanup
     ) -> None:
         platform.purge_errors = {"mv-1": VersionKeptError(KEPT_ROW)}
@@ -409,7 +351,8 @@ class TestWeightsAnEndpointServes:
         assert rows[("project", "proj-1")]["code"] == "project_held"  # the weights live in it
         assert "mv-1" in platform.present["model"]
         assert _exit(receipt) == 0
-        assert load_state(local).halted == DELETED_STATE
+        assert load_state(local).halted == DELETE_WAITING_STATE
+        assert load_state(local).kept_ids == []
 
     def test_a_refusal_with_no_words_of_its_own_is_still_named_by_its_code(
         self, local: Path, platform: FakeCleanup

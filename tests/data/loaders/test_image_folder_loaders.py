@@ -6,7 +6,7 @@ is exercised end-to-end without external test fixtures.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Sequence
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
@@ -22,8 +22,8 @@ from dagnam.data.dataset import DagnamDataset  # noqa: E402
 from dagnam.data.loaders.image_folder import (  # noqa: E402
     ImageArray,
     TransformFn,
-    _cardinality_to_int,
     _gather_image_samples,
+    _unit_scale,
     create_flax_dataset,
     create_pytorch_loader,
     create_tensorflow_dataset,
@@ -225,7 +225,7 @@ def test_tensorflow_dataset_with_map_fn(tmp_path: Path) -> None:
     ds = _make_ds(tmp_path)
 
     def per_sample(img: object, label: object):
-        return tf.cast(img, tf.float32) / 255.0, label
+        return tf.cast(img, tf.float32), label
 
     def per_batch(img: object, label: object):
         return img, label
@@ -304,27 +304,6 @@ def test_flax_dataset_with_transform_fns(tmp_path: Path) -> None:
     assert len(batches) >= 1
 
 
-# ---------------------------------------------------------------- _cardinality_to_int
-
-
-def test_cardinality_to_int_unwraps_numpy_generic() -> None:
-    # A numpy generic is unwrapped via .item() then accepted as an int
-    # (branch 112->113->114->115).
-    assert _cardinality_to_int(np.int64(42)) == 42
-
-
-def test_cardinality_to_int_accepts_plain_int() -> None:
-    # A plain int skips the numpy-unwrap branch (112->114) and returns directly.
-    assert _cardinality_to_int(7) == 7
-
-
-def test_cardinality_to_int_rejects_non_int() -> None:
-    # A value that is neither numpy-generic nor int falls through both ifs
-    # (branch 114->116) and raises (line 116).
-    with pytest.raises(TypeError, match="Expected TensorFlow cardinality integer"):
-        _cardinality_to_int("not-an-int")
-
-
 # ---------------------------------------------------------------- create_pytorch_loader shuffle
 
 
@@ -347,129 +326,9 @@ def test_pytorch_loader_explicit_shuffle_skips_default(tmp_path: Path) -> None:
     assert batch[0].shape[0] >= 1
 
 
-# ---------------------------------------------------------------- tensorflow unsplit fake-tf path
-#
-# The unsplit branch of ``create_tensorflow_dataset`` (lines 326-343) contains a
-# cardinality-fallback leg and two graph closures (``_keep_index`` / ``_drop_index``)
-# that TensorFlow executes inside its untraceable graph runtime. A synchronous
-# fake ``tf`` module runs those closures eagerly on the main thread so coverage
-# can follow them, and reports an UNKNOWN cardinality to drive the Python-count
-# fallback (branch 326->328, line 328).
+# ---------------------------------------------------------------- _unit_scale
 
 
-class _FakeNumpyScalar:
-    def __init__(self, value: int) -> None:
-        self._value = value
-
-    def numpy(self) -> int:
-        return self._value
-
-
-class _FakeExperimental:
-    UNKNOWN_CARDINALITY = -2
-
-    @staticmethod
-    def cardinality(_ds: object) -> _FakeNumpyScalar:
-        # Report UNKNOWN so the loader falls back to Python iteration (line 328).
-        return _FakeNumpyScalar(_FakeExperimental.UNKNOWN_CARDINALITY)
-
-
-class _FakeTfData:
-    AUTOTUNE = -1
-    experimental = _FakeExperimental()
-
-
-class _FakeImageDataset:
-    """A synchronous stand-in for the tf.data.Dataset surface used by the loader."""
-
-    def __init__(self, rows: list[tuple[object, object]]) -> None:
-        self._rows = rows
-
-    def __iter__(self) -> Iterator[tuple[object, object]]:
-        return iter(self._rows)
-
-    def enumerate(self) -> _FakeImageDataset:
-        return _FakeImageDataset([(i, row) for i, row in enumerate(self._rows)])
-
-    def filter(self, predicate: object) -> _FakeImageDataset:
-        from collections.abc import Callable
-
-        keep = cast("Callable[[object, object], object]", predicate)
-        kept = [(idx, payload) for idx, payload in self._rows if bool(keep(idx, payload))]
-        return _FakeImageDataset(kept)
-
-    def map(self, fn: object, *_args: object, **_kwargs: object) -> _FakeImageDataset:
-        from collections.abc import Callable
-
-        mapper = cast("Callable[..., object]", fn)
-        return _FakeImageDataset([(mapper(idx, payload), None) for idx, payload in self._rows])
-
-    def shuffle(self, *_args: object, **_kwargs: object) -> _FakeImageDataset:
-        return self
-
-    def batch(self, *_args: object, **_kwargs: object) -> _FakeImageDataset:
-        return self
-
-    def prefetch(self, *_args: object, **_kwargs: object) -> _FakeImageDataset:
-        return self
-
-
-class _FakeKerasUtils:
-    @staticmethod
-    def image_dataset_from_directory(_directory: str, **_kwargs: object) -> _FakeImageDataset:
-        # Three pseudo-samples; payload identity is irrelevant to the index logic.
-        return _FakeImageDataset([("img0", 0), ("img1", 1), ("img2", 0)])
-
-
-class _FakeKeras:
-    utils = _FakeKerasUtils()
-
-
-class _FakeBoolMask:
-    """Indexable boolean mask returned by the fake ``tf.constant``."""
-
-    def __init__(self, mask: list[bool]) -> None:
-        self._mask = mask
-
-    def __getitem__(self, index: object) -> bool:
-        return self._mask[cast("int", index)]
-
-
-class _FakeTfModule:
-    data = _FakeTfData()
-    keras = _FakeKeras()
-    bool = "bool"
-
-    @staticmethod
-    def constant(value: object, *, dtype: object) -> _FakeBoolMask:
-        return _FakeBoolMask(cast("list[bool]", value))
-
-
-def test_tensorflow_unsplit_unknown_cardinality_runs_filter_closures(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Cover the unsplit cardinality fallback and the filter/map closures.
-
-    Substitutes a synchronous fake ``tf`` so coverage can trace ``_keep_index``
-    and ``_drop_index`` (lines 338, 341) and the unknown-cardinality fallback
-    (branch 326->328, line 328).
-    """
-    from dagnam.data.loaders import image_folder
-
-    monkeypatch.setattr(image_folder, "_load_tensorflow", lambda: _FakeTfModule())
-
-    _build_unsplit_dataset(tmp_path, per_class=4)
-    ds = _make_ds(tmp_path)
-    result = create_tensorflow_dataset(
-        ds,
-        split="train",
-        batch_size=2,
-        shuffle=False,
-        val_ratio=0.25,
-        test_ratio=0.25,
-        seed=0,
-        image_size=(8, 8),
-    )
-    rows = list(cast("Iterable[object]", result))
-    # _drop_index returns the payload for kept indices.
-    assert rows
+def test_unit_scale_puts_pixels_from_0_to_1() -> None:
+    # Called directly: tf.data traces it, so coverage cannot follow it there.
+    assert _unit_scale(51.0, 3) == (0.2, 3)

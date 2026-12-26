@@ -39,6 +39,22 @@ Three things hold that order:
   `platform_too_old` instead of spending anything. A platform a patch ahead of
   the installed contract only warns.
 
+## Pre-releases
+
+A release candidate (`X.Y.ZrcN`) is tagged and published the same way, as
+`dagnam/vX.Y.ZrcN`. `pip install dagnam` never picks one up: it is installed by
+name and version (`pip install dagnam==0.26.0rc2`).
+
+For 0.27.0, the first final release that speaks API v2 only, the release candidates were
+0.26.0rc1 and 0.26.0rc2 (there is no final 0.26.0). Candidates are
+for rehearsals against the new platform before it moves, and `pip install dagnam`
+keeps resolving 0.25 until then. The final `0.27.0` is tagged after the platform
+serves API v2, never before. Its version and changelog section are already in place; the
+heading reads `unreleased`, which the changelog check refuses, so put the release date
+there just before tagging. In the same commit, take out of the `README.md` compatibility
+section the sentence that says only release candidates speak API v2: that file
+is the package's page on PyPI.
+
 ## Version bump (single source of truth)
 
 The version lives in exactly one place: `__version__` in `dagnam/__init__.py`.
@@ -59,6 +75,9 @@ there is no second copy in `pyproject.toml` to keep in sync.
    the version bump reflects it. Between releases the work sits under
    `[Unreleased]` on purpose (even when `__version__` is already the next
    number); a dated heading is written only at release time, never ahead of it.
+   Where the next version's section is already in place as
+   `## [X.Y.Z] - unreleased` (0.27.0 is), new entries go under that heading until
+   its tag, not under `[Unreleased]`.
    This command refuses a changelog with entries left under `[Unreleased]`, or
    whose newest dated heading is not the `__version__` being published with a
    real date, and exits non-zero until it is folded:

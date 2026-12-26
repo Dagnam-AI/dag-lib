@@ -149,15 +149,12 @@ class TestCreateTrainingJob:
         assert out == {"id": "j1"}
         assert payload["project_id"] == "proj_1"
         assert payload["framework"] == "pytorch"
-        assert payload["confirm_resource_warning"] is False
+        assert "confirm_resource_warning" not in payload
         assert "max_duration_seconds" not in payload
         config = payload["config"]
         assert config["epochs"] == 2
         assert config["optimizer"] == "adam"
-        ds = config["dataset_config"]
-        assert ds["training_dataset_id"] == "ds_1"
-        assert ds["train_split"] == 0.8
-        assert "validation_dataset_id" not in ds
+        assert config["data"] == {"sources": [{"dataset_id": "ds_1"}]}
 
     def test_optional_datasets_duration_and_overrides(self) -> None:
         c = MagicMock(spec=DagnamClient, create_training_job=MagicMock(return_value={"id": "j1"}))
@@ -186,10 +183,14 @@ class TestCreateTrainingJob:
         assert payload["confirm_resource_warning"] is True
         config = payload["config"]
         assert config["logging_config"] == {"log_frequency": 5}
-        ds = config["dataset_config"]
-        assert ds["validation_dataset_id"] == "ds_val"
-        assert ds["test_dataset_id"] == "ds_test"
-        assert (ds["train_split"], ds["val_split"], ds["test_split"]) == (0.7, 0.2, 0.1)
+        assert config["data"] == {
+            "sources": [
+                {"dataset_id": "ds_1", "roles": ["training"]},
+                {"dataset_id": "ds_val", "roles": ["validation"]},
+                {"dataset_id": "ds_test", "roles": ["testing"]},
+            ],
+            "splits": {"train": 0.7, "val": 0.2, "test": 0.1},
+        }
 
 
 class TestJobReadAndLifecycle:
@@ -201,24 +202,24 @@ class TestJobReadAndLifecycle:
     def test_list_passes_filters_and_joins_status(self) -> None:
         c = MagicMock(spec=DagnamClient, list_training_jobs=MagicMock(return_value={"items": []}))
         list_training_jobs(
-            page=2, limit=5, status=["running", "completed"], project_id="proj_1", client=c
+            cursor="next", limit=5, status=["running", "completed"], project_id="proj_1", client=c
         )
         params = c.list_training_jobs.call_args.kwargs
-        assert params["page"] == 2
+        assert params["cursor"] == "next"
         assert params["limit"] == 5
-        assert params["status_filter"] == "running,completed"
+        assert params["status"] == "running,completed"
         assert params["project_id"] == "proj_1"
 
     def test_list_accepts_single_status_string(self) -> None:
         c = MagicMock(spec=DagnamClient, list_training_jobs=MagicMock(return_value={"items": []}))
         list_training_jobs(status="running", client=c)
-        assert c.list_training_jobs.call_args.kwargs["status_filter"] == "running"
+        assert c.list_training_jobs.call_args.kwargs["status"] == "running"
 
     def test_list_omits_unset_filters(self) -> None:
         c = MagicMock(spec=DagnamClient, list_training_jobs=MagicMock(return_value={"items": []}))
         list_training_jobs(client=c)
         params = c.list_training_jobs.call_args.kwargs
-        assert "status_filter" not in params
+        assert "status" not in params
         assert "project_id" not in params
 
     def test_cancel_delegates(self) -> None:
@@ -246,9 +247,9 @@ class TestTrainingHistory:
         assert training_logs("j1", log_level="error", client=c) == {"items": []}
         c.get_training_logs.assert_called_once_with(
             "j1",
-            log_level="error",
+            level="error",
             source=None,
-            page=1,
+            cursor=None,
             limit=100,
         )
 
@@ -264,8 +265,8 @@ class TestTrainingHistory:
             metric_type="train_loss",
             epoch_start=None,
             epoch_end=None,
-            epoch_summary=True,
-            page=1,
+            summary="epoch",
+            cursor=None,
             limit=100,
         )
 
@@ -275,3 +276,12 @@ class TestTrainingHistory:
 
         assert training_metrics_summary("j1", client=c) == {"best_epoch": 2}
         c.get_training_metrics_summary.assert_called_once_with("j1")
+
+
+def test_create_with_no_gpu_flag_sends_no_compute_member() -> None:
+    client = MagicMock(spec=DagnamClient)
+    create_training_job("p", client=client)
+    assert client.create_training_job.call_args.args[0] == {
+        "project_id": "p",
+        "framework": "pytorch",
+    }

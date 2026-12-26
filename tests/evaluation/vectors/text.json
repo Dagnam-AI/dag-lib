@@ -1,0 +1,42 @@
+{
+  "source": "hand-computed; rewritten by scripts/gen_evaluation_vectors.py from the reference libraries",
+  "inputs": {
+    "answers": {
+      "predictions": ["The cat sat.", "c b a", "x"],
+      "references": ["the cat sat", "a b c", "y z"]
+    },
+    "speech": {
+      "predictions": ["the cat sat on mat", "hello"],
+      "references": ["the cat sat on the mat", "hallo there"]
+    },
+    "identical": {
+      "predictions": ["the cat sat on the mat"],
+      "references": ["the cat sat on the mat"]
+    },
+    "calls": {
+      "predictions": [
+        "{\"name\": \"search\", \"arguments\": {\"q\": \"a\"}}",
+        "{\"name\": \"sub\", \"arguments\": {\"x\": 1}}"
+      ],
+      "references": [
+        "{\"name\": \"search\", \"arguments\": {\"q\": \"a\"}}",
+        "{\"name\": \"add\", \"arguments\": {\"x\": 1}}"
+      ]
+    },
+    "objects": {
+      "predictions": ["{\"a\": 1, \"b\": 9}", "not json"],
+      "references": ["{\"a\": 1, \"b\": 2}", "{\"a\": 3, \"b\": 4}"]
+    }
+  },
+  "cases": [
+    {"key": "bleu@1", "input": "identical", "params": {}, "value": 100.0},
+    {"key": "cer@1", "input": "speech", "params": {}, "value": 0.3333333333333333},
+    {"key": "chrf@1", "input": "identical", "params": {}, "value": 100.0},
+    {"key": "exact-match@1", "input": "answers", "params": {}, "value": 0.3333333333333333},
+    {"key": "json-field-f1@1", "input": "objects", "params": {}, "value": 0.3333333333333333},
+    {"key": "rouge-l@1", "input": "answers", "params": {}, "value": 0.4444444444444444},
+    {"key": "token-f1@1", "input": "answers", "params": {}, "value": 0.6666666666666666},
+    {"key": "tool-call-match@1", "input": "calls", "params": {}, "value": 0.5},
+    {"key": "wer@1", "input": "speech", "params": {}, "value": 0.375}
+  ]
+}

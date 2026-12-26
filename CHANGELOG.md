@@ -7,31 +7,412 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.0] - unreleased
+
+The first final release that speaks API v2 only. There is no final 0.26.0: this release holds
+everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc2.
+
+### Added
+
+- `dagnam login --device` signs in where no browser can open (SSH, hosted notebooks): it prints
+  an address and a code to type in a browser on any computer.
+- `dagnam login` (browser and `--device`) sends the computer's name as the device name, shown
+  when you approve, in your sessions list and in the new-device mail.
+- Serving choices: `dagnam.deployments.compute_options`, `deploy_model_version` and
+  `create_revision` take `kv_cache` (`"fp8"`), and `create_revision` takes `idle_window_seconds`.
+  The CLI takes `--kv-cache` on `deployments options` and `deploy-version`, and has the new
+  `dagnam deployments create-revision` with `--idle-window-seconds`.
+  A revision with no answer now names the idempotency key to re-run with.
+- `dagnam audit scan --where path=value` (jsonl and csv, repeatable) keeps only the rows that
+  hold every value; `scan_export` and `read_traces` take the same as `where`.
+- Serving pools: `dagnam.deployments.list_pools`, `attach_pool`, `detach_pool` and
+  `delete_pool`, and `dagnam deployments pool list|attach|detach|delete`. The sync and async
+  clients have the matching methods.
+- Shared serving, billed by the token: `dagnam.deployments.share` and `unshare`,
+  `dagnam deployments shared`, `dagnam.resources.inference.token_rates` and
+  `dagnam inference rates --tokens`, with the matching client methods. Compute options print a
+  shared offer's prices and isolation statement. A `PriceChangedError` of a shared switch carries
+  the offer and token prices in force. When a switch gets no answer, the error carries a note that
+  it may have been made, and switching back is sent once.
+- Saved Playground sessions: `dagnam.playground` (`contract`, `list_sessions`, `get_session`,
+  `create_session`, `update_session`, `delete_session`), `dagnam playground list|get|delete`,
+  and the matching client methods.
+- A project's share links: `dagnam.projects.list_shares` and `revoke_share`,
+  `dagnam projects shares list|revoke`, and the matching client methods.
+- `dagnam models push`, `dagnam hub publish` and `dagnam hub update` say, when they make a model
+  public or unlisted: "Class names from your data may be downloadable with this model."
+  The docstrings of the matching methods say it too.
+- Hub publishing accepts the `qwen` and `qwen-research` (no commercial use) licences.
+- A Hub report takes the reason `intimate_image`, for an intimate image shared without consent.
+- `dagnam.resume` and `dagnam.restore_checkpoint` take `optimizer_state`, and `dagnam training
+  resume` and `restore` take `--optimizer-state` (`required` or `weights_only`). A TensorFlow run
+  holds no optimizer state in its checkpoints, so it continues only with `weights_only`.
+- `dagnam register` and `dagnam.account.register` send where the sign-up comes from, as the website
+  gives it. A sign-up may be refused by country.
+- `dagnam.load_sources(plan)` reads a plan with several named inputs per row. For a table source,
+  `to_pytorch_loader` then gives `({name: tensor}, target)` batches. Class folders, built-in
+  datasets, TensorFlow and Flax refuse such a plan with `DataPlanError`.
+- A dataset can be one ZIP of a table and the pictures its rows name. `DagnamDataset.to_polars()`
+  reads the table from the archive, and `dagnam.load_sources(plan)` serves a column of picture paths
+  as resized pictures, decoded per batch. A path that leaves the archive, a missing picture and a
+  file that is not a JPEG, PNG, WebP, BMP or GIF are refused. Pooled sources must resize alike, and
+  such a table does not pool with a built-in dataset.
+- A named input of a plan can be a picture column of a table stored with its pictures:
+  `to_pytorch_loader` gives it as a `[3, H, W]` tensor per row, decoded per batch. A picture that
+  cannot be decoded names its row and its column.
+- `transform=` of a pool's `to_pytorch_loader` runs over such a table's pictures as over an image
+  folder's: it gets a PIL image, already resized as the plan says, and its result is the sample. With
+  several picture inputs each is transformed on its own draw; number, text and category inputs never
+  see it.
+- A named input of a plan can be a category column. `to_pytorch_loader` gives it as one whole
+  number per row, the place of the row's value in the plan's class list, ready for an embedding
+  layer. A value that is not in the list, or an empty cell, is refused with its row.
+- `dagnam dataset upload` accepts `--json`. Its output was already JSON and is unchanged.
+
+### Changed
+
+- **A dataset's own loaders stop on gaps too.** `to_pytorch_loader`, `to_tensorflow_dataset`,
+  `to_flax_dataset` and `to_arrays` of a CSV, TSV, JSON or JSONL dataset raise `ValueError` for an
+  empty or infinite number cell, and for an empty class label (also one of spaces only), naming the
+  column and the first such row anywhere in the table. They used to give NaN, or a class of its own.
+  In a CSV or TSV, a number column that was read as text because of its gaps (`NA`, `-nan`,
+  `Infinity`) is refused too, where it used to be left out. A column with no number at all is still
+  left out, and a JSON column of text stays text.
+- **`dagnam.load_sources` stops on data it used to train on.** An empty or infinite number cell, in
+  the input or the target of a source with one input, raises `DataPlanError` naming the column and
+  the first such row anywhere in the table, also in rows no part takes; it used to reach the model
+  as NaN. An empty class label, or one of spaces only, is refused the same way; it used to become a
+  class, or the class named "None". In a CSV or TSV, a number column that was read as text because
+  of its gaps (`NA`, `-nan`, `Infinity`) is refused too, where it used to be left out of the input
+  without a word. A column with no number at all is still left out, and a JSON column of text stays
+  text. Pooled text sources with different `vocab_size` or `sequence_length` are refused. An empty
+  text cell now has no tokens, also with named inputs and in `dagnam.encode_text`; it used to be
+  read as the word "None", so train a model on such data again.
+- **A Hub report needs details and a good-faith confirmation.** `dagnam.hub.report` and
+  `report_hub_model` on both clients take required `details` and `good_faith` arguments, with no
+  defaults, and `dagnam hub report` takes `--details` and `--good-faith`. The platform refuses a
+  report without them.
+- The last redaction pass of an audit scan reads a system prompt that repeats on every row once, not
+  once per row. The output is unchanged.
+- Text hash tokenising writes each row's token ids into the array in one assignment, not one write
+  per token. The ids are unchanged.
+- `load_sources` numbers the rows of a source in one pass per seed and reads the digests with
+  numpy, so no row is hashed twice for the same seed. Each row keeps its number and its part.
+- Padding the integer sequences of a built-in sequence dataset drops the out-of-vocabulary ids with a
+  numpy mask. The padded array and the errors are unchanged.
+- `compute_file_checksum` hashes a file with `hashlib.file_digest` instead of its own 8 KB read loop.
+  The digest is unchanged.
+- An audit scan estimates the tokens of a row's messages other than the system prompt only when
+  their byte count could take the row over the training budget. Which rows are over it is unchanged.
+- Text hash tokenising and row splitting run in the compiled engine of `dagnam-core` (a new
+  dependency) where there is a native wheel for the platform, and in Python elsewhere. The ids and
+  the split of every row are unchanged.
+
+### Fixed
+
+- `dagnam audit run`, when its audit is cancelled on the website: it no longer asks for a second
+  cancel when that cancel's receipt already says everything it started is stopped or kept (which
+  paused an endpoint resumed by hand; such an endpoint is now named as still running). It says it
+  is waiting when it does ask, and marks an unscored endpoint the first cancel paused. A halt that
+  is not a cancel stops nothing.
+- Language modelling on a built-in text corpus (WikiText-2) loads again: the loader builds the
+  next-token sequences when the data plan asks for them, instead of failing with
+  `TypeError: len() of unsized object`.
+- `dagnam agent install` puts the `dagnam-runner` subagent in the `agents` folder of your Claude
+  Code settings, where Claude Code loads it; `dagnam agent uninstall` removes it. A file of that
+  name that the SDK did not write is neither replaced nor removed. If the file cannot be
+  written, the rest is installed and the command says so.
+- A command that asks you to confirm (`dagnam dataset delete`, `dagnam agent install`, and the
+  others) aborts with its usual message when there is no terminal to type into, instead of
+  `unexpected error (EOFError)`.
+- `dagnam dataset preview` saves decoded pictures in a new `dagnam-preview-*` folder of your own in
+  the system temp directory, not in the current directory. `--out` still chooses another folder.
+- The `--stage` help of `dagnam hub publish` says it is not accepted with `--registry-version`.
+- After `dagnam projects create`, the suggested next step saves a design first, then starts a run.
+- `dagnam training attach <job> -- python train.py` no longer opens a second local run for the
+  script it starts, and no longer says the run's ending was not recorded after it was. A command
+  that exits 0 before it reported anything completes its run, and the ending is tried again when
+  the platform is busy or cannot be reached.
+- A training script that dies on an uncaught exception no longer shows its run as completed. A
+  script that leaves with `sys.exit(n)` still does, unless it is the command of
+  `dagnam training attach <job> -- <command>`.
+- `dagnam training save-model` on a run whose model can never be saved (a run on your own
+  machine, for one) says "this run's model cannot be saved" instead of telling you to wait a few
+  minutes and retry.
+- A training script run on macOS or Windows no longer registers one more run, and uploads the
+  same log lines again, for every DataLoader worker it starts: `dagnam.training` does nothing
+  while a multiprocessing child imports the script a second time.
+- A class-folder archive is read as the platform counted it at upload. Hidden files and folders and
+  `__MACOSX` are not read. A class folder is a folder that holds, directly inside it, a file the
+  loader reads; any other folder is left out. A folder named `train`, `val`, `validation`, `test`
+  or `dev` is a class unless it holds class folders; split folders are found in any case, and
+  `Train/` beside `train/` are one split; and a class has one number in every split, also where a
+  split lacks a class.
+- A ZIP whose UTF-8 names are not marked as UTF-8 (as macOS "Compress" writes them) is extracted
+  under those names, not under their cp437 reading.
+- **A picture folder could fail a run.** The PyTorch loader did not read GIF, the TensorFlow loader
+  did not read WebP or TIFF, and every framework now decodes with Pillow: all read JPEG, PNG, WebP,
+  BMP, GIF and TIFF, and 16-bit grey pictures are scaled to 8 bits instead of turning white. All
+  three read the pictures directly in each class folder, not in folders below it. A folder or
+  split with no picture now raises `ValueError`.
+- A table's picture column and the built-in picture datasets also scale 16-bit grey to 8 bits
+  instead of turning it white, and a 12-bit TIFF is scaled by its own depth instead of turning
+  nearly black. A 32-bit or floating-point picture, which would turn black or white,
+  is refused with `DecodeError`. A class-folder file is read only as JPEG, PNG, WebP, BMP, GIF or
+  TIFF, whatever its name says.
+- Audio class folders are read for WAV, MP3, FLAC and Ogg files. AAC, WMA and M4A files, which
+  could not be decoded, are left out.
+- A table read by `load_sources` with no feature role feeds every column but the target and those
+  with the `ignore` role.
+- A license inherited from a base model with no public page is no longer answered with the page's
+  own `LICENSE`: the CLI says the terms cannot be shown and prints no accept command.
+  `LicenseAcceptanceRequiredError` has a new `inherited` flag.
+- **The async client did not say that a create may have gone through.** An error that follows a
+  send with no answer now has `after_unanswered` set, as on the sync client, and a replayed
+  `deploy_model_version` that came back without its body is read back.
+- **`dagnam audit delete` no longer deletes a dataset or project that a run of yours is using.**
+  Before it removes one itself (a `--local-only` audit's, or what the platform declined to claim),
+  it lists the runs that use it. One used by a run the audit did not record is kept, with the run
+  named, and a delete after that run is gone removes it; until then `audit run` and `audit cancel`
+  refuse the directory. A run list that cannot be read deletes nothing it covers: run the delete
+  again.
+- **`dagnam audit delete` now comes back for weights that were in use.** A model version the
+  platform keeps because a deployment or a training run uses it (`kept [weights_served]`) no longer
+  ends the delete for good: the directory waits, and a later `audit delete` removes the version once
+  nothing uses it, for published and `--local-only` audits. `--keep-served-weights`
+  (`keep_served_weights=True`) finishes the delete and leaves a version that is still in use. A
+  removal that fails is tried again with the flag too, and so is a version that an unfinished delete
+  by an earlier release recorded as kept.
+  `audit scan` refuses a directory that waits: scan into a new `--out`.
+- **A training run whose create got no answer is no longer lost to an audit.** `dagnam audit run`
+  marks the candidate before it submits, and a marked one takes the job its project lists for that
+  dataset version with this audit's id, instead of submitting a second paid run (a rerun more than
+  a day later used to). `audit cancel` and `audit delete` find that job too and stop or delete it.
+  A run without this audit's id (your own, or any run of a `--local-only` audit) is never cancelled
+  or deleted: it is named, and `audit delete` deletes nothing until you delete it yourself or pass
+  `--unanswered-dealt-with`, which leaves it (`--already-deleted` leaves it too); a published audit
+  then stays until the run is deleted. A `--local-only` delete that finds no run listed yet deletes
+  nothing until you pass `--unanswered-dealt-with`. A directory written by an older version has no mark:
+  look at the project's training runs before you rerun or delete such an audit.
+- **`dagnam audit cancel` and `dagnam audit delete` no longer pass over an endpoint whose create got
+  no answer** (a Ctrl+C or a lost connection while it was being made). It may be billing and neither
+  command has its id, so each now shows it as `blocked`, says how to find and delete it, and exits
+  1. `audit delete` deletes nothing until you have dealt with it and pass `--unanswered-dealt-with`,
+  which first looks again for an endpoint serving that version, whatever it is called now, and
+  deletes nothing while one is listed, and which,
+  unlike `--already-deleted`, still refuses to remove anything under a key that cannot see the
+  account. The next `dagnam audit run` looks the endpoint up by name, project and version and
+  takes it instead of creating a second one (under another name it is not taken: the run stops,
+  names it and creates nothing), and a refused attempt no longer forgets it. `audit
+  status` and the warning of `audit scan --force` name it for a retired candidate too.
+- An audit export row holding a number too large to use no longer ends the read with a traceback:
+  it is counted as a malformed row. That covers an integer no float can hold, a token count or status
+  code above 2**53 either way, and an infinite value where a number is required. An outcome too
+  large for a float is read as no outcome.
+- An infinite cost or latency in an export used to be accepted and now makes its row malformed, as
+  NaN already did. An export where more than 5% of the rows are malformed is refused whole.
+- A Ctrl+C that arrives while an audit replay is writing down an answer no longer loses it, so a
+  rerun does not pay for that row again. `replay_holdout` reports such a row a second time, so an
+  `on_result` callback must accept the same row twice. Answers are also kept when a second Ctrl+C
+  arrives during the wait for the calls in flight, and when one arrives between a call being
+  handed to a worker and the replay taking note of it.
+- A wrong value for a flag with fixed choices (`--optimizer-state weights`) is reported as that
+  flag's value, not as an unknown subcommand.
+- `dagnam.load_sources` pools a built-in dataset with a `label_map` when its class names are listed
+  only in the analysis of its target column or as its class folders, instead of refusing it or
+  numbering the classes by the declared column values. A built-in dataset stored as class folders
+  takes its class names from those folders. With a `label_map`, a class list that differs from the
+  folders, or that does not hold one name per class, is now refused.
+- A CSV or TSV column that starts with 100 whole numbers and holds a word or a decimal further down
+  loads; it stopped the load before. In a JSON table such a column keeps its decimals; they were cut
+  off without an error.
+- A blank line in a CSV or TSV file is no longer a row of empty values: it is skipped, as the
+  platform skips it. A line of separators alone is still a row. A table with blank lines has fewer
+  rows than before and another train, validation and test split. Do not resume a model trained on
+  such a table with an earlier version, or compare its scores: its new test rows can be rows it was
+  trained on. Train it again. Tables without blank lines are read as before.
+- `to_tensorflow_dataset` on an image folder gives pixels from 0 to 1, as PyTorch and Flax do, where
+  it gave 0 to 255: stop dividing by 255 yourself, and multiply by 255 for a model or a
+  `preprocess_input` that expects 0 to 255. A TensorFlow model trained on an image folder before this
+  release sees other numbers when it is scored or trained further.
+- `to_flax_dataset` on an image folder gives pictures of the height and width asked for, where a size
+  that is not square came out with the two swapped. Code that passed them swapped to get round this
+  must stop. A Flax model trained at such a size sees other inputs when it is scored or trained
+  further; pass the two swapped to score it on inputs like those it was trained on.
+- A finite but absurd cost or latency, beyond 1e12 USD or 1e12 milliseconds for one call with
+  either sign, now makes its row malformed. Such values could put `Infinity` in
+  `scan-report.json`, which is not valid JSON.
+- A `--price-table` holding a price that is negative, NaN, infinite or too large for a float is now
+  refused as a bad price table. A negative or non-finite price used to be accepted, and an integer
+  too large for a float ended the scan with an unexplained error. A boolean cached-input price,
+  accepted before as 1 or 0, is refused too.
+
 ### Security
 
-- **The agent guard did not block in releases up to 0.25.0.** Claude Code ignores the answer the
+- **One `DAGNAM_CONFIRM=1` no longer lets a whole command line through the agent guard.** The
+  guard counts the guarded actions a call names, with quotes and backslashes removed: two or more
+  are refused, even with the prefix, so run one guarded command per call. One needs the prefix
+  where a command starts, in front of the action: one inside an argument after it does not count.
+  A quoted command word (`dagnam training "delete"`) is now caught, and so is a command after
+  `\n` inside a string (`python -c $'...'`). `evaluate` and `deployments warm` count when
+  `--scorer` or `--on` comes anywhere after them, so a flag behind a `;` or `&&` inside an
+  argument no longer runs a paid command unasked. Any import from the `foundation`,
+  `evaluations`, `deployments`, `training`, `projects`, `project_versions`, `hub`,
+  `hub_publish`, `hub_lineage` or `hub_files` resource module asks too, and so do the calls
+  those modules hold that spend, destroy or publish (`evaluations.evaluate`,
+  `hub_files.delete_file`). A paid call also counts when it is passed on instead of called
+  (`map(dagnam.restart, ids)`) or imported under another name (`from dagnam import restart as
+  again`). A loop counts once, and what a script runs is still not seen.
+
+## [0.26.0rc2] - 2026-12-22
+
+### Added
+
+- `dagnam.save_model(job_id, *, wait=True, timeout=300)` and `dagnam training save-model <job>`
+  save the model of a completed PyTorch platform run of your own design as a registry version
+  (also `save_model` on `DagnamClient` and `AsyncDagnamClient`). It is safe to repeat, and waits
+  until the platform has checked the files.
+- `create_training_job(..., init_from_version_id=...)` and `dagnam training create --init-from
+  <version>` start a run from a saved version's weights.
+- `get_dataset_projects` on both clients lists the projects that link a dataset.
+- `final_evaluation` on `create_training_job`, `estimate_resources` and `compute_options`, and
+  `--no-final-evaluation` on `dagnam training create`, `estimate` and `options`, turn off the pass
+  over the test split that otherwise ends a platform run of your design.
+- `dagnam.foundation.download_predictions(run_id, out)` and `dagnam evaluations predictions
+  <run_id>` save an evaluation run's predictions, checked against their SHA-256 (also
+  `download_evaluation_predictions` on both clients).
+- `dagnam dataset list --scope workspace` lists every member's datasets in your workspace.
+- `dagnam.encode_text(texts, vocab, length)` turns raw text into the token ids a model trained
+  on text takes, by the same rule a training run uses.
+- A binding's class target may carry the run's ordered class list
+  (`target_transform.params.classes`). Tables are then numbered by that list, in every framework
+  and data plan, and a value that is not in it is an error.
+
+### Changed
+
+- **Creating an account needs a confirmation that the person is 16 or older.** `register` on
+  `dagnam.account`, `DagnamClient` and `AsyncDagnamClient` takes a required `age_16_or_older`
+  argument, with no default, and sends it. `dagnam register` asks before the email, or takes
+  `--age-16-or-older`; without a terminal and without the flag it stops and sends nothing.
+
+- A built-in dataset stored as a table is read like an uploaded table: text is tokenized, class
+  names are encoded, and the train, validation and test rows are separate. Before, such a dataset
+  failed on its first batch and its test split held the training rows. Built-in arrays, folders
+  and text corpora load as before.
+- A data plan matches a built-in dataset without class names by the values its target column
+  declares.
+- The agent guard no longer asks before a single prediction (`dagnam inference run`,
+  `dagnam.inference`, `predict`). Batch and streaming inference still ask.
+- Cleaning up an unpublished audit asks each dataset which projects link it, instead of reading
+  every project of the account. A dataset another project uses is kept, as before.
+- The evaluation row limit (`max_examples`, `dagnam evaluate --max-examples`) takes a fixed-seed
+  random sample of the split, not its first rows; the help and docstrings now say so.
+
+### Security
+
+- **The agent guard did not block in earlier releases.** Claude Code ignores the answer the
   hook printed, `dagnam agent install` did not add the hook to any file Claude Code loads, and
   the entry it wrote for Codex was in a form Codex does not run. So an agent could start paid
   compute or delete things without `DAGNAM_CONFIRM=1`; only the skill's written rule applied.
   The hook now blocks with exit code 2, and `dagnam agent install` adds it to
-  `~/.claude/settings.json` and `~/.codex/hooks.json`. **You must run `dagnam agent install`
-  again**, and in Codex approve the new hook when asked: it does not run until you trust it.
-- The guard checks a fixed list of commands, not every paid or destructive one (`audit run`,
-  `deployments resume`, `dataset delete`, `projects bulk-delete` and `hub delete` are not on it),
-  and it reads the command line only, not a script the command runs. In Claude Code on Windows it
-  covers only the Bash tool, with Git Bash installed; commands run through PowerShell are not
-  checked.
-- `--visibility public` written with a space, and a command split with a trailing backslash,
-  are now caught.
+  `~/.claude/settings.json` and `~/.codex/hooks.json`. **Run `dagnam agent install` again**,
+  and in Codex approve the new hook when asked: it does not run until you trust it.
+- The guard matches the text of the command line. It does not see what a script runs, a
+  request sent straight to the API, a module imported under another name or a quoted or
+  variable word, and one `DAGNAM_CONFIRM=1` in front of any command on the line lets the whole
+  line through. In Claude Code on Windows it covers only the Bash tool, with Git Bash
+  installed; commands run through PowerShell are not checked.
+- A command split with a trailing backslash, also in the middle of a word, is now caught.
 - The guard now runs with the project directory off the Python import path, so a file in a
   project cannot run in its place.
 - `dagnam agent install` and `uninstall` no longer replace or skip a hook file they cannot
   read or write; they leave it as it is and say so. The file is replaced in one step, so a
   failure cannot empty it.
 - Both commands honour `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
+- The Claude plugin's manifest and hook file moved to `.claude-plugin/plugin.json` and
+  `hooks/hooks.json`, where Claude Code loads them.
+
+### Fixed
+
+- `dagnam training attach` no longer loses metrics when the command rewrites its metrics file
+  instead of appending to it: the new contents are read from the start.
+- A built-in image folder dataset whose layout names no `dir` is read from the dataset's root, as
+  audio folders are. Before, loading it raised `KeyError`.
+- A built-in folder or text-corpus dataset no longer serves its training rows as its test rows.
+  It is divided by the dataset's own published lists or files (training, validation and test),
+  and an array dataset by its declared keys. A part the dataset does not have, or whose file is
+  missing, is an error; an unknown split name is one too. Validation cut from training rows is
+  now removed from training in the TensorFlow and Flax loaders even without a test part.
+- A built-in dataset that cannot be decoded raises instead of being downloaded and divided by
+  ratio.
+
+## [0.26.0rc1] - 2026-12-22
+
+### Added
+
+- Some models ask you to accept their license before the platform gives them out. A refused call
+  raises `dagnam.LicenseAcceptanceRequiredError`, naming the license and its terms; after reading
+  them, accept with `dagnam hub accept-license`, which shows where the terms are and asks you to
+  confirm, or `dagnam.hub.accept_license`. The library never accepts for you, and the agent guard
+  asks for confirmation before any of these.
+- `dagnam.datasets.runs` and `dagnam dataset runs` list your workspace's training runs that read a
+  dataset.
+- `dagnam.models.continue_push` finishes the draft a failed `models.push` left; the failure names
+  the draft.
+- A license that no Hub page presents (a catalogue base model or a registry version) is accepted
+  with `dagnam hub accept-license --catalog-entry-id` or `--version-id`, which shows the recorded
+  terms first (SDK: `dagnam.hub.recorded_license_terms` and `accept_recorded_license`). The
+  refusal names which, and the base model whose `LICENSE` and `NOTICE` files to read.
+- Hub uploads take `.gguf` weights, and the `NOTICE` and `LICENSE` files some base licenses require.
+- A pause refused because storage is full, and a deployment past the account's GPU limit, now say
+  what to free.
+- `dagnam convert-to-safetensors SRC [--out DEST] [--overwrite] [--json]` (SDK:
+  `dagnam.resources.convert.convert_to_safetensors`) rewrites a `.pt`, `.pth`, `.bin` or `.ckpt`
+  state dict as `.safetensors`, on your machine. The file is read with
+  `torch.load(weights_only=True)`; `.pkl` and `.h5` are refused, and so is a checkpoint that is not
+  zip-format (saved before torch 1.6): if you trust it, re-save it with a current torch version. The file is
+  read in a separate process. A crafted checkpoint cannot put your program's memory or credentials
+  in the output, but it can put this computer's Python install paths there, which may include your
+  account name. Needs `pip install 'dagnam[convert]'`
+  (torch 2.15 or newer). Of a training checkpoint, the tensors under `model_state_dict`,
+  `state_dict` or `model` are written.
+- `dagnam deployments harness-config <id> --tool claude-code|codex` writes the settings that point
+  a coding tool at a deployed model. The deployment key is never written.
+- `dagnam workspace list`, `dagnam plans`, and `account.credits`, `usage`, `credit_history`,
+  `workspaces` and `plans`.
+- `dagnam.evaluation` scores predictions on your machine with the platform's metrics:
+  `dagnam.evaluation.score`, `scorer`, `keys` and `write_report`. The mask scorers count images,
+  and a report states at most 999,999,999 samples for a score, the most the platform records.
+- `dagnam.foundation.evaluate` scores a catalogue base model or a completed training run of a design
+  as well as a registry version (`VersionRef`, `CatalogueRef`, `RunRef`), can score the first rows
+  only (`max_examples`), and takes the compute choice and rate that
+  `dagnam.foundation.evaluation_compute_options` prices.
+- `dagnam.foundation.list_scorers` says which scorers apply to a model on a dataset split.
+- The agent guard also asks for confirmation before `dagnam.foundation.submit`, which starts a paid
+  fine-tune.
+- The agent guard now asks for confirmation before every command and SDK call that charges credits,
+  destroys something, publishes or acts in your name. New: `audit run`, `audit cancel` and
+  `audit delete`; inference (`run`, `batch`, `stream`); `deployments resume` and `warm --on`, new
+  revisions and key rotation; `training cancel`; deleting datasets, hub models, files and versions,
+  registry models and project versions; `projects bulk-delete` and restoring share links; hub
+  reviews, reports and design links; `--visibility public` written with a space, and `unlisted`;
+  `agent uninstall`.
+- `dagnam evaluate` and `dagnam evaluations show`. The agent guard asks for confirmation before an
+  evaluation starts. The run id is printed before `--output` is written, and `show` says why a
+  scorer has no score.
+- `dagnam training create --rate-id` creates the run at the price you were shown (the `rate_id`
+  of a `training options --json` row); the platform refuses it if the price changed.
+- `end_run` takes the `exit_code` of a failed run.
 
 ### Changed
 
+- The `pytorch`, `audio`, `convert` and `all` extras need torch 2.15.0 or newer. An environment pinned
+  to an older torch no longer resolves with them.
+- `inference` and `inference_batch` wait 1110 seconds by default (was 600), past the platform's
+  cold-start hold of 750 seconds plus the call itself, so a billed start is not abandoned. The audit
+  replay waits as long (was 180), and re-sends a call only on a 429 or 503: a 502 or 504 may follow
+  a call that already ran, so it now counts as that call's error. An audit whose endpoint does not
+  start stops after two long waits, and a rerun resumes it.
 - dagnam 0.26 speaks API v2 only; see MIGRATING.md. A platform that does not serve API v2 raises
   `dagnam.PlatformTooOldError`, and one that no longer accepts this version raises
   `dagnam.ClientTooOldError`. Every request now sends `User-Agent: dagnam/<version>`.
@@ -39,12 +420,118 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `APIError` gains `code` and `request_id`, `QuotaExceededError` gains `limit` and `required_plan`,
   and two new errors, `dagnam.ComputeNotSelectableError` (with the platform's suggestion) and
   `dagnam.PriceChangedError`, name a compute choice that cannot be made and a price that moved.
-- `dagnam.iter_items(fetch)` (and `dagnam.aio.aiter_items`) walk a list the platform serves a page at a
-  time, as `{items, next_cursor}`; a cursor that does not advance is an error, never a loop.
+- `dagnam.iter_items(fetch)` (and `dagnam.aio.aiter_items`) walk a list the platform serves a page at
+  a time, as `{items, next_cursor}`; a cursor that does not advance is an error, never a loop.
 - Downloads follow one redirect (302, 303, 307 or 308) to storage without the API credential; a second
   redirect is an error. Uploads go straight to storage through the presigned URLs the platform
-  reserves, in one `PUT` or in parts, and a signed URL never appears in an error or a log. Event streams are opened with the credential in
+  reserves, in one `PUT` or in parts, and a signed URL never appears in an error or a log. Event
+  streams are opened with the credential in
   an `Authorization` header (and `Last-Event-ID` to resume), never in the URL.
+- **Sign-in:** `dagnam login` signs in through the browser (`--key` stores an API key instead), a new
+  login ends the session it replaces, and `dagnam logout --local` forgets a login offline.
+  `register` creates the account only and mints no key; the calls that create or change API keys are
+  removed (use Settings). `storage_quota` counts everything the storage limit does, and credit
+  history and usage are cursor pages.
+- **Where the login lives:** in the system keychain where the optional `keyring` package has one,
+  else `~/.dagnam/credentials.json` (mode 0600), no longer in `config.json`.
+- **Projects:** lists are cursor pages (`limit`, `cursor`; `page` and the `status` filter are gone);
+  the CLI lists gain `--cursor` and `--all` and lose `--page`. `update` sends only what you give;
+  `clear_description=True` (`--clear-description`) removes the description. `bulk_delete` returns
+  `{deleted, refused}`. New: `projects.list_deleted` and `projects.restore` (`projects deleted`,
+  `projects undelete`). A thumbnail upload returns `{upload}` and is processed afterwards.
+- **Code generation** is one synchronous read, `{files, metadata, ir}`: `async_mode`, `--async`,
+  `codegen.status`, `download`'s `show_progress` and `--no-progress` are removed. The directory or
+  ZIP, with `dag.json`, is written on your machine; a file name that would land outside the
+  destination is refused. `codegen.validate` answers `is_valid`.
+- **A training job's code** is read from the same kind of answer: `download_code` and `download_dag`
+  write the ZIP and `dag.json` on your machine. The client methods `download_training_code` and
+  `download_dag` are replaced by `get_training_code`.
+- **Datasets:** `list` and `list_versions` are cursor pages, `upload` returns an operation to wait
+  on, files go straight to and from storage, and `list_system` and the task polling are removed. A
+  dataset without a checksum downloads with a warning. New: `split_by_ratio` and
+  `list_version_reports`, `dataset upload --no-wait`, `dataset scan-pii`, `split-explicit`,
+  `split-by-ratio` and `reports`.
+- **Hub:** cursor pages (`--cursor`, `--all`, no `--page`), uploads to storage, `drafts`, `report`
+  and `add-from-training`. `fork` and the "download all" archive are removed.
+- **Model registry and base models:** uploads go to storage and are verified before a version is
+  finalized, pickle and HDF5 files are refused, and lists are pages.
+  `foundation.compute_options` prices a fine-tune before `submit`.
+- **Training:** a run takes a compute choice and rate from `dagnam training options`; settings left
+  out come from the saved design. `pause` is new and finishes later; `resume`, `restart` and
+  `restore_checkpoint` return a new job. `estimate_resources` takes the project id. Lists, logs and
+  metrics are cursor pages. Stream events are `job`, `metrics`, `logs` and `end`.
+- **Deployments and inference:** `deploy_model_version` takes the compute, `compute_options` prices
+  it, and `pause`, `resume`, `delete` and `set_warm` return operations. `create`, `validate` and
+  `stream_events` are removed.
+- **Audit:** runs on API v2; `cancel` and `delete` wait for the platform's receipt.
+  A run that meets a cancel stops the training run and endpoint it started (an endpoint that
+  never served is deleted, here and on a local audit's cancel or deploy timeout;
+  what the platform keeps is left alone) and names them in the halt, a failed scan upload carries the reserved
+  `audit_id` (`complete_audit_scan` repeats the last step), and a cancel or delete whose outcome
+  is not known is not reported as "nothing was touched". A run stopped before the answer to its
+  endpoint create arrives names that endpoint, and a cancel first met while the run is publishing
+  its halt is handled as a cancel.
+- **Stopping and publishing:** an endpoint is reported paused only once it reads so, `delete` of a
+  deployment is sent once, and an audit says when a resource it made could not be handed to it.
+  `push_run_artifacts` stops at once for a file that was never pushed, and `TaskNotFoundError`,
+  which nothing raised, is removed.
+- A local audit's `cancel` or `delete` keeps a dataset that a deleted project, still restorable,
+  links.
+- Duplicating a project and importing a `dag.json` send an `Idempotency-Key`, so a transient
+  failure is retried without making a second copy.
+- A key saved by `dagnam login --key` is used only with the API it was saved for.
+- Downloads, and the file `deployments deploy-version --output` writes, are written to a new file
+  that takes the old one's place once complete. An interrupted download leaves the previous file,
+  and a link at the destination is replaced instead of written to.
+- `dagnam.foundation.evaluate` names the model as `subject`; `subject_version_id=` and
+  `baseline_version_id=` still work.
+- A request the API rejects (HTTP 400 or 422) prints its error code.
+- `dagnam deployments deploy-version` shows the one-time deployment key before it writes
+  `--output`, so a file that cannot be written no longer loses it.
+- The command line takes flags only in full (`--scorer`, not `--sc`), so that a shortened flag
+  cannot start a paid action the agent guard does not see.
+
+### Fixed
+
+- `dagnam[audio]` on Linux could install a `torch` and `torchaudio` pair that failed on import.
+  `torchaudio` 2.11.1 or newer is now required.
+- `dagnam.evaluation.write_report` leaves out a score the platform cannot store (not a number, or
+  over 1e300 in size, such as the perplexity of a diverged model) and says why under
+  `scorers_absent`, so the platform no longer refuses the whole report.
+- `create_training_job` and `estimate_resources` with `validation_dataset_id` or
+  `test_dataset_id` are no longer refused: each dataset is now sent with the role name the API
+  accepts (`training`, `validation`, `testing`).
+- One unusual reading no longer stops live metrics for the rest of a run. A percent outside 0 to
+  100 or a negative byte count is left out and noted in the run's log, and a metric report with
+  more than 256 values is sent in parts.
+- When the platform offers no default GPU or no suggestion, the library and CLI now print the
+  platform's reason instead of `None`.
+- A resumed dataset download is taken as complete only when the server sends exactly the rest of
+  the file.
+- A resumed hub publish skips a file only when the platform holds that name with the same
+  content, and `push_run_artifacts` stops when the run holds a different file under a name it
+  pushes (and warns when it cannot compare them).
+- `dagnam hub accept-license --terms-sha256` accepts only the terms that digest names.
+- A deployment create that may still succeed keeps its idempotency key, so a retry does not make
+  a second endpoint.
+- An interrupted audit keeps the answers of the calls already sent, a cancelled one keeps its
+  reason, and an audit deletes an endpoint only when it clearly never served.
+- `dagnam training attach` sends what its command writes while it starts, honours `--replay` with a
+  command, and reports the command's exit code.
+- The async client renews a sign-in without blocking the event loop.
+- `convert-to-safetensors` no longer replaces a file that appeared while it was converting.
+- `deployments harness-config` finds the revision being served on any page of the list.
+- Event uploads count duplicates across every batch.
+- Audit cleanup keeps a dataset when a project is made, deleted or restored while your projects are
+  being listed.
+- `dagnam.models.continue_push` sends again any file the platform has not verified, returns a
+  version that is already published, and refuses a draft holding a file you did not name.
+- `push_run_artifacts` names a file that was never pushed on its last attempt too.
+- An endpoint deleted while an audit is pausing it is recorded as deleted, not paused.
+- What the command line prints after an interrupt has terminal control characters removed.
+- A storage download that fails or times out no longer puts the storage address in the error.
+- An audit no longer stops with an unexpected error when a project lookup answers something that
+  is not a project.
 
 ## [0.25.0] - 2026-12-05
 

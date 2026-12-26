@@ -17,8 +17,12 @@ def build_lm_sequences(
     *,
     seq_len: int,
     vocab_size: int | None = None,
+    vocab_text: str | None = None,
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
-    """Tokenize text and build ``(tokens[:-1], tokens[1:])`` LM pairs."""
+    """Tokenize text and build ``(tokens[:-1], tokens[1:])`` LM pairs.
+
+    The vocabulary is counted from ``vocab_text`` when given, else from ``text``.
+    """
     if seq_len <= 0:
         raise ValueError("seq_len must be positive")
 
@@ -27,7 +31,8 @@ def build_lm_sequences(
         raise DatasetLoadError("WikiText-2 corpus is empty or unreadable")
 
     cap = vocab_size if vocab_size is not None and vocab_size > 1 else None
-    most_common = Counter(tokens).most_common(None if cap is None else cap - 1)
+    counted = tokens if vocab_text is None else vocab_text.split()
+    most_common = Counter(counted).most_common(None if cap is None else cap - 1)
     vocab = {token: idx + 1 for idx, (token, _count) in enumerate(most_common)}
     encoded = np.asarray([vocab.get(token, 0) for token in tokens], dtype=np.int64)
 

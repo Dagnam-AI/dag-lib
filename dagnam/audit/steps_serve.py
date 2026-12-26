@@ -1,8 +1,7 @@
 """Serving steps: deploy the pushed version, wait for it, replay the holdout, score.
 
-The deployment shape is the one proven end to end through the SDK (``vllm`` / ``text``
-/ ``modal-serverless`` with a serverless revision of the model version); the
-platform renders the app from the version's task contract, so a head-tuned
+The pushed version is deployed from the registry in one call; the platform
+chooses the serving shape from the version's task contract, so a head-tuned
 classifier and a chat adapter take the same path. The replay sends the
 holdout's turns and lets the served bridge render them, so what the endpoint
 scores is what a customer's client would get -- and the reading back is
@@ -14,6 +13,7 @@ classifier was not trained on.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 import json
 from pathlib import Path
 from typing import Any
@@ -21,17 +21,33 @@ from typing import Any
 from dagnam_contracts.audit.verdict import UNRELIABLE_ERROR_SHARE
 from dagnam_contracts.prompts import parse_chat_prompt
 
+from dagnam._core.client.deployments import create_may_stand
 from dagnam._core.exceptions import (
     APIError,
-    DeploymentStateError,
+    DagnamError,
+    DeploymentNotFoundError,
     InsufficientCreditsError,
     LROFailedError,
     LROTimeoutError,
 )
+from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject
-from dagnam.audit.frontier import Endpoint, latency_of, replay_holdout
+from dagnam.audit.claims import ClaimError, claim_created
+from dagnam.audit.cleanup_local import DEPLOY_DELETED, DEPLOY_REQUESTED
+from dagnam.audit.frontier import (
+    Endpoint,
+    EndpointNotStartedError,
+    latency_of,
+    replay_holdout,
+)
+from dagnam.audit.never_served import (
+    asked_endpoints,
+    delete_never_served,
+    pause_unconfirmed,
+    version_endpoints,
+)
 from dagnam.audit.scoring import Agreement, modal_keys, score_json, score_labels
-from dagnam.audit.state import AuditState
+from dagnam.audit.state import AuditState, StepState, save_state
 from dagnam.audit.steps import (
     StepContext,
     answer_field,
@@ -45,10 +61,6 @@ from dagnam.audit.steps_train import over_budget, projected_replay
 from dagnam.audit.structure import StructureClass
 from dagnam.audit.workspace import open_append, read_regular, write_atomic
 
-PLATFORM = "vllm"
-DEPLOYMENT_TYPE = "text"
-INSTANCE_TYPE = "modal-serverless"
-CAPACITY_MODE = "serverless"
 DEPLOY_RUNNING = "running"
 """``StepState.deploy_status`` once ``wait_active`` saw the revision go live."""
 
@@ -81,57 +93,135 @@ def holdout(ctx: StepContext) -> list[HoldoutRow]:
 
 
 def create_deployment(state: AuditState, ctx: StepContext) -> AuditState:
-    """Create the deployment and put its one-time key in the secret store; done once ``deployment_id`` is set."""
+    """Deploy the pushed version and put the one-time key in the secret store.
+
+    Done once ``deployment_id`` is set with its key, or the rollout has a status. An id alone is
+    an endpoint whose key never reached this machine: its key is rotated, and nothing is created
+    (the create's idempotency key is kept for a day only). The idempotency key names the project,
+    candidate and version, so a run that lost the answer replays it instead of
+    deploying twice; a deployment deleted since is not replayed, so the run deploys again. The
+    route takes no audit id, so a published audit claims the
+    deployment right away (:func:`~dagnam.audit.claims.claim_created`).
+
+    A create that got no answer leaves its mark, and a rerun first looks for what it made
+    (:func:`_made_earlier`): the platform forgets the key after a day. While the mark stands,
+    no refusal removes it.
+    """
     step = ctx.step(state)
     if step.deployment_id is not None:
+        if step.key_ref is None and step.deploy_status is None:
+            _reissue_key(state, ctx, step.deployment_id)
         return state
-    job_id = required(step.training_job_id, "training_job_id")
-    payload: JsonObject = {
-        "name": f"audit-{ctx.workload_id}-{ctx.spec.kind.value}",
-        "project_id": required(state.project_id, "project_id"),
-        "checkpoint_path": f"training-job://{job_id}",
-        "platform": PLATFORM,
-        "deployment_type": DEPLOYMENT_TYPE,
-        "instance_type": INSTANCE_TYPE,
-        "num_instances": 1,
-        "auto_scaling_enabled": False,
-        "training_job_id": job_id,
-    }
-    if state.audit_id is not None:
-        # Written on the deployment by the platform at creation, so the audit's delete finds it.
-        payload["audit_id"] = state.audit_id
-    created = ctx.client.create_deployment(payload)
-    step.deployment_id = answer_field(created, "id", "the deployment create")
-    key = string_field(created, "api_key")
-    if key is not None:
-        ctx.secrets.store(ctx.label, key)
-        step.key_ref = ctx.label
+    version_id = required(step.model_version_id, "model_version_id")
+    project_id = required(state.project_id, "project_id")
+    name = f"audit-{ctx.workload_id}-{ctx.spec.kind.value}"
+    unanswered = step.deploy_status == DEPLOY_REQUESTED  # an earlier run's create
+    if unanswered and (found := _made_earlier(ctx, name, project_id, version_id)) is not None:
+        _record(state, ctx, found)
+        _reissue_key(state, ctx, found)
+        return state
+    step.deploy_status = DEPLOY_REQUESTED
+    save_state(ctx.audit_dir, state)
+    try:
+        created = ctx.client.deploy_model_version(
+            version_id,
+            name=name,
+            project_id=project_id,
+            idempotency_key=f"audit-{project_id}-{ctx.label}-{version_id}",
+        )
+    except DeploymentKeyError as exc:
+        # The endpoint exists though this run has no key for it: record it and hand it to the
+        # audit now, so cancel and delete find it even if no rerun ever does.
+        step.deployment_id = exc.deployment_id
+        step.deploy_status = None
+        with suppress(ClaimError):
+            claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep, ctx.notice)
+        raise
+    except DagnamError as exc:
+        # A refusal says that this send made nothing, so it clears the mark only when no
+        # earlier one is open. No answer, a server error, a request still in progress and a
+        # key another body already used clear nothing.
+        if not (
+            unanswered
+            or exc.after_unanswered
+            or (
+                isinstance(exc, APIError)
+                and (create_may_stand(exc) or exc.code == "idempotency_mismatch")
+            )
+        ):
+            step.deploy_status = None
+        raise
+    _record(state, ctx, answer_field(created, "id", "the deployment create"))
+    _keep_key(state, ctx, created)
     return state
 
 
-def create_revision(state: AuditState, ctx: StepContext) -> AuditState:
-    """Roll the deployment to the pushed version as a serverless revision; done once ``deploy_status`` is set."""
+def _record(state: AuditState, ctx: StepContext, deployment_id: str) -> None:
+    """The endpoint's id on disk, and owed a claim, before the keychain, which may stop to ask."""
     step = ctx.step(state)
-    if step.deploy_status is not None:
-        return state
-    version_id = required(step.model_version_id, "model_version_id")
-    ctx.client.create_deployment_revision(
-        required(step.deployment_id, "deployment_id"),
-        {
-            "model_version_id": version_id,
-            "capacity_mode": CAPACITY_MODE,
-        },
-        idempotency_key=f"audit-{ctx.label}-{version_id}",
-    )
-    step.deploy_status = "deploying"
+    step.deployment_id = deployment_id
+    step.deploy_status = None
+    state.claim_pending = state.claim_pending or state.audit_id is not None
+    save_state(ctx.audit_dir, state)
+
+
+def _made_earlier(ctx: StepContext, name: str, project_id: str, version_id: str) -> str | None:
+    """The id of the endpoint an unanswered create made, found by everything it was asked with.
+
+    Nothing under that name while an endpoint of the project serves the version: it may be that
+    one, renamed, so the run stops instead of making a second. It is not taken: it may be the
+    user's own.
+    """
+    found = asked_endpoints(ctx.client, name, project_id, version_id)
+    if len(found) > 1:
+        raise DagnamError(
+            f"{len(found)} endpoints named {name} serve this version ({', '.join(found)}): delete"
+            " all but one with `dagnam deployments delete <id>`, then run `dagnam audit run` again"
+        )
+    if found:
+        return found[0]
+    if others := version_endpoints(ctx.client, project_id, version_id):
+        raise DagnamError(
+            f"no endpoint is named {name}, but this version is already served by"
+            f" {', '.join(others)}, so no other is made: delete it with `dagnam deployments delete"
+            f" <id>`, or if it is the one this audit made, name it {name} again, then run"
+            " `dagnam audit run` again"
+        )
+    return None
+
+
+def _reissue_key(state: AuditState, ctx: StepContext, deployment_id: str) -> None:
+    """A new key for an endpoint whose first one was lost; an endpoint that is gone ends the candidate."""
+    try:
+        issued = ctx.client.rotate_deployment_key(deployment_id)
+    except DeploymentNotFoundError:
+        ctx.step(state).error = f"deploy_failed: endpoint {deployment_id} no longer exists"
+        return
+    _keep_key(state, ctx, issued)
+
+
+def _keep_key(state: AuditState, ctx: StepContext, answer: JsonObject) -> None:
+    """Store the one-time key, then hand the endpoint to a published audit."""
+    key = string_field(answer, "api_key")
+    if key is not None:
+        ctx.secrets.store(ctx.label, key)
+        ctx.step(state).key_ref = ctx.label
+    claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep, ctx.notice)
+
+
+def create_revision(state: AuditState, ctx: StepContext) -> AuditState:
+    """Mark the revision the deployment was created with as rolling out."""
+    step = ctx.step(state)
+    if step.deploy_status is None:
+        step.deploy_status = "deploying"
     return state
 
 
 def _revision_status(ctx: StepContext, deployment_id: str) -> JsonObject:
     """The newest revision (the one this audit created) as a pollable payload."""
-    revisions = ctx.client.get_deployment_revisions(deployment_id)
-    newest = revisions[0] if revisions and isinstance(revisions[0], dict) else None
-    if newest is None:
+    revisions = ctx.client.get_deployment_revisions(deployment_id).get("items")
+    newest = revisions[0] if isinstance(revisions, list) and revisions else None
+    if not isinstance(newest, dict):
         return {"status": "deploying"}
     if newest.get("is_active"):
         return {"status": DEPLOY_RUNNING}
@@ -140,7 +230,7 @@ def _revision_status(ctx: StepContext, deployment_id: str) -> JsonObject:
 
 
 def wait_active(state: AuditState, ctx: StepContext) -> AuditState:
-    """Wait for the revision to go active; a failure or timeout is recorded (an unpublished audit's endpoint is paused).
+    """Wait for the revision to go active; a failure or timeout is recorded (an unpublished audit's endpoint is paused or deleted).
 
     A candidate that already scored waits for nothing: it was deployed,
     replayed and scored on an earlier run, and ``dagnam audit cancel`` may
@@ -173,16 +263,40 @@ def wait_active(state: AuditState, ctx: StepContext) -> AuditState:
             # A published audit's endpoint is paused by the audit's own cancel and nothing else.
             step.error = f"{waited}; `dagnam audit cancel` stops it"
             return state
-        # A revision that never activated leaves the deployment unpausable; the timeout is
-        # recorded either way, and says which it was.
-        try:
-            ctx.client.pause_deployment(deployment_id)
-            step.error = f"{waited}; paused"
-        except DeploymentStateError:
-            step.error = f"{waited}; it could not be paused"
+        # The timeout is recorded either way, and says what became of the endpoint.
+        step.error = f"{waited}; {_shut(ctx, step, deployment_id)}"
         return state
     step.deploy_status = DEPLOY_RUNNING
     return state
+
+
+def _shut(ctx: StepContext, step: StepState, deployment_id: str) -> str:
+    """Pause the endpoint, or delete one that never served; the words for the candidate's error."""
+    why = "it was promoted as it was being stopped"
+    for _ in range(2):  # promoted between the two reads: the pause is taken the second time
+        try:
+            ctx.client.pause_deployment(deployment_id)
+        except DagnamError as exc:
+            why = str(exc)
+        else:
+            try:
+                unconfirmed = pause_unconfirmed(ctx.client, deployment_id, ctx.sleep)
+            except DeploymentNotFoundError:
+                step.deploy_status = DEPLOY_DELETED
+                return "it was deleted while it was being paused"
+            if unconfirmed is None:
+                return "paused"
+            return f"{unconfirmed}: run `dagnam audit cancel {ctx.audit_dir}`"
+        try:
+            if delete_never_served(ctx.client, deployment_id):
+                step.deploy_status = DEPLOY_DELETED
+                return "it never served and was deleted"
+        except DagnamError as exc:
+            why = str(exc)
+    return (
+        f"it could not be paused or deleted ({why}): it may be billing: run `dagnam audit cancel"
+        f" {ctx.audit_dir}`"
+    )
 
 
 def _balance(ctx: StepContext) -> int | None:
@@ -269,6 +383,18 @@ def replay_and_score(state: AuditState, ctx: StepContext) -> AuditState:
                 [{"messages": rows[index][0]} for index in todo],
                 on_result=landed,
             )
+    except EndpointNotStartedError:
+        # Says nothing about the candidate's answers: what landed is in the file, and a
+        # rerun sends the rest.
+        state.halted = {
+            "reason": "error",
+            "detail": (
+                f"the {ctx.label} endpoint did not start, so its replay stopped; run "
+                "`dagnam audit run` again later to resume where it stopped"
+            ),
+            "next": f"{ctx.label} replay",
+        }
+        return state
     except InsufficientCreditsError:
         # The account ran dry, which says nothing about the candidate: the refused row and
         # the unsent ones are not in the file, so a rerun sends exactly them. The user
@@ -305,11 +431,8 @@ def replay_and_score(state: AuditState, ctx: StepContext) -> AuditState:
 
 
 __all__ = [
-    "CAPACITY_MODE",
-    "DEPLOYMENT_TYPE",
+    "DEPLOY_REQUESTED",
     "DEPLOY_RUNNING",
-    "INSTANCE_TYPE",
-    "PLATFORM",
     "UNRELIABLE_ERROR_SHARE",
     "HoldoutRow",
     "create_deployment",

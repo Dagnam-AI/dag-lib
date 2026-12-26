@@ -16,12 +16,14 @@ import requests
 from dagnam._core._retry import RetryBudget, run_with_retry
 from dagnam._core.client.base_download import resolve_max_download_bytes, scrub_secret_params
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
+from dagnam._core.files import replacing
 from dagnam._types import JsonObject
 from dagnam.data.cache import cache_dir_name
 from dagnam.data.dataset import DagnamDataset
 from dagnam.data.loaders.system.bound_dataset import BoundNativeDataset
 from dagnam.data.loaders.system.common import SYSTEM_CACHE_ROOT
 from dagnam.data.loaders.system.decoders import get_decoder
+from dagnam.data.loaders.system.decoders.base import SplitNotDeclaredError
 
 _DOWNLOAD_TIMEOUT = (30, 60)
 # Artifact URLs must be real network URLs. A non-http(s) value (a bare local
@@ -91,7 +93,8 @@ def _copy_local_artifact(source: Path, destination: Path) -> None:
     if source.resolve() == destination.resolve():
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, destination)
+    with source.open("rb") as handle, replacing(destination) as copy:
+        shutil.copyfileobj(handle, copy)
 
 
 def _open_artifact_response(url: str) -> requests.Response:
@@ -134,30 +137,23 @@ def _download_artifact(url: str, destination: Path) -> None:
         raise ValueError(f"Refusing to fetch system dataset artifact from non-http(s) URL: {url!r}")
     max_bytes = resolve_max_download_bytes()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    tmp = destination.with_suffix(destination.suffix + ".tmp")
-    tmp.unlink(missing_ok=True)
-    try:
-        # Connect/initial-response phase is retried (transient 429/5xx + transport
-        # errors) via _open_artifact_response; the streamed body is capped so a
-        # hostile server cannot fill the disk. _open_artifact_response already
-        # rejects a non-2xx status, so no separate raise_for_status() is needed.
-        with _open_artifact_response(url) as response, tmp.open("wb") as handle:
-            length = response.headers.get("Content-Length")
-            if length is not None and int(length) > max_bytes:
-                raise DownloadTooLargeError(0, f"Artifact exceeds max_download_bytes={max_bytes}")
-            written = 0
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                if chunk:
-                    written += len(chunk)
-                    if written > max_bytes:
-                        raise DownloadTooLargeError(
-                            0, f"Artifact exceeded max_download_bytes={max_bytes}"
-                        )
-                    handle.write(chunk)
-        tmp.replace(destination)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
+    # Connect/initial-response phase is retried (transient 429/5xx + transport
+    # errors) via _open_artifact_response; the streamed body is capped so a
+    # hostile server cannot fill the disk. _open_artifact_response already
+    # rejects a non-2xx status, so no separate raise_for_status() is needed.
+    with _open_artifact_response(url) as response, replacing(destination) as handle:
+        length = response.headers.get("Content-Length")
+        if length is not None and int(length) > max_bytes:
+            raise DownloadTooLargeError(0, f"Artifact exceeds max_download_bytes={max_bytes}")
+        written = 0
+        for chunk in response.iter_content(chunk_size=1024 * 1024):
+            if chunk:
+                written += len(chunk)
+                if written > max_bytes:
+                    raise DownloadTooLargeError(
+                        0, f"Artifact exceeded max_download_bytes={max_bytes}"
+                    )
+                handle.write(chunk)
 
 
 def _sha256(path: Path) -> str:
@@ -237,23 +233,29 @@ def load_system_dataset(
     column_roles = cast("dict[str, str]", raw_roles if isinstance(raw_roles, dict) else {})
     resolved_binding = cast("dict[str, Any]", binding or {})
     if descriptor_format == "text":
-        layout = _text_layout_for_binding(layout, meta, resolved_binding)
+        layout = _text_layout_for_binding(layout, resolved_binding)
 
     decoder = get_decoder(descriptor_format)
     artifact = _artifact_dir(meta)
-    train_store = decoder.decode(artifact, layout, "train")
-    test_store = decoder.decode(artifact, layout, "test")
+
+    def bound(split: str) -> BoundNativeDataset | None:
+        try:
+            store = decoder.decode(artifact, layout, split)
+        except SplitNotDeclaredError:
+            return None
+        return BoundNativeDataset(store, resolved_binding, columns, column_roles)
+
     return DagnamDataset(
         meta,
         artifact,
-        _native_train=BoundNativeDataset(train_store, resolved_binding, columns, column_roles),
-        _native_test=BoundNativeDataset(test_store, resolved_binding, columns, column_roles),
+        _native_train=bound("train"),
+        _native_val=bound("val"),
+        _native_test=bound("test"),
     )
 
 
 def _text_layout_for_binding(
     layout: dict[str, object],
-    meta: JsonObject,
     binding: dict[str, Any],
 ) -> dict[str, object]:
     raw_text = layout.get("text")
@@ -265,8 +267,8 @@ def _text_layout_for_binding(
         and self_supervised.get("kind") == "next_token"
         and self_supervised.get("where") == "loader"
     )
-    task_hint = meta.get("task_type_hint") or meta.get("task_type")
-    if not is_next_token or task_hint != "language_modeling":
+    # The binding says it: the served metadata carries no task hint.
+    if not is_next_token:
         return layout
 
     text_spec = dict(cast("dict[str, Any]", raw_text))

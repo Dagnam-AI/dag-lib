@@ -297,10 +297,10 @@ def no_winner_reason(w: Mapping[str, Any]) -> str:
 def _artifacts(w: Mapping[str, Any]) -> list[str]:
     lines: list[str] = []
     for c in w["candidates"]:
-        if c["run_id"] is None:
+        if c["run_id"] is None and c["model_version_id"] is None:
             continue
         lines.append(
-            f"- {w['id']}/{c['kind']}: run {c['run_id']}, model version"
+            f"- {w['id']}/{c['kind']}: run {c['run_id'] or '-'}, model version"
             f" {c['model_version_id'] or '-'}, deployment {c['deployment_id'] or '-'}"
         )
         if c["model_version_id"] is not None:

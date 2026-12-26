@@ -29,10 +29,29 @@ def test_training_resume_prints_the_job_and_suggests_streaming(
     resume = mock.Mock(return_value={"id": "j1", "status": "pending"})
     with mock.patch("dagnam.resume", resume):
         assert run_cli(["training", "resume", "j1"]) == 0
-    resume.assert_called_once_with("j1")
+    resume.assert_called_once_with("j1", optimizer_state=None)
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {"id": "j1", "status": "pending"}
     assert "Next: dagnam stream j1" in captured.err
+
+
+@pytest.mark.parametrize(
+    ("command", "function"),
+    [(["resume", "j1"], "dagnam.resume"), (["restore", "j1", "c1"], "dagnam.restore_checkpoint")],
+)
+def test_the_optimizer_state_flag_reaches_the_sdk(
+    run_cli: CliRunner, command: list[str], function: str
+) -> None:
+    with mock.patch(function, mock.Mock(return_value={})) as sdk:
+        assert run_cli(["training", *command, "--optimizer-state", "weights_only"]) == 0
+    sdk.assert_called_once_with(*command[1:], optimizer_state="weights_only")
+
+
+def test_an_unknown_optimizer_state_is_refused_before_any_request(run_cli: CliRunner) -> None:
+    with mock.patch("dagnam.resume") as resume, pytest.raises(SystemExit) as stopped:
+        run_cli(["training", "resume", "j1", "--optimizer-state", "fresh"])
+    assert stopped.value.code == 2
+    resume.assert_not_called()
 
 
 def test_training_resume_without_an_id_in_the_answer_uses_a_placeholder(

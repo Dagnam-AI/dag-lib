@@ -48,7 +48,6 @@ from dagnam._core.exceptions import (
     ResponseError,
     RunFailedError,
     StreamError,
-    TaskNotFoundError,
     TrainingJobNotFoundError,
     TrainingStateError,
     UploadError,
@@ -56,6 +55,7 @@ from dagnam._core.exceptions import (
 from dagnam._core.exceptions_platform import (
     ClientTooOldError,
     ComputeNotSelectableError,
+    LicenseAcceptanceRequiredError,
     PlatformTooOldError,
     PriceChangedError,
 )
@@ -92,6 +92,7 @@ __all__ = [
     "InvalidURLError",
     "LROFailedError",
     "LROTimeoutError",
+    "LicenseAcceptanceRequiredError",
     "ModelError",
     "ModelNotFoundError",
     "PayloadTooLargeError",
@@ -103,7 +104,6 @@ __all__ = [
     "ResponseError",
     "RunFailedError",
     "StreamError",
-    "TaskNotFoundError",
     "TrainingJobNotFoundError",
     "TrainingStateError",
     "UploadError",

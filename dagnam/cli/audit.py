@@ -24,6 +24,7 @@ from dagnam.cli.audit_scan import (
     cmd_audit_scan,
     parse_map_pair,
     parse_sample_rate,
+    parse_where_pair,
     parse_window,
     retired_live,
     retired_notice,
@@ -124,6 +125,7 @@ def status_rows(state: AuditState, client: DagnamClient | None) -> list[dict[str
     platform (the hosted floor, say) left nothing there to show.
     """
     from dagnam.audit.candidates import CANDIDATES
+    from dagnam.audit.cleanup_local import unanswered_name
     from dagnam.audit.report import candidate_status
 
     specs = {spec.kind: spec for specs in CANDIDATES.values() for spec in specs}
@@ -135,7 +137,11 @@ def status_rows(state: AuditState, client: DagnamClient | None) -> list[dict[str
     rows.extend(
         _status_row(step.workload_id, step.kind and step.kind.value, RETIRED, step, client)
         for step in state.retired
-        if step.dataset_id or step.training_job_id or step.model_version_id or step.deployment_id
+        if step.dataset_id
+        or step.training_job_id
+        or step.model_version_id
+        or step.deployment_id
+        or unanswered_name(step)
     )
     return rows
 
@@ -230,6 +236,14 @@ def register_audit(subparsers: SubParsersAction) -> None:
         metavar="FIELD=COLUMN",
         help="Map a trace field to one of your columns (jsonl/csv sources); repeatable"
         " (default: none, the source's own field names are used).",
+    )
+    scan.add_argument(
+        "--where",
+        action="append",
+        type=parse_where_pair,
+        metavar="PATH=VALUE",
+        help="Keep only the rows whose column or dotted path holds this value (jsonl/csv"
+        " sources); repeatable, and a row must match every one (default: none, all rows).",
     )
     scan.add_argument(
         "--window",
@@ -343,12 +357,32 @@ def register_audit(subparsers: SubParsersAction) -> None:
         ),
     )
     delete.add_argument(
+        "--unanswered-dealt-with",
+        action="store_true",
+        help=(
+            "You dealt with every create that got no answer (the delete names them): go on with"
+            " the rest. Nothing is deleted while such an endpoint is still listed. A training run"
+            " without this audit's id is left as it is, never cancelled or deleted, with the"
+            " dataset it reads; a published audit then stays until you delete that run. Check"
+            " `dagnam whoami` first."
+        ),
+    )
+    delete.add_argument(
         "--include-endpoints",
         action="store_true",
         help=(
             "Also delete endpoints that are still serving; apps calling them will start"
             " getting errors. Without it the delete stops before deleting anything while one"
             " is serving."
+        ),
+    )
+    delete.add_argument(
+        "--keep-served-weights",
+        action="store_true",
+        help=(
+            "Do not wait for a model version that a deployment or a training run still uses:"
+            " finish the delete and leave that version in your account. One that nothing uses"
+            " now is still deleted."
         ),
     )
     delete.add_argument("--json", action="store_true", help="Print the receipt as JSON.")

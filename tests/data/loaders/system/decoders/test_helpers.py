@@ -8,6 +8,7 @@ ceiling. The tar/extension helpers are exercised via the decoder tests.
 from __future__ import annotations
 
 from pathlib import Path
+import struct
 
 import numpy as np
 from PIL import Image
@@ -93,3 +94,47 @@ def test_read_mask_rejects_oversized_image(tmp_path: Path, monkeypatch: pytest.M
     _make_image(p, (4, 3))
     with pytest.raises(DecodeError, match="too large to decode"):
         read_mask(p)
+
+
+def test_read_rgb_tries_only_the_formats_it_is_given(tmp_path: Path) -> None:
+    path = tmp_path / "a.png"
+    Image.new("RGB", (2, 2), (5, 6, 7)).save(path)
+    assert read_rgb(path).shape == (2, 2, 3)
+    assert read_rgb(path, formats=("PNG",)).shape == (2, 2, 3)
+    with pytest.raises(OSError, match="cannot identify image file"):
+        read_rgb(path, formats=("JPEG",))
+
+
+@pytest.mark.parametrize("suffix", ["png", "tif"])
+def test_read_rgb_scales_sixteen_bit_grey_and_does_not_clip_it(tmp_path: Path, suffix: str) -> None:
+    # A table's picture column and the built-in datasets read through here.
+    path = tmp_path / f"a.{suffix}"
+    Image.fromarray(np.full((2, 2), 0x4000, dtype=np.uint16)).save(path)
+
+    assert read_rgb(path).tolist() == [[[0x40, 0x40, 0x40]] * 2] * 2
+
+
+@pytest.mark.parametrize("kind", [np.int32, np.float32])
+def test_read_rgb_refuses_values_it_would_clip(tmp_path: Path, kind: type) -> None:
+    path = tmp_path / "a.tif"
+    Image.fromarray(np.full((2, 2), 1, dtype=kind)).save(path)
+
+    with pytest.raises(DecodeError, match="32-bit or floating-point"):
+        read_rgb(path)
+
+
+def test_read_rgb_scales_twelve_bit_grey_by_its_own_depth(tmp_path: Path) -> None:
+    # Pillow writes no 12-bit TIFF, and opens one in its 16-bit mode with values 0..4095.
+    tags = [(256, 3, 2), (257, 3, 1), (258, 3, 12), (259, 3, 1), (262, 3, 1)]
+    tags += [(273, 4, 0), (278, 3, 1), (279, 4, 3)]
+    start = 8 + 2 + 12 * len(tags) + 4
+    entries = b"".join(
+        struct.pack("<HHII", tag, kind, 1, start if tag == 273 else value)
+        for tag, kind, value in tags
+    )
+    head = b"II*\0" + struct.pack("<IH", 8, len(tags))
+    path = tmp_path / "a.tif"
+    # Two samples of 4095, white.
+    path.write_bytes(head + entries + struct.pack("<I", 0) + b"\xff\xff\xff")
+
+    assert read_rgb(path).tolist() == [[[255, 255, 255]] * 2]

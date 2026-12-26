@@ -12,10 +12,10 @@ from dagnam.resources import projects
 def test_upload_project_thumbnail_delegates() -> None:
     c = MagicMock(
         spec=DagnamClient,
-        upload_project_thumbnail=MagicMock(return_value={"thumbnail_url": "u"}),
+        upload_project_thumbnail=MagicMock(return_value={"upload": {"id": "u1"}}),
     )
     assert projects.upload_project_thumbnail("proj-1", "thumb.png", client=c) == {
-        "thumbnail_url": "u"
+        "upload": {"id": "u1"}
     }
     c.upload_project_thumbnail.assert_called_once_with("proj-1", "thumb.png")
 

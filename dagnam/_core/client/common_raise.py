@@ -35,7 +35,11 @@ from dagnam._core.exceptions import (
     TrainingStateError,
     UploadError,
 )
-from dagnam._core.exceptions_platform import ComputeNotSelectableError, PriceChangedError
+from dagnam._core.exceptions_platform import (
+    ComputeNotSelectableError,
+    LicenseAcceptanceRequiredError,
+    PriceChangedError,
+)
 from dagnam._types import JsonObject
 
 MAX_PROBLEM_BODY = 64 * 1024
@@ -107,14 +111,20 @@ def safe_verification_url(source: JsonObject | None) -> str | None:
     have the SDK present a ``javascript:`` URL or a plaintext phishing origin as authoritative.
     Only an absolute ``https`` URL is surfaced; anything else is dropped.
     """
-    url = _text(source, "verification_url") if source is not None else None
-    if url is None:
+    return safe_https_url(source, "verification_url") if source is not None else None
+
+
+def safe_https_url(source: JsonObject, key: str) -> str | None:
+    """``source[key]`` when it is a link that is safe to print, else None."""
+    url = _text(source, key)
+    # ``urlparse`` drops newlines and tabs before judging, so they are refused first.
+    if url is None or not url.isprintable() or " " in url:
         return None
     try:
         parsed = urlparse(url)
     except ValueError:
         return None
-    if parsed.scheme.lower() != "https" or not parsed.netloc:
+    if parsed.scheme.lower() != "https" or not parsed.netloc or "@" in parsed.netloc:
         return None
     return url
 
@@ -172,10 +182,33 @@ def _credits(source: JsonObject, text: str) -> Exception:
     )
 
 
+def _license_owed(source: JsonObject, text: str) -> Exception:
+    name = _text(source, "licence")
+    url = safe_https_url(source, "terms_url")
+    said = [text.rstrip(".") + "."]
+    if name:
+        said.append(f"License: {name}.")
+    if url:
+        said.append(f"Terms: {url}")
+    return LicenseAcceptanceRequiredError(
+        " ".join(said),
+        model_id=_text(source, "model_id"),
+        license=name,
+        terms_url=url,
+        terms_sha256=_text(source, "terms_sha256") or "",
+        catalog_entry_id=_text(source, "catalog_entry_id"),
+        version_id=_text(source, "version_id"),
+        base_model_id=_text(source, "base_model_id"),
+        inherited=source.get("inherited") is True,
+    )
+
+
 def _by_code(
     status: int, code: str, source: JsonObject, text: str, rid: str | None
 ) -> Exception | None:
     """The exception a ``code`` names, or None when the code is the route mapper's to read."""
+    if code == "licence_acceptance_required":
+        return _license_owed(source, text)
     if code == "insufficient_credits":
         return _credits(source, text)
     if code in _QUOTA_CODES:
@@ -207,6 +240,10 @@ def _by_code(
             text,
             rate_id=_text(source, "rate_id"),
             credits_per_hour=_whole(source, "credits_per_hour"),
+            offer=_text(source, "offer"),
+            tokens_in=_whole(source, "tokens_in"),
+            tokens_out=_whole(source, "tokens_out"),
+            wake_fee_credits_max=_whole(source, "wake_fee_credits_max"),
             request_id=rid,
         )
     if code == "teardown_in_progress":

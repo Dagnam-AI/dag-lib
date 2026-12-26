@@ -12,12 +12,13 @@ from typing import Callable, Optional
 from uuid import UUID
 
 from dagnam._core.client import DagnamClient
+from dagnam._core.client.hub import check_format
 from dagnam._core.exceptions import (
     APIError,
+    DagnamError,
     HubError,
     HubModelNotFoundError,
     HubRuleError,
-    PayloadTooLargeError,
     UploadError,
 )
 from dagnam._core.resolver import resolve_client
@@ -48,6 +49,8 @@ LICENSES = (
     "openrail-m",
     "llama-community",
     "gemma",
+    "qwen",
+    "qwen-research",
 )
 
 
@@ -97,11 +100,7 @@ def _source_fields(
 
 
 def _retryable(exc: Exception) -> bool:
-    """Only a transport failure (0), a timeout (408), a rate limit (429) or a 5xx can succeed again.
-
-    A rejected file, a conflict, a request above the size ceiling (413) and a local file that
-    changed mid-send (``OSError``) answer the same way on every attempt.
-    """
+    """Only a transport failure (0), a timeout (408), a rate limit (429) or a 5xx can succeed again."""
     return isinstance(exc, APIError) and (
         exc.status_code in _RETRYABLE_STATUS or exc.status_code >= 500
     )
@@ -151,8 +150,12 @@ def finalize(
 
 
 def _check_files(files: Sequence[str]) -> None:
-    """``FileNotFoundError`` for a missing file, ``ValueError`` for two with one stored name."""
+    """Refuse a missing file, a refused format or two files with one stored name.
+
+    ``FileNotFoundError`` or ``ValueError``, before a page or a draft exists.
+    """
     for file_path in files:
+        check_format(file_path)
         if not Path(file_path).is_file():
             raise FileNotFoundError(f"No such file: {file_path}")
     # Names are compared ignoring case: refusing a pair that only differs by case costs a
@@ -161,8 +164,8 @@ def _check_files(files: Sequence[str]) -> None:
     duplicates = sorted({entry for entry in stored if stored.count(entry) > 1})
     if duplicates:
         raise ValueError(
-            "Two files would be stored under one name (the hub keeps one file per name, and a "
-            f"PyTorch .pt/.pth or HDF5 .h5 file is stored as <stem>.safetensors): {', '.join(duplicates)}"
+            "Two files would be stored under one name (the hub keeps one file per name): "
+            f"{', '.join(duplicates)}"
         )
 
 
@@ -177,6 +180,22 @@ def _draft(model_id: str, version_id: Optional[str]) -> tuple[str, str]:
         f"hub.finalize_version({model_id!r}, {version_id!r}), or remove it with "
         f"hub.delete_version({model_id!r}, {version_id!r})",
     )
+
+
+def _finalize_or_read(resolved: DagnamClient, model_id: str) -> JsonObject:
+    """Finalize; when the answer is lost, read the page before calling it a draft."""
+    try:
+        return finalize(model_id, client=resolved)
+    except APIError as exc:
+        if exc.status_code != 0:
+            raise
+        try:
+            page = resolved.get_hub_model(model_id)
+        except DagnamError:
+            raise exc from None
+        if page.get("status") != "published":
+            raise
+        return page
 
 
 def _upload_all(
@@ -194,8 +213,17 @@ def _upload_all(
     for index, file_path in enumerate(files, start=1):
         if on_file_progress is not None:
             on_file_progress(file_path, index, total, "uploading")
+        if resume:
+            # A refused copy from an earlier run keeps its row; the platform answers no 409 for it.
+            try:
+                replace_refused_copy(resolved, model_id, version_id, file_path)
+            except (APIError, HubError, HubModelNotFoundError) as cleanup:
+                subject, advice = _draft(model_id, version_id)
+                raise UploadError(
+                    f"Publish of {subject} halted: could not remove the refused copy "
+                    f"of {file_path} ({cleanup}). Fix the issue, then {advice}."
+                ) from cleanup
         attempts = 0
-        replaced = False
         while True:
             try:
                 record = resolved.upload_model_file(model_id, file_path, version_id)
@@ -205,27 +233,10 @@ def _upload_all(
                     if record.get("scan_status") == "pending":
                         on_file_progress(file_path, index, total, "inspecting")
                 break
-            except (APIError, HubError, UploadError, PayloadTooLargeError, OSError) as exc:
-                if (
-                    isinstance(exc, APIError)
-                    and not isinstance(exc, HubRuleError)
-                    and exc.status_code == 409
-                    and (resume or attempts)
-                ):
-                    # A refused copy from an earlier run is not "already there": remove it, retry once.
-                    if resume and not replaced:
-                        try:
-                            replaced = replace_refused_copy(
-                                resolved, model_id, version_id, file_path
-                            )
-                        except (APIError, HubError, HubModelNotFoundError) as cleanup:
-                            subject, advice = _draft(model_id, version_id)
-                            raise UploadError(
-                                f"Publish of {subject} halted: could not remove the refused copy "
-                                f"of {file_path} ({cleanup}). Fix the issue, then {advice}."
-                            ) from cleanup
-                        if replaced:
-                            continue
+            except (DagnamError, OSError) as exc:
+                # Only a confirmed duplicate name; ``await_clean_files`` then compares the copy.
+                duplicate = isinstance(exc, HubRuleError) and exc.code == "duplicate_file"
+                if duplicate and (resume or attempts):
                     if on_file_progress is not None:
                         on_file_progress(file_path, index, total, "skipped")
                     break
@@ -275,6 +286,8 @@ def publish(
 ) -> JsonObject:
     """Publish a model to the hub: create -> upload files -> finalize.
 
+    A public (the default) or unlisted page: Class names from your data may be downloadable with this model.
+
     ``architecture`` publishes a design with no weights: a Studio ``{diagram_state,
     architecture_config}`` object or a codegen ``dag.json`` object. ``project_id`` (with
     ``architecture_version_id``) takes the design from one of your Studio projects instead.
@@ -300,17 +313,16 @@ def publish(
     ``UploadError`` names it with the platform's reason; ``InspectionTimeoutError`` says the
     wait ran out and the draft is kept.
 
-    An upload is retried up to ``max_retries_per_file`` times, and only on a transport
-    failure, a timeout (408), a rate limit (429) or a server error; any other 4xx, a file
-    above the size ceiling and a local file that changed mid-send halt at once. A 409 after
-    such a retry means the first attempt stored the file; it is ``skipped``.
+    An upload is retried up to ``max_retries_per_file`` times when an API call fails on
+    transport, a timeout (408), a rate limit (429) or a server error; anything else halts at
+    once. A failed send to storage gets its own three attempts and is not retried here. A 409
+    after a retry means the first attempt stored the file; it is ``skipped``.
 
-    Files above about 500 MB are not supported yet: the platform refuses the request
-    whatever the plan allows. PyTorch ``.pt``/``.pth`` and HDF5 ``.h5`` files are converted by the
-    platform and stored as ``<stem>.safetensors``; ``.safetensors``, ``.onnx`` and the JSON
-    sidecars (``config.json``, ``tokenizer.json``, ...) are stored as they are.
+    Only ``.safetensors``, ``.onnx`` and ``.gguf`` weights and the sidecars (``config.json``,
+    ``tokenizer.json``, ...) are taken; convert other weights first
+    (``dagnam convert-to-safetensors``).
 
-    Raises ``ValueError`` before any network call for an unknown stage or licence, a custom
+    Raises ``ValueError`` before any network call for a refused file format, an unknown stage or licence, a custom
     licence without ``license_url`` on a page that is not private, a post-trained stage without
     ``base`` (unless resuming), the design stage with files, a registry card combined with a
     stage, design or files, two design sources, or two files that would be stored under one
@@ -380,7 +392,7 @@ def publish(
         f"resume with hub.publish(..., model_id={model_id!r})",
     )
     try:
-        model = finalize(model_id, client=resolved)
+        model = _finalize_or_read(resolved, model_id)
     except HubRuleError as exc:
         raise HubError(
             f"Hub model {model_id} is still a draft: {exc.message} ({exc.code}). "
@@ -388,8 +400,9 @@ def publish(
         ) from exc
     except (HubModelNotFoundError, APIError) as exc:
         code, detail = (exc.status_code, exc.message) if isinstance(exc, APIError) else (404, exc)
+        state = "may be published" if code == 0 else "is still a draft"
         raise HubError(
-            f"Hub model {model_id} has its files but is still a draft: the platform answered "
+            f"Hub model {model_id} has its files but {state}: the platform answered "
             f"HTTP {code} to the finalize call ({detail}). Fix what it names (hub.update can "
             f"change the base or licence), then retry that step with hub.finalize({model_id!r})."
         ) from exc

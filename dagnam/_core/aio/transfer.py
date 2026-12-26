@@ -86,20 +86,15 @@ async def asend(
     api_url: str,
     request_parts: RequestParts,
     progress: Progress | None = None,
-    http: httpx.AsyncClient | None = None,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> list[JsonObject]:
     """Send ``source`` as ``ticket`` says; ``[]`` for a single ``PUT``, else the ``{part_number, etag}`` rows."""
-    client = http or httpx.AsyncClient()
-    try:
+    async with httpx.AsyncClient() as client:
         if ticket.put is not None:
             check_target(ticket.put, api_url)
             await _put(client, ticket.put, Counted(source, progress), len(source), sleep)
             return []
         return await _send_parts(client, ticket, source, api_url, request_parts, progress, sleep)
-    finally:
-        if http is None:
-            await client.aclose()
 
 
 async def _send_parts(

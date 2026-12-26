@@ -7,10 +7,11 @@ from dataclasses import asdict
 import json
 import sys
 
+from dagnam._core.exceptions_platform import ComputeNotSelectableError, PriceChangedError
+from dagnam._types import JsonObject, ensure_json_array, ensure_json_object
 from dagnam.cli.common import (
     error,
     format_local,
-    load_json_arg,
     print_json,
     print_next_step,
     write_json_file,
@@ -18,10 +19,12 @@ from dagnam.cli.common import (
 from dagnam.cli.presentation import (
     Column,
     emit_result,
-    pagination_footer,
     render_table,
     sanitize_terminal_text,
 )
+from dagnam.cli.training_config import config_from_args
+from dagnam.resources import foundation, training
+from dagnam.resources.compute import format_option, pick
 
 
 def cmd_stream(args: argparse.Namespace) -> None:
@@ -58,42 +61,124 @@ def cmd_training_attach(args: argparse.Namespace) -> None:
     sys.exit(code)
 
 
-def _job_overrides(args: argparse.Namespace) -> dict | None:
-    if not args.config:
-        return None
+def cmd_training_pause(args: argparse.Namespace) -> None:
+    print_json(training.pause_training_job(args.job_id))
+
+
+# ``training options`` flags that describe a run of the project's design, not a fine-tune.
+# fmt: off
+_DESIGN_RUN_ONLY = (
+    "config", "epochs", "batch_size", "learning_rate", "optimizer", "loss_function", "seed",
+    "dataset_id", "val_dataset_id", "test_dataset_id", "train_split", "val_split", "test_split",
+    "max_duration_seconds", "no_final_evaluation",
+)
+# fmt: on
+
+
+def _foundation_options(args: argparse.Namespace) -> JsonObject:
+    """Price a fine-tuning run of a base model, before it is submitted."""
+    ignored = [
+        "--" + name.replace("_", "-")
+        for name in _DESIGN_RUN_ONLY
+        if getattr(args, name) is not None
+    ]
+    if ignored:
+        error(f"--base prices a fine-tune, which does not take {', '.join(ignored)}.")
+    versions = args.dataset_version or []
+    if len(versions) != 1 or not args.recipe:
+        error("--base needs --recipe and one --dataset-version.")
     try:
-        overrides = load_json_arg(args.config)
-    except (json.JSONDecodeError, OSError) as exc:
-        error(f"Could not read --config JSON: {exc}")
-    if not isinstance(overrides, dict):
-        error("--config must be a JSON object of TrainingConfig overrides.")
-    return overrides
+        hyperparameters = ensure_json_object(json.loads(args.hyperparameters or "{}"))
+    except (ValueError, TypeError):
+        error("--hyperparameters must be a JSON object.")
+    return foundation.compute_options(
+        project_id=args.project_id,
+        base_catalog_entry_id=args.base,
+        dataset_version_id=versions[0],
+        recipe_key=args.recipe,
+        hyperparameters=hyperparameters,
+    )
+
+
+def cmd_training_options(args: argparse.Namespace) -> None:
+    if not args.base and (args.recipe is not None or args.hyperparameters is not None):
+        error("--recipe and --hyperparameters price a fine-tune; add --base.")
+    result = (
+        _foundation_options(args)
+        if args.base
+        else training.compute_options(
+            args.project_id,
+            args.framework,
+            config_from_args(args),
+            max_duration_seconds=args.max_duration_seconds,
+        )
+    )
+    if args.output:
+        write_json_file(args.output, result)
+    if args.json or args.verbose:
+        print_json(result)
+    else:
+        for row in ensure_json_array(result["options"]):
+            print(sanitize_terminal_text(format_option(ensure_json_object(row))))
+        if result.get("nothing_fits"):
+            print(sanitize_terminal_text(str(result["nothing_fits"])))
 
 
 def cmd_training_create(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.create_training_job(
-        args.project_id,
-        framework=args.framework,
-        epochs=args.epochs,
-        batch_size=args.batch_size,
-        learning_rate=args.learning_rate,
-        optimizer=args.optimizer,
-        loss_function=args.loss_function,
-        training_dataset_id=args.dataset_id,
-        validation_dataset_id=args.val_dataset_id,
-        test_dataset_id=args.test_dataset_id,
-        train_split=args.train_split,
-        val_split=args.val_split,
-        test_split=args.test_split,
-        config_overrides=_job_overrides(args),
-        max_duration_seconds=args.max_duration_seconds,
-        confirm_resource_warning=args.confirm_resource_warning,
-    )
+    config = config_from_args(args)
+    compute: JsonObject | None = None
+    rate = None
+    try:
+        if args.execution_mode != "local":
+            options = training.compute_options(
+                args.project_id,
+                args.framework,
+                config,
+                max_duration_seconds=args.max_duration_seconds,
+            )
+            try:
+                row = pick(options, args.gpu)
+            except ValueError as exc:
+                error(str(exc))
+            if args.gpu:
+                compute = {"class": row["class"], "gpu_count": row["gpu_count"]}
+            # A quoted rate is sent as it is: the server refuses it if the price changed.
+            rate = args.rate_id or row.get("rate_id")
+            if not isinstance(rate, str):
+                error("No current rate. Run training options again.")
+            print(sanitize_terminal_text(format_option(row)), file=sys.stderr, flush=True)
+        elif args.gpu or args.rate_id:
+            error("--gpu and --rate-id require platform execution.")
+        result = dagnam.create_training_job(
+            args.project_id,
+            framework=args.framework,
+            config_overrides=config,
+            compute=compute,
+            rate_id=rate,
+            execution_mode=args.execution_mode,
+            audit_id=args.audit_id,
+            init_from_version_id=args.init_from,
+            max_duration_seconds=args.max_duration_seconds,
+            confirm_resource_warning=args.confirm_resource_warning,
+        )
+    except ComputeNotSelectableError as exc:
+        error(
+            sanitize_terminal_text(str(exc)),
+            hint=sanitize_terminal_text(str(exc.suggestion or "Run training options again.")),
+        )
+    except PriceChangedError:
+        error("The price moved. Run training options again.")
     print_json(result)
     job_id = result.get("id")
     print_next_step(f"dagnam stream {job_id or '<job-id>'}")
+
+
+def cmd_training_save_model(args: argparse.Namespace) -> None:
+    import dagnam
+
+    print_json(dagnam.save_model(args.job_id))
 
 
 def cmd_training_get(args: argparse.Namespace) -> None:
@@ -149,17 +234,23 @@ def _render_jobs(result: object) -> str:
         ),
         rows,
     )
-    return f"{table}\n{pagination_footer(result)}"
+    cursor = result.get("next_cursor") if isinstance(result, dict) else None
+    return f"{table}\nNext cursor: {sanitize_terminal_text(cursor)}" if cursor else table
 
 
 def cmd_training_list(args: argparse.Namespace) -> None:
     import dagnam
 
     result = dagnam.list_training_jobs(
-        page=args.page,
+        cursor=args.cursor,
         limit=args.limit,
         status=args.status,
         project_id=args.project_id,
+        framework=args.framework,
+        device=args.device,
+        kind=args.kind,
+        created_after=args.created_after,
+        order=args.order or "desc",
     )
     emit_result(
         result,
@@ -191,7 +282,7 @@ def cmd_training_logs(args: argparse.Namespace) -> None:
         args.job_id,
         log_level=args.log_level,
         source=args.source,
-        page=args.page,
+        cursor=args.cursor,
         limit=args.limit,
     )
     if args.output:
@@ -208,7 +299,7 @@ def cmd_training_metrics(args: argparse.Namespace) -> None:
         epoch_start=args.epoch_start,
         epoch_end=args.epoch_end,
         epoch_summary=args.epoch_summary,
-        page=args.page,
+        cursor=args.cursor,
         limit=args.limit,
     )
     if args.output:
@@ -236,7 +327,7 @@ def cmd_training_restart(args: argparse.Namespace) -> None:
 def cmd_training_resume(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.resume(args.job_id)
+    result = dagnam.resume(args.job_id, optimizer_state=args.optimizer_state)
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
 
@@ -244,7 +335,9 @@ def cmd_training_resume(args: argparse.Namespace) -> None:
 def cmd_training_restore(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.restore_checkpoint(args.job_id, args.checkpoint_id)
+    result = dagnam.restore_checkpoint(
+        args.job_id, args.checkpoint_id, optimizer_state=args.optimizer_state
+    )
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
 
@@ -255,7 +348,7 @@ def _render_estimate(result: object) -> str:
         f"Estimated memory:   {data.get('estimated_memory_mb', '-')} MB",
         f"Estimated time:     {data.get('estimated_training_time_seconds', '-')} s",
         f"Estimated disk:     {data.get('estimated_disk_space_mb', '-')} MB",
-        f"Estimated cost:     {data.get('estimated_cost_usd', '-')}",
+        f"Estimated credits:  {data.get('credits_min', '-')} to {data.get('credits_max', '-')}",
     ]
     warnings = data.get("warnings")
     if isinstance(warnings, list) and warnings:
@@ -272,18 +365,7 @@ def cmd_training_estimate(args: argparse.Namespace) -> None:
     import dagnam
 
     result = dagnam.estimate_resources(
-        epochs=args.epochs,
-        batch_size=args.batch_size,
-        learning_rate=args.learning_rate,
-        optimizer=args.optimizer,
-        loss_function=args.loss_function,
-        training_dataset_id=args.dataset_id,
-        validation_dataset_id=args.val_dataset_id,
-        test_dataset_id=args.test_dataset_id,
-        train_split=args.train_split,
-        val_split=args.val_split,
-        test_split=args.test_split,
-        config_overrides=_job_overrides(args),
+        args.project_id, framework=args.framework, config_overrides=config_from_args(args)
     )
     emit_result(
         result,

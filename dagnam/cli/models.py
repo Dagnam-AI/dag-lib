@@ -6,7 +6,14 @@ import argparse
 import json
 from typing import TYPE_CHECKING
 
-from dagnam.cli.common import add_collection_output_args, human_size, print_json
+from dagnam._core.pagination import iter_items
+from dagnam._types import JsonObject
+from dagnam.cli.common import (
+    add_collection_output_args,
+    human_size,
+    note_class_names,
+    print_json,
+)
 from dagnam.cli.presentation import Column, emit_result, render_table
 from dagnam.resources import models
 
@@ -25,6 +32,7 @@ def cmd_models_push(args: argparse.Namespace) -> None:
         visibility=args.visibility,
     )
     print_json(result)
+    note_class_names(args.visibility)
 
 
 def cmd_models_get(args: argparse.Namespace) -> None:
@@ -39,7 +47,13 @@ def cmd_models_list(args: argparse.Namespace) -> None:
     from dagnam._core.resolver import resolve_client
 
     client = resolve_client(None, None, None)
-    result = client.list_model_entries(search=args.search, page=args.page, limit=args.limit)
+
+    def fetch(cursor: str | None) -> JsonObject:
+        return client.list_model_entries(search=args.search, cursor=cursor, limit=args.limit)
+
+    result = (
+        {"items": list(iter_items(fetch)), "next_cursor": None} if args.all else fetch(args.cursor)
+    )
     emit_result(
         result,
         output=args.output,
@@ -54,7 +68,8 @@ def cmd_models_download(args: argparse.Namespace) -> None:
 
 
 def _render_artifacts(result: object) -> str:
-    items = result if isinstance(result, list) else []
+    found = result.get("items") if isinstance(result, dict) else None
+    items = found if isinstance(found, list) else []
     if not items:
         return "No artifacts found."
     rows: list[dict[str, object]] = []
@@ -135,7 +150,9 @@ def register_models(subparsers: SubParsersAction) -> None:
     list_cmd = models_sub.add_parser("list", help="List model entries.")
     add_collection_output_args(list_cmd)
     list_cmd.add_argument("--search", default=None, help="Filter by name/slug search text.")
-    list_cmd.add_argument("--page", type=int, default=1, help="Page number (default: 1).")
+    pages = list_cmd.add_mutually_exclusive_group()
+    pages.add_argument("--cursor", help="The next_cursor of the previous page.")
+    pages.add_argument("--all", action="store_true", help="Walk every page.")
     list_cmd.add_argument("--limit", type=int, default=20, help="Results per page (default: 20).")
     list_cmd.set_defaults(func=cmd_models_list)
 

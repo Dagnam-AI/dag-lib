@@ -43,6 +43,13 @@ MALFORMED_FATAL_SHARE = 0.05
 BATCH_ROWS = 1_000
 UNKNOWN_MODEL = "unknown"
 _FIRST_MALFORMED_KEPT = 3
+_MAX_COUNT = 2**53
+"""No real count is larger; far larger ones add up to integers no float holds, so pricing raises."""
+_MAX_FIGURE = 1e12
+"""The largest cost (USD) or latency (ms) of one call, either sign. No real call is near it:
+1e12 ms is 31 years, more than any two plausible timestamps are apart. No file holds 2**63
+rows, so a sum stays under 1e31, a month's figure (at most 30 times it, before any
+``sample_rate``) under 3e32 and a percentile's interpolation under 1e14: a float holds 1.8e308."""
 EARLIEST_TS = datetime(2020, 1, 1, tzinfo=UTC)
 """No trace of a hosted chat model predates this; an earlier time is a zeroed or bogus field."""
 CLOCK_SKEW = timedelta(days=1)
@@ -96,13 +103,14 @@ class ReadStats:
 class MalformedExportError(DagnamError):
     """More than :data:`MALFORMED_FATAL_SHARE` of the rows could not be read."""
 
-    def __init__(self, source: str, stats: ReadStats) -> None:
+    def __init__(self, source: str, stats: ReadStats, *, filtered: bool = False) -> None:
         self.source = source
         self.stats = stats
+        note = "; rows left out by --where are not counted" if filtered else ""
         super().__init__(
             f"{source} export: {stats.rows_malformed} of {stats.rows_seen} rows are malformed "
             f"(more than {MALFORMED_FATAL_SHARE:.0%}); first offending row indices: "
-            f"{list(stats.first_malformed)}"
+            f"{list(stats.first_malformed)}{note}"
         )
 
 
@@ -120,6 +128,8 @@ class Reader:
     """Judges the first row of an export beyond its fields: why no row of it can be read, if so."""
     reads_directory: bool = False
     """Whether the export may be a directory of files, read in name order, each on its own."""
+    wanted: Callable[[Row], bool] | None = None
+    """``--where``: a row it refuses is left out before it is checked or counted."""
 
 
 # ---- streaming rows ------------------------------------------------------------
@@ -206,6 +216,9 @@ def read_records(
 def _records(path: Path, source: str, reader: Reader, stats: ReadStats) -> Iterator[TraceRecord]:
     shape_checked = False
     for index, row in enumerate(_export_rows(path, reader)):
+        # A line that is no row cannot be asked: it is counted, as malformed.
+        if row is not None and reader.wanted is not None and not reader.wanted(row):
+            continue
         stats.rows_seen += 1
         if row is None:
             stats.note_malformed(index)
@@ -220,6 +233,8 @@ def _records(path: Path, source: str, reader: Reader, stats: ReadStats) -> Itera
             shape_checked = True
         try:
             record = reader.to_record(row)
+            if record is not None:
+                _check_figures(record)
         except (ValueError, LookupError, TypeError, AttributeError, RecursionError):
             # Any shape the reader did not expect (an empty ``choices`` list, a
             # stream chunk's ``delta``) is this row's problem, not the export's:
@@ -231,7 +246,17 @@ def _records(path: Path, source: str, reader: Reader, stats: ReadStats) -> Itera
         stats.rows_kept += 1
         yield record
     if stats.rows_seen and stats.rows_malformed / stats.rows_seen > MALFORMED_FATAL_SHARE:
-        raise MalformedExportError(source, stats)
+        raise MalformedExportError(source, stats, filtered=reader.wanted is not None)
+
+
+def _check_figures(record: TraceRecord) -> None:
+    """Refuse a cost or latency beyond :data:`_MAX_FIGURE`.
+
+    Judged on the finished record, so after every reader's unit conversion.
+    """
+    for figure in (record.cost_usd, record.latency_ms):
+        if figure is not None and abs(figure) > _MAX_FIGURE:
+            raise MalformedRowError(f"implausible cost or latency: {figure}")
 
 
 # ---- field helpers shared by the source readers ----------------------------------
@@ -381,15 +406,18 @@ def as_float(value: object) -> float:
         raise MalformedRowError(f"not a number: {value!r}")
     try:
         number = float(value)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:  # text that is no number, or an integer too large
         raise MalformedRowError(str(exc)) from exc
-    if math.isnan(number):
-        raise MalformedRowError("not a number: nan")
+    if not math.isfinite(number):  # nan, or an infinity, which is what "1e400" parses to
+        raise MalformedRowError(f"not a finite number: {number}")
     return number
 
 
 def as_int(value: object) -> int:
-    return int(as_float(value))
+    count = int(as_float(value))
+    if abs(count) > _MAX_COUNT:
+        raise MalformedRowError("count above 2**53")
+    return count
 
 
 def optional_float(value: object) -> float | None:
@@ -419,7 +447,7 @@ def optional_outcome(value: object) -> float | None:
         return None
     try:
         number = float(value)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
 

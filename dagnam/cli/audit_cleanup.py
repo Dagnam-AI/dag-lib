@@ -24,117 +24,23 @@ import shlex
 import sys
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from dagnam.cli.audit_receipt import (
+    finish,
+    gone_hint,
+    kept_untagged_note,
+    render_receipt,
+    retained_keys_note,
+    unknown_note,
+    wrong_account_note,
+)
 from dagnam.cli.audit_run import client_from_env, fail, resolve_audit_dir
-from dagnam.cli.common import confirm_or_abort, error, mask_key
+from dagnam.cli.common import confirm_or_abort, error
 from dagnam.cli.errors import ErrorReport, color_enabled, render_report
 from dagnam.cli.presentation import emit_result, sanitize_terminal_text
 
 if TYPE_CHECKING:
     from dagnam._core.client import DagnamClient
     from dagnam._core.exceptions import EndpointsServingError
-
-
-def _asked() -> str:
-    """The host and masked key this command asked as, so another account's key is seen at once."""
-    from dagnam._core.auth import get_api_key, get_api_url
-    from dagnam._core.exceptions import DagnamError
-
-    try:
-        key = mask_key(get_api_key())
-    except DagnamError:
-        key = "none stored"
-    return f"{get_api_url()} (key {key})"
-
-
-def _wrong_account_note(*, clearing: bool = False) -> None:
-    """Say which account a 404 was asked of, so a key from another account is seen at once.
-
-    ``clearing`` is ``--already-deleted``: the person said it is gone, so this directory's rows
-    and keys ARE removed, and the note says that instead of saying nothing changed.
-    """
-    seen = (
-        f"The platform at {_asked()} says it has no such"
-        " audit for this key: the key may belong to another account, or the host be another one"
-        " (see `dagnam whoami`), or the audit may be deleted."
-    )
-    after = (
-        " As you said it is deleted, this directory's rows and deployment keys are removed now;"
-        " that cannot be undone."
-        if clearing
-        else " Nothing was changed on the platform or on this machine: the rows, the deployment"
-        " keys and state.json are all kept. Once you know it is deleted,"
-        " `dagnam audit delete <dir> --already-deleted` clears this directory (irreversibly)."
-    )
-    print(seen + after, file=sys.stderr)
-
-
-def _render_receipt(receipt: Mapping[str, Any], path: Path) -> str:
-    """One line per artifact the receipt names, then where it was written.
-
-    Every field is read with a default: a row the platform spells differently from this client
-    is worth showing as ``?``, never worth a ``KeyError`` that hides the whole receipt. A
-    ``code`` that says something the status does not is shown beside it, as sent.
-    """
-    from dagnam.audit.cleanup import receipt_rows
-    from dagnam.audit.receipt_rows import DEPLOYMENT_ADOPTED, KEPT
-
-    def line(row: Mapping[str, Any]) -> str:
-        code = row.get("code")
-        tag = f" [{code}]" if code and code != row.get("status") else ""
-        # A plain sentence for the one code worth it; every other row shows the reason as sent.
-        chosen = row.get("status") == KEPT and code == DEPLOYMENT_ADOPTED
-        said = "you chose to keep this endpoint" if chosen else row.get("reason")
-        reason = f" ({said})" if said else ""
-        served = " (was serving)" if row.get("was_serving") is True else ""
-        return (
-            f"{row.get('kind', '?')} {row.get('id', '?')}: {row.get('status', '?')}{tag}"
-            f"{served}{reason}"
-        )
-
-    return "\n".join([*map(line, receipt_rows(receipt)), f"Receipt: {path}"])
-
-
-def _finish(receipt: Mapping[str, Any], verb: str) -> tuple[int, int, int, int]:
-    """``(exit status, left, kept, unreadable)`` of a receipt, the status from the one deciding function."""
-    from dagnam.audit.cleanup import receipt_rows
-    from dagnam.audit.receipt_rows import Verdict, decide, exit_status
-
-    rows = receipt_rows(receipt)
-    verdicts = [decide(row).verdict for row in rows]
-    status = exit_status(rows, receipt.get("audit_status"), verb=verb)
-    unanswered = sum(
-        1 for row in rows if row.get("kind") == "audit" and row.get("status") == "blocked"
-    )
-    return (
-        status,
-        verdicts.count(Verdict.LEFT) - unanswered,  # a missing answer is not an artifact left
-        verdicts.count(Verdict.KEPT),
-        verdicts.count(Verdict.UNKNOWN),
-    )
-
-
-def _gone_hint(receipt: Mapping[str, Any], audit_dir: Path) -> str:
-    """For a walk that found none of the recorded ids: the one way to say they are gone."""
-    from dagnam.audit.cleanup import receipt_rows
-
-    if any(r.get("kind") == "audit" and r.get("id") is None for r in receipt_rows(receipt)):
-        return (
-            f"; the platform at {_asked()} can see none of the recorded ids (another account or"
-            f" host? see `dagnam whoami`); if you know they are all deleted, `dagnam audit delete"
-            f" {audit_dir} --already-deleted` clears this directory (irreversibly)"
-        )
-    return ""
-
-
-def _unknown_note(unknown: int) -> None:
-    """Say, on stderr, that some rows used a status this version does not know."""
-    if unknown:
-        print(
-            f"{unknown} receipt {'row has' if unknown == 1 else 'rows have'} a status this"
-            " version of dagnam does not know (shown above); nothing was done to"
-            f" {'it' if unknown == 1 else 'them'}, and it counts as not finished.",
-            file=sys.stderr,
-        )
 
 
 def _cancel_under_live_run(
@@ -147,17 +53,33 @@ def _cancel_under_live_run(
     platform could stop, and a platform that does not answer (or has no such audit) is an error
     that says what to do.
     """
-    from dagnam.audit.cleanup import ask_platform
+    from dagnam_contracts.audit import CANCELLED_SCHEMA
+
+    from dagnam.audit.cleanup import ask_platform, with_unconfirmed
+    from dagnam.audit.lost_run import NOT_LISTED_YET, is_lost
+    from dagnam.audit.receipt_rows import NOT_ANSWERED, blocked
     from dagnam.audit.state import load_state
 
     state = load_state(audit_dir)
     if state.audit_id is None:
         fail(args, f"{busy}: stop that `dagnam audit run` (Ctrl+C) first, then cancel")
-    answer = ask_platform(client.cancel_audit, state.audit_id)
+    answer = ask_platform(
+        client.cancel_audit, state.audit_id, client=client, schema=CANCELLED_SCHEMA
+    )
     if answer.receipt is None:
         why = f"the platform did not answer the cancel ({answer.failure})"
+        if answer.unknown:
+            why += " and may have carried it out"
         fail(args, f"{busy}: {why}; stop that `dagnam audit run` (Ctrl+C), then cancel again")
-    return answer.receipt
+    # Read again: the run may have sent a create while the platform was asked.
+    state = load_state(audit_dir)
+    # Named, never looked up here: one listed only after the platform's walk is still running.
+    lost = [
+        blocked("training_job", None, NOT_LISTED_YET, NOT_ANSWERED)
+        for step in state.all_steps()
+        if is_lost(step)
+    ]
+    return with_unconfirmed(answer.receipt, state, audit_dir, lost)
 
 
 def cmd_audit_cancel(args: argparse.Namespace) -> None:
@@ -176,7 +98,7 @@ def cmd_audit_cancel(args: argparse.Namespace) -> None:
     try:
         # A live run owns `state.json` and the lock: it is stopped (Ctrl+C) before it is cancelled.
         with lock_audit(audit_dir):
-            receipt = cancel_audit(audit_dir, client, on_missing=_wrong_account_note)
+            receipt = cancel_audit(audit_dir, client, on_missing=wrong_account_note)
     except AuditBusyError as exc:
         receipt = _cancel_under_live_run(args, audit_dir, client, str(exc))
     except (AuditDeletedError, FileNotFoundError, UnsafeWorkloadsError) as exc:
@@ -186,14 +108,14 @@ def cmd_audit_cancel(args: argparse.Namespace) -> None:
         receipt,
         output=None,
         json_stdout=args.json,
-        render_human=lambda _: _render_receipt(receipt, path),
+        render_human=lambda _: render_receipt(receipt, path),
     )
-    status, _, _, unknown = _finish(receipt, "cancel")
-    _unknown_note(unknown)
+    status, _, _, unknown = finish(receipt, "cancel")
+    unknown_note(unknown)
     if status:
         error(
             f"something may still be running or serving, or the platform did not answer (see"
-            f" above); the receipt is {path}{_gone_hint(receipt, audit_dir)}",
+            f" above); the receipt is {path}{gone_hint(receipt, audit_dir)}",
             hint=f"dagnam audit cancel {audit_dir}",
         )
 
@@ -332,10 +254,10 @@ def _offer_claim(args: argparse.Namespace, audit_dir: Path, client: DagnamClient
     """
     from dagnam.audit.claims import CLAIMABLE, ClaimError, claim_recorded
     from dagnam.audit.cleanup import recorded_ids
-    from dagnam.audit.state import DELETED_STATE, load_state, save_state
+    from dagnam.audit.state import DELETE_WAITING_STATE, DELETED_STATE, load_state, save_state
 
     state = load_state(audit_dir)
-    if state.halted == DELETED_STATE:
+    if state.halted in (DELETED_STATE, DELETE_WAITING_STATE):
         return  # a deleted audit has nothing to claim for
     ids = recorded_ids(state)
     named = [
@@ -365,64 +287,6 @@ def _offer_claim(args: argparse.Namespace, audit_dir: Path, client: DagnamClient
     save_state(audit_dir, state)
 
 
-def _kept_untagged_note(audit_dir: Path, receipt: Mapping[str, Any]) -> None:
-    """Say plainly which of this directory's own resources the platform kept as not created by the audit."""
-    from dagnam.audit.cleanup import receipt_rows
-    from dagnam.audit.receipt_rows import NOT_CREATED_HERE
-    from dagnam.audit.state import load_state
-
-    own = {
-        i
-        for step in load_state(audit_dir).all_steps()
-        for i in (step.dataset_id, step.training_job_id, step.deployment_id)
-        if i
-    }
-    named = [
-        f"{row.get('kind')} {row.get('id')}"
-        for row in receipt_rows(receipt)
-        if row.get("code") == NOT_CREATED_HERE and str(row.get("id")) in own
-    ]
-    if named:
-        print(
-            f"The platform kept {', '.join(named)}: this directory recorded "
-            f"{'it' if len(named) == 1 else 'them'}, but the platform cannot prove the audit "
-            "created "
-            f"{'it' if len(named) == 1 else 'them'} (an audit published before it recorded "
-            "provenance). They are yours: a claim makes them the audit's while it exists, and "
-            "now that it is deleted they have to be removed in the Studio.",
-            file=sys.stderr,
-        )
-
-
-def _retained_keys_note(audit_dir: Path) -> None:
-    """Say, on stderr, where a kept endpoint's key stays on this machine (no command removes it)."""
-    from dagnam.audit.secrets import SECRETS_FILE, SecretStore
-    from dagnam.audit.state import load_state
-
-    state = load_state(audit_dir)
-    refs = sorted(
-        {
-            step.key_ref
-            for step in state.all_steps()
-            if step.key_ref is not None and step.deployment_id in state.kept_ids
-        }
-    )
-    if refs:
-        many = len(refs) > 1
-        accounts = ", ".join(f'"{SecretStore(audit_dir).account(ref)}"' for ref in refs)
-        print(
-            f"The deployment {'keys' if many else 'key'} for {len(refs)} kept"
-            f" {'endpoints' if many else 'endpoint'} {'stay' if many else 'stays'} on this machine,"
-            f" in your system keyring (service dagnam-audit, {'accounts' if many else 'account'}"
-            f" {accounts}) or in {SECRETS_FILE} in {audit_dir},"
-            f" whichever dagnam stored {'them' if many else 'it'} in."
-            f" No dagnam command removes {'them' if many else 'it'}: delete"
-            f" {'them' if many else 'it'} yourself once {'they are' if many else 'it is'}"
-            " no longer needed.",
-            file=sys.stderr,
-        )
-
-
 def cmd_audit_delete(args: argparse.Namespace) -> None:
     """Delete an audit: the platform deletes what is the audit's own; an unpublished one is deleted here.
 
@@ -434,6 +298,8 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
     """
     from dagnam._core.exceptions import EndpointsServingError
     from dagnam.audit.cleanup import DELETED_FILE, delete_audit, receipt_rows
+    from dagnam.audit.cleanup_kinds import WEIGHTS_SERVED
+    from dagnam.audit.lost_run import READ_BY_OTHER_RUN
     from dagnam.audit.receipt_rows import DEPLOYMENT_ADOPTED, KEPT
     from dagnam.audit.state import AuditBusyError, lock_audit
     from dagnam.audit.workspace import UnsafeWorkloadsError
@@ -452,9 +318,11 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
             receipt = delete_audit(
                 audit_dir,
                 client,
-                on_missing=lambda: _wrong_account_note(clearing=args.already_deleted),
+                on_missing=lambda: wrong_account_note(clearing=args.already_deleted),
                 assume_gone=args.already_deleted,
+                dealt_with=args.unanswered_dealt_with,
                 include_endpoints=args.include_endpoints,
+                keep_served_weights=args.keep_served_weights,
             )
     except EndpointsServingError as exc:
         _refuse_serving(args, audit_dir, exc)
@@ -465,13 +333,17 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
         receipt,
         output=None,
         json_stdout=args.json,
-        render_human=lambda _: _render_receipt(receipt, path),
+        render_human=lambda _: render_receipt(receipt, path),
     )
-    status, left, kept, unknown = _finish(receipt, "delete")
+    status, left, kept, unknown = finish(receipt, "delete")
     # The last words, on stderr in both modes so under --json stdout is the receipt alone.
-    _unknown_note(unknown)
-    _kept_untagged_note(audit_dir, receipt)
-    hint = _gone_hint(receipt, audit_dir)
+    unknown_note(unknown)
+    kept_untagged_note(audit_dir, receipt)
+    hint = gone_hint(receipt, audit_dir)
+    # Without it, the next delete stops again at a run that is still not listed.
+    dealt_with = " --unanswered-dealt-with" if args.unanswered_dealt_with else ""
+    if args.keep_served_weights:
+        dealt_with += " --keep-served-weights"
     if status:
         still = "artifact is" if left == 1 else "artifacts are"
         what = (
@@ -483,7 +355,7 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
         error(
             f"{what}{more}; nothing local was removed unless the platform deleted the audit;"
             f" the receipt is {path}{hint}",
-            hint=f"dagnam audit delete {audit_dir} --yes"
+            hint=f"dagnam audit delete {audit_dir} --yes{dealt_with}"
             + (" --include-endpoints" if args.include_endpoints else ""),
         )
     chosen = sum(
@@ -491,20 +363,75 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
         for row in receipt_rows(receipt)
         if row.get("status") == KEPT and row.get("code") == DEPLOYMENT_ADOPTED
     )
-    others = kept - chosen  # a chosen row is a kept row, so this is never negative
+    served = sum(
+        1
+        for row in receipt_rows(receipt)
+        if row.get("kind") == "model_version"
+        and row.get("status") == KEPT
+        and row.get("code") == WEIGHTS_SERVED
+    )
+    waiting = sum(1 for row in receipt_rows(receipt) if row.get("code") == READ_BY_OTHER_RUN)
+    if not args.keep_served_weights:
+        waiting += served
+    left_as_asked = served if args.keep_served_weights else 0
+    others = kept - chosen - waiting - left_as_asked  # each is a kept row: never negative
+    them = "it" if others == 1 else "them"
+    yours = f"(see the rows above): remove {them} yourself if you no longer need {them}"
+    # The CLI has no delete for these two; a version still in use has its own sentences above.
+    by_hand = (
+        " `dagnam models` has no delete: remove a kept model version with"
+        " `DagnamClient.purge_model_version`, then its model entry with"
+        " `DagnamClient.delete_model_entry`."
+        if any(
+            row.get("kind") in ("model_entry", "model_version")
+            and row.get("status") == KEPT
+            and row.get("code") != WEIGHTS_SERVED
+            for row in receipt_rows(receipt)
+        )
+        else ""
+    )
     endpoints = f"{chosen} endpoint{'' if chosen == 1 else 's'} you chose to keep"
-    if others and chosen:
+    as_asked = (
+        f"{left_as_asked} model version{'' if left_as_asked == 1 else 's'} still in use, left in"
+        " your account as you asked"
+    )
+    if waiting:
+        more = f" {others} more kept on purpose {yours}." if others else ""
+        if left_as_asked:
+            more += f" Also {as_asked}."
+        running = f" Also left running: {endpoints}." if chosen else ""
+        finish_now = (
+            " To finish without waiting for a model version and leave it in your account, add"
+            " --keep-served-weights."
+            if served and not args.keep_served_weights
+            else ""
+        )
         print(
-            f"The audit is deleted. Left in place (kept above): {others}"
-            f" {'item' if others == 1 else 'items'} not the audit's to remove, and {endpoints},"
-            " still running.",
+            f"The audit is deleted, except {waiting} {'item' if waiting == 1 else 'items'} kept"
+            f" while a run or an endpoint uses {'it' if waiting == 1 else 'them'} (kept above):"
+            " once that run or endpoint is gone,"
+            f" `dagnam audit delete {shlex.quote(str(audit_dir))}{dealt_with}` removes"
+            f" {'it' if waiting == 1 else 'them'}.{finish_now}{more}{running}{by_hand}",
+            file=sys.stderr,
+        )
+    elif left_as_asked:
+        more = f" {others} more kept on purpose {yours}." if others else ""
+        running = f" Also left running: {endpoints}." if chosen else ""
+        print(
+            f"The audit is deleted, except {as_asked} (kept above).{more}{running}{by_hand}",
+            file=sys.stderr,
+        )
+    elif others and chosen:
+        print(
+            f"The audit is deleted. Left in place on purpose: {others}"
+            f" {'item' if others == 1 else 'items'} {yours}, and {endpoints}, still running."
+            f"{by_hand}",
             file=sys.stderr,
         )
     elif others:
         print(
-            f"Everything the audit created is deleted, except {others}"
-            f" {'item' if others == 1 else 'items'} kept on purpose because"
-            f" {'it is' if others == 1 else 'they are'} not the audit's to remove (kept above).",
+            f"The audit is deleted, except {others} {'item' if others == 1 else 'items'} kept on"
+            f" purpose {yours}.{by_hand}",
             file=sys.stderr,
         )
     elif chosen:
@@ -515,7 +442,7 @@ def cmd_audit_delete(args: argparse.Namespace) -> None:
         )
     else:
         print("Everything the audit created is deleted.", file=sys.stderr)
-    _retained_keys_note(audit_dir)
+    retained_keys_note(audit_dir)
 
 
 __all__ = ["cmd_audit_cancel", "cmd_audit_delete"]

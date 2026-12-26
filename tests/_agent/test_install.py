@@ -71,6 +71,7 @@ def test_plan_for_claude_targets_skills_dir(fake_home: Path) -> None:
     assert plan.skill_dest == fake_home / ".claude" / "skills" / "dagnam"
     assert plan.extra_dests == (
         fake_home / ".claude" / "plugins" / "dagnam",
+        fake_home / ".claude" / "agents" / "dagnam-runner.md",
         fake_home / ".claude" / "settings.json",
     )
 
@@ -205,7 +206,7 @@ def test_uninstall_claude_removes_skill_and_plugin(fake_home: Path) -> None:
     removed = install.uninstall_harness("claude")
     assert not (fake_home / ".claude" / "skills" / "dagnam").exists()
     assert not install._claude_plugin_dir().exists()
-    assert len(removed) == 3
+    assert len(removed) == 4
     assert _read_json(fake_home / ".claude" / "settings.json") == {}
 
 

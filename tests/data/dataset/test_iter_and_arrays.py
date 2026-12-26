@@ -13,6 +13,7 @@ import pytest
 
 from dagnam._types import JsonObject, NativeSplit
 from dagnam.data.dataset import DagnamDataset
+from dagnam.data.loaders.csv import table_rows
 
 
 def _meta(fmt: str = "csv", **overrides: object) -> JsonObject:
@@ -57,6 +58,7 @@ class TestIterSamples:
         ds = DagnamDataset(
             _meta(),
             tmp_path,
+            _native_train=_native_split(np.array([3]), np.array([0])),
             _native_test=_native_split(np.array([7]), np.array([1])),
         )
         out = list(ds.iter_samples(split="test"))
@@ -215,3 +217,63 @@ class TestFindDataFile:
         (tmp_path / "data.json").write_text(json.dumps([{"a": 1}]))
         ds = DagnamDataset(_meta(fmt="json"), tmp_path)
         assert ds.find_data_file().name == "data.json"
+
+
+class TestGapsWithoutADataPlan:
+    """A dataset's own loaders refuse the cells a data plan refuses."""
+
+    @staticmethod
+    def _dataset(tmp_path: Path, rows: str) -> DagnamDataset:
+        (tmp_path / "data.csv").write_text(f"a,label\n{rows}", encoding="utf-8")
+        return DagnamDataset(_meta(filename="data.csv"), tmp_path)
+
+    @pytest.mark.parametrize(
+        ("rows", "said"),
+        [
+            ("1,cat\n,dog\n", "input column 'a' has missing or infinite values, first at row 2"),
+            ("1,cat\n2,\n", "target column 'label' has an empty class label, first at row 2"),
+        ],
+        ids=["number", "label"],
+    )
+    @pytest.mark.parametrize(
+        ("module", "method"),
+        [
+            (None, "to_arrays"),
+            ("torch", "to_pytorch_loader"),
+            ("tensorflow", "to_tensorflow_dataset"),
+            ("jax", "to_flax_dataset"),
+        ],
+    )
+    def test_a_gap_is_refused(
+        self, tmp_path: Path, module: str | None, method: str, rows: str, said: str
+    ) -> None:
+        if module:
+            pytest.importorskip(module)
+        with pytest.raises(ValueError, match=said):
+            getattr(self._dataset(tmp_path, rows), method)()
+
+    def test_a_table_with_no_number_column_left_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="No numeric feature columns"):
+            self._dataset(tmp_path, ",cat\n,dog\n").to_arrays()
+
+    def test_a_table_with_no_rows_gives_nothing(self, tmp_path: Path) -> None:
+        ds = self._dataset(tmp_path, "")
+        features, labels = ds.to_arrays()
+        assert features.size == 0
+        assert labels is None
+        assert list(ds.iter_samples()) == []
+
+    def test_columns_with_no_number_are_left_out(self, tmp_path: Path) -> None:
+        features, _ = self._dataset(tmp_path, "1,cat\n2,dog\n").to_arrays()
+        (tmp_path / "data.csv").write_text("a,b,label,\n1,,cat,\n2,,dog,\n", encoding="utf-8")
+        ds = DagnamDataset(_meta(filename="data.csv"), tmp_path)
+        ds.feature_schema = {"columns": [{"name": "label", "type": "categorical"}]}
+        assert ds.to_arrays()[0].tolist() == features.tolist()
+
+    def test_a_json_column_of_digit_text_with_a_gap_is_left_out(self, tmp_path: Path) -> None:
+        rows = [{"a": 1, "zip": "94110", "label": "cat"}, {"a": 1, "zip": None, "label": "cat"}]
+        (tmp_path / "data.json").write_text(json.dumps(rows), encoding="utf-8")
+        ds = DagnamDataset(_meta(fmt="json", filename="data.json"), tmp_path)
+        assert ds.to_arrays()[0].tolist() == [[1], [1]]
+        features, _, _ = table_rows(ds, "train", 0.1, 0.1, 42, None, None)
+        assert features.tolist() == [[1.0], [1.0]]

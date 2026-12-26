@@ -1,415 +1,117 @@
-"""Wire-level coverage for the async AsyncFoundationMixin.
-
-Async mirror of ``tests/core/client/test_sync_foundation.py``. The routes,
-the payload pass-through and the 404 mapping must match the sync surface, so
-those assertions are deliberately identical; only the body-shape guard differs
-(``ensure_json_object`` raises ``TypeError`` where the sync narrowing raises
-``ResponseError``) -- a pre-existing split this module does not widen.
-"""
+"""Wire-level coverage for the async AsyncFoundationMixin (API v2)."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Awaitable, Callable
+import json
+from typing import TYPE_CHECKING
 
 import httpx
 import pytest
 
 from dagnam._core.aio import AsyncDagnamClient
 from dagnam._core.exceptions import (
-    APIError,
-    AuthError,
     EvaluationRunNotFoundError,
     FoundationRunNotFoundError,
     ModelNotFoundError,
-    ResponseError,
 )
-from dagnam._types import JsonObject
 
 if TYPE_CHECKING:
     from tests.typing_helpers import RespxMockRouter
 
-API = "https://api.test"
+RUNS = "/v2/training/foundation-runs"
+EVALUATIONS = "/v2/training/evaluations"
+VERSION_EVALUATIONS = "/v2/registry/versions/v1/evaluations"
 
 pytestmark = pytest.mark.anyio
 
-# Same document the sync mirror uses: a real JSON Schema bound plus a key this
-# SDK version does not know, so any filtering shows up as a diff.
-RECIPE: dict[str, Any] = {
-    "key": "qlora-sft-chat@1.0",
-    "display_name": "QLoRA SFT (chat)",
-    "compatible_families": ["llama", "qwen"],
-    "hyperparameters": {
-        "type": "object",
-        "properties": {
-            "max_seq_length": {"type": "integer", "minimum": 128, "maximum": 4096, "default": 1024},
-            "learning_rate": {"type": "number", "exclusiveMinimum": 0.0, "default": 0.0002},
-        },
-        "required": [],
-    },
-    "future_field": {"nested": ["a recipe grew a key the SDK does not know"]},
-}
-
-
-# ------------------------------------------------------------------ catalog
-
-
-async def test_async_list_foundation_catalog(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    entry = {
-        "id": "b1",
-        "family": "llama",
-        "a_field_added_after_this_release": {"nested": [1, None, True]},
-    }
-    mock.get("/api/v1/foundation-catalog").mock(return_value=httpx.Response(200, json=[entry]))
-    assert await client.list_foundation_catalog() == [entry]
-
-
-async def test_async_list_foundation_catalog_sends_default_page_and_limit(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.get("/api/v1/foundation-catalog").mock(return_value=httpx.Response(200, json=[]))
-    await client.list_foundation_catalog()
-    assert dict(route.calls[-1].request.url.params) == {"page": "1", "limit": "20"}
-
-
-async def test_async_list_foundation_catalog_paginates(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.get("/api/v1/foundation-catalog").mock(return_value=httpx.Response(200, json=[]))
-    await client.list_foundation_catalog(page=3, limit=100)
-    assert dict(route.calls[-1].request.url.params) == {"page": "3", "limit": "100"}
-
-
-async def test_async_list_foundation_catalog_non_array_body(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/foundation-catalog").mock(
-        return_value=httpx.Response(200, json={"detail": "nope"})
-    )
-    with pytest.raises(TypeError):
-        await client.list_foundation_catalog()
-
-
-async def test_async_list_foundation_catalog_401(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/foundation-catalog").mock(return_value=httpx.Response(401, text="bad key"))
-    with pytest.raises(AuthError):
-        await client.list_foundation_catalog()
-
-
-# ------------------------------------------------------------------ recipes
-
-
-async def test_async_list_training_recipes_returns_the_served_payload_unchanged(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    """The async surface is a pipe too -- schema in, same schema out."""
-    mock.get("/api/v1/training/recipes").mock(return_value=httpx.Response(200, json=[RECIPE]))
-    assert await client.list_training_recipes() == [RECIPE]
-
-
-async def test_async_list_training_recipes_500(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/training/recipes").mock(return_value=httpx.Response(500, text="boom"))
-    with pytest.raises(APIError) as exc_info:
-        await client.list_training_recipes()
-    assert exc_info.value.status_code == 500
-
-
-async def test_async_list_training_recipes_non_json_body(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/training/recipes").mock(
-        return_value=httpx.Response(200, text="<html>gateway</html>")
-    )
-    with pytest.raises(ResponseError):
-        await client.list_training_recipes()
-
-
-# ------------------------------------------------------------------- submit
-
-
-async def test_async_create_foundation_run(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.post("/api/v1/training/foundation-runs").mock(
-        return_value=httpx.Response(201, json={"run_id": "r1", "training_job_id": "j1"})
-    )
-    # Same unknown-hyperparameter fixture as the sync mirror -- asserted
-    # against the serialized request body, not the argument.
-    payload: JsonObject = {
-        "project_id": "p1",
-        "recipe_key": "qlora-sft-chat@1.0",
-        "hyperparameters": {
-            "max_seq_length": 2048,
-            "a_field_added_after_this_release": {"nested": [1, None, True]},
-        },
-    }
-    assert await client.create_foundation_run(payload) == {
-        "run_id": "r1",
-        "training_job_id": "j1",
-    }
-    assert route.calls[-1].request.read() == httpx.Request("POST", API, json=payload).read()
-
-
-async def test_async_create_foundation_run_sends_idempotency_key(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.post("/api/v1/training/foundation-runs").mock(
-        return_value=httpx.Response(201, json={"run_id": "r1"})
-    )
-    await client.create_foundation_run({"project_id": "p1"})
-    assert route.calls[-1].request.headers.get("Idempotency-Key")
-
-
-async def test_async_create_foundation_run_404_is_not_a_missing_run(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    """A 404 at submit names an unresolved body id, never a run."""
-    mock.post("/api/v1/training/foundation-runs").mock(
-        return_value=httpx.Response(404, text="dataset version not found")
-    )
-    with pytest.raises(APIError) as exc_info:
-        await client.create_foundation_run({"project_id": "p1"})
-    assert not isinstance(exc_info.value, FoundationRunNotFoundError)
-    assert "dataset version not found" in str(exc_info.value)
-
-
-async def test_async_create_foundation_run_400(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/training/foundation-runs").mock(
-        return_value=httpx.Response(400, text="max_seq_length: less than or equal to 4096")
-    )
-    with pytest.raises(APIError) as exc_info:
-        await client.create_foundation_run({"project_id": "p1"})
-    assert exc_info.value.status_code == 400
-
-
-# --------------------------------------------------------------- read a run
-
-
-async def test_async_get_foundation_run(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    body = {
-        "run_id": "r1",
-        "status": "running",
-        "resolved_hyperparameters": {
-            "epochs": 3,
-            "a_field_added_after_this_release": {"nested": [1, None, True]},
-        },
-    }
-    mock.get("/api/v1/training/foundation-runs/r1").mock(
-        return_value=httpx.Response(200, json=body)
-    )
-    assert await client.get_foundation_run("r1") == body
-
-
-async def test_async_get_foundation_run_quotes_the_id(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.get("/api/v1/training/foundation-runs/..%2Fjobs%2Fj1").mock(
-        return_value=httpx.Response(200, json={"run_id": "x"})
-    )
-    await client.get_foundation_run("../jobs/j1")
-    assert (
-        route.calls[-1].request.url.raw_path.decode()
-        == "/api/v1/training/foundation-runs/..%2Fjobs%2Fj1"
-    )
-
-
-async def test_async_get_foundation_run_404(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/training/foundation-runs/missing").mock(
-        return_value=httpx.Response(404, text="foundation run not found")
-    )
-    with pytest.raises(FoundationRunNotFoundError) as exc_info:
-        await client.get_foundation_run("missing")
-    assert exc_info.value.run_id == "missing"
-
-
-async def test_async_get_foundation_run_non_object_body(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/training/foundation-runs/r1").mock(
-        return_value=httpx.Response(200, json=[1, 2])
-    )
-    with pytest.raises(TypeError):
-        await client.get_foundation_run("r1")
-
-
-# ------------------------------------------------------------------ evaluate
-
-# Same fixture as the sync mirror -- a field this SDK version has never heard
-# of, so a filtering layer between the wire and the caller is a visible diff.
-EVALUATION_RUN: dict[str, Any] = {
-    "run_id": "e1",
-    "training_job_id": "j1",
-    "subject_version_id": "v1",
-    "baseline_version_id": "v0",
-    "dataset_version_id": "dv1",
-    "dataset_split": "test",
-    "scorer_keys": ["accuracy@1", "macro-f1@1"],
-    "resolved_params": {"accuracy@1": {}, "macro-f1@1": {"average": "macro"}},
-    "a_field_added_after_this_release": {"nested": [1, None, True]},
-}
-
-
-async def test_async_create_evaluation(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    route = mock.post("/api/v1/training/evaluations").mock(
-        return_value=httpx.Response(201, json=EVALUATION_RUN)
-    )
-    payload: JsonObject = {
-        "project_id": "p1",
-        "subject_version_id": "v1",
-        "dataset_version_id": "dv1",
-        "dataset_split": "test",
-        "scorer_keys": ["accuracy@1"],
-        "a_field_added_after_this_release": {"nested": [1, None, True]},
-    }
-    assert await client.create_evaluation(payload) == EVALUATION_RUN
-    assert route.calls[-1].request.read() == httpx.Request("POST", API, json=payload).read()
-
-
-async def test_async_create_evaluation_sends_idempotency_key(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.post("/api/v1/training/evaluations").mock(
-        return_value=httpx.Response(201, json={"run_id": "e1"})
-    )
-    await client.create_evaluation({"project_id": "p1"})
-    assert route.calls[-1].request.headers.get("Idempotency-Key")
-
-
-async def test_async_create_evaluation_404_is_not_a_missing_run(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    """A 404 at submit names an unresolved body id, never a run."""
-    mock.post("/api/v1/training/evaluations").mock(
-        return_value=httpx.Response(404, text="dataset version not found")
-    )
-    with pytest.raises(APIError) as exc_info:
-        await client.create_evaluation({"project_id": "p1"})
-    assert not isinstance(exc_info.value, EvaluationRunNotFoundError)
-    assert "dataset version not found" in str(exc_info.value)
-
-
-async def test_async_create_evaluation_400(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/training/evaluations").mock(
-        return_value=httpx.Response(
-            400,
-            text="scorer 'macro-f1@1' is not compatible with task contract 'chat-completions@1.0'",
-        )
-    )
-    with pytest.raises(APIError) as exc_info:
-        await client.create_evaluation({"project_id": "p1"})
-    assert exc_info.value.status_code == 400
-
-
-async def test_async_get_evaluation(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get("/api/v1/training/evaluations/e1").mock(
-        return_value=httpx.Response(200, json=EVALUATION_RUN)
-    )
-    assert await client.get_evaluation("e1") == EVALUATION_RUN
-
-
-async def test_async_get_evaluation_quotes_the_id(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.get("/api/v1/training/evaluations/..%2Fjobs%2Fj1").mock(
-        return_value=httpx.Response(200, json={"run_id": "x"})
-    )
-    await client.get_evaluation("../jobs/j1")
-    assert (
-        route.calls[-1].request.url.raw_path.decode()
-        == "/api/v1/training/evaluations/..%2Fjobs%2Fj1"
-    )
-
-
-async def test_async_get_evaluation_404(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get("/api/v1/training/evaluations/missing").mock(
-        return_value=httpx.Response(404, text="evaluation run not found")
-    )
-    with pytest.raises(EvaluationRunNotFoundError) as exc_info:
-        await client.get_evaluation("missing")
-    assert exc_info.value.run_id == "missing"
-
-
-async def test_async_get_evaluation_non_object_body(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/training/evaluations/e1").mock(return_value=httpx.Response(200, json=[1, 2]))
-    with pytest.raises(TypeError):
-        await client.get_evaluation("e1")
-
-
-# --------------------------------------------------------- version results
-
-VERSION_EVALUATIONS: list[dict[str, Any]] = [
-    {
-        "id": "r1",
-        "evaluation_run_id": "e1",
-        "version_id": "v1",
-        "scorer_key": "accuracy@1",
-        "value": 0.87,
-        "sample_count": 512,
-        "a_field_added_after_this_release": "future",
-    }
+CALLS: list[tuple[str, str, Callable[[AsyncDagnamClient], Awaitable[object]]]] = [
+    ("GET", "/v2/registry/foundation-catalog", lambda c: c.list_foundation_catalog(limit=5)),
+    ("GET", "/v2/training/recipes", lambda c: c.list_training_recipes()),
+    ("POST", RUNS, lambda c: c.create_foundation_run({"project_id": "p"})),
+    ("GET", f"{RUNS}/r1", lambda c: c.get_foundation_run("r1")),
+    ("POST", EVALUATIONS, lambda c: c.create_evaluation({"project_id": "p"})),
+    ("GET", f"{EVALUATIONS}/e1", lambda c: c.get_evaluation("e1")),
+    ("GET", VERSION_EVALUATIONS, lambda c: c.list_version_evaluations("v1")),
+    ("GET", f"{EVALUATIONS}/scorers", lambda c: c.list_evaluation_scorers({"version_id": "v"})),
 ]
 
 
-async def test_async_list_version_evaluations(
+@pytest.mark.parametrize(("method", "path", "call"), CALLS)
+async def test_each_method_uses_its_route_and_passes_the_answer_through(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    method: str,
+    path: str,
+    call: Callable[[AsyncDagnamClient], Awaitable[object]],
+) -> None:
+    getattr(mock, method.lower())(path).mock(return_value=httpx.Response(200, json={"a": 1}))
+    assert await call(client) == {"a": 1}
+
+
+@pytest.mark.parametrize(
+    ("path", "call", "error"),
+    [
+        (f"{RUNS}/r1", lambda c: c.get_foundation_run("r1"), FoundationRunNotFoundError),
+        (f"{EVALUATIONS}/e1", lambda c: c.get_evaluation("e1"), EvaluationRunNotFoundError),
+        (VERSION_EVALUATIONS, lambda c: c.list_version_evaluations("v1"), ModelNotFoundError),
+    ],
+)
+async def test_a_404_names_what_is_missing(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    path: str,
+    call: Callable[[AsyncDagnamClient], Awaitable[object]],
+    error: type[Exception],
+) -> None:
+    mock.get(path).mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
+    with pytest.raises(error):
+        await call(client)
+
+
+@pytest.mark.parametrize(
+    ("path", "call"),
+    [
+        (RUNS, lambda c: c.create_foundation_run({"project_id": "p"})),
+        (EVALUATIONS, lambda c: c.create_evaluation({"project_id": "p"})),
+    ],
+)
+async def test_a_retried_create_keeps_its_idempotency_key(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    call: Callable[[AsyncDagnamClient], Awaitable[object]],
+) -> None:
+    async def no_wait(_seconds: float) -> None: ...
+
+    monkeypatch.setattr(client, "_async_sleep", no_wait)
+    route = mock.post(path)
+    route.mock(side_effect=[httpx.Response(503, json={}), httpx.Response(201, json={"a": 1})])
+    assert await call(client) == {"a": 1}
+    first, second = (c.request.headers["Idempotency-Key"] for c in route.calls)
+    assert first == second
+
+
+@pytest.mark.parametrize("key", ["version_id", "catalogue_id", "training_job_id"])
+async def test_each_subject_form_is_sent_as_given(
+    client: AsyncDagnamClient, mock: RespxMockRouter, key: str
+) -> None:
+    route = mock.post(EVALUATIONS).mock(return_value=httpx.Response(201, json={"run_id": "e1"}))
+    await client.create_evaluation({"subject": {key: "x"}})
+    assert json.loads(route.calls[-1].request.content) == {"subject": {key: "x"}}
+
+
+async def test_the_scorer_listing_names_its_subject_and_split(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.get("/api/v1/model-versions/v1/evaluations").mock(
-        return_value=httpx.Response(200, json=VERSION_EVALUATIONS)
+    route = mock.get(f"{EVALUATIONS}/scorers").mock(
+        return_value=httpx.Response(200, json={"offered": []})
     )
-    assert await client.list_version_evaluations("v1") == VERSION_EVALUATIONS
-
-
-async def test_async_list_version_evaluations_empty(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/model-versions/v1/evaluations").mock(
-        return_value=httpx.Response(200, json=[])
-    )
-    assert await client.list_version_evaluations("v1") == []
-
-
-async def test_async_list_version_evaluations_quotes_the_id(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.get("/api/v1/model-versions/..%2Fmodels%2Fm1/evaluations").mock(
-        return_value=httpx.Response(200, json=[])
-    )
-    await client.list_version_evaluations("../models/m1")
-    assert (
-        route.calls[-1].request.url.raw_path.decode()
-        == "/api/v1/model-versions/..%2Fmodels%2Fm1/evaluations"
-    )
-
-
-async def test_async_list_version_evaluations_404(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/model-versions/missing/evaluations").mock(
-        return_value=httpx.Response(404, text="Model version not found")
-    )
-    with pytest.raises(ModelNotFoundError) as exc_info:
-        await client.list_version_evaluations("missing")
-    assert exc_info.value.model_id == "missing"
-
-
-async def test_async_list_version_evaluations_non_array_body(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/model-versions/v1/evaluations").mock(
-        return_value=httpx.Response(200, json={"detail": "nope"})
-    )
-    with pytest.raises(TypeError):
-        await client.list_version_evaluations("v1")
+    await client.list_evaluation_scorers({"training_job_id": "j1", "dataset_split": "test"})
+    assert dict(route.calls[-1].request.url.params) == {
+        "training_job_id": "j1",
+        "dataset_split": "test",
+    }

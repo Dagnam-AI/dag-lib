@@ -17,6 +17,7 @@ import re
 from typing import Awaitable, Callable, override
 import uuid
 
+from dagnam._core import signin
 from dagnam._core._resume import UNAVAILABLE_WAIT_CAP, idempotency_unavailable
 from dagnam._core._retry import RetryBudget, run_with_retry_async
 from dagnam._core.aio.base_stream import AsyncStreamMixin
@@ -28,7 +29,8 @@ from dagnam._core.client.base_download import (
 )
 from dagnam._core.client.common import bearer_headers
 from dagnam._core.client.rejections import annotate_api_error, register_api_prefix
-from dagnam._core.exceptions import APIError, DownloadTooLargeError
+from dagnam._core.exceptions import APIError, DagnamError, DownloadTooLargeError
+from dagnam._core.files import replacing
 from dagnam._core.transfer import is_safe_target
 from dagnam._core.wire import USER_AGENT
 from dagnam._types import FormData, JsonValue, QueryParams, UploadFiles
@@ -55,6 +57,7 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
     ) -> None:
         self.api_url = api_url.rstrip("/")
         register_api_prefix(self.api_url)
+        signin.check_issuer(api_key, self.api_url)
         self.api_key = api_key
         self.timeout = timeout
         self._client = httpx.AsyncClient(
@@ -74,6 +77,13 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
     def _headers(self) -> dict[str, str]:
         return bearer_headers(self.api_key)
 
+    @override
+    async def _auth_headers(self) -> dict[str, str]:
+        """:meth:`_headers`, rotating a session that is about to expire off the event loop."""
+        if signin.expiring(self.api_key):
+            self.api_key = await asyncio.to_thread(signin.current, self.api_key)
+        return self._headers()
+
     async def _request(
         self,
         method: str,
@@ -88,6 +98,7 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
         raise_for: Callable[[httpx.Response], None] | None = None,
         idempotent: bool = False,
         idempotency_key: str | None = None,
+        retry: bool = True,
     ) -> httpx.Response:
         """Issue an async request, retrying transient failures when ``raise_for`` is set.
 
@@ -96,19 +107,24 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
         mixin opts in. When ``raise_for`` is supplied, transient 429/5xx (and
         status-0 transport failures) retry per the shared policy; the mapper
         still runs on the final response so domain 404s keep their exact types.
+        ``retry=False`` sends the request once, whatever it answers.
         """
         url = f"{self.api_url}{path}"
-        req_headers = dict(headers or self._headers())
+        req_headers = dict(headers or await self._auth_headers())
         if idempotent and idempotency_key is None:
             idempotency_key = str(uuid.uuid4())
         if idempotency_key is not None:
             req_headers["Idempotency-Key"] = idempotency_key
         method_upper = method.upper()
-        retryable = raise_for is not None and (
-            method_upper in {"GET", "HEAD", "PUT", "DELETE"} or bool(idempotency_key)
+        original = self.api_key
+        refreshed = False
+        retryable = (
+            retry
+            and raise_for is not None
+            and (method_upper in {"GET", "HEAD", "PUT", "DELETE"} or bool(idempotency_key))
         )
 
-        async def _attempt() -> httpx.Response:
+        async def _send() -> httpx.Response:
             try:
                 resp = await self._client.request(
                     method_upper,
@@ -121,6 +137,9 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
                     timeout=timeout or self.timeout,
                 )
             except httpx.TransportError as exc:
+                detail = scrub_secret_params(str(exc))
+                if original:
+                    detail = detail.replace(original, "***")
                 # httpx.TransportError is the umbrella base covering
                 # ConnectError/TimeoutException *and* ReadError, WriteError,
                 # CloseError, ProtocolError, ProxyError — the sync client's
@@ -129,9 +148,34 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
                 # timeout-specific message where it applies.
                 if isinstance(exc, httpx.TimeoutException):
                     raise APIError(
-                        0, f"Request timed out: {scrub_secret_params(str(exc))}"
-                    ) from exc
-                raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
+                        0,
+                        f"Request timed out: {detail}",
+                    ) from None
+                raise APIError(
+                    0,
+                    f"Connection failed: {detail}",
+                ) from None
+            return resp
+
+        unanswered = False  # an attempt so far may have been carried out
+
+        async def _once() -> httpx.Response:
+            nonlocal refreshed
+            resp = await _send()
+            if (
+                resp.status_code == 401
+                and not refreshed
+                and isinstance(original, signin.AccessToken)
+                and req_headers.get("Authorization") == f"Bearer {original}"
+                and url.startswith(self.api_url + "/")
+            ):
+                await resp.aclose()
+                self.api_key = signin.AccessToken.of(
+                    await asyncio.to_thread(signin.refresh, original)
+                )
+                refreshed = True
+                req_headers["Authorization"] = f"Bearer {self.api_key}"
+                resp = await _send()
             if raise_for is not None:
                 try:
                     raise_for(resp)
@@ -142,6 +186,16 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
                         exc.retry_after_cap = UNAVAILABLE_WAIT_CAP
                     raise
             return resp
+
+        async def _attempt() -> httpx.Response:
+            nonlocal unanswered
+            try:
+                return await _once()
+            except DagnamError as exc:
+                exc.after_unanswered = unanswered
+                if isinstance(exc, APIError) and not 400 <= exc.status_code < 500:
+                    unanswered = True
+                raise
 
         return await run_with_retry_async(
             _attempt,
@@ -157,10 +211,12 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
     async def _stream_response_to_file(self, resp: httpx.Response, dest: Path) -> None:
         """Stream an open httpx response body to ``dest``, bounded by the cap.
 
+        ``dest`` changes only once the whole body is on disk; a link there is replaced.
+
         ``resp`` must come from an open ``self._client.stream(...)`` context so
         the body is never buffered in memory (a large checkpoint would OOM). An
         oversized ``Content-Length`` is rejected up-front and a body that crosses
-        ``max_download_bytes`` mid-stream aborts and deletes the partial file.
+        ``max_download_bytes`` mid-stream aborts and leaves ``dest`` as it was.
         """
         max_bytes = resolve_max_download_bytes()
         total = resp.headers.get("content-length")
@@ -171,18 +227,14 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
             )
         dest.parent.mkdir(parents=True, exist_ok=True)
         written = 0
-        try:
-            with open(dest, "wb") as fh:
-                async for chunk in resp.aiter_bytes():
-                    written += len(chunk)
-                    if written > max_bytes:
-                        raise DownloadTooLargeError(
-                            0, f"Download exceeded max_download_bytes={max_bytes}"
-                        )
-                    fh.write(chunk)
-        except DownloadTooLargeError:
-            await asyncio.to_thread(dest.unlink, missing_ok=True)
-            raise
+        with replacing(dest) as fh:
+            async for chunk in resp.aiter_bytes():
+                written += len(chunk)
+                if written > max_bytes:
+                    raise DownloadTooLargeError(
+                        0, f"Download exceeded max_download_bytes={max_bytes}"
+                    )
+                fh.write(chunk)
 
 
 def _extract_content_disposition_raw(header: str | None) -> str | None:

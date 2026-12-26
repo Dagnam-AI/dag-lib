@@ -14,8 +14,6 @@ from dagnam._core.aio import AsyncDagnamClient
 from dagnam._core.exceptions import APIError, TrainingJobNotFoundError
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.typing_helpers import RespxMockRouter
 
 pytestmark = pytest.mark.anyio
@@ -27,7 +25,8 @@ pytestmark = pytest.mark.anyio
 async def test_async_initiate_run_artifacts_posts_the_declared_file_set(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.post("/api/v1/training/jobs/j1/artifacts").mock(
+    client.bind_run_token("j1", "run")
+    route = mock.post("/v2/training/jobs/j1/run/artifacts").mock(
         return_value=httpx.Response(200, json={"version_id": "v1", "status": "draft"})
     )
     result = await client.initiate_run_artifacts(
@@ -40,7 +39,10 @@ async def test_async_initiate_run_artifacts_posts_the_declared_file_set(
 async def test_async_initiate_run_artifacts_maps_404_to_job_not_found(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/artifacts").mock(return_value=httpx.Response(404))
+    client.bind_run_token("j1", "run")
+    mock.post("/v2/training/jobs/j1/run/artifacts").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
     with pytest.raises(TrainingJobNotFoundError):
         await client.initiate_run_artifacts("j1", {"files": []})
 
@@ -48,7 +50,8 @@ async def test_async_initiate_run_artifacts_maps_404_to_job_not_found(
 async def test_async_initiate_run_artifacts_surfaces_a_conflict(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/artifacts").mock(
+    client.bind_run_token("j1", "run")
+    mock.post("/v2/training/jobs/j1/run/artifacts").mock(
         return_value=httpx.Response(409, json={"detail": "a concurrent push is in progress"})
     )
     with pytest.raises(APIError, match="concurrent push"):
@@ -58,59 +61,23 @@ async def test_async_initiate_run_artifacts_surfaces_a_conflict(
 # ------------------------------------------------------------------- upload
 
 
-async def test_async_upload_run_artifact_posts_multipart(
-    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
-) -> None:
-    weights = tmp_path / "model.safetensors"
-    weights.write_bytes(b"\x00\x01\x02")
-    route = mock.post("/api/v1/training/jobs/j1/artifacts/a1/upload").mock(
-        return_value=httpx.Response(204)
-    )
-    assert await client.upload_run_artifact("j1", "a1", weights) is True
-    assert b'name="file"' in route.calls[0].request.content
-
-
-async def test_async_upload_run_artifact_returns_false_when_already_committed(
-    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
-) -> None:
-    weights = tmp_path / "model.safetensors"
-    weights.write_bytes(b"\x00")
-    mock.post("/api/v1/training/jobs/j1/artifacts/a1/upload").mock(
-        return_value=httpx.Response(409, json={"detail": "artifact a1 is already verified"})
-    )
-    assert await client.upload_run_artifact("j1", "a1", weights) is False
-
-
-async def test_async_upload_run_artifact_maps_404_to_job_not_found(
-    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
-) -> None:
-    weights = tmp_path / "model.safetensors"
-    weights.write_bytes(b"\x00")
-    mock.post("/api/v1/training/jobs/j1/artifacts/nope/upload").mock(
-        return_value=httpx.Response(404)
-    )
-    with pytest.raises(TrainingJobNotFoundError):
-        await client.upload_run_artifact("j1", "nope", weights)
-
-
-# --------------------------------------------------------- complete/finalize
-
-
-async def test_async_complete_run_artifact_posts_the_digest(
+async def test_async_complete_run_artifact_posts_the_parts(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.post("/api/v1/training/jobs/j1/artifacts/a1/complete").mock(
+    client.bind_run_token("j1", "run")
+    route = mock.post("/v2/training/jobs/j1/run/artifacts/a1/complete").mock(
         return_value=httpx.Response(200, json={"id": "a1", "verification_status": "verified"})
     )
-    result = await client.complete_run_artifact("j1", "a1", {"sha256": "abc", "size_bytes": 3})
+    result = await client.complete_run_artifact("j1", "a1", {"parts": []})
     assert result["verification_status"] == "verified"
-    assert b'"abc"' in route.calls[0].request.content
+    assert b'"parts"' in route.calls[0].request.content
 
 
 async def test_async_finalize_run_artifacts_commits_the_version(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/artifacts:finalize").mock(
+    client.bind_run_token("j1", "run")
+    mock.post("/v2/training/jobs/j1/run/artifacts:finalize").mock(
         return_value=httpx.Response(200, json={"version_id": "v1", "status": "ready"})
     )
     assert (await client.finalize_run_artifacts("j1"))["status"] == "ready"
@@ -119,7 +86,8 @@ async def test_async_finalize_run_artifacts_commits_the_version(
 async def test_async_finalize_run_artifacts_surfaces_an_incomplete_version(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/training/jobs/j1/artifacts:finalize").mock(
+    client.bind_run_token("j1", "run")
+    mock.post("/v2/training/jobs/j1/run/artifacts:finalize").mock(
         return_value=httpx.Response(
             422, json={"detail": "cannot finalize a version with an artifact that is not verified"}
         )

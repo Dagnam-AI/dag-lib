@@ -33,9 +33,7 @@ def _response(status: int, body: str) -> requests.Response:
     return resp
 
 
-@pytest.mark.parametrize(
-    "decode", [common.response_json_value, common.response_json_object, common.response_json_array]
-)
+@pytest.mark.parametrize("decode", [common.response_json_value, common.response_json_object])
 def test_a_deeply_nested_success_body_is_a_malformed_response(
     decode: Callable[[requests.Response], object],
 ) -> None:
@@ -64,7 +62,7 @@ def test_a_deeply_nested_error_body_is_an_unparseable_body(
 
 
 def test_the_words_of_a_teardown_wait_are_capped() -> None:
-    body = f'{{"detail": "{HUGE}", "error": "teardown_in_progress"}}'
+    body = f'{{"detail": "{HUGE}", "code": "teardown_in_progress"}}'
 
     with pytest.raises(TeardownInProgressError) as exc:
         raise_for_audit(_response(409, body))

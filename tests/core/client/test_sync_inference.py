@@ -1,197 +1,133 @@
-"""Wire-level coverage for the sync inference streaming client methods."""
+"""Wire-level coverage for the sync inference client."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import requests as requests_lib
 
 from dagnam._core.client import DagnamClient
 from dagnam._core.client.base import DEFAULT_PREDICT_TIMEOUT, DEFAULT_TIMEOUT
-from dagnam._core.exceptions import (
-    AccountSuspendedError,
-    APIError,
-    AuthError,
-    DeploymentNotFoundError,
-)
+from dagnam._core.exceptions import APIError, DeploymentNotFoundError, DeploymentValidationError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.typing_helpers import RequestsMocker
 
 API = "https://api.test"
+BASE = f"{API}/v2/inference/dep1"
+STREAM = f"{BASE}/predict/stream"
+PROBLEM = {"Content-Type": "application/problem+json"}
 
 
-def test_mint_inference_stream_token_posts_with_bearer_header(
+def test_predict_stream_posts_the_input_in_the_body_with_the_deployment_key(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.post(f"{API}/api/v1/inference/dep1/stream-access-token", json={"token": "stream-t"})
-    assert client.mint_inference_stream_token("dep1") == "stream-t"
+    rmock.post(STREAM, text="event: complete\ndata: {}\n\n")
+    assert client.open_inference_stream("dep1", {"text": "hi"}).status_code == 200
+    sent = rmock.last_request
+    assert sent.json() == {"input": {"text": "hi"}}
+    assert sent.headers["Authorization"] == "Bearer k"
+    assert not sent.qs
+    assert rmock.call_count == 1
+
+
+def test_an_input_over_65536_bytes_is_refused_locally(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    with pytest.raises(DeploymentValidationError, match="65536"):
+        client.open_inference_stream("dep1", {"text": "x" * 65_536})
+    assert rmock.call_count == 0
+
+
+def test_a_missing_deployment_stream_is_typed(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(STREAM, status_code=404, headers={"Content-Type": "application/problem+json"})
+    with pytest.raises(DeploymentNotFoundError):
+        client.open_inference_stream("dep1", {"x": 1})
+
+
+def test_predict_waits_past_the_platforms_hold_by_default_and_uses_the_deployment_key(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.post(f"{BASE}/predict", json={"prediction": {}, "latency_ms": 1.0})
+    client.predict("dep1", {"x": 1})
+    assert DEFAULT_PREDICT_TIMEOUT > 750 + 300  # the cold-start hold, then a batch
+    assert rmock.last_request.timeout == (DEFAULT_TIMEOUT, DEFAULT_PREDICT_TIMEOUT)
     assert rmock.last_request.headers["Authorization"] == "Bearer k"
 
 
-def test_mint_inference_stream_token_401_maps_auth_error(
+def test_predict_is_never_sent_twice(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(f"{BASE}/predict", exc=requests_lib.Timeout("slow"))
+    with pytest.raises(APIError):
+        client.predict("dep1", {"x": 1})
+    assert rmock.call_count == 1
+
+
+@pytest.mark.parametrize("code", ["model_not_ready", "model_warming"])
+def test_model_not_ready_and_model_warming_are_api_errors_with_the_code(
+    client: DagnamClient, rmock: RequestsMocker, code: str
+) -> None:
+    rmock.post(f"{BASE}/predict", status_code=503, headers=PROBLEM, json={"code": code})
+    with pytest.raises(APIError) as exc:
+        client.predict("dep1", {"x": 1})
+    assert exc.value.code == code
+
+
+def test_a_prediction_with_extra_members_is_passed_through(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
-    rmock.post(f"{API}/api/v1/inference/dep1/stream-access-token", status_code=401)
-    with pytest.raises(AuthError):
-        client.mint_inference_stream_token("dep1")
+    body = {"prediction": {"y": 1}, "latency_ms": 1.0, "tokens_per_second": 9}
+    rmock.post(f"{BASE}/predict", json=body)
+    assert client.predict("dep1", {}) == body
 
 
-def test_mint_inference_stream_token_connection_error_wraps_apierror(
-    client: DagnamClient, rmock: RequestsMocker
+def test_batch_health_schema_and_rate(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(f"{BASE}/predict/batch", json={"predictions": [], "latency_ms": 1.0})
+    rmock.get(f"{BASE}/health", json={"status": "running"})
+    rmock.get(f"{BASE}/schema", json={"input_schema": {}})
+    rmock.get(f"{API}/v2/inference/rates/gpu-a", json={"credits_per_hour": 5})
+    assert client.predict_batch("dep1", [{"x": 1}])["predictions"] == []
+    assert client.deployment_health("dep1")["status"] == "running"
+    assert client.schema("dep1") == {"input_schema": {}}
+    assert rmock.last_request.timeout == (DEFAULT_TIMEOUT, DEFAULT_TIMEOUT)
+    assert client.inference_rate("gpu-a")["credits_per_hour"] == 5
+
+
+@pytest.mark.parametrize(
+    ("call", "path"),
+    [
+        (lambda c: c.predict("dep1", {"text": "hi"}), "/predict"),
+        (lambda c: c.predict_batch("dep1", [{"text": "hi"}]), "/predict/batch"),
+        (lambda c: c.open_inference_stream("dep1", {"text": "hi"}), "/predict/stream"),
+    ],
+    ids=["predict", "batch", "stream"],
+)
+def test_a_prediction_follows_no_redirect(
+    client: DagnamClient, rmock: RequestsMocker, call: Callable[[DagnamClient], Any], path: str
 ) -> None:
-    rmock.post(
-        f"{API}/api/v1/inference/dep1/stream-access-token",
-        exc=requests_lib.ConnectionError("down"),
-    )
-    with pytest.raises(APIError) as exc_info:
-        client.mint_inference_stream_token("dep1")
-    assert exc_info.value.status_code == 0
+    rmock.post(f"{BASE}{path}", status_code=307, headers={"Location": f"{API}/elsewhere"}, json={})
+    rmock.post(f"{API}/elsewhere", json={})
+    with pytest.raises(APIError):
+        call(client)
+    assert rmock.call_count == 1
 
 
-def test_mint_inference_stream_token_timeout_wraps_apierror(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(
-        f"{API}/api/v1/inference/dep1/stream-access-token",
-        exc=requests_lib.Timeout("slow"),
-    )
-    with pytest.raises(APIError) as exc_info:
-        client.mint_inference_stream_token("dep1")
-    assert exc_info.value.status_code == 0
+def test_token_rates_are_listed(client: DagnamClient, rmock: RequestsMocker) -> None:
+    page = {"items": [{"model": "m", "tokens_in": 11}], "next_cursor": None}
+    rmock.get(f"{API}/v2/inference/token-rates", json=page)
+    assert client.list_token_rates() == page
 
 
-SESSION_URL = f"{API}/api/v1/inference/dep1/predict/stream/session"
-STREAM_URL = f"{API}/api/v1/inference/dep1/predict/stream/sess-1"
-SESSION = {"session_id": "sess-1", "token": "stream-t", "expires_in": 300}
-
-
-def test_open_inference_stream_posts_the_input_then_streams_the_session(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(SESSION_URL, json=SESSION)
+def test_refused_token_rates_are_typed(client: DagnamClient, rmock: RequestsMocker) -> None:
+    client._sleep = lambda _s: None
     rmock.get(
-        STREAM_URL,
-        text="event: complete\ndata: {}\n\n",
-        headers={"Content-Type": "text/event-stream"},
+        f"{API}/v2/inference/token-rates",
+        status_code=429,
+        headers=PROBLEM,
+        json={"code": "rate_limited", "status": 429, "title": "Too many requests"},
     )
-    resp = client.open_inference_stream("dep1", {"text": "hi"})
-    assert resp.status_code == 200
-    session_req, stream_req = rmock.request_history
-    # The input goes in a header-authenticated POST body, never in a URL.
-    assert session_req.json() == {"input": {"text": "hi"}}
-    assert session_req.headers["Authorization"] == "Bearer k"
-    # The stream URL carries only the session's short-lived token: no input, no API key.
-    assert stream_req.qs == {"token": ["stream-t"]}
-    assert "Authorization" not in stream_req.headers
-    assert stream_req.headers["Accept"] == "text/event-stream"
-
-
-def test_open_inference_stream_session_404_maps_not_found(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(f"{API}/api/v1/inference/missing/predict/stream/session", status_code=404)
-    with pytest.raises(DeploymentNotFoundError):
-        client.open_inference_stream("missing", {"x": 1})
-
-
-def test_open_inference_stream_expired_session_404_maps_not_found(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(SESSION_URL, json=SESSION)
-    rmock.get(STREAM_URL, status_code=404)
-    with pytest.raises(DeploymentNotFoundError):
-        client.open_inference_stream("dep1", {"x": 1})
-
-
-def test_open_inference_stream_connection_error_wraps_apierror(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(SESSION_URL, json=SESSION)
-    rmock.get(STREAM_URL, exc=requests_lib.ConnectionError("down"))
-    with pytest.raises(APIError) as exc_info:
-        client.open_inference_stream("dep1", {"x": 1})
-    assert exc_info.value.status_code == 0
-
-
-def test_open_inference_stream_timeout_wraps_apierror(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(SESSION_URL, json=SESSION)
-    rmock.get(STREAM_URL, exc=requests_lib.Timeout("slow"))
-    with pytest.raises(APIError) as exc_info:
-        client.open_inference_stream("dep1", {"x": 1})
-    assert exc_info.value.status_code == 0
-
-
-# ------------------------------------------- shared account-status 403 mapping
-# These rejections come from server-side middleware, so they can land on any
-# route. The sync client must map them exactly like the async mirror does —
-# see the twin tests in tests/core/aio/test_async_inference.py.
-
-
-def test_predict_suspended_403_raises_account_suspended(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(
-        f"{API}/api/v1/inference/dep1/predict",
-        status_code=403,
-        json={"detail": {"error": "account_suspended", "message": "Account suspended."}},
-    )
-    with pytest.raises(AccountSuspendedError, match=r"Account suspended\."):
-        client.predict("dep1", {"x": 1})
-
-
-def test_predict_blocked_ip_403_raises_auth_error(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(
-        f"{API}/api/v1/inference/dep1/predict",
-        status_code=403,
-        json={"detail": {"error": "blocked_ip", "message": "IP not permitted."}},
-    )
-    with pytest.raises(AuthError, match=r"IP not permitted\."):
-        client.predict("dep1", {"x": 1})
-
-
-# ------------------------------------------------ cold-start timeout defaults
-
-
-def test_predict_waits_the_cold_start_budget_by_default(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(f"{API}/api/v1/inference/dep1/predict", json={"y": 1})
-    client.predict("dep1", {"x": 1})
-    assert DEFAULT_PREDICT_TIMEOUT == 600
-    assert rmock.last_request.timeout == (DEFAULT_TIMEOUT, DEFAULT_PREDICT_TIMEOUT)
-
-
-def test_predict_batch_waits_the_cold_start_budget_by_default(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(f"{API}/api/v1/inference/dep1/predict/batch", json=[])
-    client.predict_batch("dep1", [{"x": 1}])
-    assert rmock.last_request.timeout == (DEFAULT_TIMEOUT, DEFAULT_PREDICT_TIMEOUT)
-
-
-def test_predict_timeout_can_be_lowered(client: DagnamClient, rmock: RequestsMocker) -> None:
-    rmock.post(f"{API}/api/v1/inference/dep1/predict", json={"y": 1})
-    client.predict("dep1", {"x": 1}, timeout=5)
-    assert rmock.last_request.timeout == (5, 5)
-
-
-def test_predict_connect_stays_short_when_the_read_timeout_is_raised(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.post(f"{API}/api/v1/inference/dep1/predict/batch", json=[])
-    client.predict_batch("dep1", [], timeout=900)
-    assert rmock.last_request.timeout == (DEFAULT_TIMEOUT, 900)
-
-
-def test_schema_keeps_the_short_default_timeout(
-    client: DagnamClient, rmock: RequestsMocker
-) -> None:
-    rmock.get(f"{API}/api/v1/inference/dep1/schema", json={})
-    client.schema("dep1")
-    assert rmock.last_request.timeout == DEFAULT_TIMEOUT
+    with pytest.raises(APIError) as refused:
+        client.list_token_rates()
+    assert refused.value.status_code == 429

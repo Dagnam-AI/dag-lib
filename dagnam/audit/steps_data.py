@@ -13,6 +13,9 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
+from dagnam._core.exceptions import ResponseError
+from dagnam._core.pagination import iter_items
+from dagnam.audit.claims import claim_created
 from dagnam.audit.preflight import UPGRADE, installed_contract, version_gap
 from dagnam.audit.steps import (
     StepContext,
@@ -43,13 +46,12 @@ PROCESSING_FAILED = "failed"
 
 
 def resume_key(state: AuditState, ctx: StepContext) -> str | None:
-    """What names an UNPUBLISHED candidate's upload across runs: the directory's nonce and the candidate.
+    """What names a candidate's upload across runs: the directory's nonce and the candidate.
 
     Not the file, the run's flags or the version of this SDK -- nothing a rerun may change.
-    ``None`` for a published audit, whose uploads are tagged with the audit instead (the
-    description then carries no key), and for a state with no nonce.
+    ``None`` for a state with no nonce.
     """
-    if state.audit_id is not None or state.project_nonce is None:
+    if state.project_nonce is None:
         return None
     return f"{state.project_nonce}/{ctx.label}"
 
@@ -70,46 +72,18 @@ def _same_rows(found: JsonObject, path: Path) -> bool:
     return True
 
 
-def _adopt_tagged(state: AuditState, ctx: StepContext, name: str) -> str | None:
-    """The dataset a published audit's lost upload made, if the platform can PROVE it is that one.
-
-    Nothing the listing is asked for is trusted: a platform may ignore the ``audit_id`` filter and
-    list every dataset the caller can see, another account's public ones included. A row is
-    adopted only when it ITSELF says it was made for this audit (``audit_id``), by this audit's
-    owner (``owner_id`` of the audit), under this name, and is the file this run would upload.
-    A platform that returns no ``audit_id`` or ``owner_id`` on its rows never adopts: the rows are
-    uploaded afresh, which costs one duplicate the audit's own delete removes by its tag.
-    """
-    audit_id = str(state.audit_id)
-    owner = ctx.client.get_audit(audit_id).get("owner_id")
-    if not isinstance(owner, str):
-        return None
-    path = regular_path(ctx.workload_dir / "dataset.jsonl")
-    known = {step.dataset_id for step in state.all_steps()}
-    for found in ctx.client.list_datasets(audit_id=audit_id):
-        if (
-            found.get("name") == name
-            and found.get("audit_id") == audit_id
-            and found.get("owner_id") == owner
-            and str(found.get("id")) not in known
-            and _same_rows(found, path)
-        ):
-            return str(found["id"])
-    return None
-
-
 def _project_owner(state: AuditState, ctx: StepContext) -> str | None:
     """The owner of this directory's own project, or ``None`` when it cannot be read.
 
-    An unpublished upload is found by a key in its description, a value any copy of the
-    description carries; the dataset must also belong to the owner of the project this directory
-    made. A platform that names no owner, or a directory with no project, never adopts.
+    An upload is found by a key in its description, a value any copy of the description
+    carries; the dataset must also belong to the owner of the project this directory made. A
+    platform that names no owner, or a directory with no project, never adopts.
     """
     if state.project_id is None:
         return None
     try:
         owner = ctx.client.get_project(state.project_id).get("owner_id")
-    except TypeError:  # a 200 that is not a project: the real client names it by its Python type
+    except (TypeError, ResponseError):  # a 200 that is not a project
         LOG.warning(
             "the platform's answer for project %s was not a project; its earlier upload of %s,"
             " if any, is not reused (these rows are uploaded afresh)",
@@ -123,17 +97,14 @@ def _project_owner(state: AuditState, ctx: StepContext) -> str | None:
 def _adopt(state: AuditState, ctx: StepContext, name: str, key: str | None) -> str | None:
     """The id of the dataset an earlier ask of this upload made, if one is there.
 
-    A multipart upload cannot be replayed by the platform, so a create the process never heard
-    the answer to is looked for instead of repeated. A published audit's is found by what the
-    platform records on it (:func:`_adopt_tagged`); an unpublished one's carries the directory's
-    key in its description, a value only this directory holds, and belongs to the owner of this
-    directory's project. A dataset this state already
+    An upload cannot be replayed by the platform, so a create the process never heard the answer
+    to is looked for instead of repeated: it carries the directory's key in its description, a
+    value only this directory holds, and belongs to the owner of this directory's project.
+    Nothing the listing is asked for is trusted: each row is checked. A dataset this state already
     records (any candidate, retired ones included) is never adopted: a forced rescan's new rows
     must not meet the old candidate's upload. Both are adopted only when the listing's own
     size and sample count say it is the file this run would upload (:func:`_same_rows`).
     """
-    if state.audit_id is not None:
-        return _adopt_tagged(state, ctx, name)
     if key is None:
         return None
     owner = _project_owner(state, ctx)
@@ -141,7 +112,8 @@ def _adopt(state: AuditState, ctx: StepContext, name: str, key: str | None) -> s
         return None
     known = {step.dataset_id for step in state.all_steps()}
     path = regular_path(ctx.workload_dir / "dataset.jsonl")
-    for found in ctx.client.list_datasets(search=key):
+    listed = iter_items(lambda cursor: ctx.client.list_datasets(search=key, cursor=cursor))
+    for found in listed:
         if (
             found.get("name") == name
             and found.get("owner_id") == owner
@@ -162,10 +134,10 @@ def _adopt(state: AuditState, ctx: StepContext, name: str, key: str | None) -> s
 def upload(state: AuditState, ctx: StepContext) -> AuditState:
     """Create the dataset from ``dataset.jsonl``; done once ``dataset_id`` is set.
 
-    A published audit's upload carries the audit's id, so the platform tags the dataset at
-    creation and the audit's own delete finds it whatever any step later says. An upload an
-    earlier run made and lost the answer to (Ctrl+C, a timeout) is adopted rather than made
-    again: a second dataset would hold the customer's rows with no record in ``state.json``.
+    An upload an earlier run made and lost the answer to (Ctrl+C, a timeout) is adopted rather
+    than made again: a second dataset would hold the customer's rows with no record in
+    ``state.json``. The upload takes no audit id, so a published audit claims the dataset right
+    away (:func:`~dagnam.audit.claims.claim_created`).
     """
     step = ctx.step(state)
     if step.dataset_id is not None:
@@ -175,17 +147,17 @@ def upload(state: AuditState, ctx: StepContext) -> AuditState:
     adopted = _adopt(state, ctx, name, key)
     if adopted is not None:
         step.dataset_id = adopted
-        return state
-    tag = "" if key is None else f" [{key}]"
-    created = ctx.client.upload_dataset(
-        file_path=regular_path(ctx.workload_dir / "dataset.jsonl"),
-        name=name,
-        dataset_type=DATASET_TYPE,
-        format=FILE_FORMAT,
-        description=f"workload audit {ctx.label}: derived, redacted rows{tag}",
-        audit_id=state.audit_id,
-    )
-    step.dataset_id = answer_field(created, "id", "the dataset upload")
+    else:
+        tag = "" if key is None else f" [{key}]"
+        created = ctx.client.upload_dataset(
+            file_path=regular_path(ctx.workload_dir / "dataset.jsonl"),
+            name=name,
+            dataset_type=DATASET_TYPE,
+            format=FILE_FORMAT,
+            description=f"workload audit {ctx.label}: derived, redacted rows{tag}",
+        )
+        step.dataset_id = answer_field(created, "id", "the dataset upload")
+    claim_created(ctx.client, state, ctx.audit_dir, ctx.sleep, ctx.notice)
     return state
 
 
@@ -199,7 +171,8 @@ def _newest_version(ctx: StepContext, dataset_id: str) -> JsonObject:
     dataset = ctx.client.get_dataset(dataset_id)
     if dataset.get("analysis_status") == PROCESSING_FAILED:
         return {"status": PROCESSING_FAILED, "analysis_error": dataset.get("analysis_error")}
-    versions = ctx.client.list_dataset_versions(dataset_id)
+    listed = ctx.client.list_dataset_versions(dataset_id).get("items")
+    versions = [v for v in listed if isinstance(v, dict)] if isinstance(listed, list) else []
     if not versions:
         return {"status": "pending"}
     newest = max(versions, key=lambda v: int(str(v.get("version_number") or 0)))
@@ -252,7 +225,7 @@ def split(state: AuditState, ctx: StepContext) -> AuditState:
         required(step.version_id, "version_id"),
         memberships,
     )
-    step.split_task_id = str(task["task_id"])
+    step.split_task_id = answer_field(task, "id", "the split request")
     return state
 
 
@@ -261,11 +234,15 @@ def wait_split(state: AuditState, ctx: StepContext) -> AuditState:
     step = ctx.step(state)
     if step.split_done:
         return state
-    result = wait_task(ctx, required(step.split_task_id, "split_task_id"))
-    if result.get("status") == "rejected":
-        step.error = f"split_rejected: {result.get('reason')}"
+    operation = wait_task(
+        ctx,
+        required(step.dataset_id, "dataset_id"),
+        required(step.split_task_id, "split_task_id"),
+    )
+    if operation.get("status") == "rejected":
+        step.error = f"split_rejected: {operation.get('error_code')}"
         return state
-    new_version = string_field(result, "new_version_id")
+    new_version = string_field(operation, "derived_version_id")
     if new_version is not None:
         step.version_id = new_version
     step.split_done = True
@@ -280,7 +257,7 @@ def pii_scan(state: AuditState, ctx: StepContext) -> AuditState:
     task = ctx.client.scan_pii(
         required(step.dataset_id, "dataset_id"), required(step.version_id, "version_id")
     )
-    step.pii_task_id = str(task["task_id"])
+    step.pii_task_id = answer_field(task, "id", "the PII scan request")
     return state
 
 
@@ -365,7 +342,11 @@ def wait_pii(state: AuditState, ctx: StepContext) -> AuditState:
     step = ctx.step(state)
     if step.pii_agrees is not None:
         return state
-    result = wait_task(ctx, required(step.pii_task_id, "pii_task_id"))
+    operation = wait_task(
+        ctx, required(step.dataset_id, "dataset_id"), required(step.pii_task_id, "pii_task_id")
+    )
+    found_result = operation.get("result")
+    result: JsonObject = found_result if isinstance(found_result, dict) else {}
     counts = result.get("counts_by_code")
     found = (
         {str(code): int(str(n)) for code, n in counts.items()} if isinstance(counts, dict) else {}

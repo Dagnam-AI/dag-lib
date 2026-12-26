@@ -24,7 +24,7 @@ from dagnam._core._resume import (
 )
 from dagnam._core.exceptions import APIError, DagnamError, ProjectNotFoundError
 
-URL = "https://api.test/api/v1/training/foundation-runs"
+URL = "https://api.test/v2/training/foundation-runs"
 BODY = {"project_id": "p1", "dataset_version_id": "ds-1-v2"}
 
 
@@ -145,6 +145,18 @@ def test_an_in_progress_answer_that_never_clears_is_raised_after_the_markers_lif
     with pytest.raises(APIError, match="in progress"):
         resume_create(send, lambda: (False, True), "POST", URL, BODY, sleep=sleeps.append)
     assert sum(sleeps) == IN_PROGRESS_SECONDS
+
+
+def test_a_refusal_after_an_in_progress_wait_may_follow_a_send_that_landed() -> None:
+    answers = [APIError(409, "in progress"), APIError(422, "refused")]
+
+    def send(_key: str) -> str:
+        raise answers.pop(0)
+
+    seen = [(False, True), (False, False)]
+    with pytest.raises(APIError, match="refused") as raised:
+        resume_create(send, lambda: seen.pop(0), "POST", URL, BODY, sleep=lambda _s: None)
+    assert raised.value.after_unanswered
 
 
 def test_any_other_first_hand_failure_is_raised_at_once() -> None:
@@ -283,10 +295,10 @@ def test_an_unavailable_answer_is_a_503_with_the_marker(
 @pytest.mark.parametrize(
     ("headers", "body", "pointer"),
     [
-        ({"Location": "/api/v1/audits/a-1"}, {}, "a-1"),
-        ({"Location": "https://api.test/api/v1/audits/a-1/"}, {"detail": "replayed"}, "a-1"),
+        ({"Location": "/v2/audits/a-1"}, {}, "a-1"),
+        ({"Location": "https://api.test/v2/audits/a-1/"}, {"detail": "replayed"}, "a-1"),
         ({}, {"resource_id": "a-2"}, "a-2"),
-        ({"Location": "/api/v1/audits/a-1"}, {"resource_id": "a-2"}, "a-1"),
+        ({"Location": "/v2/audits/a-1"}, {"resource_id": "a-2"}, "a-1"),
         ({}, {"resource_id": 7}, None),
         ({}, {}, None),
     ],
@@ -305,11 +317,11 @@ def test_a_pointer_only_replay_is_read_back_and_a_full_answer_is_not() -> None:
         return {"id": item_id, "status": "running"}
 
     replayed = {"Idempotency-Replayed": "true"}
-    pointer_only = _Response(200, {}, {**replayed, "Location": "/api/v1/audits/a-1"})
+    pointer_only = _Response(200, {}, {**replayed, "Location": "/v2/audits/a-1"})
     assert created_body(pointer_only, {}, fetch) == {"id": "a-1", "status": "running"}
     full = _Response(200, {"id": "a-1"}, replayed)
     assert created_body(full, {"id": "a-1"}, fetch) == {"id": "a-1"}
-    first_hand = _Response(200, {}, {"Location": "/api/v1/audits/a-9"})
+    first_hand = _Response(200, {}, {"Location": "/v2/audits/a-9"})
     assert created_body(first_hand, {}, fetch) == {}
     assert created_body(_Response(200, {}, replayed), {}, fetch) == {}  # nothing to follow
     assert created_body(

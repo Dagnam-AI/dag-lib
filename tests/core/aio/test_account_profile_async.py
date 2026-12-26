@@ -17,7 +17,7 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_get_public_profile(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get("/api/v1/users/ada/profile").mock(
+    mock.get("/v2/users/ada/profile").mock(
         return_value=httpx.Response(200, json={"display_name": "Ada"})
     )
     result = await client.get_public_profile("ada")
@@ -27,7 +27,7 @@ async def test_get_public_profile(client: AsyncDagnamClient, mock: RespxMockRout
 async def test_get_public_profile_quotes_username(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.get("/api/v1/users/a%2Fb/profile").mock(
+    mock.get("/v2/users/a%2Fb/profile").mock(
         return_value=httpx.Response(200, json={"display_name": "x"})
     )
     result = await client.get_public_profile("a/b")
@@ -37,7 +37,7 @@ async def test_get_public_profile_quotes_username(
 async def test_get_public_profile_404_raises_apierror(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.get("/api/v1/users/ghost/profile").mock(
+    mock.get("/v2/users/ghost/profile").mock(
         return_value=httpx.Response(404, json={"detail": "not found"})
     )
     with pytest.raises(APIError):

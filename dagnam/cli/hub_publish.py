@@ -10,7 +10,7 @@ import sys
 from typing import TYPE_CHECKING, NoReturn
 
 from dagnam._types import ensure_json_object
-from dagnam.cli.common import load_json_arg, print_json, print_next_step
+from dagnam.cli.common import load_json_arg, note_class_names, print_json, print_next_step
 from dagnam.cli.errors import render_message
 from dagnam.resources.hub_publish import LICENSES
 
@@ -19,10 +19,9 @@ if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
 
 FILE_KINDS_HELP = (
-    ".safetensors, .onnx, .pt, .pth, .h5, or one of config.json, tokenizer.json, "
-    "tokenizer_config.json, generation_config.json, special_tokens_map.json. PyTorch (.pt, .pth) "
-    "and HDF5 (.h5) weights are converted to .safetensors, and the platform inspects every file "
-    "before it is published. Files above about 500 MB are not supported yet."
+    ".safetensors, .onnx, .gguf, or one of config.json, tokenizer.json, tokenizer_config.json, "
+    "generation_config.json, special_tokens_map.json, NOTICE, LICENSE. Convert other weights with "
+    "dagnam convert-to-safetensors. The platform inspects every file before it is published."
 )
 _FILE_HELP = f"A file (repeat for several): {FILE_KINDS_HELP}"
 
@@ -96,6 +95,7 @@ def cmd_hub_publish(args: argparse.Namespace) -> None:
             on_file_progress=_progress,
         )
     print_json(result)
+    note_class_names(args.visibility)
     model = result.get("model")
     model_id = model.get("id") if isinstance(model, dict) else None
     print_next_step(f"dagnam hub get {model_id or '<model-id>'}")
@@ -158,7 +158,8 @@ def register_hub_publish(hub_sub: SubParsersAction) -> None:
         help=(
             "design, pretrained, finetuned, adapter, quantized, merged or distilled (the last "
             "five are post-trained stages; pre-trained and fine-tuned are accepted). Default: "
-            "design when no --file and no --registry-version is given; required with --file."
+            "design when no --file and no --registry-version is given; required with --file. "
+            "Not accepted with --registry-version."
         ),
     )
     add_design_args(publish)

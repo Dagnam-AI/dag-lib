@@ -43,9 +43,9 @@ def test_top_level_help_includes_workflow_examples(run_cli: CliRunner, capsys: S
         (["deployments", "logs", "--help"], "debug, info, warning, error"),
         (["inference", "run", "--help"], "--input-file"),
         (["inference", "batch", "--help"], "--inputs-file"),
-        (["inference", "--help"], "run, batch and schema need the deployment's own key"),
+        (["inference", "--help"], "run, batch, schema and stream need the deployment's own key"),
         (["training", "restore", "--help"], "the same checks as restart"),
-        (["register", "--help"], "API keys need a paid plan"),
+        (["login", "--help"], "Print the URL for manual browser sign-in"),
         (["deployments", "update", "--help"], "Rename a deployment"),
         (
             ["hub", "publish", "--help"],
@@ -54,8 +54,8 @@ def test_top_level_help_includes_workflow_examples(run_cli: CliRunner, capsys: S
         (["hub", "publish", "--help"], "public, private unlisted"),
         (["hub", "publish", "--help"], "publish always prints JSON"),
         (["hub", "update", "--help"], "public, private unlisted"),
-        (["hub", "publish", "--help"], "Files above about 500 MB are not supported yet"),
-        (["hub", "upload-file", "--help"], "Files above about 500 MB are not supported yet"),
+        (["hub", "publish", "--help"], "dagnam convert-to-safetensors"),
+        (["hub", "upload-file", "--help"], "dagnam convert-to-safetensors"),
     ],
 )
 def test_help_documents_supported_values_and_file_inputs(

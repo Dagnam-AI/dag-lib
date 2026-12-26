@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "cases": [
+    {"name": "plain words, punctuation stays on its token", "texts": ["I lost my card, help!", "help"], "vocab": 20000, "length": 8, "ids": [[7030, 11688, 14742, 11137, 8921, 0, 0, 0], [15967, 0, 0, 0, 0, 0, 0, 0]]},
+    {"name": "case and punctuation make different tokens", "texts": ["Card card CARD card? card"], "vocab": 20000, "length": 6, "ids": [[10803, 7119, 2381, 13183, 7119, 0]]},
+    {"name": "runs of spaces, tabs and newlines split once", "texts": ["  a \t b\n\nc\r\nd  "], "vocab": 20000, "length": 6, "ids": [[11135, 14103, 10298, 7675, 0, 0]]},
+    {"name": "unicode spaces split", "texts": ["a\u00a0b\u3000c\u2003d\u0085e\u001cf"], "vocab": 20000, "length": 8, "ids": [[11135, 14103, 10298, 7675, 14008, 10499, 0, 0]]},
+    {"name": "a zero-width space is not a space", "texts": ["a\u200bb a b"], "vocab": 20000, "length": 4, "ids": [[8261, 11135, 14103, 0]]},
+    {"name": "non-ASCII tokens hash their UTF-8 bytes", "texts": ["caf\u00e9 cafe\u0301 \u5361 \ud83d\udcb3"], "vocab": 20000, "length": 4, "ids": [[19718, 5769, 1462, 2569]]},
+    {"name": "empty and blank rows are all padding", "texts": ["", "   "], "vocab": 20000, "length": 4, "ids": [[0, 0, 0, 0], [0, 0, 0, 0]]},
+    {"name": "a long row is cut to the length", "texts": ["one two three four five six"], "vocab": 20000, "length": 4, "ids": [[15487, 1300, 10625, 15225]]},
+    {"name": "a short vocabulary collides and never gives 0", "texts": ["one two three four five six"], "vocab": 5, "length": 6, "ids": [[2, 3, 2, 2, 4, 4]]},
+    {"name": "vocab 2 gives 1 for every token", "texts": ["one two three"], "vocab": 2, "length": 4, "ids": [[1, 1, 1, 0]]}
+  ]
+}

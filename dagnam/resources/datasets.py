@@ -8,7 +8,6 @@ server-side ingestion completes.
 
 from __future__ import annotations
 
-from builtins import list as builtin_list
 from collections.abc import Mapping, Sequence
 from typing import Callable, Optional
 
@@ -17,51 +16,113 @@ from dagnam._core.lro import LongRunningOperation
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject
 
-# ``GET /api/v1/datasets/tasks/{task_id}`` reports the raw task-queue status
-# ("SUCCESS"/"FAILURE"/"REVOKED"/...) under ``status`` and a lower-cased
-# rendering ("completed"/"failed"/"cancelled"/...) under ``state``. Both
-# spellings are accepted so the poll terminates on either shape.
-_SUCCESS_STATES = frozenset({"completed", "ready", "success", "SUCCESS"})
-_FAILURE_STATES = frozenset({"failed", "failure", "FAILURE", "cancelled", "revoked", "REVOKED"})
-# The failure detail is ``error``; ``error_message`` is kept as a fallback.
-_ERROR_KEYS = ("error", "error_message")
 
-
-def _task_lro(client: DagnamClient, initial: JsonObject, name: str) -> LongRunningOperation:
-    """Wrap a 202 ``{"task_id": ...}`` response as an LRO over the task status route."""
-    task_id_value = initial.get("task_id")
-    if not isinstance(task_id_value, str):
-        raise ValueError(f"datasets.{name} response did not include a string task_id")
+def _operation(
+    client: DagnamClient, initial: JsonObject, dataset_id: str | None = None
+) -> LongRunningOperation:
+    identifier = initial.get(
+        "id" if dataset_id is not None else "dataset_id" if "dataset_id" in initial else "id"
+    )
+    if not isinstance(identifier, str) or not identifier:
+        raise ValueError("Expected a dataset or operation id")
+    if dataset_id is None:
+        return LongRunningOperation(
+            poll=lambda: client.get_dataset(identifier),
+            success_states={"completed"},
+            failure_states={"failed", "rejected"},
+            state_key="analysis_status",
+            error_key="analysis_error",
+            name=f"dataset {identifier}",
+            initial=initial,
+        )
     return LongRunningOperation(
-        poll=lambda: client.get_dataset_task_status(task_id_value),
-        success_states=_SUCCESS_STATES,
-        failure_states=_FAILURE_STATES,
-        state_key="status",
-        error_key=_ERROR_KEYS,
-        name=f"datasets.{name}({task_id_value})",
+        poll=lambda: client.get_dataset_operation(dataset_id, identifier),
+        success_states={"succeeded"},
+        failure_states={"failed", "rejected", "cancelled"},
+        error_key="error_code",
+        name=f"operation {identifier}",
         initial=initial,
     )
 
 
 def list(
     *,
-    type: str = "all",
-    search: Optional[str] = None,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> builtin_list[JsonObject]:
-    """List datasets available to the current credential.
+    scope: str = "all",
+    source_type: str | None = None,
+    dataset_type: str | None = None,
+    format: str | None = None,
+    analysis_status: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    order: str | None = None,
+    limit: int | None = None,
+    cursor: str | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """One page of visible datasets, optionally restricted to your own."""
+    return resolve_client(client, api_key, api_url).list_datasets(
+        scope=scope,
+        source_type=source_type,
+        dataset_type=dataset_type,
+        format=format,
+        analysis_status=analysis_status,
+        search=search,
+        sort_by=sort_by,
+        order=order,
+        limit=limit,
+        cursor=cursor,
+    )
 
-    Mirrors the frontend dataset browser: delegates to the client
-    ``list_datasets`` (``GET /api/v1/datasets/browse``). ``type`` filters by
-    dataset kind (image/text/audio/video/tabular/custom/all); ``search`` filters
-    by a name/description substring.
 
-    >>> dagnam.datasets.list(type="tabular")
+def split_by_ratio(
+    dataset_id: str,
+    version_id: str,
+    ratios: Mapping[str, float],
+    *,
+    seed: int | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Create splits from fractions that sum to one."""
+    return resolve_client(client, api_key, api_url).split_by_ratio(
+        dataset_id, version_id, ratios, seed=seed
+    )
+
+
+def list_version_reports(
+    dataset_id: str,
+    version_id: str,
+    *,
+    cursor: str | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Read a page of reports for a dataset version."""
+    return resolve_client(client, api_key, api_url).list_version_reports(
+        dataset_id, version_id, cursor=cursor
+    )
+
+
+def runs(
+    dataset_id: str,
+    *,
+    cursor: str | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """One page of your workspace's training runs that read a dataset, newest first.
+
+    Each item has ``job_id``, ``project_name``, ``status``, ``roles``, ``dataset_version_id``
+    and ``created_at``. An API key needs the training read scope as well as the dataset one.
+
+    >>> dagnam.datasets.runs("ds-1")
     """
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.list_datasets(type=type, search=search)
+    return resolve_client(client, api_key, api_url).list_dataset_runs(dataset_id, cursor=cursor)
 
 
 def list_versions(
@@ -70,27 +131,13 @@ def list_versions(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> builtin_list[JsonObject]:
-    """List a dataset's versions (``GET /api/v1/datasets/{id}/versions``).
+) -> JsonObject:
+    """List a dataset's versions (``GET /v2/datasets/{id}/versions``).
 
     >>> dagnam.datasets.list_versions("ds-1")
     """
     resolved = resolve_client(client, api_key, api_url)
     return resolved.list_dataset_versions(dataset_id)
-
-
-def list_system(
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> builtin_list[JsonObject]:
-    """List the built-in datasets; pass one's ``name`` to ``dagnam.load_dataset``.
-
-    >>> dagnam.datasets.list_system()
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.list_system_datasets()
 
 
 def get(
@@ -101,7 +148,7 @@ def get(
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Fetch one dataset's metadata by id (``GET /api/v1/datasets/{id}/meta``).
+    """Fetch one dataset's metadata by id (``GET /v2/datasets/{id}/meta``).
 
     Mirrors the frontend picker reading a single dataset; delegates to the client
     ``get_dataset_meta``. Pass ``version`` to pin a specific dataset version.
@@ -125,8 +172,8 @@ def upload(
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
-) -> JsonObject:
-    """Upload a local dataset file.
+) -> LongRunningOperation:
+    """Upload a local dataset file and return its analysis operation.
 
     >>> result = dagnam.datasets.upload(
     ...     "data.csv",
@@ -136,7 +183,7 @@ def upload(
     ... )
     """
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.upload_dataset(
+    initial = resolved.upload_dataset(
         file_path=path,
         name=name,
         dataset_type=dataset_type,
@@ -146,6 +193,7 @@ def upload(
         license=license,
         progress_cb=progress_cb,
     )
+    return _operation(resolved, initial)
 
 
 def upload_from_url(
@@ -163,10 +211,10 @@ def upload_from_url(
     """Start a server-side dataset import from a URL and return an LRO.
 
     >>> op = dagnam.datasets.upload_from_url(
-    ...     "https://example.com/data.parquet",
+    ...     "https://example.com/data.csv",
     ...     name="remote-ds",
     ...     dataset_type="tabular",
-    ...     format="parquet",
+    ...     format="csv",
     ... )
     >>> ds = op.wait(timeout=600).result()
     """
@@ -179,7 +227,7 @@ def upload_from_url(
         description=description,
         visibility=visibility,
     )
-    return _task_lro(resolved, initial, "upload_from_url")
+    return _operation(resolved, initial)
 
 
 def create_explicit_splits(
@@ -200,7 +248,7 @@ def create_explicit_splits(
     """
     resolved = resolve_client(client, api_key, api_url)
     initial = resolved.create_explicit_splits(dataset_id, version_id, memberships)
-    return _task_lro(resolved, initial, "create_explicit_splits")
+    return _operation(resolved, initial, dataset_id)
 
 
 def scan_pii(
@@ -222,7 +270,7 @@ def scan_pii(
     """
     resolved = resolve_client(client, api_key, api_url)
     initial = resolved.scan_pii(dataset_id, version_id, policy)
-    return _task_lro(resolved, initial, "scan_pii")
+    return _operation(resolved, initial, dataset_id)
 
 
 def preview_dataset(
@@ -247,6 +295,7 @@ def update_dataset(
     name: Optional[str] = None,
     description: Optional[str] = None,
     visibility: Optional[str] = None,
+    clear_description: bool = False,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
@@ -259,7 +308,11 @@ def update_dataset(
     """
     resolved = resolve_client(client, api_key, api_url)
     return resolved.update_dataset(
-        dataset_id, name=name, description=description, visibility=visibility
+        dataset_id,
+        name=name,
+        description=description,
+        visibility=visibility,
+        clear_description=clear_description,
     )
 
 
@@ -293,12 +346,16 @@ def update_dataset_roles(
 
 
 __all__ = [
+    "create_explicit_splits",
     "delete_dataset",
     "get",
     "list",
-    "list_system",
+    "list_version_reports",
     "list_versions",
     "preview_dataset",
+    "runs",
+    "scan_pii",
+    "split_by_ratio",
     "update_dataset",
     "update_dataset_roles",
     "upload",

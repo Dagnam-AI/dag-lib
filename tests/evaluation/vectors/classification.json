@@ -1,0 +1,50 @@
+{
+  "source": "hand-computed; rewritten by scripts/gen_evaluation_vectors.py from the reference libraries",
+  "inputs": {
+    "multiclass": {
+      "predictions": [
+        [0.7, 0.2, 0.1],
+        [0.6, 0.3, 0.1],
+        [0.3, 0.5, 0.2],
+        [0.2, 0.7, 0.1],
+        [0.1, 0.3, 0.6],
+        [0.2, 0.2, 0.6]
+      ],
+      "references": [0, 0, 0, 1, 1, 2]
+    },
+    "binary": {
+      "predictions": [
+        [0.9, 0.1],
+        [0.6, 0.4],
+        [0.65, 0.35],
+        [0.2, 0.8]
+      ],
+      "references": [0, 0, 1, 1]
+    },
+    "ranked": {
+      "predictions": [
+        [0.5, 0.3, 0.2],
+        [0.2, 0.3, 0.5],
+        [0.6, 0.3, 0.1]
+      ],
+      "references": [1, 0, 2]
+    }
+  },
+  "cases": [
+    {"key": "accuracy@1", "input": "multiclass", "params": {}, "value": 0.6666666666666666},
+    {"key": "balanced-accuracy@1", "input": "multiclass", "params": {}, "value": 0.7222222222222222},
+    {"key": "ece@1", "input": "binary", "params": {"bins": 10}, "value": 0.3375},
+    {"key": "ece@1", "input": "multiclass", "params": {"bins": 10}, "value": 0.21666666666666667},
+    {"key": "log-loss@1", "input": "binary", "params": {}, "value": 0.47228795380917607},
+    {"key": "log-loss@1", "input": "multiclass", "params": {}, "value": 0.6904911240102198},
+    {"key": "macro-f1@1", "input": "multiclass", "params": {}, "value": 0.6555555555555556},
+    {"key": "macro-precision@1", "input": "multiclass", "params": {}, "value": 0.6666666666666666},
+    {"key": "macro-recall@1", "input": "multiclass", "params": {}, "value": 0.7222222222222222},
+    {"key": "mcc@1", "input": "multiclass", "params": {}, "value": 0.5222329678670935},
+    {"key": "micro-f1@1", "input": "multiclass", "params": {}, "value": 0.6666666666666666},
+    {"key": "roc-auc@1", "input": "binary", "params": {}, "value": 0.75},
+    {"key": "roc-auc@1", "input": "multiclass", "params": {}, "value": 0.9041666666666667},
+    {"key": "top-k-accuracy@1", "input": "ranked", "params": {"k": 2}, "value": 0.3333333333333333},
+    {"key": "weighted-f1@1", "input": "multiclass", "params": {}, "value": 0.6777777777777778}
+  ]
+}

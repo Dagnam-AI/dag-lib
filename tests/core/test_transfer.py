@@ -217,21 +217,12 @@ def test_a_redirect_from_storage_is_not_followed(requests_mock) -> None:
     assert [r.hostname for r in requests_mock.request_history] == ["store.test"]
 
 
-def test_a_session_passed_in_is_used_and_left_open(requests_mock) -> None:
+def test_storage_ignores_ambient_auth(requests_mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(requests.sessions, "get_netrc_auth", lambda url: ("user", "password"))
     requests_mock.put("https://store.test/bucket/object", text="")
-    session = requests.Session()
-    session.headers["Authorization"] = "Bearer must-not-leak"
-    try:
-        send(
-            Ticket("u1", _signed(), 0, 0),
-            _Source(b"abc"),
-            api_url=API,
-            request_parts=lambda _n: [],
-            http=session,
-        )
-    finally:
-        session.close()
+    send(Ticket("u1", _signed(), 0, 0), _Source(b"abc"), api_url=API, request_parts=lambda _n: [])
     assert requests_mock.call_count == 1
+    assert "Authorization" not in requests_mock.last_request.headers
 
 
 # parts --------------------------------------------------------------------------
@@ -447,3 +438,33 @@ def test_presigned_repr_redacts_the_url(caplog: pytest.LogCaptureFixture) -> Non
 
 def test_the_constants_say_what_the_plan_says() -> None:
     assert (transfer.PARTS_PER_REQUEST, transfer.PUT_ATTEMPTS) == (10, 3)
+
+
+def test_storage_uses_the_environments_proxy(
+    requests_mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.test:3128")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    requests_mock.put(STORE, status_code=200)
+    send(Ticket("u", _signed(), 0, 0), [b"a"], api_url=API, request_parts=lambda _n: [])
+    assert requests_mock.last_request.proxies["https"] == "http://proxy.test:3128"
+
+
+def test_a_retried_put_reports_each_byte_once(requests_mock) -> None:
+    def read(request: Any, context: Any) -> str:
+        _body(request)
+        context.status_code = 503 if requests_mock.call_count == 1 else 200
+        return ""
+
+    requests_mock.put(STORE, text=read)
+    seen: list[int] = []
+    send(
+        Ticket("u", _signed(), 0, 0),
+        _Source(b"abc", chunk=2),
+        api_url=API,
+        request_parts=lambda _n: [],
+        progress=seen.append,
+        sleep=_no_wait,
+    )
+    assert seen == [2, 1]

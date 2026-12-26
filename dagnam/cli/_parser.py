@@ -25,9 +25,22 @@ if TYPE_CHECKING:
 COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Auth", ("login", "register", "logout", "whoami")),
     ("Data", ("dataset", "cache", "audit")),
-    ("Models", ("projects", "codegen", "hub", "models", "checkpoint", "inference", "deployments")),
-    ("Training", ("training", "stream")),
-    ("Account", ("usage", "profile", "config", "version", "agent")),
+    (
+        "Models",
+        (
+            "projects",
+            "codegen",
+            "hub",
+            "models",
+            "convert-to-safetensors",
+            "checkpoint",
+            "inference",
+            "deployments",
+            "playground",
+        ),
+    ),
+    ("Training", ("training", "stream", "evaluate", "evaluations")),
+    ("Account", ("workspace", "plans", "usage", "profile", "config", "version", "agent")),
 )
 
 ALL_GROUPED_COMMANDS: tuple[str, ...] = tuple(
@@ -35,8 +48,10 @@ ALL_GROUPED_COMMANDS: tuple[str, ...] = tuple(
 )
 
 COMMAND_DESCRIPTIONS: dict[str, str] = {
-    "login": "Authenticate and store an API key.",
-    "register": "Create an account and store an API key.",
+    "login": "Sign in through a browser or use an API key.",
+    "register": "Create an account and verify your email.",
+    "plans": "List public plans.",
+    "workspace": "Inspect workspace membership.",
     "logout": "Remove stored credentials.",
     "whoami": "Show the current authenticated identity.",
     "dataset": "Browse and download datasets.",
@@ -46,11 +61,15 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "codegen": "Generate model code from a project.",
     "hub": "Browse the model hub.",
     "models": "Model registry: push, get, list, download, lineage.",
+    "convert-to-safetensors": "Convert a PyTorch checkpoint to .safetensors.",
     "checkpoint": "List and download training checkpoints.",
     "inference": "Run inference against a deployment.",
     "deployments": "Manage model deployments.",
+    "playground": "Read and delete saved Playground sessions.",
     "training": "Create, inspect, and manage training jobs.",
     "stream": "Stream live training events.",
+    "evaluate": "Score a model on a dataset split.",
+    "evaluations": "Read evaluation runs.",
     "usage": "Show plan, usage, and remaining limits.",
     "profile": "View a user's public profile.",
     "config": "Inspect and update saved configuration.",
@@ -59,8 +78,8 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
 }
 
 EXAMPLES: tuple[str, ...] = (
-    "  dagnam login                         Authenticate with an API key",
-    "  dagnam register                      Create an account and store an API key",
+    "  dagnam login                         Sign in through your browser",
+    "  dagnam register                      Create an account and verify your email",
     "  dagnam dataset list --search mnist   Search available datasets",
     "  dagnam audit scan traces.jsonl --source langfuse   Find replaceable LLM workloads",
     "  dagnam projects create --title X     Create a new project",
@@ -174,10 +193,12 @@ class DagnamArgumentParser(argparse.ArgumentParser):
     automatically, so the suggestion behavior applies at every command level.
     ``add_parser(..., docs_url=...)`` points a command's own ``--help`` footer
     at the docs section that explains it; without one the footer is the docs root.
+    Flags must be written in full: the agent guard matches a paid command by its
+    flags, and a shortened one (``--sc`` for ``--scorer``) would slip past it.
     """
 
     def __init__(self, *args: Any, docs_url: str | None = None, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
+        super().__init__(*args, **{**kwargs, "allow_abbrev": False})
         self.docs_url = docs_url or DOCS_URL
 
     @override
@@ -197,6 +218,21 @@ class DagnamArgumentParser(argparse.ArgumentParser):
         choice = _INVALID_CHOICE.search(message)
         if choice is not None:
             kind = "command" if is_root else "subcommand"
+            named = message[: choice.start()].removeprefix("argument ").removesuffix(": ")
+            # A plain ``choices=`` argument takes a value; only a subparsers action takes a command.
+            value_of = next(
+                (
+                    action.choices
+                    for action in self._actions
+                    if action.choices is not None
+                    and not isinstance(action.choices, dict)
+                    and named in ("/".join(action.option_strings), action.metavar, action.dest)
+                ),
+                None,
+            )
+            if value_of is not None:
+                candidates = [str(value) for value in value_of]
+                return self._suggestion_block(choice.group("bad"), f"{named} value", candidates)
             candidates = self._choice_candidates(choice.group("choices"))
             return self._suggestion_block(choice.group("bad"), kind, candidates)
         unrecognized = _UNRECOGNIZED.search(message)

@@ -16,7 +16,7 @@ import pytest
 from tests.core.client._replays import API, LOST, RUN, RUNS, Replays, mount, new_client
 
 from dagnam._core._resume import RESUME_ATTEMPTS
-from dagnam._core.exceptions import APIError, DeploymentValidationError, QuotaExceededError
+from dagnam._core.exceptions import APIError, QuotaExceededError
 from dagnam._types import JsonObject
 
 if TYPE_CHECKING:
@@ -115,44 +115,20 @@ def test_a_create_refused_every_time_is_still_asked_afresh(runs: Replays) -> Non
     assert len(set(runs.keys)) == RESUME_ATTEMPTS + 1
 
 
-def test_an_audit_and_a_deployment_are_resumed_the_same_way(requests_mock: RequestsMocker) -> None:
-    audits = mount(requests_mock, f"{API}/api/v1/audits", Replays("id"))
-    deployments = mount(requests_mock, f"{API}/api/v1/deployments", Replays("id"))
-    requests_mock.post(
-        f"{API}/api/v1/deployments/made-1/rotate-key", json={"key_prefix": "dk", "api_key": "dk-2"}
-    )
-    audits.outcomes, deployments.outcomes = [LOST], [LOST]
-    for create in (
-        lambda: new_client().create_audit({"project_id": "p1"}),
-        lambda: new_client().create_deployment({"training_job_id": "job-1"}),
-    ):
-        with pytest.raises(KeyboardInterrupt):
-            create()
+def test_an_audit_is_resumed_the_same_way(requests_mock: RequestsMocker) -> None:
+    audits = mount(requests_mock, f"{API}/v2/audits", Replays("id"))
+    audits.outcomes = [LOST]
+    with pytest.raises(KeyboardInterrupt):
+        new_client().create_audit({"project_id": "p1"})
 
     assert new_client().create_audit({"project_id": "p1"})["id"] == "made-1"
-    deployment = new_client().create_deployment({"training_job_id": "job-1"})
-
-    assert len(audits.created) == len(deployments.created) == 1
-    # The replay never carries the one-time key, so the client rotates it into a usable one.
-    assert (deployment["id"], deployment["api_key"]) == ("made-1", "dk-2")
-
-
-def test_a_refused_deployment_is_typed_whether_or_not_it_was_replayed(
-    requests_mock: RequestsMocker,
-) -> None:
-    deployments = Replays("id")
-    requests_mock.post(f"{API}/api/v1/deployments", json=deployments)
-    deployments.outcomes = [422, 422]
-    for _ in range(2):
-        with pytest.raises(DeploymentValidationError):
-            new_client().create_deployment({"training_job_id": "job-1"})
-    assert len(deployments.keys) == 3  # asked, then the replay and a fresh ask
+    assert len(audits.created) == 1
 
 
 def test_a_project_is_never_keyed_by_its_content(requests_mock: RequestsMocker) -> None:
     """Its body is a title: the same for every audit directory of that name, on any machine."""
     projects = Replays("id")
-    requests_mock.post(f"{API}/api/v1/projects", json=projects)
+    requests_mock.post(f"{API}/v2/projects", json=projects)
     body: JsonObject = {"title": "workload-audit-audit", "framework": "pytorch"}
     assert new_client().create_project(body)["id"] == "made-1"
     assert new_client().create_project(body)["id"] == "made-2"
@@ -162,7 +138,7 @@ def test_a_project_with_a_nonce_of_its_own_replays_for_that_nonce_alone(
     requests_mock: RequestsMocker,
 ) -> None:
     """The nonce is what only this caller holds, so the title can be keyed through it."""
-    projects = mount(requests_mock, f"{API}/api/v1/projects", Replays("id"))
+    projects = mount(requests_mock, f"{API}/v2/projects", Replays("id"))
     body: JsonObject = {"title": "workload-audit-audit", "framework": "pytorch"}
     projects.outcomes = [LOST]
     with pytest.raises(KeyboardInterrupt):  # the process died after the platform committed
@@ -181,7 +157,7 @@ def test_a_nonce_changes_nothing_on_a_client_that_does_not_resume(
     requests_mock: RequestsMocker,
 ) -> None:
     projects = Replays("id")
-    requests_mock.post(f"{API}/api/v1/projects", json=projects)
+    requests_mock.post(f"{API}/v2/projects", json=projects)
     body: JsonObject = {"title": "t"}
     new_client(resume=False).create_project(body, resume_nonce="nonce-a")
     new_client(resume=False).create_project(body, resume_nonce="nonce-a")
@@ -190,8 +166,8 @@ def test_a_nonce_changes_nothing_on_a_client_that_does_not_resume(
 
 def test_a_caller_that_names_its_own_key_keeps_it(requests_mock: RequestsMocker) -> None:
     deployments = Replays("id")
-    requests_mock.post(f"{API}/api/v1/deployments/from-model-version", json=deployments)
-    new_client().deploy_model_version("mv-1", idempotency_key="mine")
+    requests_mock.post(f"{API}/v2/deployments/from-model-version", json=deployments)
+    new_client().deploy_model_version("mv-1", name="bot", project_id="p1", idempotency_key="mine")
     assert deployments.keys == ["mine"]
 
 

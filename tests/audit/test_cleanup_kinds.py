@@ -7,8 +7,9 @@ from typing import override
 import pytest
 from tests.audit._cleanup import FakeCleanup, as_cleanup_client
 
-from dagnam._core.exceptions import APIError, DagnamError
+from dagnam._core.exceptions import APIError, DagnamError, DeploymentNotFoundError
 from dagnam._types import JsonObject
+from dagnam.audit import cleanup_kinds
 from dagnam.audit.cleanup_kinds import (
     BY_KIND,
     KINDS,
@@ -114,7 +115,11 @@ def test_a_live_run_is_cancelled_and_a_live_endpoint_paused() -> None:
         "status": STOPPED,
     }
     assert STOPS["deployment"](client, "dep-1")["status"] == STOPPED
-    assert platform.call_log == [("cancel_training_job", "job-1"), ("pause_deployment", "dep-1")]
+    assert platform.call_log == [
+        ("cancel_training_job", "job-1"),
+        ("pause_deployment", "dep-1"),
+        ("get_deployment", "dep-1"),
+    ]
 
 
 class _OddClient(FakeCleanup):
@@ -304,7 +309,8 @@ def test_an_endpoint_the_owner_paused_already_is_already_stopped_not_blocked(
     row = STOPS["deployment"](as_cleanup_client(platform), "d1")
     assert row == {"kind": "deployment", "id": "d1", "status": STOPPED, "code": ALREADY_STOPPED}
 
-    platform.statuses = {"d1": "deploying"}  # one that will not pause and is not paused
+    platform.statuses = {"d1": "deploying"}  # redeploying after it served: left alone
+    platform.served = {"d1"}
     assert STOPS["deployment"](as_cleanup_client(platform), "d1")["status"] == "blocked"
 
     def unreadable(_: str) -> JsonObject:
@@ -312,3 +318,51 @@ def test_an_endpoint_the_owner_paused_already_is_already_stopped_not_blocked(
 
     monkeypatch.setattr(platform, "get_deployment", unreadable)
     assert STOPS["deployment"](as_cleanup_client(platform), "d1")["status"] == "blocked"
+
+
+@pytest.mark.parametrize("status", ["deploying", "not_provisioned"])
+def test_an_endpoint_that_never_served_is_deleted_not_left_billing(status: str) -> None:
+    """The fake refuses the pause, as the server does for anything that is not running."""
+    platform = FakeCleanup(deployment=["d1"])
+    platform.statuses = {"d1": status}
+
+    row = STOPS["deployment"](as_cleanup_client(platform), "d1")
+
+    assert row == {"kind": "deployment", "id": "d1", "status": "deleted"}
+    assert platform.present["deployment"] == set()
+
+
+def test_a_pause_the_platform_only_accepted_is_not_reported_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    platform = FakeCleanup(deployment=["d1"])
+    platform.statuses = {"d1": "running"}
+
+    def accepted_only(deployment_id: str) -> JsonObject:
+        return {"id": deployment_id}
+
+    def no_wait(_client: object, _deployment_id: str) -> str:
+        return "not paused yet"
+
+    monkeypatch.setattr(platform, "pause_deployment", accepted_only)
+    monkeypatch.setattr(cleanup_kinds, "pause_unconfirmed", no_wait)
+
+    row = STOPS["deployment"](as_cleanup_client(platform), "d1")
+
+    assert (row["status"], row["reason"]) == ("blocked", "not paused yet")
+
+
+def test_an_endpoint_deleted_while_it_was_being_paused_is_absent_not_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    platform = FakeCleanup(deployment=["d1"])
+    platform.statuses = {"d1": "running"}
+
+    def deleted(_client: object, deployment_id: str) -> str:
+        raise DeploymentNotFoundError(deployment_id)
+
+    monkeypatch.setattr(cleanup_kinds, "pause_unconfirmed", deleted)
+
+    row = STOPS["deployment"](as_cleanup_client(platform), "d1")
+
+    assert row["status"] == "already_absent"

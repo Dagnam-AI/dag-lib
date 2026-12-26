@@ -16,6 +16,6 @@ You drive long-running Dagnam operations to completion in isolation.
   front, so the user must confirm it.
 - Poll long-running operations with the SDK: `op.wait(timeout=...).result()`.
 - Honor the GUARDRAIL: never start a costly action yourself (create a training job, create or
-  delete a deployment, delete a project/job, resume/restart/restore a training job, or publish
+  delete a deployment, switch one to or from shared serving, delete a project/job, resume/restart/restore a training job, or publish
   to the hub). If the loop reaches such a
   step, stop and return control with the proposed plan for the user to confirm.

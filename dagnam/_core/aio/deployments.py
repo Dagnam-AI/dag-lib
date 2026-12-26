@@ -1,223 +1,202 @@
-"""Async deployments client methods."""
+"""Async deployments client methods (mirror of ``_core/client/deployments.py``)."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import uuid
 
-import httpx
-from httpx_sse import aconnect_sse
-
+from dagnam._core._resume import dropped_body_pointer
 from dagnam._core.aio.base import BaseAsyncDagnamClient
-from dagnam._core.client.base_download import SSE_READ_TIMEOUT, scrub_secret_params
 from dagnam._core.client.common import (
     quote_path_segment,
     raise_for_deployment,
+    raise_for_generic,
     response_json_object,
-    response_json_value,
-    stream_query_params,
 )
-from dagnam._core.exceptions import APIError, ResponseError
-from dagnam._core.sse import (
-    TERMINAL_DEPLOYMENT_EVENTS,
-    SSEEvent,
-    aiter_with_reconnect,
-    parse_raw_event,
+from dagnam._core.client.deployments import (
+    deployment_path,
+    given,
+    key_was_redacted,
+    note_unconfirmed_switch,
+    pool_path,
+    shared_body,
+    unanswered_create,
+    version_body,
 )
-from dagnam._types import (
-    JsonArray,
-    JsonObject,
-    JsonValue,
-    QueryParams,
-    ensure_json_array,
-    ensure_json_object,
-)
+from dagnam._core.exceptions import APIError, DagnamError
+from dagnam._core.exceptions_platform import DeploymentKeyError
+from dagnam._types import JsonObject, JsonValue, QueryParams
 
 
 class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
     """Async Deployments resource methods."""
 
-    async def _deployment_req(
+    async def _deployment_object(
         self,
         method: str,
         path: str,
         *,
-        deployment_id: str | None = None,
+        deployment_id: str = "deployment",
         params: QueryParams | None = None,
         json_body: JsonValue = None,
-        timeout: int | None = None,
         idempotent: bool = False,
         idempotency_key: str | None = None,
-    ) -> JsonValue | str | None:
+        retry: bool = True,
+    ) -> JsonObject:
         resp = await self._request(
             method,
             path,
             params=params,
             json=json_body,
-            timeout=timeout,
-            raise_for=lambda r: raise_for_deployment(r, deployment_id or "deployment"),
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
             idempotent=idempotent,
             idempotency_key=idempotency_key,
+            retry=retry,
         )
-        if not resp.content:
-            return None
-        try:
-            return response_json_value(resp)
-        except ResponseError:
-            return resp.text
+        return response_json_object(resp)
 
     async def list_deployments(
         self,
         *,
-        page: int = 1,
-        limit: int = 20,
         status_filter: str | None = None,
         platform: str | None = None,
         project_id: str | None = None,
         search: str | None = None,
+        sort_by: str | None = None,
+        order: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
     ) -> JsonObject:
-        params: dict[str, str | int] = {"page": page, "limit": limit}
-        if status_filter is not None:
-            params["status"] = status_filter
-        if platform is not None:
-            params["platform"] = platform
-        if project_id is not None:
-            params["project_id"] = project_id
-        if search is not None:
-            params["search"] = search
-        return ensure_json_object(
-            await self._deployment_req("GET", "/api/v1/deployments", params=params)
+        params = given(
+            status=status_filter,
+            platform=platform,
+            project_id=project_id,
+            search=search,
+            sort_by=sort_by,
+            order=order,
+            limit=limit,
+            cursor=cursor,
         )
+        return await self._deployment_object("GET", "/v2/deployments", params=params)
 
     async def get_deployment(self, deployment_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._deployment_req(
-                "GET",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}",
-                deployment_id=deployment_id,
-            )
+        return await self._deployment_object(
+            "GET", deployment_path(deployment_id), deployment_id=deployment_id
         )
 
-    async def _post_created_deployment(
-        self, path: str, body: JsonObject, *, idempotency_key: str | None = None
-    ) -> JsonObject:
-        """POST a create route; restore the one-time key after a replay (see the sync twin)."""
+    async def serving_compute_options(self, payload: JsonObject) -> JsonObject:
         resp = await self._request(
-            "POST",
-            path,
-            json=body,
-            raise_for=lambda r: raise_for_deployment(r, "deployment"),
-            idempotent=True,
-            idempotency_key=idempotency_key,
+            "POST", "/v2/deployments/compute-options", json=payload, raise_for=raise_for_generic
         )
-        created = response_json_object(resp)
-        if resp.headers.get("Idempotency-Replayed") == "true" and created.get("api_key") is None:
-            created.update(await self.rotate_deployment_key(str(created["id"])))
-        return created
-
-    async def create_deployment(self, payload: JsonObject) -> JsonObject:
-        return await self._post_created_deployment("/api/v1/deployments", payload)
+        return response_json_object(resp)
 
     async def deploy_model_version(
         self,
         model_version_id: str,
         *,
-        name: str | None = None,
-        project_id: str | None = None,
+        name: str,
+        project_id: str,
+        warm: bool = False,
+        compute: JsonObject | None = None,
+        rate_id: str | None = None,
+        context_window: int | None = None,
+        kv_cache: str | None = None,
         idempotency_key: str | None = None,
     ) -> JsonObject:
-        """Deploy a registry model version. ``POST /api/v1/deployments/from-model-version``.
-
-        Returns the deployment with its one-time ``api_key``; an
-        ``Idempotency-Key`` is minted when none is given (see the sync twin).
-        """
-        body: JsonObject = {"model_version_id": model_version_id}
-        if name is not None:
-            body["name"] = name
-        if project_id is not None:
-            body["project_id"] = project_id
-        return await self._post_created_deployment(
-            "/api/v1/deployments/from-model-version", body, idempotency_key=idempotency_key
-        )
+        """Deploy a registry model version once (see the sync twin)."""
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            resp = await self._request(
+                "POST",
+                "/v2/deployments/from-model-version",
+                json=version_body(
+                    model_version_id,
+                    name=name,
+                    project_id=project_id,
+                    warm=warm,
+                    compute=compute,
+                    rate_id=rate_id,
+                    context_window=context_window,
+                    kv_cache=kv_cache,
+                ),
+                raise_for=lambda r: raise_for_deployment(r, "deployment"),
+                idempotent=True,
+                idempotency_key=key,
+            )
+        except APIError as exc:
+            raise unanswered_create(exc, key) from exc
+        # A replay that dropped its body points at the deployment it made: read it.
+        try:
+            created = response_json_object(resp)
+            if (pointer := dropped_body_pointer(resp, created)) is not None:
+                created = await self.get_deployment(pointer)
+        except DagnamError as exc:
+            exc.after_unanswered = True  # the replay says it exists: a refused read does not
+            raise
+        if key_was_redacted(created, resp.headers.get("Idempotency-Replayed")):
+            try:
+                created.update(await self.rotate_deployment_key(str(created["id"])))
+            except DagnamError as exc:
+                raise DeploymentKeyError(str(created["id"]), exc) from exc
+        return created
 
     async def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
-        """Replace the deployment's key. ``POST /api/v1/deployments/{id}/rotate-key``."""
-        return ensure_json_object(
-            await self._deployment_req(
-                "POST",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/rotate-key",
-                deployment_id=deployment_id,
-            )
+        return await self._deployment_object(
+            "POST", deployment_path(deployment_id, "/rotate-key"), deployment_id=deployment_id
         )
 
-    async def validate_deployment(self, payload: JsonObject) -> JsonObject:
-        """Validate a deployment config. ``POST /api/v1/deployments/validate``."""
-        return ensure_json_object(
-            await self._deployment_req("POST", "/api/v1/deployments/validate", json_body=payload)
-        )
-
-    async def list_deployment_platforms(self) -> JsonArray:
-        """List serving platforms. ``GET /api/v1/deployments-platforms`` (hyphenated sibling)."""
-        return ensure_json_array(await self._deployment_req("GET", "/api/v1/deployments-platforms"))
+    async def list_deployment_platforms(self) -> JsonObject:
+        return await self._deployment_object("GET", "/v2/deployment-platforms")
 
     async def update_deployment(self, deployment_id: str, payload: JsonObject) -> JsonObject:
-        return ensure_json_object(
-            await self._deployment_req(
-                "PUT",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}",
-                deployment_id=deployment_id,
-                json_body=payload,
-            )
+        return await self._deployment_object(
+            "PATCH",
+            deployment_path(deployment_id),
+            deployment_id=deployment_id,
+            json_body=payload,
         )
 
-    async def delete_deployment(self, deployment_id: str) -> JsonObject | None:
-        value = await self._deployment_req(
+    async def delete_deployment(self, deployment_id: str) -> JsonObject:
+        """Sent once: a second send would report "not found" for a delete that worked."""
+        return await self._deployment_object(
             "DELETE",
-            f"/api/v1/deployments/{quote_path_segment(deployment_id)}",
+            deployment_path(deployment_id),
             deployment_id=deployment_id,
+            retry=False,
         )
-        if value is None:
-            return None
-        return ensure_json_object(value)
 
     async def set_deployment_warm(self, deployment_id: str, warm: bool) -> JsonObject:
-        """Pin or release a warm container. ``PATCH /api/v1/deployments/{id}/capacity``."""
-        return ensure_json_object(
-            await self._deployment_req(
-                "PATCH",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/capacity",
-                deployment_id=deployment_id,
-                json_body={"warm": warm},
-            )
+        return await self._deployment_object(
+            "PATCH",
+            deployment_path(deployment_id, "/capacity"),
+            deployment_id=deployment_id,
+            json_body={"warm": warm},
         )
 
     async def pause_deployment(self, deployment_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._deployment_req(
-                "POST",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/pause",
-                deployment_id=deployment_id,
-            )
+        return await self._deployment_object(
+            "POST", deployment_path(deployment_id, "/pause"), deployment_id=deployment_id
         )
 
     async def resume_deployment(self, deployment_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._deployment_req(
-                "POST",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/resume",
-                deployment_id=deployment_id,
-            )
+        return await self._deployment_object(
+            "POST", deployment_path(deployment_id, "/resume"), deployment_id=deployment_id
+        )
+
+    async def get_deployment_operation(self, deployment_id: str, operation_id: str) -> JsonObject:
+        return await self._deployment_object(
+            "GET",
+            deployment_path(deployment_id, f"/operations/{quote_path_segment(operation_id)}"),
+            deployment_id=deployment_id,
         )
 
     async def get_deployment_metrics(
         self, deployment_id: str, time_range: str = "24h"
     ) -> JsonObject:
-        return ensure_json_object(
-            await self._deployment_req(
-                "GET",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/metrics",
-                deployment_id=deployment_id,
-                params={"time_range": time_range},
-            )
+        return await self._deployment_object(
+            "GET",
+            deployment_path(deployment_id, "/metrics"),
+            deployment_id=deployment_id,
+            params={"time_range": time_range},
         )
 
     async def get_deployment_logs(
@@ -226,40 +205,24 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         *,
         level: str | None = None,
         search: str | None = None,
-        start_time: str | None = None,
-        end_time: str | None = None,
-        page: int = 1,
-        limit: int = 100,
+        limit: int | None = None,
+        cursor: str | None = None,
     ) -> JsonObject:
-        params: dict[str, str | int] = {"page": page, "limit": limit}
-        if level is not None:
-            params["level"] = level
-        if search is not None:
-            params["search"] = search
-        if start_time is not None:
-            params["start_time"] = start_time
-        if end_time is not None:
-            params["end_time"] = end_time
-        return ensure_json_object(
-            await self._deployment_req(
-                "GET",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/logs",
-                deployment_id=deployment_id,
-                params=params,
-            )
+        return await self._deployment_object(
+            "GET",
+            deployment_path(deployment_id, "/logs"),
+            deployment_id=deployment_id,
+            params=given(level=level, search=search, limit=limit, cursor=cursor),
         )
 
     async def get_deployment_revisions(
-        self, deployment_id: str, *, page: int = 1, limit: int = 50
-    ) -> JsonArray:
-        """GET /api/v1/deployments/{id}/revisions — revision history, newest first."""
-        return ensure_json_array(
-            await self._deployment_req(
-                "GET",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/revisions",
-                deployment_id=deployment_id,
-                params={"page": page, "limit": limit},
-            )
+        self, deployment_id: str, *, limit: int | None = None, cursor: str | None = None
+    ) -> JsonObject:
+        return await self._deployment_object(
+            "GET",
+            deployment_path(deployment_id, "/revisions"),
+            deployment_id=deployment_id,
+            params=given(limit=limit, cursor=cursor),
         )
 
     async def create_deployment_revision(
@@ -269,88 +232,78 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         *,
         idempotency_key: str | None = None,
     ) -> JsonObject:
-        """POST /api/v1/deployments/{id}/revisions — roll out a new model version.
-
-        An ``Idempotency-Key`` is required by the route and minted when absent.
-        """
-        return ensure_json_object(
-            await self._deployment_req(
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            return await self._deployment_object(
                 "POST",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/revisions",
+                deployment_path(deployment_id, "/revisions"),
                 deployment_id=deployment_id,
                 json_body=payload,
                 idempotent=True,
-                idempotency_key=idempotency_key,
+                idempotency_key=key,
             )
-        )
+        except APIError as exc:
+            raise unanswered_create(exc, key, "revision") from exc
 
     async def get_deployment_health_full(self, deployment_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._deployment_req(
-                "GET",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/health",
-                deployment_id=deployment_id,
-            )
+        return await self._deployment_object(
+            "GET", deployment_path(deployment_id, "/health"), deployment_id=deployment_id
         )
 
-    async def mint_deployment_stream_token(self, deployment_id: str) -> str:
-        """Mint a short-lived stream-access token for one deployment's SSE stream."""
-        body = ensure_json_object(
-            await self._deployment_req(
-                "POST",
-                f"/api/v1/deployments/{quote_path_segment(deployment_id)}/stream-access-token",
-                deployment_id=deployment_id,
-            )
+    async def attach_deployment_pool(self, deployment_id: str) -> JsonObject:
+        return await self._deployment_object(
+            "PUT", deployment_path(deployment_id, "/pool"), deployment_id=deployment_id
         )
-        return str(body["token"])
 
-    async def _open_deployment_stream(
-        self, deployment_id: str, cursor: str | None
-    ) -> AsyncIterator[SSEEvent]:
-        """One connection's worth of deployment events (see the training twin)."""
-        token = await self.mint_deployment_stream_token(deployment_id)
-        dep_path = quote_path_segment(deployment_id)
-        url = f"{self.api_url}/api/v1/deployments/{dep_path}/stream"
-        headers = {"Accept": "text/event-stream"}
-        if cursor:
-            headers["Last-Event-ID"] = cursor
+    async def detach_deployment_pool(self, deployment_id: str) -> None:
+        await self._request(
+            "DELETE",
+            deployment_path(deployment_id, "/pool"),
+            raise_for=lambda r: raise_for_deployment(r, deployment_id),
+        )
+
+    async def set_deployment_shared(
+        self,
+        deployment_id: str,
+        *,
+        accept: str,
+        offer: str,
+        tokens_in: int,
+        tokens_out: int,
+        wake_fee_credits_max: int,
+    ) -> None:
         try:
-            async with aconnect_sse(
-                self._client,
-                "GET",
-                url,
-                params=stream_query_params(token),
-                headers=headers,
-                timeout=httpx.Timeout(self.timeout, read=SSE_READ_TIMEOUT),
-            ) as event_source:
-                response = event_source.response
-                if not 200 <= response.status_code < 300:
-                    await response.aread()
-                    raise_for_deployment(response, deployment_id)
-                async for sse in event_source.aiter_sse():
-                    yield parse_raw_event(sse)
-        except httpx.ConnectError as exc:
-            raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
-        except httpx.ConnectTimeout as exc:
-            raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
+            await self._request(
+                "PUT",
+                deployment_path(deployment_id, "/shared"),
+                json=shared_body(
+                    accept=accept,
+                    offer=offer,
+                    tokens_in=tokens_in,
+                    tokens_out=tokens_out,
+                    wake_fee_credits_max=wake_fee_credits_max,
+                ),
+                raise_for=lambda r: raise_for_deployment(r, deployment_id),
+            )
+        except DagnamError as exc:
+            note_unconfirmed_switch(exc, deployment_id)
+            raise
 
-    def stream_deployment_events(
-        self, deployment_id: str, last_event_id: str | None = None
-    ) -> AsyncIterator[SSEEvent]:
-        """Yield parsed SSE events for a deployment, reconnecting transparently.
+    async def unset_deployment_shared(self, deployment_id: str) -> None:
+        """Sent once, as the sync twin."""
+        try:
+            await self._request(
+                "DELETE",
+                deployment_path(deployment_id, "/shared"),
+                raise_for=lambda r: raise_for_deployment(r, deployment_id),
+                retry=False,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_switch(exc, deployment_id)
+            raise
 
-        Async counterpart to the sync ``open_deployment_stream``. A dropped
-        connection is reconnected with a freshly minted token and the preserved
-        ``Last-Event-ID`` cursor; the stream ends only on a terminal event, or
-        raises ``StreamError`` after repeated failures — so a drop is never
-        mistaken for the deployment finishing.
+    async def list_serving_pools(self) -> JsonObject:
+        return await self._deployment_object("GET", "/v2/serving-pools")
 
-        ``GET /api/v1/deployments/{deployment_id}/stream?token=...``
-        """
-        return aiter_with_reconnect(
-            lambda cursor: self._open_deployment_stream(deployment_id, cursor),
-            terminal_events=TERMINAL_DEPLOYMENT_EVENTS,
-            transient_errors=(httpx.TransportError, ConnectionError, OSError),
-            resource_label=f"deployment stream {deployment_id}",
-            last_event_id=last_event_id,
-        )
+    async def delete_serving_pool(self, pool_id: str) -> None:
+        await self._request("DELETE", pool_path(pool_id), raise_for=raise_for_generic)

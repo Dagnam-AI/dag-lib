@@ -13,464 +13,293 @@ from dagnam._core.exceptions import (
     APIError,
     DeploymentNotFoundError,
     DeploymentStateError,
+    DeploymentValidationError,
 )
+from dagnam._core.exceptions_platform import DeploymentKeyError, PriceChangedError
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
-    from tests.typing_helpers import JsonObject, PytestMonkeyPatch, RespxMockRouter
-
-API = "https://api.test"
+    from tests.typing_helpers import RespxMockRouter
 
 pytestmark = pytest.mark.anyio
 
+BASE = "/v2/deployments"
 
-# ---------------------------------------------------------------- deployments
+
+async def _no_sleep(_delay: float) -> None: ...
 
 
 async def test_async_deployments_full_surface(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.get("/api/v1/deployments").mock(return_value=httpx.Response(200, json={"items": []}))
-    mock.get("/api/v1/deployments/dep1").mock(return_value=httpx.Response(200, json={"id": "dep1"}))
-    mock.post("/api/v1/deployments").mock(return_value=httpx.Response(200, json={}))
-    mock.put("/api/v1/deployments/dep1").mock(return_value=httpx.Response(200, json={}))
-    mock.delete("/api/v1/deployments/dep1").mock(return_value=httpx.Response(204))
-    mock.post("/api/v1/deployments/dep1/pause").mock(return_value=httpx.Response(200, json={}))
-    mock.post("/api/v1/deployments/dep1/resume").mock(return_value=httpx.Response(200, json={}))
-    mock.get("/api/v1/deployments/dep1/metrics").mock(return_value=httpx.Response(200, json={}))
-    mock.get("/api/v1/deployments/dep1/logs").mock(return_value=httpx.Response(200, json={}))
-    mock.get("/api/v1/deployments/dep1/health").mock(return_value=httpx.Response(200, json={}))
+    ok = httpx.Response(200, json={})
+    routes = [
+        mock.get(BASE),
+        mock.get(f"{BASE}/d1"),
+        mock.patch(f"{BASE}/d1"),
+        mock.delete(f"{BASE}/d1"),
+        mock.post(f"{BASE}/d1/rotate-key"),
+        mock.post(f"{BASE}/d1/pause"),
+        mock.post(f"{BASE}/d1/resume"),
+        mock.patch(f"{BASE}/d1/capacity"),
+        mock.get(f"{BASE}/d1/operations/o1"),
+        mock.get(f"{BASE}/d1/metrics"),
+        mock.get(f"{BASE}/d1/logs"),
+        mock.get(f"{BASE}/d1/revisions"),
+        mock.post(f"{BASE}/d1/revisions"),
+        mock.get(f"{BASE}/d1/health"),
+        mock.post(f"{BASE}/compute-options"),
+        mock.get("/v2/deployment-platforms"),
+    ]
+    for route in routes:
+        route.mock(return_value=ok)
 
-    await client.list_deployments(
-        status_filter="active",
-        platform="aws",
-        project_id="p1",
-        search="q",
-    )
-    await client.list_deployments()  # minimal
-    await client.get_deployment("dep1")
-    await client.create_deployment({})
-    await client.update_deployment("dep1", {})
-    await client.delete_deployment("dep1")
-    await client.pause_deployment("dep1")
-    await client.resume_deployment("dep1")
-    await client.get_deployment_metrics("dep1")
-    await client.get_deployment_logs(
-        "dep1",
-        level="ERROR",
-        search="oom",
-        start_time="2025-01-01",
-        end_time="2025-01-02",
-    )
-    await client.get_deployment_health_full("dep1")
+    await client.list_deployments(status_filter="running")
+    await client.get_deployment("d1")
+    await client.update_deployment("d1", {"name": "n"})
+    await client.delete_deployment("d1")
+    await client.rotate_deployment_key("d1")
+    await client.pause_deployment("d1")
+    await client.resume_deployment("d1")
+    await client.set_deployment_warm("d1", False)
+    await client.get_deployment_operation("d1", "o1")
+    await client.get_deployment_metrics("d1")
+    await client.get_deployment_logs("d1", level="error", limit=2)
+    await client.get_deployment_revisions("d1")
+    await client.create_deployment_revision("d1", {"model_version_id": "mv"})
+    await client.get_deployment_health_full("d1")
+    await client.serving_compute_options({"model_version_id": "mv"})
+    await client.list_deployment_platforms()
 
-
-async def test_async_get_deployment_404(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get("/api/v1/deployments/missing").mock(return_value=httpx.Response(404))
-    with pytest.raises(DeploymentNotFoundError):
-        await client.get_deployment("missing")
-
-
-# ---------------------------------------------------------------- deployment SSE stream
-
-_DEP_STREAM_URL = "/api/v1/deployments/dep1/stream"
+    assert all(route.called for route in routes)
 
 
-async def test_async_mint_deployment_stream_token(
+async def test_async_create_rotates_a_replayed_key(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.post("/api/v1/deployments/dep1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "dep-stream-t"})
-    )
-    assert await client.mint_deployment_stream_token("dep1") == "dep-stream-t"
-    assert route.calls[0].request.headers["Authorization"] == "Bearer k"
-
-
-async def test_async_stream_deployment_events(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/deployments/dep1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "stream-t"})
-    )
-    route = mock.get(_DEP_STREAM_URL).mock(
+    create = mock.post(f"{BASE}/from-model-version").mock(
         return_value=httpx.Response(
-            200,
-            text='event: deployment_status\ndata: {"status":"running"}\n\nevent: deployment_ready\ndata: ok\n\n',
-            headers={"Content-Type": "text/event-stream"},
+            202,
+            json={"id": "d1", "api_key": None, "secret_redacted": True},
         )
     )
-    events = [e async for e in client.stream_deployment_events("dep1")]
-    assert [e.event for e in events] == ["deployment_status", "deployment_ready"]
-    assert route.calls[0].request.url.params["token"] == "stream-t"
-    assert "api_key" not in route.calls[0].request.url.params
+    mock.post(f"{BASE}/d1/rotate-key").mock(
+        return_value=httpx.Response(200, json={"api_key": "dk2"})
+    )
+    made = await client.deploy_model_version("mv", name="n", project_id="p")
+    assert made["api_key"] == "dk2"
+    assert json.loads(create.calls[0].request.content)["project_id"] == "p"
+    assert create.calls[0].request.headers["Idempotency-Key"]
 
 
-async def test_async_stream_deployment_reconnects_without_terminal(
+async def test_async_resume_is_never_sent_twice(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    # A stream that ends without a terminal event must reconnect (re-mint token,
-    # forward the cursor), not stop as if the deployment finished.
-    mock.post("/api/v1/deployments/dep1/stream-access-token").mock(
-        side_effect=[
-            httpx.Response(200, json={"token": "tok-1"}),
-            httpx.Response(200, json={"token": "tok-2"}),
-        ]
-    )
-    route = mock.get(_DEP_STREAM_URL).mock(
-        side_effect=[
-            httpx.Response(
-                200,
-                text="event: log\ndata: line\nid: 4\n\n",
-                headers={"Content-Type": "text/event-stream"},
-            ),
-            httpx.Response(
-                200,
-                text="event: deployment_failed\ndata: boom\n\n",
-                headers={"Content-Type": "text/event-stream"},
-            ),
-        ]
-    )
-    events = [e async for e in client.stream_deployment_events("dep1")]
-    assert [e.event for e in events] == ["log", "deployment_failed"]
-    assert len(route.calls) == 2
-    assert route.calls[1].request.headers["Last-Event-ID"] == "4"
-    assert route.calls[1].request.url.params["token"] == "tok-2"
-
-
-async def test_async_stream_deployment_404(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/deployments/missing/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "t"})
-    )
-    mock.get("/api/v1/deployments/missing/stream").mock(return_value=httpx.Response(404))
-    with pytest.raises(DeploymentNotFoundError):
-        _ = [e async for e in client.stream_deployment_events("missing")]
-
-
-async def test_async_stream_deployment_connect_error(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/deployments/dep1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "t"})
-    )
-    mock.get(_DEP_STREAM_URL).mock(side_effect=httpx.ConnectError("down"))
-    with pytest.raises(APIError, match="Connection failed"):
-        _ = [e async for e in client.stream_deployment_events("dep1")]
-
-
-async def test_async_stream_deployment_timeout(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/deployments/dep1/stream-access-token").mock(
-        return_value=httpx.Response(200, json={"token": "t"})
-    )
-    mock.get(_DEP_STREAM_URL).mock(side_effect=httpx.ConnectTimeout("slow"))
-    with pytest.raises(APIError, match="Request timed out"):
-        _ = [e async for e in client.stream_deployment_events("dep1")]
-
-
-async def test_async_deployments_text_response(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/deployments").mock(
-        return_value=httpx.Response(200, text="plain", headers={"Content-Type": "text/plain"})
-    )
-    with pytest.raises(TypeError):
-        await client.list_deployments()
-
-
-async def test_async_get_deployment_logs_minimal(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.get("/api/v1/deployments/dep1/logs").mock(
-        return_value=httpx.Response(200, json={"items": []})
-    )
-    await client.get_deployment_logs("dep1")
-    url = str(route.calls[0].request.url)
-    assert "level" not in url
-    assert "search" not in url
-    assert "start_time" not in url
-    assert "end_time" not in url
-
-
-async def test_async_delete_deployment_returns_object(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.delete("/api/v1/deployments/dep1").mock(
-        return_value=httpx.Response(200, json={"deleted": True})
-    )
-    assert await client.delete_deployment("dep1") == {"deleted": True}
-
-
-# ---------------------------------------------------------------- deployment planning
-
-
-async def test_async_deployment_planning(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.post("/api/v1/deployments/validate").mock(
-        return_value=httpx.Response(200, json={"valid": True, "errors": []})
-    )
-    mock.get("/api/v1/deployments-platforms").mock(
-        return_value=httpx.Response(200, json=[{"platform": "fastapi"}])
-    )
-
-    assert (await client.validate_deployment({"name": "x"}))["valid"] is True
-    platforms = await client.list_deployment_platforms()
-    first = platforms[0]
-    assert isinstance(first, dict)
-    assert first["platform"] == "fastapi"
-
-
-# --------------------------------------------------------------------------- transient retry
-
-
-async def test_async_get_deployment_retries_transient(
-    client: AsyncDagnamClient, mock: RespxMockRouter, monkeypatch: PytestMonkeyPatch
-) -> None:
-    async def _no_sleep(_d: float) -> None: ...
-
-    monkeypatch.setattr(client, "_async_sleep", _no_sleep)
-    monkeypatch.setattr(client, "_rng", lambda: 1.0)
-    mock.get("/api/v1/deployments/d1").mock(
-        side_effect=[
-            httpx.Response(503, json={}),
-            httpx.Response(200, json={"id": "d1"}),
-        ]
-    )
-    dep = await client.get_deployment("d1")
-    assert dep["id"] == "d1"
-
-
-async def test_async_get_deployment_404_not_retried(
-    client: AsyncDagnamClient, mock: RespxMockRouter, monkeypatch: PytestMonkeyPatch
-) -> None:
-    async def _no_sleep(_d: float) -> None: ...
-
-    monkeypatch.setattr(client, "_async_sleep", _no_sleep)
-    route = mock.get("/api/v1/deployments/missing").mock(return_value=httpx.Response(404, json={}))
-    with pytest.raises(DeploymentNotFoundError):
-        await client.get_deployment("missing")
+    route = mock.post(f"{BASE}/d1/resume").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError):
+        await client.resume_deployment("d1")
     assert route.call_count == 1
 
 
-async def test_async_create_deployment_sends_idempotency_key(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.post("/api/v1/deployments").mock(
-        return_value=httpx.Response(201, json={"id": "dep1"})
+async def test_async_get_deployment_404(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    mock.get(f"{BASE}/missing").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
     )
-    await client.create_deployment({"project_id": "p1"})
-    assert route.calls[-1].request.headers.get("Idempotency-Key")
-
-
-async def test_async_create_deployment_retries_transient_with_same_key(
-    client: AsyncDagnamClient, mock: RespxMockRouter, monkeypatch: PytestMonkeyPatch
-) -> None:
-    async def _no_sleep(_d: float) -> None: ...
-
-    monkeypatch.setattr(client, "_async_sleep", _no_sleep)
-    client._rng = lambda: 1.0
-    route = mock.post("/api/v1/deployments").mock(
-        side_effect=[
-            httpx.Response(503, json={}),
-            httpx.Response(201, json={"id": "dep1"}),
-        ]
-    )
-    await client.create_deployment({"project_id": "p1"})
-    assert route.call_count == 2
-    keys = {c.request.headers.get("Idempotency-Key") for c in route.calls}
-    assert len(keys) == 1
-    assert next(iter(keys))
-
-
-async def test_async_create_deployment_revision(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.post("/api/v1/deployments/dep1/revisions").mock(
-        return_value=httpx.Response(201, json={"id": "rev2", "is_active": False})
-    )
-    payload: JsonObject = {"model_version_id": "mv1", "capacity_mode": "serverless"}
-    result = await client.create_deployment_revision("dep1", payload, idempotency_key="key-1")
-    assert result == {"id": "rev2", "is_active": False}
-    request = route.calls[0].request
-    assert json.loads(request.content) == payload
-    assert request.headers["Idempotency-Key"] == "key-1"
-
-
-async def test_async_create_deployment_revision_mints_key_and_maps_404(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    ok = mock.post("/api/v1/deployments/dep1/revisions").mock(
-        return_value=httpx.Response(200, json={"id": "rev2"})
-    )
-    await client.create_deployment_revision("dep1", {"model_version_id": "mv1"})
-    assert ok.calls[0].request.headers["Idempotency-Key"]
-    mock.post("/api/v1/deployments/missing/revisions").mock(return_value=httpx.Response(404))
     with pytest.raises(DeploymentNotFoundError):
-        await client.create_deployment_revision("missing", {"model_version_id": "mv1"})
+        await client.get_deployment("missing")
 
 
-async def test_async_get_deployment_revisions(
+async def test_async_a_rotation_that_fails_names_the_deployment_that_exists(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.get("/api/v1/deployments/dep1/revisions").mock(
-        return_value=httpx.Response(200, json=[{"id": "rev1", "is_active": True}])
-    )
-    result = await client.get_deployment_revisions("dep1")
-    assert result == [{"id": "rev1", "is_active": True}]
-    url = str(route.calls[0].request.url)
-    assert "page=1" in url
-    assert "limit=50" in url
+    replay = {"id": "d1", "api_key": None, "secret_redacted": True}
+    mock.post(f"{BASE}/from-model-version").mock(return_value=httpx.Response(202, json=replay))
+    mock.post(f"{BASE}/d1/rotate-key").mock(return_value=httpx.Response(503, json={}))
+    with pytest.raises(DeploymentKeyError) as exc:
+        await client.deploy_model_version("mv", name="n", project_id="p")
+    assert exc.value.deployment_id == "d1"
 
 
-# --------------------------------------------------------------------------- deploy a model version
-
-
-async def test_async_deploy_model_version_sends_only_the_version_by_default(
+async def test_async_a_create_with_no_answer_names_the_key_that_replays_it(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.post("/api/v1/deployments/from-model-version").mock(
-        return_value=httpx.Response(201, json={"id": "dep1", "api_key": "dep-key"})
-    )
-    result = await client.deploy_model_version("mv1")
-    assert result["api_key"] == "dep-key"
-    request = route.calls[0].request
-    assert json.loads(request.content) == {"model_version_id": "mv1"}
-    assert request.headers["Idempotency-Key"]
+    mock.post(f"{BASE}/from-model-version").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError, match="idempotency key k-1"):
+        await client.deploy_model_version("mv", name="n", project_id="p", idempotency_key="k-1")
 
 
-async def test_async_deploy_model_version_sends_name_project_and_explicit_key(
+async def test_async_a_delete_with_no_answer_is_not_sent_again(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.post("/api/v1/deployments/from-model-version").mock(
-        return_value=httpx.Response(201, json={"id": "dep1"})
-    )
-    await client.deploy_model_version("mv1", name="bot", project_id="p1", idempotency_key="key-7")
-    request = route.calls[0].request
-    assert json.loads(request.content) == {
-        "model_version_id": "mv1",
-        "name": "bot",
-        "project_id": "p1",
-    }
-    assert request.headers["Idempotency-Key"] == "key-7"
-
-
-# --------------------------------------------------------------------------- replayed creates
-
-_ROTATED = {"key_prefix": "sk_new12", "api_key": "fresh-key"}
-
-
-async def test_async_rotate_deployment_key(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/deployments/dep1/rotate-key").mock(
-        return_value=httpx.Response(200, json=_ROTATED)
-    )
-    assert await client.rotate_deployment_key("dep1") == _ROTATED
+    route = mock.delete(f"{BASE}/d1").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError):
+        await client.delete_deployment("d1")
+    assert route.call_count == 1
 
 
 @pytest.mark.parametrize(
-    ("path", "call"),
-    [
-        ("/api/v1/deployments/from-model-version", lambda c: c.deploy_model_version("mv1")),
-        ("/api/v1/deployments", lambda c: c.create_deployment({"name": "x"})),
-    ],
-    ids=["deploy_model_version", "create_deployment"],
+    "first",
+    [httpx.Response(503, json={}), httpx.ConnectError("lost")],
+    ids=["server-error", "no-connection"],
 )
-async def test_async_replayed_create_rotates_to_restore_the_key(
-    client: AsyncDagnamClient,
-    mock: RespxMockRouter,
-    path: str,
-    call: Callable[[AsyncDagnamClient], Awaitable[JsonObject]],
+async def test_async_a_refusal_after_a_send_with_no_answer_keeps_the_key_that_replays_it(
+    client: AsyncDagnamClient, mock: RespxMockRouter, first: httpx.Response | Exception
 ) -> None:
-    mock.post(path).mock(
+    client._async_sleep = _no_sleep
+    create = mock.post(f"{BASE}/from-model-version").mock(
+        side_effect=[first, httpx.Response(422, json={"detail": "refused"})]
+    )
+    with pytest.raises(DeploymentValidationError) as exc:
+        await client.deploy_model_version("mv", name="n", project_id="p", idempotency_key="k-1")
+    assert create.call_count == 2
+    assert exc.value.after_unanswered is True
+
+
+async def test_async_a_throttled_create_that_is_then_refused_made_nothing(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    client._async_sleep = _no_sleep
+    mock.post(f"{BASE}/from-model-version").mock(
+        side_effect=[
+            httpx.Response(429, json={}),
+            httpx.Response(422, json={"detail": "refused"}),
+        ]
+    )
+    with pytest.raises(DeploymentValidationError) as exc:
+        await client.deploy_model_version("mv", name="n", project_id="p")
+    assert exc.value.after_unanswered is False
+
+
+async def test_async_a_replay_without_its_body_is_read_back(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    mock.post(f"{BASE}/from-model-version").mock(
         return_value=httpx.Response(
-            201,
-            json={"id": "dep1", "key_prefix": "sk_old12", "api_key": None},
-            headers={"Idempotency-Replayed": "true"},
+            202, json={"resource_id": "d1"}, headers={"Idempotency-Replayed": "true"}
         )
     )
-    rotate = mock.post("/api/v1/deployments/dep1/rotate-key").mock(
-        return_value=httpx.Response(200, json=_ROTATED)
+    mock.get(f"{BASE}/d1").mock(return_value=httpx.Response(200, json={"id": "d1"}))
+    mock.post(f"{BASE}/d1/rotate-key").mock(
+        return_value=httpx.Response(200, json={"api_key": "dk2"})
     )
-    result = await call(client)
-    assert result == {"id": "dep1", "key_prefix": "sk_new12", "api_key": "fresh-key"}
-    assert len(rotate.calls) == 1
+    made = await client.deploy_model_version("mv", name="n", project_id="p")
+    assert made == {"id": "d1", "api_key": "dk2"}
 
 
-async def test_async_first_create_with_its_key_does_not_rotate(
+async def test_async_a_refused_read_of_a_replayed_create_still_says_it_may_exist(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.post("/api/v1/deployments/from-model-version").mock(
-        return_value=httpx.Response(201, json={"id": "dep1", "api_key": "dep-key"})
+    mock.post(f"{BASE}/from-model-version").mock(
+        return_value=httpx.Response(
+            202, json={"resource_id": "d1"}, headers={"Idempotency-Replayed": "true"}
+        )
     )
-    rotate = mock.post("/api/v1/deployments/dep1/rotate-key").mock(
-        return_value=httpx.Response(200, json=_ROTATED)
+    missing = {"Content-Type": "application/problem+json"}  # a v2 platform's missing object
+    mock.get(f"{BASE}/d1").mock(return_value=httpx.Response(404, json={}, headers=missing))
+    with pytest.raises(DeploymentNotFoundError) as exc:
+        await client.deploy_model_version("mv", name="n", project_id="p")
+    assert exc.value.after_unanswered is True
+
+
+async def test_async_pools_and_kv_cache(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    create = mock.post(f"{BASE}/from-model-version").mock(
+        return_value=httpx.Response(202, json={"id": "d1", "api_key": "dk"})
     )
-    assert (await client.deploy_model_version("mv1"))["api_key"] == "dep-key"
-    assert len(rotate.calls) == 0
+    attach = mock.put(f"{BASE}/d1/pool").mock(return_value=httpx.Response(202, json={"id": "p1"}))
+    detach = mock.delete(f"{BASE}/d1/pool").mock(return_value=httpx.Response(202))
+    listed = mock.get("/v2/serving-pools").mock(
+        return_value=httpx.Response(200, json={"items": [], "next_cursor": None})
+    )
+    deleted = mock.delete("/v2/serving-pools/p1").mock(return_value=httpx.Response(202))
+
+    await client.deploy_model_version("mv", name="n", project_id="p", kv_cache="fp8")
+    assert json.loads(create.calls[0].request.content)["kv_cache"] == "fp8"
+    assert await client.attach_deployment_pool("d1") == {"id": "p1"}
+    await client.detach_deployment_pool("d1")
+    assert (await client.list_serving_pools())["items"] == []
+    await client.delete_serving_pool("p1")
+    assert all(route.called for route in (attach, detach, listed, deleted))
+
+    mock.delete("/v2/serving-pools/p2").mock(return_value=httpx.Response(404))
+    with pytest.raises(APIError):
+        await client.delete_serving_pool("p2")
+
+
+async def test_async_revision_with_no_answer_names_the_key(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    client._async_sleep = _no_sleep
+    mock.post(f"{BASE}/d1/revisions").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError, match="idempotency key k-1"):
+        await client.create_deployment_revision(
+            "d1", {"model_version_id": "mv"}, idempotency_key="k-1"
+        )
+
+
+async def test_async_shared_serving(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    on = mock.put(f"{BASE}/d1/shared").mock(return_value=httpx.Response(202))
+    off = mock.delete(f"{BASE}/d1/shared").mock(return_value=httpx.Response(202))
+
+    await client.set_deployment_shared(
+        "d1",
+        accept="shared-isolation-1",
+        offer="demo-pool",
+        tokens_in=11,
+        tokens_out=22,
+        wake_fee_credits_max=3,
+    )
+    assert json.loads(on.calls[0].request.content) == {
+        "accept": "shared-isolation-1",
+        "offer": "demo-pool",
+        "tokens_in": 11,
+        "tokens_out": 22,
+        "wake_fee_credits_max": 3,
+    }
+    await client.unset_deployment_shared("d1")
+    assert off.called
+
+    missing = httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    mock.delete(f"{BASE}/d2/shared").mock(return_value=missing)
+    with pytest.raises(DeploymentNotFoundError):
+        await client.unset_deployment_shared("d2")
 
 
 @pytest.mark.parametrize(
-    "name",
-    [
-        "collect_deployment_metrics",
-        "estimate_cost",
-        "retry_deployment",
-        "rollback_deployment",
-        "scale_deployment",
-    ],
+    ("code", "raised"),
+    [("price_changed", PriceChangedError), ("serving_pool", DeploymentStateError)],
 )
-async def test_async_removed_client_methods_are_gone(name: str) -> None:
-    assert not hasattr(AsyncDagnamClient, name)
+async def test_async_refusal_after_a_lost_switch_answer_says_it_may_have_been_made(
+    client: AsyncDagnamClient, mock: RespxMockRouter, code: str, raised: type[Exception]
+) -> None:
+    client._async_sleep = _no_sleep
+    refused = httpx.Response(
+        409,
+        headers={"Content-Type": "application/problem+json"},
+        json={"code": code, "detail": "the platform's words", "status": 409},
+    )
+    mock.put(f"{BASE}/d1/shared").mock(side_effect=[httpx.ConnectError("lost"), refused])
+    with pytest.raises(raised) as said:
+        await client.set_deployment_shared(
+            "d1", accept="v", offer="o", tokens_in=1, tokens_out=2, wake_fee_credits_max=3
+        )
+    assert "The switch may have been made." in " ".join(said.value.__notes__)
 
 
-async def test_async_set_deployment_warm_patches_the_capacity_route(
+async def test_async_switch_back_is_sent_once_and_says_it_may_have_been_made(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.patch("/api/v1/deployments/dep1/capacity").mock(
-        return_value=httpx.Response(200, json={"warm": True})
-    )
-    assert await client.set_deployment_warm("dep1", True) == {"warm": True}
-    assert json.loads(route.calls[0].request.content) == {"warm": True}
+    client._async_sleep = _no_sleep
+    route = mock.delete(f"{BASE}/d1/shared").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError) as said:
+        await client.unset_deployment_shared("d1")
+    assert route.call_count == 1
+    assert "The switch may have been made." in " ".join(said.value.__notes__)
 
 
-async def test_async_set_deployment_warm_off_sends_false_and_quotes_the_id(
+async def test_async_refused_switch_back_carries_no_note(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.patch("/api/v1/deployments/a%2Fb/capacity").mock(
-        return_value=httpx.Response(200, json={"warm": False})
-    )
-    await client.set_deployment_warm("a/b", False)
-    assert json.loads(route.calls[0].request.content) == {"warm": False}
-
-
-async def test_async_set_deployment_warm_maps_409_and_404(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.patch("/api/v1/deployments/dep1/capacity").mock(return_value=httpx.Response(409))
-    with pytest.raises(DeploymentStateError):
-        await client.set_deployment_warm("dep1", True)
-    mock.patch("/api/v1/deployments/missing/capacity").mock(return_value=httpx.Response(404))
-    with pytest.raises(DeploymentNotFoundError):
-        await client.set_deployment_warm("missing", True)
-
-
-async def test_async_create_deployment_idempotency_conflict_retries_into_replay(
-    client: AsyncDagnamClient, mock: RespxMockRouter, monkeypatch: PytestMonkeyPatch
-) -> None:
-    async def _no_sleep(_d: float) -> None: ...
-
-    monkeypatch.setattr(client, "_async_sleep", _no_sleep)
-    client._rng = lambda: 1.0
-    route = mock.post("/api/v1/deployments").mock(
-        side_effect=[
-            httpx.Response(
-                409, json={"detail": "A request with this Idempotency-Key is in progress"}
-            ),
-            httpx.Response(201, json={"id": "dep1", "api_key": "dk_1"}),
-        ]
-    )
-    assert (await client.create_deployment({"project_id": "p1"}))["id"] == "dep1"
-    assert route.call_count == 2
+    missing = httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    mock.delete(f"{BASE}/d1/shared").mock(return_value=missing)
+    with pytest.raises(DeploymentNotFoundError) as said:
+        await client.unset_deployment_shared("d1")
+    assert not getattr(said.value, "__notes__", ())

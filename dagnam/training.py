@@ -17,8 +17,10 @@ reporting must not crash a training script.
 from __future__ import annotations
 
 import atexit
+from collections.abc import Callable
 import datetime
 import json
+import multiprocessing
 import os
 import sys
 import threading
@@ -37,7 +39,9 @@ _uploader_thread: threading.Thread | None = None
 _uploader_stop: threading.Event | None = None
 _stream_finalized = False
 _run_failed = False
+_error_summary: str | None = None  # why, as report_error was told
 _finalize_registered = False
+_crashed: Callable[[], bool] = bool  # `bool()` is False until a run is watched
 _warned_keys: set[str] = set()
 
 
@@ -130,8 +134,20 @@ def _close_file() -> None:
     _file = None
 
 
+def _reimporting() -> bool:
+    """True while a multiprocessing child imports the parent's main module again.
+
+    A ``spawn`` or ``forkserver`` child (a DataLoader worker on macOS or Windows) runs the
+    script's module level a second time, and ``multiprocessing.parent_process()`` is not set
+    yet then. ``_inheriting`` is what CPython itself reads to know it is there.
+    """
+    return bool(getattr(multiprocessing.current_process(), "_inheriting", False))
+
+
 def _write_event(event: dict[str, Any]) -> None:
     """Serialize *event* as a JSON line, write it, and flush."""
+    if _reimporting():
+        return
     try:
         if _schema_version is not None and "schema_version" not in event:
             event = {**event, "schema_version": _schema_version}
@@ -224,8 +240,9 @@ def report_error(
 
     The traceback stays in the local metrics file; it is not uploaded.
     """
-    global _run_failed
+    global _run_failed, _error_summary
     _run_failed = True
+    _error_summary = technical_summary[:500]
     event: dict[str, Any] = {
         "type": "error",
         "timestamp": _utcnow_iso(),
@@ -318,21 +335,9 @@ def _online_context() -> bool:
     return True
 
 
-def _sdk_version() -> str:
-    try:
-        from importlib.metadata import PackageNotFoundError, version
-
-        try:
-            return version("dagnam")
-        except PackageNotFoundError:
-            return "0+unknown"
-    except Exception:
-        return "0+unknown"
-
-
 def _start_uploader(project_id: str, framework: str, name: str) -> None:
     """Register a local run (or attach to a platform job) and start its uploader."""
-    global _stream_finalized, _uploader_stop, _uploader_thread, _finalize_registered, _run_offset
+    global _stream_finalized, _uploader_stop, _uploader_thread, _run_offset
 
     auth_mod = __import__("dagnam._core.auth", fromlist=["get_api_key", "get_api_url"])
     client_mod = __import__("dagnam._core.client", fromlist=["DagnamClient"])
@@ -371,12 +376,14 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
 
     def _loop() -> None:
         upload_client = client_class(api_url, token)
+        # An attached job may be a platform run, whose batches name their container.
+        upload_client.bind_run_token(run_id, token, platform=source_kind == "local_attach")
         sink = uploader_mod.HTTPSink(
             upload_client,
             run_id,
             source={
                 "kind": source_kind,
-                "sdk_version": _sdk_version(),
+                "sdk_version": registration_mod.sdk_version(),
                 "schema_version": SCHEMA_VERSION,
             },
             refresh_client=refresh_client,
@@ -407,23 +414,35 @@ def _start_uploader(project_id: str, framework: str, name: str) -> None:
         sys.stdout.write(f"Dagnam: attached to platform job '{run_id}'; streaming metrics live.\n")
     else:
         sys.stdout.write(f"Dagnam: streaming local run '{name}' live to the platform.\n")
-    # Register the at-exit terminal flush only once per process; re-running init()
-    # (e.g. after a previous uploader finished) must not stack duplicate handlers.
-    if not _finalize_registered:
-        atexit.register(_finalize_stream)
-        _finalize_registered = True
+    _register_finalize()
 
 
 def _finalize_stream() -> None:
     """Emit one local terminal event, then stop after the uploader drains."""
     global _stream_finalized
-    if os.environ.get("DAGNAM_INTERNAL") or _uploader_thread is None or _stream_finalized:
+    attached = "DAGNAM_ATTACH_JOB_ID" in os.environ  # writes reported failures only
+    reporting = _uploader_thread is not None or (attached and _run_failed)
+    if os.environ.get("DAGNAM_INTERNAL") or _stream_finalized or not reporting:
         return
     _stream_finalized = True
-    _write_event({"type": "failed" if _run_failed else "complete", "timestamp": _utcnow_iso()})
+    failed = _run_failed or _crashed()
+    event = {"type": "failed" if failed else "complete", "timestamp": _utcnow_iso()}
+    if _error_summary:
+        event["technical_summary"] = _error_summary
+    _write_event(event)
     if _uploader_stop is not None:
         _uploader_stop.set()
-    _uploader_thread.join(timeout=30.0)
+    if _uploader_thread is not None:
+        _uploader_thread.join(timeout=30.0)
+
+
+def _register_finalize() -> None:
+    """Write the run's ending at exit, once per process however often ``init()`` runs."""
+    global _finalize_registered, _crashed
+    if not _finalize_registered:
+        _crashed = __import__("dagnam._core.crash_watch", fromlist=["watch"]).watch()
+        atexit.register(_finalize_stream)
+        _finalize_registered = True
 
 
 def _generated_name() -> str:
@@ -444,8 +463,12 @@ def init(
         raise ValueError("mode must be 'auto' or 'off'")
     _project_id = os.environ.get("DAGNAM_PROJECT_ID") or project_id
     _schema_version = SCHEMA_VERSION
+    if _reimporting():
+        return
     _get_file()
-    if mode == "auto" and _online_context():
+    if mode == "auto" and os.environ.get("DAGNAM_ATTACH_JOB_ID"):
+        _register_finalize()  # `training attach` uploads this file; a run of our own would be a second
+    elif mode == "auto" and _online_context():
         _start_uploader(_project_id, framework, name or _generated_name())
 
 
@@ -453,7 +476,8 @@ def _reset() -> None:  # pyright: ignore[reportUnusedFunction]
     """Reset module state and re-read the metrics path for tests."""
     global _metrics_path, _file, _using_fallback_path, _fallback_warning_emitted
     global _project_id, _schema_version, _uploader_thread, _uploader_stop
-    global _stream_finalized, _run_failed, _run_offset
+    global _stream_finalized, _run_failed, _run_offset, _error_summary
+    _error_summary = None
     _close_file()
     _run_offset = None
     _metrics_path, _using_fallback_path = _resolve_metrics_path()

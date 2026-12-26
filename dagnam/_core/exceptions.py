@@ -10,6 +10,12 @@ from dagnam._types import JsonObject
 class DagnamError(Exception):
     """Base exception for all dagnam errors."""
 
+    audit_id: str | None = None
+    """Set on a failed audit scan upload: the audit that was reserved for it."""
+    after_unanswered: bool = False
+    """An earlier send of the same request had no usable answer (no connection, a server error):
+    whatever this error says, that send may have been carried out."""
+
 
 class AuthError(DagnamError):
     """Authentication failed (401) or the request was refused by an access control (403).
@@ -143,10 +149,9 @@ class TrainingStateError(APIError):
     """A training-job request was refused because of the job's current state (``409``).
 
     ``reason`` is the platform's machine-readable marker when it sent one:
-    ``not_paused`` (resume of a job that is not paused), ``checkpoint_unavailable`` (the paused
-    job's saved checkpoint cannot be read) or ``not_accepting_checkpoints`` (a checkpoint push
-    to a job that is not running). A 409 without a marker, such as a resume while the previous
-    run is still stopping, has ``reason=None``; ``message`` is the platform's own sentence.
+    a ``resume_*`` code (a resume that cannot start), ``checkpoint_gone`` (the saved checkpoint
+    cannot be read) or ``checkpoint_refused`` (a checkpoint push the run does not take). A 409
+    without a marker has ``reason=None``; ``message`` is the platform's own sentence.
     """
 
     def __init__(self, message: str, *, reason: str | None = None) -> None:
@@ -321,8 +326,9 @@ class ModelError(DagnamError):
 class VersionKeptError(ModelError):
     """A version purge the platform refused and answered as a ``kept`` decision (409).
 
-    ``row`` is the receipt row the platform sent in its ``detail`` (``error``, ``message``,
-    ``kind``, ``id``, ``status``, ``code``): the weights are a live endpoint's, not ours to remove.
+    ``row`` is the receipt row of the decision (``kind``, ``id``, ``status``, ``code``,
+    ``message``): a deployment, a training run or the model catalogue uses the weights, so they
+    stay.
     """
 
     def __init__(self, row: Mapping[str, object]):
@@ -462,14 +468,6 @@ class PayloadTooLargeError(QuotaExceededError):
     QuotaExceededError`` handlers still catch it, while callers who care about
     the size-cap case specifically can catch this narrower type.
     """
-
-
-class TaskNotFoundError(DagnamError):
-    """Async task ID not found (404)."""
-
-    def __init__(self, task_id: str):
-        self.task_id = task_id
-        super().__init__(f"Task '{task_id}' not found")
 
 
 class LROTimeoutError(DagnamError):

@@ -152,11 +152,11 @@ def _render_run(audit_dir: Path) -> Any:
     return render
 
 
-def _halt_line(audit_dir: Path, halted: Mapping[str, Any]) -> str:
+def _halt_line(audit_dir: Path, halted: Mapping[str, Any], claim_pending: bool) -> str:
     """Why the run stopped, with its cause; a run that never got its audit says nothing was spent."""
     reason, detail = halted["reason"], halted.get("detail")
     line = f"audit halted: {reason}" + (f": {detail}" if detail else "")
-    if reason == "publish_failed":
+    if reason == "publish_failed" and not claim_pending:
         line += (
             "; nothing was uploaded or spent; once the cause is fixed, run `dagnam audit run` again"
         )
@@ -167,11 +167,11 @@ def cmd_audit_run(args: argparse.Namespace) -> None:
     """List what will be uploaded, confirm, run (or resume) the frontier, write the report."""
     from dagnam.audit.preflight import PlatformTooOldError
     from dagnam.audit.state import (
-        DELETED_STATE,
         AuditBusyError,
         AuditDeletedError,
         load_state,
         lock_audit,
+        refuse_deleted,
     )
     from dagnam.audit.workspace import UnsafeWorkloadsError
 
@@ -181,8 +181,8 @@ def cmd_audit_run(args: argparse.Namespace) -> None:
         # would replace the rows after they were listed, and a second run would
         # pass the same prompt and submit the same work again.
         with lock_audit(audit_dir):
-            if load_state(audit_dir).halted == DELETED_STATE:  # before it lists anything to upload
-                raise AuditDeletedError(f"{audit_dir} is a deleted audit: there is nothing to run")
+            # Before it lists anything to upload.
+            refuse_deleted(load_state(audit_dir).halted, audit_dir, "run")
             state, report = _confirm_and_run(args, audit_dir)
     except (
         AuditBusyError,
@@ -193,7 +193,11 @@ def cmd_audit_run(args: argparse.Namespace) -> None:
     ) as exc:
         fail(args, str(exc))
     if state.halted is not None:
-        fail(args, _halt_line(audit_dir, state.halted), hint=f"dagnam audit status {audit_dir}")
+        fail(
+            args,
+            _halt_line(audit_dir, state.halted, state.claim_pending),
+            hint=f"dagnam audit status {audit_dir}",
+        )
     emit_result(report, output=None, json_stdout=args.json, render_human=_render_run(audit_dir))
     if args.no_wait:
         print_next_step(f"dagnam audit run {audit_dir} --yes")

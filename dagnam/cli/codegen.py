@@ -6,7 +6,7 @@ import argparse
 import sys
 from typing import TYPE_CHECKING
 
-from dagnam.cli.common import add_collection_output_args
+from dagnam.cli.common import add_collection_output_args, error
 from dagnam.cli.presentation import emit_result
 
 if TYPE_CHECKING:
@@ -15,11 +15,13 @@ if TYPE_CHECKING:
 
 def _render_validate(result: object) -> str:
     data = result if isinstance(result, dict) else {}
-    valid = bool(data.get("valid"))
-    status = "valid" if valid else "invalid"
+    status = "valid" if data.get("is_valid") else "invalid"
     errors = data.get("errors")
     if isinstance(errors, list) and errors:
-        joined = "; ".join(str(item) for item in errors)
+        joined = "; ".join(
+            str(item.get("message", item)) if isinstance(item, dict) else str(item)
+            for item in errors
+        )
         return f"Project is {status}: {joined}"
     return f"Project is {status}."
 
@@ -35,9 +37,6 @@ def _render_preview(result: object) -> str:
 
 def _render_generate(result: object) -> str:
     data = result if isinstance(result, dict) else {}
-    task_id = data.get("task_id")
-    if task_id is not None:
-        return f"Generation started (task {task_id})."
     files = data.get("files")
     if isinstance(files, list):
         return f"Generated {len(files)} file(s)."
@@ -51,7 +50,6 @@ def cmd_codegen_generate(args: argparse.Namespace) -> None:
         args.project_id,
         framework=args.framework,
         version_id=args.version_id,
-        async_mode=getattr(args, "async"),
     )
     emit_result(
         result,
@@ -92,15 +90,18 @@ def cmd_codegen_validate(args: argparse.Namespace) -> None:
 def cmd_codegen_download(args: argparse.Namespace) -> None:
     import dagnam
 
-    show_progress = not (getattr(args, "no_progress", False) or not sys.stderr.isatty())
     result = dagnam.codegen.download(
         args.project_id,
         framework=args.framework,
         version_id=args.version_id,
         dest=args.dest,
-        show_progress=show_progress,
     )
-    print(str(result))
+    if not isinstance(result, bytes):
+        print(str(result))
+    elif sys.stdout.isatty():
+        error("Pass --dest, or redirect the ZIP to a file.")
+    else:
+        sys.stdout.buffer.write(result)
 
 
 def register_codegen(subparsers: SubParsersAction) -> None:
@@ -113,9 +114,9 @@ def register_codegen(subparsers: SubParsersAction) -> None:
     codegen_sub = codegen.add_subparsers(dest="codegen_command", required=True)
     codegen_help = {
         "generate": ("Generate code.", "Generate model code for a project."),
-        "preview": ("Preview code.", "Preview generated code without saving."),
+        "preview": ("Preview code.", "Preview generated code."),
         "validate": ("Validate code.", "Validate that a project can generate code."),
-        "download": ("Download code.", "Download generated code to a file."),
+        "download": ("Download code.", "Save generated code to a directory or a ZIP."),
     }
     for command_name, handler in {
         "generate": cmd_codegen_generate,
@@ -131,19 +132,8 @@ def register_codegen(subparsers: SubParsersAction) -> None:
         if command_name == "download":
             command.add_argument(
                 "--dest",
-                help="Write the downloaded ZIP to this path.",
-            )
-            command.add_argument(
-                "--no-progress",
-                action="store_true",
-                help=(
-                    "Disable download progress output. Progress is also hidden "
-                    "when stderr is redirected."
-                ),
+                help="A directory for the files, or the ZIP to write (default: the ZIP on stdout).",
             )
         else:
-            command.add_argument(
-                "--async", action="store_true", help="Run asynchronously and return a job."
-            )
             add_collection_output_args(command)
         command.set_defaults(func=handler)

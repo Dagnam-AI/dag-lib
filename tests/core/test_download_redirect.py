@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
+import hashlib
 from pathlib import Path
 
 import httpx
@@ -16,13 +17,14 @@ from dagnam._core.aio.base import redirect_location, refuse_second_redirect
 from dagnam._core.client import DagnamClient, base_download as download
 from dagnam._core.client.base_download import REDIRECT_STATUSES, is_redirect_response
 from dagnam._core.exceptions import APIError
+from dagnam.resources.checkpoints import download_checkpoint
 
 API = "https://api.test"
 FIRST = "https://store.test/first?X-Sig=ONE"
 SECOND = "https://store.test/second?X-Sig=TWO"
-CHECKPOINT = "/api/v1/training/jobs/j1/checkpoints/c1/download"
-ARTIFACT = "/api/v1/model-versions/v1/artifacts/a1/download"
-HUB_LINKS = "/api/v1/hub/models/m1/download"
+CHECKPOINT = "/v2/training/jobs/j1/checkpoints/c1/download"
+ARTIFACT = "/v2/registry/versions/v1/artifacts/a1/content"
+HUB_LINKS = "/v2/hub/models/m1/files"
 REFUSED = "redirected more than once"
 
 pytestmark = pytest.mark.anyio
@@ -127,8 +129,9 @@ def test_a_second_redirect_is_refused_for_a_model_artifact(
 def test_a_second_redirect_is_refused_for_a_hub_file(
     client: DagnamClient, rmock: rm_module.Mocker, tmp_path: Path
 ) -> None:
-    link = {"files": [{"file_id": "f1", "file_name": "w.bin", "url": FIRST}]}
-    rmock.post(f"{API}{HUB_LINKS}", json=link)
+    link = {"items": [{"id": "f1", "file_name": "w.onnx"}]}
+    rmock.get(f"{API}{HUB_LINKS}", json=link)
+    rmock.get(f"{API}{HUB_LINKS}/f1/content", status_code=302, headers={"Location": FIRST})
     rmock.get(FIRST, status_code=302, headers={"Location": SECOND})
     rmock.get(SECOND, status_code=302, headers={"Location": FIRST})
     with pytest.raises(APIError, match=REFUSED):
@@ -194,8 +197,11 @@ async def test_async_a_second_redirect_is_refused_for_a_model_artifact(
 async def test_async_a_second_redirect_is_refused_for_a_hub_file(
     aclient: AsyncDagnamClient, mock: respx.MockRouter, tmp_path: Path
 ) -> None:
-    link = {"files": [{"file_id": "f1", "file_name": "w.bin", "url": FIRST}]}
-    mock.post(HUB_LINKS).mock(return_value=httpx.Response(200, json=link))
+    link = {"items": [{"id": "f1", "file_name": "w.onnx"}]}
+    mock.get(HUB_LINKS).mock(return_value=httpx.Response(200, json=link))
+    mock.get(HUB_LINKS + "/f1/content").mock(
+        return_value=httpx.Response(302, headers={"Location": FIRST})
+    )
     mock.get(FIRST).mock(return_value=httpx.Response(302, headers={"location": SECOND}))
     mock.get(SECOND).mock(return_value=httpx.Response(302, headers={"location": FIRST}))
     with pytest.raises(APIError, match=REFUSED):
@@ -224,9 +230,9 @@ def test_a_redirect_that_is_not_https_is_refused_before_any_request(
 def test_a_hub_link_redirect_that_is_not_https_is_refused(
     client: DagnamClient, rmock: rm_module.Mocker, tmp_path: Path
 ) -> None:
-    link = {"files": [{"file_id": "f1", "file_name": "w.bin", "url": FIRST}]}
-    rmock.post(f"{API}{HUB_LINKS}", json=link)
-    rmock.get(FIRST, status_code=302, headers={"Location": SIGNED_HTTP})
+    link = {"items": [{"id": "f1", "file_name": "w.onnx"}]}
+    rmock.get(f"{API}{HUB_LINKS}", json=link)
+    rmock.get(f"{API}{HUB_LINKS}/f1/content", status_code=302, headers={"Location": SIGNED_HTTP})
     with pytest.raises(APIError, match="not https"):
         client.download_hub_model_files("m1", tmp_path)
 
@@ -281,3 +287,21 @@ async def test_async_a_checkpoint_redirect_that_is_not_https_is_refused(
     with pytest.raises(APIError, match="not https") as caught:
         await aclient.download_checkpoint("j1", "c1", tmp_path / "c.bin")
     assert "SECRETSIG" not in str(caught.value)
+
+
+def test_checkpoint_download_follows_one_redirect_and_verifies_sha256(
+    client: DagnamClient, rmock: rm_module.Mocker, tmp_path: Path
+) -> None:
+    rmock.get(
+        f"{API}{CHECKPOINT}",
+        status_code=302,
+        headers={
+            "Location": FIRST,
+            "X-Checksum-SHA256": hashlib.sha256(b"weights").hexdigest().upper(),
+        },
+    )
+    rmock.get(FIRST, content=b"weights")
+    assert (
+        download_checkpoint("j1", "c1", client=client, cache_dir=tmp_path).read_bytes()
+        == b"weights"
+    )

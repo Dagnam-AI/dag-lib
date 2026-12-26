@@ -8,7 +8,9 @@ paused, and a dataset a job still references answers 409.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, override
+
+from tests.audit._platform_list import ListsDeployments
 
 from dagnam._core.exceptions import (
     APIError,
@@ -20,6 +22,7 @@ from dagnam._core.exceptions import (
     ModelNotFoundError,
     ProjectNotFoundError,
     TrainingJobNotFoundError,
+    TrainingStateError,
 )
 from dagnam._types import JsonArray, JsonObject
 from dagnam.audit.cleanup_kinds import CleanupClient
@@ -30,7 +33,7 @@ _FAKE_KIND = {"deployment": "deployment", "training_job": "job", "dataset": "dat
 """A receipt row's kind -> the fake's own bucket for it."""
 
 
-class FakeCleanup:
+class FakeCleanup(ListsDeployments):
     """A platform holding ids to delete: each ``get`` raises not-found once its id is gone."""
 
     def __init__(self, **present: list[str]) -> None:
@@ -63,12 +66,12 @@ class FakeCleanup:
         """dataset id -> job id: the live FK, a 409 for as long as that job exists."""
         self.other_projects: dict[str, list[str]] = {}
         """Another project of the owner's -> the dataset ids linked into it."""
-        self.project_pages: dict[int, Any] = {}
-        """Page number -> the listing answered for it (else every project of ``other_projects``)."""
-        self.project_datasets: dict[str, Any] = {}
-        """Project id -> the grouped datasets answered for it (else from ``other_projects``)."""
+        self.deleted_projects: dict[str, list[str]] = {}
+        """A deleted project the owner may restore -> the dataset ids it still links."""
+        self.dataset_projects: dict[str, Any] = {}
+        """Dataset id -> the listing answered for it (else from ``other_projects``)."""
         self.project_reads_fail: Exception | None = None
-        """Raised by every read of the owner's projects (the links cannot be checked)."""
+        """Raised by every read of a dataset's projects (the links cannot be checked)."""
         self.dataset_error: DagnamError | None = None
         """Raised by ``delete_dataset`` whatever else is true (a server failure)."""
         self.undeletable: set[str] = set()
@@ -79,6 +82,8 @@ class FakeCleanup:
         """Job ids that already ended: cancelling one is the platform's 400."""
         self.unpausable: set[str] = set()
         """Deployment ids whose revision never activated: pausing one is a 409."""
+        self.served: set[str] = set()
+        """Deployment ids with an active revision."""
         self.statuses: dict[str, str] = {}
         """id -> the ``status`` a read of a job or an endpoint reports (else: a run that has not
         ended is ``running``; an endpoint is ``paused`` unless it cannot be paused, which a delete of
@@ -145,12 +150,16 @@ class FakeCleanup:
         ]
         return {"results": results}
 
+    def get_audit_receipt(self, audit_id: str) -> JsonObject:
+        """No walk is pending: the cancel and delete above answer their receipt directly."""
+        raise APIError(404, "no receipt yet")
+
     def cancel_training_job(self, job_id: str) -> JsonObject:
         self.call_log.append(("cancel_training_job", job_id))
         if job_id not in self.present["job"]:
             raise TrainingJobNotFoundError(job_id)
         if job_id in self.finished:
-            raise APIError(400, "Cannot cancel job with status completed")
+            raise TrainingStateError("The job has ended.", reason="job_not_cancellable")
         self.running.discard(job_id)
         self.finished.add(job_id)
         return {"id": job_id, "status": "cancelled"}
@@ -159,7 +168,8 @@ class FakeCleanup:
         self.call_log.append(("pause_deployment", deployment_id))
         if deployment_id not in self.present["deployment"]:
             raise DeploymentNotFoundError(deployment_id)
-        if deployment_id in self.unpausable:
+        running = self.statuses.get(deployment_id, "running") == "running"
+        if deployment_id in self.unpausable or not running:
             raise DeploymentStateError("Invalid status transition from not_provisioned to paused")
         self.statuses[deployment_id] = "paused"  # what a read says from now on
         return {"id": deployment_id, "status": "paused"}
@@ -169,6 +179,18 @@ class FakeCleanup:
         found = self._need("deployment", deployment_id, DeploymentNotFoundError)
         default = "running" if deployment_id in self.unpausable else "paused"
         return {**found, "status": self.statuses.get(deployment_id, default)}
+
+    def get_deployment_metrics(self, deployment_id: str, time_range: str = "24h") -> JsonObject:
+        self.call_log.append(("get_deployment_metrics", deployment_id))
+        self._need("deployment", deployment_id, DeploymentNotFoundError)
+        return {"requests_count": 0}
+
+    def get_deployment_revisions(self, deployment_id: str) -> JsonObject:
+        self.call_log.append(("get_deployment_revisions", deployment_id))
+        served = deployment_id in self.served
+        status = "ready" if served else "pending"
+        revision: JsonObject = {"id": "rev-1", "is_active": served, "status": status}
+        return {"items": [revision], "next_cursor": None}
 
     def delete_deployment(self, deployment_id: str) -> JsonObject | None:
         self.call_log.append(("delete_deployment", deployment_id))
@@ -196,6 +218,7 @@ class FakeCleanup:
         self._take("model", version_id, ModelNotFoundError)
         return {"kind": "model_version", "id": version_id, "status": "deleted", "code": "deleted"}
 
+    @override
     def get_training_job(self, job_id: str) -> JsonObject:
         self.call_log.append(("get_training_job", job_id))
         found = self._need("job", job_id, TrainingJobNotFoundError)
@@ -203,19 +226,19 @@ class FakeCleanup:
         return {**found, "status": self.statuses.get(job_id, ended)}
 
     def bulk_delete_training_jobs(self, job_ids: list[str]) -> JsonObject:
-        """The real route answers 200 with a per-id ``errors`` list, never a 404."""
+        """The real route answers 200 with a per-id ``refused`` list, never a 404."""
         self.call_log.append(("bulk_delete_training_jobs", ",".join(job_ids)))
         deleted = 0
-        errors: JsonArray = []
+        refused: JsonArray = []
         for job_id in job_ids:
             if job_id not in self.present["job"]:
-                errors.append({"job_id": job_id, "error": "Not found or not authorized"})
+                refused.append({"id": job_id, "code": "not_found"})
             elif job_id in self.running:
-                errors.append({"job_id": job_id, "error": "Cannot delete job with status running"})
+                refused.append({"id": job_id, "code": "job_not_deletable"})
             else:
                 self._take("job", job_id, TrainingJobNotFoundError)
                 deleted += 1
-        return {"deleted": deleted, "errors": errors}
+        return {"deleted": deleted, "refused": refused}
 
     def get_dataset_meta(self, dataset_id: str, version: str | None = None) -> JsonObject:
         self.call_log.append(("get_dataset_meta", dataset_id))
@@ -235,21 +258,18 @@ class FakeCleanup:
         self.call_log.append(("get_project", project_id))
         return self._need("project", project_id, ProjectNotFoundError)
 
-    def list_projects(self, **filter_params: str | int) -> JsonObject | str | None:
-        self.call_log.append(("list_projects", str(filter_params.get("page"))))
+    def get_dataset_projects(self, dataset_id: str) -> JsonObject:
+        """The projects linking a dataset; like the platform, not found for one it does not hold."""
+        self.call_log.append(("get_dataset_projects", dataset_id))
         if self.project_reads_fail is not None:
             raise self.project_reads_fail
-        if self.project_pages:
-            return self.project_pages[int(filter_params["page"])]
-        items: JsonArray = [{"id": pid} for pid in self.other_projects]
-        return {"items": items, "pages": 1, "total": len(items)}
-
-    def get_project_datasets(self, project_id: str) -> JsonObject:
-        self.call_log.append(("get_project_datasets", project_id))
-        if project_id in self.project_datasets:
-            return self.project_datasets[project_id]
-        linked: JsonArray = [{"id": i} for i in self.other_projects.get(project_id, [])]
-        return {"training": linked, "validation": []}
+        if dataset_id in self.dataset_projects:
+            return self.dataset_projects[dataset_id]
+        if dataset_id not in self.present["dataset"]:
+            raise DatasetNotFoundError(dataset_id)
+        links = {**self.other_projects, **self.deleted_projects}
+        items: JsonArray = [{"project_id": p} for p, ids in links.items() if dataset_id in ids]
+        return {"items": items, "next_cursor": None}
 
     def delete_project(self, project_id: str) -> None:
         self.call_log.append(("delete_project", project_id))

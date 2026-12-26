@@ -1,0 +1,13 @@
+{
+  "source": "hand-computed; rewritten by scripts/gen_evaluation_vectors.py from the reference libraries",
+  "inputs": {
+    "mixed": {"predictions": [2.5, 0.0, 2.0, 8.0], "references": [3.0, -0.5, 2.0, 7.0]}
+  },
+  "cases": [
+    {"key": "mae@1", "input": "mixed", "params": {}, "value": 0.5},
+    {"key": "mape@1", "input": "mixed", "params": {}, "value": 0.3273809523809524},
+    {"key": "mse@1", "input": "mixed", "params": {}, "value": 0.375},
+    {"key": "r2@1", "input": "mixed", "params": {}, "value": 0.9486081370449679},
+    {"key": "rmse@1", "input": "mixed", "params": {}, "value": 0.6123724356957945}
+  ]
+}

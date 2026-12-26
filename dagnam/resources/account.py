@@ -3,7 +3,7 @@
 Read-only views of the caller's plan and consumption:
 
 * :func:`entitlements` - plan, period usage, limit statuses, feature flags
-* :func:`storage_quota` - dataset storage usage vs. allowance
+* :func:`storage_quota` - storage usage vs. allowance
 * :func:`api_key_usage` - per-API-key request counters
 
 Exposed as ``dagnam.account.*`` to match the namespace style used by
@@ -12,60 +12,26 @@ Exposed as ``dagnam.account.*`` to match the namespace style used by
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Optional
 from uuid import UUID
 
 from dagnam._core.auth import get_api_url
 from dagnam._core.client import DagnamClient
-from dagnam._core.client.account import ApiKeyPlanError
-from dagnam._core.exceptions import QuotaExceededError
+from dagnam._core.exceptions import PermissionDeniedError
 from dagnam._core.resolver import resolve_client
-from dagnam._types import JsonObject
-
-# The API-key scopes and name the ``dagnam register`` bootstrap flow mints for
-# a freshly-created account. Defined here (not in the CLI) because they are
-# properties of the SDK's bootstrap contract, not of the terminal UI around it.
-DEFAULT_SDK_SCOPES: tuple[str, ...] = ("read", "write")
-DEFAULT_KEY_NAME = "dagnam-cli"
-_NO_KEYS_ON_PLAN = (
-    "Account created; API keys need a paid plan. Choose one in the web app at "
-    "https://dagnam.ai, create a key under Settings, Security, then run `dagnam login`."
-)
+from dagnam._types import JsonObject, ensure_json_array, ensure_json_object
 
 
-def register(email: str, password: str, *, api_url: Optional[str] = None) -> JsonObject:
-    """Register a new account, bootstrap a session, and mint a fresh API key.
+def register(
+    email: str, password: str, *, age_16_or_older: bool, api_url: str | None = None
+) -> JsonObject:
+    """Register without signing in. Verify the email before login.
 
-    Orchestrates the full terminal-only onboarding flow:
-
-    1. Create the account (``POST /api/v1/auth/register``).
-    2. Log in once to obtain a short-lived session token
-       (:meth:`~dagnam._core.client.account.AccountClientMixin.login_for_bootstrap`),
-       held only in a local variable and never written to disk.
-    3. Use that token as the ``Authorization: Bearer`` credential to mint a
-       long-lived API key (``POST /api/v1/users/me/api-keys``) scoped to
-       :data:`DEFAULT_SDK_SCOPES`.
-
-    Returns the created API key object, which contains the plaintext ``key``
-    exactly once. This function does not persist anything to disk - the
-    caller (the ``dagnam register`` CLI command) is responsible for saving it.
-
-    API keys need a paid plan and a new account starts on Free, so step 3 is
-    usually refused: that raises :class:`~dagnam.QuotaExceededError` saying the
-    account was created and where to get a key.
-
-    >>> key_obj = dagnam.account.register("me@example.com", "correct horse battery staple")
-    >>> key_obj["key"]
+    Pass ``age_16_or_older=True`` only when the person has confirmed they are 16 or older.
     """
-    url = get_api_url(override=api_url)
-    unauth = DagnamClient(url, "")
-    unauth.register(email, password)
-    token = unauth.login_for_bootstrap(email, password)
-    authed = DagnamClient(url, token)
-    try:
-        return authed.create_api_key(name=DEFAULT_KEY_NAME, scopes=DEFAULT_SDK_SCOPES)
-    except ApiKeyPlanError as exc:
-        raise QuotaExceededError(_NO_KEYS_ON_PLAN) from exc
+    client = DagnamClient(get_api_url(override=api_url), "")
+    return client.register(email, password, age_16_or_older=age_16_or_older)
 
 
 def entitlements(
@@ -91,7 +57,7 @@ def storage_quota(
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Return dataset storage usage and remaining allowance."""
+    """Return ``used_bytes`` (everything the storage limit counts) and ``limit_bytes``."""
     resolved = resolve_client(client, api_key, api_url)
     return resolved.get_storage_quota()
 
@@ -120,10 +86,94 @@ def get_public_profile(
     return resolved.get_public_profile(username)
 
 
+def credits(
+    *, client: DagnamClient | None = None, api_key: str | None = None, api_url: str | None = None
+) -> JsonObject:
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.get_credits()
+
+
+def usage(
+    from_: str | None = None,
+    to: str | None = None,
+    meter: str | None = None,
+    *,
+    cursor: str | None = None,
+    limit: int | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """One page of usage records, newest first: ``{items, next_cursor}``."""
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.get_usage(from_, to, meter, cursor=cursor, limit=limit)
+
+
+def credit_history(
+    *,
+    cursor: str | None = None,
+    limit: int | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """One page of credit ledger entries, newest first: ``{items, next_cursor}``."""
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.get_credit_history(cursor=cursor, limit=limit)
+
+
+def workspaces(
+    *, client: DagnamClient | None = None, api_key: str | None = None, api_url: str | None = None
+) -> JsonObject:
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.list_workspaces()
+
+
+def plans(
+    *, client: DagnamClient | None = None, api_key: str | None = None, api_url: str | None = None
+) -> JsonObject:
+    resolved = client or DagnamClient(get_api_url(override=api_url), "")
+    return resolved.list_plans()
+
+
+def _allowed(read: Callable[[], JsonObject]) -> JsonObject:
+    """What ``read`` answers, or nothing when this API key may not ask."""
+    try:
+        return read()
+    except PermissionDeniedError as exc:
+        if exc.reason not in ("api_key_not_allowed", "insufficient_scope"):
+            raise
+        return {}
+
+
+def identity(
+    *, client: DagnamClient | None = None, api_key: str | None = None, api_url: str | None = None
+) -> JsonObject:
+    """Email, plan, workspace and credential kind; None for what cannot be known."""
+    resolved = resolve_client(client, api_key, api_url)
+    email = _allowed(resolved.get_me).get("email")
+    plan = _allowed(resolved.get_entitlements).get("plan")
+    rows = ensure_json_array(_allowed(resolved.list_workspaces).get("items", []))
+    # With more than one workspace, which one the credential acts in is not knowable here.
+    current = ensure_json_object(rows[0]) if len(rows) == 1 else {}
+    return {
+        "email": email,
+        "plan": None if plan is None else ensure_json_object(plan)["display_name"],
+        "workspace": current.get("name"),
+        "credential": "session" if resolved.api_key.startswith("dat_") else "key",
+    }
+
+
 __all__ = [
     "api_key_usage",
+    "credit_history",
+    "credits",
     "entitlements",
     "get_public_profile",
+    "identity",
+    "plans",
     "register",
     "storage_quota",
+    "usage",
+    "workspaces",
 ]

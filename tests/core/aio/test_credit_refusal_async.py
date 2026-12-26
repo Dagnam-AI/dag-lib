@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
-from tests.core.client.test_common_credits import INFERENCE_BODY, TRAINING_BODY
+from tests.core.client.test_common_credits import TRAINING_PROBLEM
 
 from dagnam._core.exceptions import InsufficientCreditsError
 
@@ -17,13 +17,13 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.anyio
 
-RESTART = "/api/v1/training/jobs/j1/restart"
+RESTART = "/v2/training/jobs/j1/restart"
 
 
 async def test_the_async_client_raises_it(
     client: AsyncDagnamClient, mock: respx.MockRouter
 ) -> None:
-    mock.post(RESTART).mock(return_value=httpx.Response(402, json=TRAINING_BODY))
+    mock.post(RESTART).mock(return_value=httpx.Response(402, json=TRAINING_PROBLEM))
     with pytest.raises(InsufficientCreditsError) as caught:
         await client.restart_training_job("j1")
     assert (caught.value.required_credits, caught.value.available_credits) == (120, 30)
@@ -33,7 +33,8 @@ async def test_the_async_client_raises_it(
 async def test_a_refusal_to_a_third_party_carries_no_balance(
     client: AsyncDagnamClient, mock: respx.MockRouter
 ) -> None:
-    mock.post(RESTART).mock(return_value=httpx.Response(402, json=INFERENCE_BODY))
+    body = {key: value for key, value in TRAINING_PROBLEM.items() if key != "balance"}
+    mock.post(RESTART).mock(return_value=httpx.Response(402, json=body))
     with pytest.raises(InsufficientCreditsError) as caught:
         await client.restart_training_job("j1")
     assert caught.value.available_credits is None

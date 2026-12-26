@@ -70,7 +70,7 @@ def test_system_load_system_dataset_text_lm_builds_loader_targets(
         "source_type": "system",
         "num_samples": 8,
         "num_classes": 20,
-        "task_type_hint": "language_modeling",
+        # The keys GET /v2/datasets/{id}/meta serves: it has no task hint.
         "layout": {"text": {"file": "wiki.train.tokens"}},
         "columns": [{"name": "text"}],
         "column_roles": {"text": "text_input"},
@@ -101,22 +101,21 @@ def test_system_load_system_dataset_text_lm_builds_loader_targets(
 def test_text_layout_for_binding_returns_layout_when_no_text_dict() -> None:
     layout: dict[str, object] = {"image": {"dir": "imgs/"}}
 
-    result = _text_layout_for_binding(layout, {}, {})
+    result = _text_layout_for_binding(layout, {})
 
     assert result is layout
 
 
-def test_text_layout_for_binding_returns_layout_when_not_language_modeling() -> None:
+def test_text_layout_for_binding_returns_layout_without_next_token() -> None:
     layout: dict[str, object] = {"text": {"file": "wiki.tokens"}}
 
-    result = _text_layout_for_binding(layout, {"task_type_hint": "classification"}, {})
+    result = _text_layout_for_binding(layout, {})
 
     assert result is layout
 
 
 def test_text_layout_for_binding_sets_sequence_and_vocab_from_params() -> None:
     layout: dict[str, object] = {"text": {"file": "wiki.tokens"}}
-    meta: JsonObject = {"task_type_hint": "language_modeling"}
     binding = {
         "self_supervised": {"kind": "next_token", "where": "loader"},
         "input_transform": {
@@ -125,7 +124,7 @@ def test_text_layout_for_binding_sets_sequence_and_vocab_from_params() -> None:
         },
     }
 
-    result = _text_layout_for_binding(layout, meta, binding)
+    result = _text_layout_for_binding(layout, binding)
     text_spec = cast("dict[str, object]", result["text"])
 
     assert text_spec["self_supervised"] == "next_token"
@@ -135,15 +134,12 @@ def test_text_layout_for_binding_sets_sequence_and_vocab_from_params() -> None:
 
 def test_text_layout_for_binding_omits_non_int_or_absent_params() -> None:
     layout: dict[str, object] = {"text": {"file": "wiki.tokens"}}
-    meta: JsonObject = {"task_type_hint": "language_modeling"}
     # input_transform has no params dict -> the param block is skipped entirely.
     no_params = {
         "self_supervised": {"kind": "next_token", "where": "loader"},
         "input_transform": {"kind": "tokenize"},
     }
-    spec_no_params = cast(
-        "dict[str, object]", _text_layout_for_binding(layout, meta, no_params)["text"]
-    )
+    spec_no_params = cast("dict[str, object]", _text_layout_for_binding(layout, no_params)["text"])
     assert "sequence_length" not in spec_no_params
     assert "vocab_size" not in spec_no_params
 
@@ -155,6 +151,6 @@ def test_text_layout_for_binding_omits_non_int_or_absent_params() -> None:
             "params": {"sequence_length": None, "vocab_size": "x"},
         },
     }
-    spec_bad = cast("dict[str, object]", _text_layout_for_binding(layout, meta, bad_params)["text"])
+    spec_bad = cast("dict[str, object]", _text_layout_for_binding(layout, bad_params)["text"])
     assert "sequence_length" not in spec_bad
     assert "vocab_size" not in spec_bad

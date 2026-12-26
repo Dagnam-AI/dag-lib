@@ -46,6 +46,8 @@ class ColumnStore:
     """A split represented as named equal-length columns."""
 
     columns: dict[str, Column]
+    class_names: tuple[str, ...] = ()
+    """The folders a folder decoder numbered, label ``i`` first; empty when it numbered none."""
 
     def __post_init__(self) -> None:
         lengths = {name: len(column) for name, column in self.columns.items()}

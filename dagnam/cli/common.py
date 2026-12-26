@@ -13,6 +13,8 @@ import sys
 import time
 from typing import TYPE_CHECKING, NoReturn
 
+from dagnam._core.text import sanitize_terminal_text
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -275,6 +277,15 @@ def error(msg: str, *, hint: str | None = None) -> NoReturn:
     sys.exit(1)
 
 
+def read_reply(prompt: str) -> str:
+    """One typed line. A closed or empty stdin (a script, a pipe) answers nothing: ``""``."""
+    try:
+        return input(prompt)
+    except EOFError:
+        print()
+        return ""
+
+
 def confirm_or_abort(prompt: str, *, assume_yes: bool) -> None:
     """Gate a destructive CLI action behind a typed ``yes`` confirmation.
 
@@ -290,7 +301,7 @@ def confirm_or_abort(prompt: str, *, assume_yes: bool) -> None:
     if assume_yes:
         return
     print(prompt)
-    typed = input("Type 'yes' to confirm: ").strip()
+    typed = read_reply("Type 'yes' to confirm: ").strip()
     if typed != "yes":
         error("Aborted: confirmation not received.")
 
@@ -303,7 +314,7 @@ def confirm_destructive(expected: str, *, yes: bool, prompt: str) -> None:
     """
     if yes:
         return
-    reply = input(prompt)
+    reply = read_reply(prompt)
     if reply != expected:
         error("Confirmation did not match; aborting.")
 
@@ -328,7 +339,9 @@ def run_command(args: argparse.Namespace) -> int:
     debug = bool(getattr(args, "debug", False)) or bool(os.environ.get("DAGNAM_DEBUG"))
     try:
         args.func(args)
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as exc:
+        for note in getattr(exc, "__notes__", ()):
+            print(sanitize_terminal_text(note), file=sys.stderr)  # it can name a server id
         return 130
     except BrokenPipeError:
         # Downstream pipe closed (e.g. `dagnam ... | head`): exit quietly, and
@@ -431,6 +444,12 @@ def print_version_banner(
     finally:
         out.write("\x1b[?25h")
     print(f"\ndagnam {resolve_version()}")
+
+
+def note_class_names(visibility: str | None) -> None:
+    """Say on stderr, after a command made a model public or unlisted, what that may expose."""
+    if visibility in ("public", "unlisted"):
+        print("Class names from your data may be downloadable with this model.", file=sys.stderr)
 
 
 def mask_key(key: str) -> str:

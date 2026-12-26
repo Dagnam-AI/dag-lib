@@ -9,6 +9,7 @@ dispatches to these by exception type.
 from __future__ import annotations
 
 from collections.abc import Callable
+import shlex
 from typing import TYPE_CHECKING, cast
 
 from dagnam.cli.presentation import ErrorReport
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
         InsufficientCreditsError,
         PermissionDeniedError,
     )
+    from dagnam._core.exceptions_platform import LicenseAcceptanceRequiredError
 
 
 def quota_report(exc: BaseException) -> ErrorReport:
@@ -112,6 +114,51 @@ pending_deletion_report = _refusal_report(
     "this account is scheduled for deletion",
     "Sign in to the web app and cancel the deletion, then retry.",
 )
+
+
+def license_file_hint(model_id: str) -> str:
+    """Where terms that have no link are read."""
+    return (
+        "no link. They are the LICENSE and NOTICE files of the model, or of the base model they "
+        "come from: "
+        f"find it with `{shlex.join(['dagnam', 'hub', 'files', model_id])}`"
+    )
+
+
+def license_report(exc: BaseException) -> ErrorReport:
+    owed = cast("LicenseAcceptanceRequiredError", exc)
+    page = owed.model_id
+    # A term of a base with no public page: this page's LICENSE is another text.
+    hidden = bool(page) and owed.inherited and not owed.base_model_id and not owed.terms_url
+    # The LICENSE of an inherited term is on the base model's page.
+    holder = (owed.base_model_id or page) if page and not hidden else None
+    if hidden:
+        terms = "cannot be shown: they come from a base model that has no public page"
+    elif owed.terms_url:
+        terms = owed.terms_url
+    elif holder:
+        terms = license_file_hint(holder)
+    else:
+        terms = "no link; the accept command below shows what the platform has"
+    fields = [*_detail(exc), ("License", owed.license or "-"), ("Terms", terms)]
+    tries = [] if hidden else [("", "Read the terms. Accept them only if you agree, then retry.")]
+    if holder and not owed.terms_url:
+        words = ["dagnam", "hub", "download", holder, "--file-id"]
+        tries.append((f"{shlex.join(words)} <file-id>", "download the LICENSE file and read it"))
+    if page:
+        on = [page]
+    elif owed.catalog_entry_id:
+        on = ["--catalog-entry-id", owed.catalog_entry_id]
+    elif owed.version_id:
+        on = ["--version-id", owed.version_id]
+    else:
+        on = []
+    if on and owed.license and not hidden:
+        words = ["dagnam", "hub", "accept-license", *on, "--license", owed.license]
+        if page and owed.terms_sha256:
+            words += ["--terms-sha256", owed.terms_sha256]
+        tries.append((shlex.join(words), "shows the terms again and asks you to confirm"))
+    return ErrorReport(title="accept the model's license first", fields=fields, tries=tries)
 
 
 _PLAN_GATE_REPORT = (

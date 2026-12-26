@@ -10,11 +10,11 @@ import numpy as np
 import numpy.typing as npt
 
 from dagnam.data.loaders.archive import ensure_extracted
-from dagnam.data.loaders.audio.dataset import TorchaudioModule
+from dagnam.data.loaders.audio.dataset import TorchaudioModule, collect_audio_files
 from dagnam.data.loaders.media import (
     AUDIO_EXTENSIONS,
     discover_class_folders,
-    resolve_split_dir,
+    scan_split,
     select_split_indices,
 )
 
@@ -54,11 +54,11 @@ def collect_audio_samples(
 ) -> tuple[list[tuple[Path, int]], list[str]]:
     """Enumerate (audio_path, class_idx) pairs for the requested split."""
     data_root = ensure_extracted(dagnam_ds.data_dir)
-    layout = discover_class_folders(data_root)
+    layout = discover_class_folders(data_root, AUDIO_EXTENSIONS)
 
     if layout.has_explicit_splits:
-        split_dir = resolve_split_dir(data_root, split, layout.splits)
-        samples, classes = _enumerate_audio_samples(split_dir)
+        samples = scan_split(data_root, split, layout, _enumerate_audio_samples)
+        classes = layout.class_names
     else:
         samples, classes = _enumerate_audio_samples(data_root)
         indices = select_split_indices(
@@ -73,14 +73,8 @@ def collect_audio_samples(
 
 
 def _enumerate_audio_samples(root: Path) -> tuple[list[tuple[Path, int]], list[str]]:
-    classes = sorted(e.name for e in root.iterdir() if e.is_dir() and not e.name.startswith("."))
-    class_to_idx = {c: i for i, c in enumerate(classes)}
-    samples: list[tuple[Path, int]] = []
-    for cls in classes:
-        for p in sorted((root / cls).iterdir()):
-            if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS:
-                samples.append((p, class_to_idx[cls]))
-    return samples, classes
+    files, labels, classes = collect_audio_files(root)
+    return list(zip(files, labels, strict=True)), classes
 
 
 def _load_via_torchaudio(path: str) -> tuple[WaveformArray, int]:

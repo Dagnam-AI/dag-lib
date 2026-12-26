@@ -10,10 +10,16 @@ import platform
 import sys
 from typing import TYPE_CHECKING, Any, TypeGuard
 
+import dagnam
+from dagnam._core import config as _cfg, credential_store as store, signin
+from dagnam._core.exceptions import AuthError
 from dagnam.cli.common import error, mask_key, resolve_version
 from dagnam.cli.presentation import Column, emit_result, render_table
+from dagnam.cli.project_versions import add_page_args, read_pages
+from dagnam.cli.workspace import register_workspace
 
 if TYPE_CHECKING:
+    from dagnam._types import JsonObject
     from dagnam.cli.common import SubParsersAction
 
 _MUTABLE_CONFIG_KEYS = {"training_metrics_path"}
@@ -66,18 +72,12 @@ def cmd_version(args: argparse.Namespace) -> None:
 
 
 def cmd_whoami(args: argparse.Namespace) -> None:
-    """Print the resolved API URL, masked key, and credential source."""
-    from dagnam._core.auth import get_api_key, get_api_url
-
-    api_key = get_api_key()
-
-    source = "DAGNAM_API_KEY environment variable"
-    if os.environ.get("DAGNAM_API_KEY") is None:
-        source = "config file"
-
-    print(f"API URL: {get_api_url()}")
-    print(f"API key: {mask_key(api_key)}")
-    print(f"Source: {source}")
+    data = dagnam.account.identity()
+    if args.json:
+        print(json.dumps(data))
+    else:
+        for label, value in data.items():
+            print(f"{label.capitalize()}: {value or 'unavailable'}")
 
 
 def _read_config_file(path: Path) -> dict[str, Any] | None:
@@ -93,16 +93,32 @@ def _read_config_file(path: Path) -> dict[str, Any] | None:
 
 
 def cmd_logout(args: argparse.Namespace) -> None:
-    """Remove the stored API key while preserving other config values."""
-    from dagnam._core import config as _cfg
-
-    config = _read_config_file(_cfg.CONFIG_FILE)
-    if config is None or "api_key" not in config:
-        print("Not logged in.")
-        return
-
-    del config["api_key"]
-    _cfg.save_config(config)
+    """Revoke a stored session before removing local login data."""
+    with store.lock():
+        config = _read_config_file(_cfg.CONFIG_FILE) or {}
+        saved, session = None, None
+        try:
+            saved = store.load()
+            if saved and saved[0] == "session":
+                session = signin.Session.load(saved[1])
+        except AuthError as exc:
+            # An unreadable login cannot be revoked; removing it is all that is left.
+            print(f"Note: {exc} Check your sessions in Settings.", file=sys.stderr)
+        else:
+            if saved is None and "api_key" not in config:
+                print("Not logged in.")
+                return
+        if session is not None and args.local:
+            print(
+                "Note: the session was not revoked and stays live until you end it in Settings.",
+                file=sys.stderr,
+            )
+        elif session is not None:
+            signin.revoke(session)
+        if "api_key" in config:
+            del config["api_key"]
+            _cfg.save_config(config)
+        store.clear()
     print("Logged out.")
 
     if os.environ.get("DAGNAM_API_KEY") is not None:
@@ -123,16 +139,12 @@ def _masked_config(config: dict[str, Any]) -> dict[str, Any]:
 
 def cmd_config_list(args: argparse.Namespace) -> None:
     """Print saved config values, masking secrets."""
-    from dagnam._core import config as _cfg
-
     config = _read_config_file(_cfg.CONFIG_FILE)
     print(json.dumps(_masked_config(config or {}), indent=2))
 
 
 def cmd_config_get(args: argparse.Namespace) -> None:
     """Print a single saved config value, masking secrets."""
-    from dagnam._core import config as _cfg
-
     config = _read_config_file(_cfg.CONFIG_FILE) or {}
     if args.key not in config:
         if args.key in _MUTABLE_CONFIG_KEYS:
@@ -148,8 +160,6 @@ def cmd_config_get(args: argparse.Namespace) -> None:
 
 def cmd_config_set(args: argparse.Namespace) -> None:
     """Set a supported saved config value while preserving other keys."""
-    from dagnam._core import config as _cfg
-
     if args.key not in _MUTABLE_CONFIG_KEYS:
         error(f"Unsupported config key for set: {args.key}")
 
@@ -161,8 +171,6 @@ def cmd_config_set(args: argparse.Namespace) -> None:
 
 def cmd_config_unset(args: argparse.Namespace) -> None:
     """Unset a supported saved config value while preserving other keys."""
-    from dagnam._core import config as _cfg
-
     if args.key not in _MUTABLE_CONFIG_KEYS:
         error(f"Unsupported config key for unset: {args.key}")
 
@@ -265,6 +273,12 @@ def _render_usage(snapshot: object) -> str:
     plan = plan if isinstance(plan, dict) else {}
     plan_name = plan.get("display_name") or plan.get("code") or "-"
     lines = [f"Plan: {plan_name}"]
+    credits = snapshot.get("credits")
+    if isinstance(credits, dict):
+        lines.extend(
+            f"{key.capitalize()}: {credits.get(key, '-')}"
+            for key in ("included", "purchased", "held", "balance", "available")
+        )
     if snapshot.get("read_only_grace"):
         lines.append("Status: READ-ONLY GRACE (usage limit reached)")
     if snapshot.get("pending_plan"):
@@ -309,9 +323,19 @@ def _render_usage(snapshot: object) -> str:
 
 def cmd_usage(args: argparse.Namespace) -> None:
     """Print the caller's plan and real-time usage against plan limits."""
-    import dagnam
+    if args.history:
 
-    snapshot = dagnam.account.entitlements()
+        def fetch(cursor: str | None) -> JsonObject:
+            return dagnam.account.credit_history(cursor=cursor, limit=args.limit)
+
+        emit_result(
+            read_pages(fetch, args),
+            output=args.output,
+            json_stdout=args.json,
+            render_human=lambda value: json.dumps(value, indent=2),
+        )
+        return
+    snapshot = {**dagnam.account.entitlements(), "credits": dagnam.account.credits()}
 
     emit_result(
         snapshot,
@@ -334,8 +358,10 @@ def register_account(subparsers: SubParsersAction) -> None:
     whoami = subparsers.add_parser(
         "whoami",
         help="Show the current authenticated identity.",
-        description="Show the resolved API URL, masked API key, and its source.",
+        description="Show email, plan, workspace and credential kind. Manage API keys in Settings.",
     )
+    register_workspace(subparsers)
+    whoami.add_argument("--json", action="store_true")
     whoami.set_defaults(func=cmd_whoami)
 
     usage = subparsers.add_parser(
@@ -345,12 +371,19 @@ def register_account(subparsers: SubParsersAction) -> None:
     )
     usage.add_argument("--json", action="store_true", help="Print the full entitlement snapshot.")
     usage.add_argument("--output", help="Write the full entitlement snapshot to this path.")
+    usage.add_argument("--history", action="store_true", help="Show credit history.")
+    add_page_args(usage)
     usage.set_defaults(func=cmd_usage)
 
     logout = subparsers.add_parser(
         "logout",
         help="Remove stored credentials.",
-        description="Remove the stored API key from ~/.dagnam/config.json.",
+        description="Revoke the signed-in session and clear saved credentials.",
+    )
+    logout.add_argument(
+        "--local",
+        action="store_true",
+        help="Only forget the login on this machine (offline); the session stays live.",
     )
     logout.set_defaults(func=cmd_logout)
 

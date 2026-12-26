@@ -19,8 +19,6 @@ from dagnam._core._resume import IN_PROGRESS_POLL, IN_PROGRESS_SECONDS
 from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import (
     APIError,
-    DeploymentStateError,
-    DeploymentValidationError,
 )
 from dagnam._types import JsonObject
 
@@ -33,19 +31,14 @@ Create = Callable[[DagnamClient], JsonObject]
 CREATES: dict[str, tuple[str, str, Create]] = {
     "run": (RUNS, "run_id", lambda c: c.create_foundation_run(RUN)),
     "project": (
-        f"{API}/api/v1/projects",
+        f"{API}/v2/projects",
         "id",
         lambda c: c.create_project(BODY, resume_nonce="nonce-a"),
     ),
     "audit": (
-        f"{API}/api/v1/audits",
+        f"{API}/v2/audits",
         "id",
         lambda c: c.create_audit({"project_id": "p1"}, resume_nonce="nonce-a"),
-    ),
-    "deployment": (
-        f"{API}/api/v1/deployments",
-        "id",
-        lambda c: c.create_deployment({"training_job_id": "job-1"}),
     ),
 }
 
@@ -58,12 +51,6 @@ def runs(requests_mock: RequestsMocker) -> Replays:
 @pytest.fixture(params=list(CREATES))
 def create(request: pytest.FixtureRequest, requests_mock: RequestsMocker) -> tuple[Replays, Create]:
     route, made, call = CREATES[request.param]
-    requests_mock.post(
-        f"{API}/api/v1/deployments/made-1/rotate-key", json={"key_prefix": "dk", "api_key": "dk-2"}
-    )
-    requests_mock.post(
-        f"{API}/api/v1/deployments/made-2/rotate-key", json={"key_prefix": "dk", "api_key": "dk-3"}
-    )
     return mount(requests_mock, route, Replays(made)), call
 
 
@@ -124,12 +111,12 @@ def test_a_read_that_fails_is_raised_not_trusted_around(create: tuple[Replays, C
 
 
 def test_an_answer_that_names_nothing_to_read_is_trusted(requests_mock: RequestsMocker) -> None:
-    server = mount(requests_mock, f"{API}/api/v1/audits", Replays("id"))
+    server = mount(requests_mock, f"{API}/v2/audits", Replays("id"))
     server.outcomes = [LOST]
     with pytest.raises(KeyboardInterrupt):
         new_client().create_audit({"project_id": "p1"}, resume_nonce="n")
     requests_mock.post(
-        f"{API}/api/v1/audits",
+        f"{API}/v2/audits",
         json=lambda req, ctx: ctx.headers.update({"Idempotency-Replayed": "true"}) or {"no": "id"},
     )
 
@@ -144,9 +131,6 @@ def test_a_replay_that_dropped_its_body_is_read_back_from_its_pointer(
 ) -> None:
     """Same key, the resource exists, and the answer is only the platform's marker pointing at it."""
     route, made, call = CREATES[name]
-    requests_mock.post(
-        f"{API}/api/v1/deployments/made-1/rotate-key", json={"key_prefix": "dk", "api_key": "dk-2"}
-    )
     server = mount(requests_mock, route, Replays(made))
     server.outcomes = [LOST]
     with pytest.raises(KeyboardInterrupt):
@@ -168,9 +152,6 @@ def test_a_body_less_replay_of_something_the_owner_deleted_steps_to_the_next_key
 ) -> None:
     """The pointer names a resource that is gone: the create is asked afresh, not failed."""
     route, made, call = CREATES[name]
-    requests_mock.post(
-        f"{API}/api/v1/deployments/made-2/rotate-key", json={"key_prefix": "dk", "api_key": "dk-3"}
-    )
     server = mount(requests_mock, route, Replays(made))
     server.outcomes = [LOST]
     with pytest.raises(KeyboardInterrupt):
@@ -196,13 +177,13 @@ def test_a_training_job_create_replayed_without_its_body_is_read_back(
         "detail": "This request already completed with status 201; its response body was not retained.",
     }
     requests_mock.post(
-        f"{API}/api/v1/training/jobs",
+        f"{API}/v2/training/jobs",
         [
             {"exc": requests.exceptions.ReadTimeout("timed out")},
             {"json": marker, "status_code": 201, "headers": {"Idempotency-Replayed": "true"}},
         ],
     )
-    requests_mock.get(f"{API}/api/v1/training/jobs/job-9", json={"id": "job-9", "status": "queued"})
+    requests_mock.get(f"{API}/v2/training/jobs/job-9", json={"id": "job-9", "status": "queued"})
 
     assert new_client(resume=False).create_training_job({"project_id": "p1"}) == {
         "id": "job-9",
@@ -246,7 +227,7 @@ class TestInProgress:
     def test_a_conflict_that_is_not_the_idempotency_marker_is_not_waited_on(
         self, requests_mock: RequestsMocker
     ) -> None:
-        requests_mock.post(f"{API}/api/v1/audits", status_code=409, json={"detail": "name taken"})
+        requests_mock.post(f"{API}/v2/audits", status_code=409, json={"detail": "name taken"})
         client = new_client()
         sleeps: list[float] = []
         client._sleep = sleeps.append
@@ -256,16 +237,14 @@ class TestInProgress:
 
         assert IN_PROGRESS_POLL not in sleeps
 
-    def test_a_deployment_create_waits_too_and_its_409_is_not_a_state_error(
-        self, requests_mock: RequestsMocker
-    ) -> None:
-        deployments = mount(requests_mock, f"{API}/api/v1/deployments", Replays("id"))
-        deployments.in_progress = 5
+    def test_an_audit_create_waits_too(self, requests_mock: RequestsMocker) -> None:
+        audits = mount(requests_mock, f"{API}/v2/audits", Replays("id"))
+        audits.in_progress = 5
         client = new_client()
         sleeps: list[float] = []
         client._sleep = sleeps.append
 
-        made = client.create_deployment({"training_job_id": "job-1"})
+        made = client.create_audit({"project_id": "p1"}, resume_nonce="n")
 
         assert made["id"] == "made-1"
         assert IN_PROGRESS_POLL in sleeps
@@ -273,30 +252,29 @@ class TestInProgress:
     def test_a_marker_that_never_clears_is_an_error_after_the_platforms_own_limit(
         self, requests_mock: RequestsMocker
     ) -> None:
-        deployments = mount(requests_mock, f"{API}/api/v1/deployments", Replays("id"))
-        deployments.in_progress = 10_000
+        audits = mount(requests_mock, f"{API}/v2/audits", Replays("id"))
+        audits.in_progress = 10_000
         client = new_client()
         sleeps: list[float] = []
         client._sleep = sleeps.append
 
         with pytest.raises(APIError) as excinfo:
-            client.create_deployment({"training_job_id": "job-1"})
+            client.create_audit({"project_id": "p1"}, resume_nonce="n")
 
         assert excinfo.value.status_code == 409
-        assert not isinstance(excinfo.value, DeploymentStateError)
         assert sum(sleeps) >= IN_PROGRESS_SECONDS
-        assert len(deployments.created) == 0
+        assert len(audits.created) == 0
 
     def test_a_refusal_that_is_not_a_conflict_is_never_waited_on(
         self, requests_mock: RequestsMocker
     ) -> None:
-        deployments = mount(requests_mock, f"{API}/api/v1/deployments", Replays("id"))
-        deployments.outcomes = [422, 422]
+        audits = mount(requests_mock, f"{API}/v2/audits", Replays("id"))
+        audits.outcomes = [422, 422]
         client = new_client()
         sleeps: list[float] = []
         client._sleep = sleeps.append
 
-        with pytest.raises(DeploymentValidationError):
-            client.create_deployment({"training_job_id": "job-1"})
+        with pytest.raises(APIError):
+            client.create_audit({"project_id": "p1"}, resume_nonce="n")
 
         assert sleeps == []

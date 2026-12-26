@@ -30,14 +30,16 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_async_list_checkpoints(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get("/api/v1/training/jobs/job1/checkpoints").mock(
-        return_value=httpx.Response(200, json=[{"id": "c1"}])
+    mock.get("/v2/training/jobs/job1/checkpoints").mock(
+        return_value=httpx.Response(200, json={"items": [{"id": "c1"}]})
     )
     assert await client.list_checkpoints("job1") == [{"id": "c1"}]
 
 
 async def test_async_list_checkpoints_404(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get("/api/v1/training/jobs/job1/checkpoints").mock(return_value=httpx.Response(404))
+    mock.get("/v2/training/jobs/job1/checkpoints").mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
     with pytest.raises(TrainingJobNotFoundError):
         await client.list_checkpoints("job1")
 
@@ -45,7 +47,7 @@ async def test_async_list_checkpoints_404(client: AsyncDagnamClient, mock: Respx
 async def test_async_download_checkpoint(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     mock.get(url).mock(
         return_value=httpx.Response(200, content=b"weights", headers={"x-checksum-sha256": "abc"})
     )
@@ -59,7 +61,7 @@ async def test_async_download_checkpoint_307_redirect_to_presigned(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
     """A 307 to a presigned URL is followed; the API key is NOT forwarded."""
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     presigned = "https://bucket.s3.example.com/ck1?sig=xyz"
     mock.get(url).mock(return_value=httpx.Response(307, headers={"location": presigned}))
     presigned_route = mock.get(presigned).mock(
@@ -79,7 +81,7 @@ async def test_async_download_checkpoint_308_redirect(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
     """A 308 redirect is followed identically to a 307."""
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     presigned = "https://bucket.s3.example.com/ck1?sig=abc"
     mock.get(url).mock(return_value=httpx.Response(308, headers={"location": presigned}))
     mock.get(presigned).mock(return_value=httpx.Response(200, content=b"bytes"))
@@ -93,7 +95,7 @@ async def test_async_download_checkpoint_redirect_checksum_from_original(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
     """The checksum header on the redirect response itself is honored."""
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     presigned = "https://bucket.s3.example.com/ck1?sig=def"
     mock.get(url).mock(
         return_value=httpx.Response(
@@ -110,7 +112,7 @@ async def test_async_download_checkpoint_redirect_missing_location(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
     """A redirect with no Location header surfaces as an APIError."""
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     mock.get(url).mock(return_value=httpx.Response(307))
     with pytest.raises(APIError):
         await client.download_checkpoint("job1", "ck1", tmp_path / "x")
@@ -120,7 +122,7 @@ async def test_async_download_checkpoint_presigned_connecterror(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
     """A connection failure fetching the presigned URL maps to APIError."""
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     presigned = "https://bucket.s3.example.com/ck1?sig=xyz"
     mock.get(url).mock(return_value=httpx.Response(307, headers={"location": presigned}))
     mock.get(presigned).mock(side_effect=httpx.ConnectError("nope"))
@@ -132,7 +134,7 @@ async def test_async_download_checkpoint_presigned_timeout(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
     """A timeout fetching the presigned URL maps to APIError."""
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     presigned = "https://bucket.s3.example.com/ck1?sig=xyz"
     mock.get(url).mock(return_value=httpx.Response(307, headers={"location": presigned}))
     mock.get(presigned).mock(side_effect=httpx.TimeoutException("slow"))
@@ -143,7 +145,7 @@ async def test_async_download_checkpoint_presigned_timeout(
 async def test_async_download_checkpoint_401(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     mock.get(url).mock(return_value=httpx.Response(401))
     with pytest.raises(AuthError):
         await client.download_checkpoint("job1", "ck1", tmp_path / "x")
@@ -152,8 +154,10 @@ async def test_async_download_checkpoint_401(
 async def test_async_download_checkpoint_404(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
-    mock.get(url).mock(return_value=httpx.Response(404))
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
+    mock.get(url).mock(
+        return_value=httpx.Response(404, headers={"Content-Type": "application/problem+json"})
+    )
     with pytest.raises(CheckpointNotFoundError):
         await client.download_checkpoint("job1", "ck1", tmp_path / "x")
 
@@ -161,7 +165,7 @@ async def test_async_download_checkpoint_404(
 async def test_async_download_checkpoint_500(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     mock.get(url).mock(return_value=httpx.Response(500, text="boom"))
     with pytest.raises(APIError):
         await client.download_checkpoint("job1", "ck1", tmp_path / "x")
@@ -179,7 +183,7 @@ async def test_async_download_checkpoint_enforces_size_cap(
     from dagnam._core.exceptions import DownloadTooLargeError
 
     monkeypatch.setattr(aio_base, "resolve_max_download_bytes", lambda: 4)
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     mock.get(url).mock(
         return_value=httpx.Response(200, content=b"xxxxxxxx", headers={"Content-Length": "8"})
     )
@@ -193,7 +197,7 @@ async def test_async_download_checkpoint_presigned_non_success_status(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
     """A non-success status from the presigned URL maps to a checkpoint error."""
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     presigned = "https://bucket.s3.example.com/ck1?sig=xyz"
     mock.get(url).mock(return_value=httpx.Response(307, headers={"location": presigned}))
     mock.get(presigned).mock(return_value=httpx.Response(404))
@@ -235,10 +239,10 @@ async def test_async_list_checkpoints_retries_transient(
 
     monkeypatch.setattr(client, "_async_sleep", _no_sleep)
     monkeypatch.setattr(client, "_rng", lambda: 1.0)
-    mock.get("/api/v1/training/jobs/job1/checkpoints").mock(
+    mock.get("/v2/training/jobs/job1/checkpoints").mock(
         side_effect=[
             httpx.Response(503, json={}),
-            httpx.Response(200, json=[{"id": "c1"}]),
+            httpx.Response(200, json={"items": [{"id": "c1"}]}),
         ]
     )
     assert await client.list_checkpoints("job1") == [{"id": "c1"}]
@@ -250,8 +254,10 @@ async def test_async_list_checkpoints_404_not_retried(
     async def _no_sleep(_d: float) -> None: ...
 
     monkeypatch.setattr(client, "_async_sleep", _no_sleep)
-    route = mock.get("/api/v1/training/jobs/job1/checkpoints").mock(
-        return_value=httpx.Response(404, json={})
+    route = mock.get("/v2/training/jobs/job1/checkpoints").mock(
+        return_value=httpx.Response(
+            404, headers={"Content-Type": "application/problem+json"}, json={}
+        )
     )
     with pytest.raises(TrainingJobNotFoundError):
         await client.list_checkpoints("job1")
@@ -260,12 +266,12 @@ async def test_async_list_checkpoints_404_not_retried(
 
 _DOWNLOAD_REFUSALS = [
     pytest.param(
-        {"detail": {"error": "account_pending_deletion", "message": "Scheduled."}},
+        {"code": "account_pending_deletion", "detail": "Scheduled."},
         AccountPendingDeletionError,
         id="pending-deletion",
     ),
     pytest.param(
-        {"detail": {"error": "insufficient_scope", "message": "Needs read."}},
+        {"code": "insufficient_scope", "detail": "Needs read."},
         PermissionDeniedError,
         id="insufficient-scope",
     ),
@@ -280,7 +286,7 @@ async def test_async_download_checkpoint_maps_refusals_like_every_other_route(
     payload: dict[str, object],
     exc_type: type[Exception],
 ) -> None:
-    url = "/api/v1/training/jobs/job1/checkpoints/ck1/download"
+    url = "/v2/training/jobs/job1/checkpoints/ck1/download"
     mock.get(url).mock(return_value=httpx.Response(403, json=payload))
     with pytest.raises(exc_type):
         await client.download_checkpoint("job1", "ck1", tmp_path / "x")

@@ -1,283 +1,138 @@
-"""Tests for presigned URL downloads and resumable downloads."""
+"""Downloads through the redirect to storage, and resuming them."""
 
-from collections.abc import Iterable
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
+from tests.typing_helpers import RequestsMocker
 
 from dagnam._core.aio.base import parse_content_disposition_filename as _parse_async_filename
 from dagnam._core.client import DagnamClient
 from dagnam._core.client.base import parse_content_disposition_filename
+from dagnam._core.exceptions import APIError
+
+API = "https://api.test"
+ROUTE = f"{API}/v2/datasets/ds1/download"
+STORE = "https://signed.test/file?X-Amz-Signature=abc"
 
 
-def _mock_response(status_code: int, headers: dict[str, str], chunks: Iterable[bytes]) -> MagicMock:
-    """Create a mock requests.Response for streaming."""
-    resp = MagicMock()
-    resp.ok = 200 <= status_code < 300
-    resp.status_code = status_code
-    resp.headers = headers
-    resp.iter_content = MagicMock(return_value=iter(chunks))
-    return resp
+def _disposition(name: str = "data.csv") -> dict[str, str]:
+    return {"Content-Disposition": f'attachment; filename="{name}"'}
+
+
+def _redirect(rmock: RequestsMocker) -> None:
+    rmock.get(ROUTE, status_code=302, headers={"Location": STORE})
+
+
+def _client() -> DagnamClient:
+    return DagnamClient(API, "secret")
 
 
 class TestSignedDownload:
-    """Tests for presigned URL download (no auth header)."""
-
-    def test_signed_download_omits_auth_header(self, tmp_path: Path) -> None:
-        """When download_url is provided, auth header is omitted."""
-        client = DagnamClient("https://api.test", "secret")
-        resp = _mock_response(
-            200,
-            {
-                "Content-Disposition": 'attachment; filename="data.csv"',
-                "Content-Length": "5",
-            },
-            [b"hello"],
-        )
-        with patch("dagnam._core.client.base_download.requests.get", return_value=resp) as mock_get:
-            path = client.download_dataset("ds1", tmp_path, download_url="https://signed.test/file")
-
+    def test_a_caller_supplied_url_gets_no_credential(
+        self, requests_mock: RequestsMocker, tmp_path: Path
+    ) -> None:
+        requests_mock.get(STORE, content=b"hello", headers=_disposition())
+        path = _client().download_dataset("ds1", tmp_path, download_url=STORE)
         assert path.read_bytes() == b"hello"
-        # Verify no auth header was sent
-        call_kwargs = mock_get.call_args.kwargs
-        assert call_kwargs.get("headers") == {}
+        assert requests_mock.call_count == 1
+        assert requests_mock.last_request.url == STORE
+        assert "Authorization" not in requests_mock.last_request.headers
 
-    def test_signed_download_uses_provided_url(self, tmp_path: Path) -> None:
-        """Uses the provided download_url instead of constructing one."""
-        client = DagnamClient("https://api.test", "secret")
-        resp = _mock_response(
-            200,
-            {
-                "Content-Disposition": 'attachment; filename="data.csv"',
-                "Content-Length": "5",
-            },
-            [b"hello"],
-        )
-        with patch("dagnam._core.client.base_download.requests.get", return_value=resp) as mock_get:
-            client.download_dataset(
-                "ds1", tmp_path, download_url="https://signed.test/file?token=abc"
-            )
+    def test_the_api_request_carries_the_credential_and_storage_does_not(
+        self, requests_mock: RequestsMocker, tmp_path: Path
+    ) -> None:
+        _redirect(requests_mock)
+        requests_mock.get(STORE, content=b"hello", headers=_disposition())
+        _client().download_dataset("ds1", tmp_path)
+        assert "Authorization" in requests_mock.request_history[0].headers
+        assert "Authorization" not in requests_mock.request_history[1].headers
 
-        # Verify the signed URL was used
-        call_args = mock_get.call_args
-        assert call_args.args[0] == "https://signed.test/file?token=abc"
+    def test_a_redirect_that_is_not_https_is_refused(
+        self, requests_mock: RequestsMocker, tmp_path: Path
+    ) -> None:
+        requests_mock.get(ROUTE, status_code=302, headers={"Location": "http://signed.test/f"})
+        with pytest.raises(APIError, match="Unsafe download target"):
+            _client().download_dataset("ds1", tmp_path)
+        assert requests_mock.call_count == 1
 
-    def test_normal_download_includes_auth_header(self, tmp_path: Path) -> None:
-        """Normal download (no download_url) includes auth header."""
-        client = DagnamClient("https://api.test", "secret")
-        resp = _mock_response(
-            200,
-            {
-                "Content-Disposition": 'attachment; filename="data.csv"',
-                "Content-Length": "5",
-            },
-            [b"hello"],
-        )
-        with patch("dagnam._core.client.base_download.requests.get", return_value=resp) as mock_get:
-            client.download_dataset("ds1", tmp_path)
-
-        call_kwargs = mock_get.call_args.kwargs
-        assert "Authorization" in call_kwargs.get("headers", {})
+    def test_a_second_redirect_is_refused(
+        self, requests_mock: RequestsMocker, tmp_path: Path
+    ) -> None:
+        _redirect(requests_mock)
+        requests_mock.get(STORE, status_code=302, headers={"Location": "https://other.test/f"})
+        with pytest.raises(APIError, match="Download refused"):
+            _client().download_dataset("ds1", tmp_path)
+        assert requests_mock.call_count == 2
 
 
 class TestResumableDownload:
-    """Tests for resumable download with Range header."""
-
-    def test_full_download_writes_part_then_renames(self, tmp_path: Path) -> None:
-        """A full download writes to .part first, then atomically renames."""
-        client = DagnamClient("https://api.test", "secret")
-
-        def chunks():
-            assert (tmp_path / "data.csv.part").exists()
-            assert not (tmp_path / "data.csv").exists()
-            yield b"hello"
-
-        resp = _mock_response(
-            200,
-            {
-                "Content-Disposition": 'attachment; filename="data.csv"',
-                "Content-Length": "5",
-            },
-            chunks(),
+    def test_a_resume_appends_the_range_storage_sends(
+        self, requests_mock: RequestsMocker, tmp_path: Path
+    ) -> None:
+        (tmp_path / "data.csv.part").write_bytes(b"hello ")
+        _redirect(requests_mock)
+        requests_mock.get(
+            STORE, status_code=206, headers={"Content-Range": "bytes 6-10/11"}, content=b"world"
         )
-        with patch("dagnam._core.client.base_download.requests.get", return_value=resp):
-            path = client.download_dataset("ds1", tmp_path, filename="data.csv")
-
-        assert path == tmp_path / "data.csv"
-        assert path.read_bytes() == b"hello"
-        assert not (tmp_path / "data.csv.part").exists()
-
-    def test_resume_sends_range_and_appends(self, tmp_path: Path) -> None:
-        """Resumes download by sending Range header and appending to .part file."""
-        # Create a partial download
-        part_file = tmp_path / "data.csv.part"
-        part_file.write_bytes(b"hello ")
-
-        client = DagnamClient("https://api.test", "secret")
-        resp = _mock_response(
-            206,
-            {
-                "Content-Disposition": 'attachment; filename="data.csv"',
-                "Content-Length": "5",
-                "Content-Range": "bytes 6-10/11",
-            },
-            [b"world"],
-        )
-        with patch("dagnam._core.client.base_download.requests.get", return_value=resp) as mock_get:
-            path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=True)
-
-        # Verify Range header was sent
-        call_kwargs = mock_get.call_args.kwargs
-        assert call_kwargs["headers"]["Range"] == "bytes=6-"
-
-        # Verify content was appended
+        path = _client().download_dataset("ds1", tmp_path, filename="data.csv")
         assert path.read_bytes() == b"hello world"
+        assert requests_mock.last_request.headers["Range"] == "bytes=6-"
+        assert "Range" not in requests_mock.request_history[0].headers
 
-    def test_resume_restarts_on_content_range_mismatch(self, tmp_path: Path) -> None:
-        """A 206 whose Content-Range start != requested offset restarts cleanly."""
-        part_file = tmp_path / "data.csv.part"
-        part_file.write_bytes(b"hello ")  # 6 bytes -> Range: bytes=6-
-
-        client = DagnamClient("https://api.test", "secret")
-        # Server misbehaves: 206 but the body starts at offset 0, not 6.
-        bad = _mock_response(
-            206,
-            {
-                "Content-Disposition": 'attachment; filename="data.csv"',
-                "Content-Length": "11",
-                "Content-Range": "bytes 0-10/11",
-            },
-            [b"hello world"],
+    @pytest.mark.parametrize(
+        ("status", "headers"),
+        [(206, {"Content-Range": "bytes 0-10/11"}), (206, {}), (416, {})],
+        ids=["wrong_start", "no_content_range", "range_not_satisfiable"],
+    )
+    def test_an_unusable_partial_is_downloaded_again(
+        self,
+        requests_mock: RequestsMocker,
+        tmp_path: Path,
+        status: int,
+        headers: dict[str, str],
+    ) -> None:
+        (tmp_path / "data.csv.part").write_bytes(b"hello ")
+        _redirect(requests_mock)
+        requests_mock.get(
+            STORE,
+            [
+                {"status_code": status, "headers": headers, "content": b"hello world"},
+                {"status_code": 200, "content": b"hello world"},
+            ],
         )
-        full = _mock_response(
-            200,
-            {"Content-Disposition": 'attachment; filename="data.csv"', "Content-Length": "11"},
-            [b"hello world"],
-        )
-        with patch(
-            "dagnam._core.client.base_download.requests.get", side_effect=[bad, full]
-        ) as mock_get:
-            path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=True)
-
-        assert path.read_bytes() == b"hello world"  # not the misaligned append
-        assert mock_get.call_count == 2
-        assert "Range" not in mock_get.call_args_list[1].kwargs.get("headers", {})
-
-    def test_resume_restarts_on_missing_content_range(self, tmp_path: Path) -> None:
-        """A 206 with no Content-Range header is untrustworthy -> restart."""
-        part_file = tmp_path / "data.csv.part"
-        part_file.write_bytes(b"hello ")
-
-        client = DagnamClient("https://api.test", "secret")
-        bad = _mock_response(
-            206,
-            {"Content-Disposition": 'attachment; filename="data.csv"', "Content-Length": "11"},
-            [b"hello world"],
-        )
-        full = _mock_response(
-            200,
-            {"Content-Disposition": 'attachment; filename="data.csv"', "Content-Length": "11"},
-            [b"hello world"],
-        )
-        with patch("dagnam._core.client.base_download.requests.get", side_effect=[bad, full]):
-            path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=True)
-
+        path = _client().download_dataset("ds1", tmp_path, filename="data.csv")
         assert path.read_bytes() == b"hello world"
+        assert requests_mock.call_count == 4
+        assert "Range" not in requests_mock.last_request.headers
 
-    def test_resume_restarts_on_200(self, tmp_path: Path) -> None:
-        """If server returns 200 instead of 206, restart full download."""
-        # Create a partial download
-        part_file = tmp_path / "data.csv.part"
-        part_file.write_bytes(b"old partial data")
-
-        client = DagnamClient("https://api.test", "secret")
-        resp = _mock_response(
-            200,
-            {
-                "Content-Disposition": 'attachment; filename="data.csv"',
-                "Content-Length": "11",
-            },
-            [b"hello world"],
-        )
-        with patch("dagnam._core.client.base_download.requests.get", return_value=resp):
-            path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=True)
-
-        # Full content replaces partial
-        assert path.read_bytes() == b"hello world"
-
-    def test_no_resume_when_no_part_file(self, tmp_path: Path) -> None:
-        """No Range header when there's no .part file."""
-        client = DagnamClient("https://api.test", "secret")
-        resp = _mock_response(
-            200,
-            {
-                "Content-Disposition": 'attachment; filename="data.csv"',
-                "Content-Length": "5",
-            },
-            [b"hello"],
-        )
-        with patch("dagnam._core.client.base_download.requests.get", return_value=resp) as mock_get:
-            path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=True)
-
-        # No Range header
-        call_kwargs = mock_get.call_args.kwargs
-        assert "Range" not in call_kwargs.get("headers", {})
-        assert path.read_bytes() == b"hello"
-
-    def test_resume_disabled_ignores_part_file(self, tmp_path: Path) -> None:
-        """When resume=False, ignores existing .part file."""
-        part_file = tmp_path / "data.csv.part"
-        part_file.write_bytes(b"old data")
-
-        client = DagnamClient("https://api.test", "secret")
-        resp = _mock_response(
-            200,
-            {
-                "Content-Disposition": 'attachment; filename="data.csv"',
-                "Content-Length": "5",
-            },
-            [b"fresh"],
-        )
-        with patch("dagnam._core.client.base_download.requests.get", return_value=resp):
-            path = client.download_dataset("ds1", tmp_path, filename="data.csv", resume=False)
-
+    @pytest.mark.parametrize("resume", [True, False], ids=["answered_200", "resume_off"])
+    def test_a_full_answer_replaces_the_partial(
+        self, requests_mock: RequestsMocker, tmp_path: Path, resume: bool
+    ) -> None:
+        part = tmp_path / "data.csv.part"
+        part.write_bytes(b"old partial data")
+        _redirect(requests_mock)
+        requests_mock.get(STORE, content=b"fresh")
+        path = _client().download_dataset("ds1", tmp_path, filename="data.csv", resume=resume)
         assert path.read_bytes() == b"fresh"
-        # Part file should be cleaned up
-        assert not part_file.exists()
+        assert not part.exists()
+        assert ("Range" in requests_mock.last_request.headers) is resume
 
-    def test_filename_from_content_disposition(self, tmp_path: Path) -> None:
-        """Extracts filename from Content-Disposition header."""
-        client = DagnamClient("https://api.test", "secret")
-        resp = _mock_response(
-            200,
-            {
-                "Content-Disposition": 'attachment; filename="my_data.csv"',
-                "Content-Length": "5",
-            },
-            [b"hello"],
-        )
-        with patch("dagnam._core.client.base_download.requests.get", return_value=resp):
-            path = client.download_dataset("ds1", tmp_path)
+    def test_the_name_comes_from_content_disposition(
+        self, requests_mock: RequestsMocker, tmp_path: Path
+    ) -> None:
+        _redirect(requests_mock)
+        requests_mock.get(STORE, content=b"hello", headers=_disposition("my_data.csv"))
+        assert _client().download_dataset("ds1", tmp_path).name == "my_data.csv"
+        assert "Range" not in requests_mock.last_request.headers
 
-        assert path.name == "my_data.csv"
-
-    def test_content_disposition_path_traversal_is_rejected(self, tmp_path: Path) -> None:
-        """Server-provided filenames cannot escape the output directory."""
-        client = DagnamClient("https://api.test", "secret")
-        resp = _mock_response(
-            200,
-            {
-                "Content-Disposition": 'attachment; filename="../../../escape.txt"',
-                "Content-Length": "5",
-            },
-            [b"hello"],
-        )
-
-        with patch("dagnam._core.client.base_download.requests.get", return_value=resp):
-            with pytest.raises(ValueError, match="Unsafe filename"):
-                client.download_dataset("ds1", tmp_path)
-
+    def test_a_traversing_server_filename_is_rejected(
+        self, requests_mock: RequestsMocker, tmp_path: Path
+    ) -> None:
+        _redirect(requests_mock)
+        requests_mock.get(STORE, content=b"hello", headers=_disposition("../../../escape.txt"))
+        with pytest.raises(ValueError, match="Unsafe filename"):
+            _client().download_dataset("ds1", tmp_path)
         assert not (tmp_path.parent / "escape.txt").exists()
 
 
@@ -311,3 +166,56 @@ class TestContentDispositionFilename:
         ):
             with pytest.raises(ValueError, match="Unsafe filename"):
                 _parse_async_filename(value)
+
+
+@pytest.mark.parametrize(
+    "content_range",
+    ["bytes 6-8/11", "bytes 6-10/*", "bytes 6-5/6"],
+    ids=["stops_short", "unknown_size", "empty_range"],
+)
+def test_a_range_that_is_not_the_rest_of_the_file_is_downloaded_again(
+    requests_mock: RequestsMocker, tmp_path: Path, content_range: str
+) -> None:
+    (tmp_path / "data.csv.part").write_bytes(b"hello ")
+    _redirect(requests_mock)
+    requests_mock.get(
+        STORE,
+        [
+            {"status_code": 206, "headers": {"Content-Range": content_range}, "content": b"wor"},
+            {"status_code": 200, "content": b"hello world"},
+        ],
+    )
+    path = _client().download_dataset("ds1", tmp_path, filename="data.csv")
+    assert path.read_bytes() == b"hello world"
+
+
+@pytest.mark.parametrize(
+    ("body", "kept"), [(b"wor", b"hello wor"), (b"world!!", None)], ids=["short", "too_long"]
+)
+def test_a_resume_that_does_not_add_up_is_not_taken_as_the_file(
+    requests_mock: RequestsMocker, tmp_path: Path, body: bytes, kept: bytes | None
+) -> None:
+    part = tmp_path / "data.csv.part"
+    part.write_bytes(b"hello ")
+    _redirect(requests_mock)
+    requests_mock.get(
+        STORE, status_code=206, headers={"Content-Range": "bytes 6-10/11"}, content=body
+    )
+    with pytest.raises(APIError, match="Incomplete download"):
+        _client().download_dataset("ds1", tmp_path, filename="data.csv")
+    assert not (tmp_path / "data.csv").exists()
+    assert (part.read_bytes() if part.exists() else None) == kept
+
+
+def test_a_link_left_as_the_partial_is_not_resumed_or_written(
+    requests_mock: RequestsMocker, tmp_path: Path
+) -> None:
+    other = tmp_path / "other"
+    other.write_bytes(b"mine")
+    (tmp_path / "data.csv.part").symlink_to(other)
+    _redirect(requests_mock)
+    requests_mock.get(STORE, content=b"fresh")
+    path = _client().download_dataset("ds1", tmp_path, filename="data.csv")
+    assert "Range" not in requests_mock.last_request.headers
+    assert (other.read_bytes(), path.read_bytes()) == (b"mine", b"fresh")
+    assert not path.is_symlink()

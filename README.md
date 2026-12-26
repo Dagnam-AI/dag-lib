@@ -11,8 +11,9 @@ The official Python SDK for Dagnam.AI.
 streams, deployments, projects, code generation, and the Model Hub from scripts,
 notebooks, services, and generated training code.
 
-The API is usable today and stays backwards-compatible within a minor release
-line where practical, but the SDK is still marked alpha while the platform API
+dagnam 0.27 speaks API v2 only; coming from 0.25 or older, read
+[MIGRATING.md](MIGRATING.md). The API is usable today and stays backwards-compatible within a minor
+release line where practical, but the SDK is still marked alpha while the platform API
 continues to mature.
 
 ## Installation
@@ -23,6 +24,12 @@ pip install dagnam
 
 Requires Python 3.12 or newer. The test suite runs on Python 3.12.
 
+Text hash tokenising and row splitting use the compiled `dagnam-core` package, installed as a
+dependency. It has native wheels for Linux (x86_64 and aarch64, glibc 2.17 or musl 1.2), macOS
+(x86_64 and arm64) and Windows (x86_64). On a platform with no compiled core (Windows on Arm,
+free-threaded Python 3.13, older glibc) `dagnam-core` installs without compiled code, and these two
+steps run in Python with the same results.
+
 Optional framework extras:
 
 ```bash
@@ -32,6 +39,7 @@ pip install "dagnam[tensorflow]"   # tensorflow
 pip install "dagnam[flax]"         # jax + flax
 pip install "dagnam[streaming]"    # SSE training/deployment streams
 pip install "dagnam[aio]"          # async client
+pip install "dagnam[convert]"      # torch + safetensors, for convert-to-safetensors
 pip install "dagnam[audit]"        # workload audit: OS-keyring storage for deployment keys
 pip install "dagnam[all]"          # all optional integrations
 ```
@@ -46,7 +54,9 @@ The SDK resolves credentials in this order:
 
 1. Explicit arguments such as `api_key=...` or `dagnam.configure(api_key=...)`
 2. `DAGNAM_API_KEY`
-3. `~/.dagnam/config.json`
+3. The saved login: the system keychain where the optional `keyring` package finds one, else
+   `~/.dagnam/credentials.json` (mode 0600). A key an older release saved in
+   `~/.dagnam/config.json` works until your next login.
 
 ```python
 import dagnam
@@ -54,14 +64,23 @@ import dagnam
 dagnam.configure(api_key="sk_...")
 ```
 
-You can also save credentials with the CLI:
+You can also sign in with the CLI, which needs no API key:
 
 ```bash
-dagnam login
+dagnam login               # in the browser; --no-browser prints the URL instead
+dagnam login --device      # over SSH or in a hosted notebook: type a code elsewhere
+dagnam login --key         # store an API key
+dagnam logout              # revoke the session; --local only forgets it
 ```
+
+Browser and device sign-in send your computer's name, so you can recognise it on the approval
+page, in your sessions list and in the new-device mail.
 
 By default the SDK talks to `https://api.dagnam.ai`. Override it with
 `DAGNAM_API_URL`, `dagnam.configure(api_url=...)`, or per-call `api_url=...`.
+
+Creating an account (`dagnam register`, `dagnam.account.register`) asks the website where the
+sign-up comes from and sends that with it. A sign-up may be refused by country.
 
 ## Local Generated-Code Metrics
 
@@ -143,8 +162,8 @@ Stream training events:
 
 ```python
 for event in dagnam.stream_training("job_xyz789"):
-    if event.event == "metric":
-        print(event.data)
+    if event.event == "metrics":
+        print(event.data)  # a list of rows
 ```
 
 ## Datasets
@@ -157,7 +176,7 @@ framework adapter construction.
 # User dataset by UUID
 ds = dagnam.load_dataset("550e8400-e29b-41d4-a716-446655440000")
 
-# Built-in dataset by name (dagnam.datasets.list_system() lists them)
+# Built-in dataset by name (dagnam.datasets.list(scope="all", source_type="system") lists them)
 mnist = dagnam.load_dataset("MNIST Handwritten Digits")
 
 # Specific dataset version
@@ -166,7 +185,7 @@ v2 = dagnam.load_dataset("550e8400-e29b-41d4-a716-446655440000", version="v2")
 # Presigned download URL, useful in generated code
 signed = dagnam.load_dataset(
     "550e8400-e29b-41d4-a716-446655440000",
-    presigned_url="https://api.dagnam.ai/api/v1/datasets/.../download?token=...",
+    presigned_url="https://storage.example.com/data.csv?X-Amz-Signature=...",
 )
 ```
 
@@ -234,8 +253,38 @@ the same plan selects the same rows every time. A plan that cannot be honoured e
 - a dataset with its own splits takes no shares (a built-in train and test dataset may have a
   validation share cut from train), and its `eval_holdout` or `eval` split is validation, never test;
 - no row is in two splits, and a split that was asked for and has no rows is an error;
+- an empty or infinite number cell, in an input or a numeric target, and an empty class label are
+  errors that name the column (an empty text cell just has no tokens), and pooled text sources must
+  have the same `vocab_size` and `sequence_length`;
 - tables pool when they have the same numeric feature columns in the same order, or when every source
   binds its input column.
+
+A plan may give a model several named inputs from one table row (a text column, a list of number
+columns, a column of picture paths, a category column). Each batch of `to_pytorch_loader` is then
+`(inputs, target)` where `inputs` is a dictionary from input name to tensor, so the model is called
+as `model(**inputs)`. Pooled sources must give the same inputs, with the same transforms and the
+same number columns in the same order. A category column gives one whole number per row, the place
+of the row's value in the plan's class list, for an embedding layer; a value that is not in the
+list, or an empty cell, raises `dagnam.DataPlanError` with its row, counted from 1 without the
+header. Values are compared exactly: case and spaces count. This form loads from table files (CSV,
+TSV, JSON, JSONL, or a ZIP of a table and its pictures) and in PyTorch only; anything else raises
+`dagnam.DataPlanError`, as does a missing or infinite value in one of the number columns or in a
+numeric target.
+
+A table may carry pictures: upload one ZIP with a table file (`.csv`, `.tsv` or `.jsonl`) at its top
+level (or in the one folder that holds everything) and the pictures anywhere beside or below it, and
+give each row the picture's path from the table file's folder (`images/cats/1.png`). Declare the
+dataset as `tabular` with format `csv`. `load_sources` then gives each row its picture, resized to
+the model's input and decoded only when a batch needs it. Paths are checked: no `..`, no leading
+`/`, no backslash, and the file must be inside the archive. JPEG, PNG, WebP, BMP and GIF are read.
+`to_pytorch_loader()` on the dataset itself, without a plan, serves no picture: with a picture
+binding it refuses, and without a binding it reads the number columns only. Pooled sources must give
+their pictures the same transform, and a table of pictures does not pool with a built-in dataset.
+A `transform=` given to the pool's `to_pytorch_loader` reaches each picture as with an image folder:
+a PIL image, already resized, and what it returns is the sample, so end it with `ToTensor()`. With
+several picture columns each is transformed on its own, so random flips or crops do not match
+between them. A table's numbers are never transformed.
+Pictures are read as RGB: the model's input needs three channels.
 
 ### Supported Dataset Formats
 
@@ -247,9 +296,11 @@ the same plan selects the same rows every time. A plan that cannot be honoured e
 | JSONL | yes | yes | yes | yes |
 | Image folder | no | yes | yes | yes |
 | Audio folder | no | yes | yes | yes |
+| ZIP of a table and its pictures | yes (the table) | with a plan | with a plan | with a plan |
 
 Image folder datasets support both `root/{split}/{class}/*` and
-`root/{class}/*` layouts. Audio folder datasets support WAV, MP3, and FLAC
+`root/{class}/*` layouts. All three frameworks give their pixels as `float32`
+from 0 to 1. Audio folder datasets support WAV, MP3, and FLAC
 files. Audio TensorFlow/Flax adapters load fixed-length waveforms; the PyTorch
 adapter returns mel spectrogram batches by default.
 
@@ -261,7 +312,7 @@ uploaded = dagnam.datasets.upload(
     name="customer-churn",
     dataset_type="tabular",
     format="csv",
-)
+).wait(timeout=600).result()  # the call returns once sent; this waits for the analysis
 
 op = dagnam.datasets.upload_from_url(
     "https://example.com/data.csv",
@@ -305,13 +356,15 @@ verification when the backend provides a checksum.
 ## Deployments
 
 Deploy a model version from the model registry (**My models** in the web app) in
-one call. Fine-tuned models and curated base models can be deployed; models
-trained in the Studio cannot be deployed yet.
+one call. Fine-tuned models and curated base models can be deployed. A design you
+trained in the Studio is first saved as a version with
+`dagnam.save_model(job_id)`; it is served on CPU, and only if it takes one input.
 
 ```python
 deployment = dagnam.deployments.deploy_model_version(
     "mv_abc123",
     name="support-classifier",
+    project_id="proj_abc123",
 )
 deployment_key = deployment["api_key"]  # returned once: store it now
 
@@ -325,16 +378,34 @@ result = dagnam.inference(deployment["id"], {"text": "hello"}, api_key=deploymen
 The deployment serves once its newest revision reports `is_active`; a failed
 revision carries a `failure_reason`. The platform manages serving capacity, so
 there is no scale, rollback or retry: to serve a different model, deploy that
-version. `pause` and `resume` return `LongRunningOperation` objects. Read
-operations such as `list`, `get`, `health`, `metrics`, `revisions` and `logs`
-return data from the API.
+version. `pause`, `resume`, `delete` and `set_warm` return `LongRunningOperation`
+objects. Read operations such as `list`, `get`, `health`, `metrics`, `revisions`
+and `logs` return data from the API; lists are one page (`items`, `next_cursor`).
 
 A first call after idle may take up to the deployment's cold-start budget, which
-is minutes, so the default timeout for `inference` and `inference_batch` is 600
-seconds. Lower it with `timeout=` (or `--timeout` on the CLI) if you prefer to
-fail fast and retry on a 503 with `Retry-After`. `dagnam.set_warm(deployment_id,
+is minutes, so the default timeout for `inference` and `inference_batch` is 1110
+seconds: the platform holds a call for up to 750 and then runs it. A call you give up
+on (a lower `timeout=` or `--timeout`) is still billed. Retry on a 503 with `Retry-After`. `dagnam.set_warm(deployment_id,
 True)` (`dagnam deployments warm <id> --on`) keeps one container running to avoid
 the cold start; it costs for as long as it is on.
+
+### Pay by the token on a shared GPU
+
+Where a shared offer is open for its base model, a running fine-tune can be served from a GPU
+that Dagnam shares between customers. `dagnam deployments options <version-id> --context-window N`
+(the window the deployment serves) prints the two token prices, the wake fee, the isolation
+statement and the flags that accept them; `dagnam deployments shared <id> ...` switches, and
+`--off` switches back.
+`dagnam inference rates --tokens` lists the open offers.
+
+### Use a deployed model from Claude Code or Codex
+
+```bash
+dagnam deployments harness-config <deployment-id> --tool codex --out ./dagnam-codex
+```
+
+The files name the environment variable `DAGNAM_DEPLOYMENT_KEY`; the key itself is
+never written. The model must support tool calling.
 
 ## Projects, Code Generation, and Model Hub
 
@@ -350,8 +421,7 @@ dagnam.hub.star(models["items"][0]["id"])
 ```
 
 The SDK exposes project CRUD, architecture save/import, dataset linking, model
-hub search and publishing, code preview/validation/download, and async codegen
-jobs through `LongRunningOperation`.
+hub search and publishing, and code preview, validation and download.
 
 ## Model Registry
 
@@ -365,15 +435,79 @@ version = dagnam.models.push(
 
 info = dagnam.models.resolve(version["id"])
 lineage = dagnam.models.get_lineage(version["id"])
-path = dagnam.models.download(version["id"], "artifact_abc123")
+artifacts = dagnam.models.list_artifacts(version["id"])["items"]
+path = dagnam.models.download(version["id"], artifacts[0]["id"])
 ```
 
 `push` creates a model entry and draft version, uploads every file (each
-artifact's registry type inferred from its filename), and finalizes the
-version in one call. `resolve` and `get_lineage` fetch version metadata and
-lineage; `download` caches artifacts under `~/.dagnam/models/`, named from
-the artifact's real filename when the server provides one, with the same
+artifact's registry type inferred from its filename), waits for the platform to
+verify them, and finalizes the version in one call. If it fails after the draft exists, the error
+names the draft: `dagnam.models.continue_push(version_id, files=[...])` finishes it. Pickle and
+HDF5 files are refused. `resolve` and `get_lineage` fetch version metadata and lineage; `download`
+caches artifacts under `~/.dagnam/models/`, named from the artifact's real filename when the
+server provides one, with the same
 checksum verification as checkpoints.
+
+The registry takes `.safetensors` and `.onnx` weights; the hub also takes `.gguf`. Convert a PyTorch
+checkpoint on your machine first (`pip install 'dagnam[convert]'`):
+
+```bash
+dagnam convert-to-safetensors model.pt --out model.safetensors
+```
+
+It reads `.pt`, `.pth`, `.bin` and `.ckpt` with `torch.load(weights_only=True)` and keeps the
+tensors under `model_state_dict`, `state_dict` or `model` (other entries are dropped, with a
+warning). It needs torch 2.15 or newer; `.pkl` and `.h5` files are refused, because loading them can
+run code. A checkpoint saved before torch 1.6 (not zip-format) is refused too: if you trust where it
+came from, re-save it with a current torch version first.
+
+The file is read in a separate Python process. A crafted checkpoint cannot put your program's
+memory or credentials in the output, but it can put this computer's Python install paths there,
+which may include your account name.
+
+## Evaluation
+
+### Scoring locally
+
+Score predictions you already hold, with the same metrics the platform uses. It needs no account
+and no network:
+
+```python
+from dagnam.evaluation import keys, score
+
+score("accuracy@1", [[0.9, 0.1], [0.2, 0.8]], [0, 0]).value  # 0.5
+keys()  # every scorer
+```
+
+`bleu@1` and `chrf@1` also need the `sacrebleu` package.
+
+### Evaluating on the platform
+
+A model version, a catalogue base model or a completed training run of a design can be scored on a
+dataset split. Listing the scorers that apply costs nothing:
+
+```bash
+dagnam evaluate --version VERSION_ID --dataset-version DATASET_VERSION_ID
+dagnam evaluate --version VERSION_ID --dataset-version DATASET_VERSION_ID \
+  --project PROJECT_ID --scorer accuracy@1
+dagnam evaluations show RUN_ID
+```
+
+With `--scorer`, the command shows the price and asks before it starts; `--yes` skips the question.
+Use `--catalogue ID` or `--run TRAINING_JOB_ID` for the other subjects.
+
+```python
+subject = dagnam.foundation.VersionRef(version_id)
+dagnam.foundation.list_scorers(subject, dataset_version_id)["offered"]
+run = dagnam.foundation.evaluate(
+    project_id=project_id,
+    subject=subject,
+    dataset_version_id=dataset_version_id,
+    dataset_split="test",
+    scorer_keys=["accuracy@1"],
+)
+dagnam.foundation.get_evaluation(run["run_id"])["results"]
+```
 
 ## Async Client
 
@@ -412,6 +546,7 @@ dagnam cache clear
 DAGNAM_API_KEY=<deployment key> dagnam inference run <deployment-id> --input '{"text":"hello"}'
 dagnam checkpoint list <job-id>
 dagnam checkpoint download <job-id>
+dagnam training options <project-id>
 dagnam stream <job-id>
 
 dagnam deployments list
@@ -482,7 +617,9 @@ its blob export and its UI CSV/JSON exports), LangSmith runs, OpenAI Batch and s
 completions -- Chat Completions or the Responses API --, the trace file the local recorder
 writes (`--source dagnam`, below), and any JSONL, JSON or CSV file through
 `--source jsonl|csv --map target=column`, where a column may be a dotted path into a nested
-record (`--map messages=input.inputBodyJson.messages` reads a Bedrock invocation log). Files
+record (`--map messages=input.inputBodyJson.messages` reads a Bedrock invocation log).
+`--where path=value` (repeatable, same two sources) keeps only the rows that hold every value,
+so `--where span_attributes.type=llm` leaves out a tracer's other spans. Files
 may be gzipped; timestamps may be ISO text or an epoch in seconds, milliseconds, microseconds
 or nanoseconds. The export is streamed, not held in memory (a `.json` document, one JSON
 value, is the exception): one pass discovers the workloads, and two more derive the rows of
@@ -534,23 +671,25 @@ Delete on the audit page stops a live run at its next step: the platform stops t
 endpoints it knows about at once, the run's next publish meets the halt (or the missing
 audit), and the run halts as `cancelled` (or `deleted`) and starts nothing more.
 `dagnam audit run ./audit --local-only` publishes nothing to your account (the rows are
-still uploaded to the platform and trained there). A published run creates its audit first
-and sends the audit's id with every dataset, training run and endpoint it creates, so the
-platform tags each one at creation; if the audit cannot be created the run stops, before it
-uploads anything, and says to run it again. (A `--local-only` run has no audit to tag with, so each
-dataset's description carries a `[<directory key>/<workload>/<candidate>]` marker that only this
-machine's rerun reads, to find its own upload after an interrupted one; a published run's datasets
-are found by the audit's tag instead and carry no marker.)
+still uploaded to the platform and trained there). A published run creates its audit first;
+a training run is created under the audit's id, and each dataset and endpoint is claimed for the
+audit right after it is made, so the audit's own cancel and delete find it. A claim that fails
+halts the run, and the next `dagnam audit run` asks it again. If the audit cannot be created the
+run stops, before it uploads anything, and says to run it again. Each dataset's description carries
+a `[<directory key>/<workload>/<candidate>]` marker that only this machine's rerun reads, to find
+its own upload after an interrupted one.
 
 **Cancel and delete.** For a published audit the platform's own cancel and delete are the only
 things that touch its resources. `dagnam audit cancel ./audit` and `dagnam audit delete ./audit`
-ask the platform once, print its receipt, record what it decided, write `cancelled.json` /
+ask the platform once, wait for its receipt (the platform accepts the request and finishes it
+later; the wait is bounded at ten minutes), print it, record what it decided, write `cancelled.json` /
 `deleted.json`, and (for a delete the platform completed) remove the local `workloads/` rows and
 the deployment keys. They never finish the job with calls of their own: if the platform does not
-answer, refuses (other than for a serving endpoint, below), or times out, the receipt has one `audit blocked [not_answered]` row, nothing
-remote or local is touched, and the exit status is 1 -- run it again. If another cancel or delete
-of the same audit is still walking it (`409 teardown_in_progress`), or the platform cannot take its
-lock just now (`503 teardown_unavailable`), the command waits (the platform's `Retry-After`, whatever
+answer, refuses (other than for a serving endpoint, below), or times out, the receipt has one
+`audit blocked [not_answered]` row, no local file is removed, and the exit status is 1: run it
+again. After a refusal (a 4xx) nothing remote changed either; after no answer, a server error, or an
+accepted request with no receipt, the platform may have carried it out, and the row says so. If another cancel or delete
+of the same audit is still running (`409 teardown_in_progress`), the command waits (the platform's `Retry-After`, whatever
 its length up to two minutes in all; five seconds when it sends none) and asks again. A 404 decides nothing: it says
 only that THIS key cannot see the audit (another account's key after `dagnam login`, another
 host, or a deleted audit). The command prints the host and masked key it asked, keeps every local
@@ -559,6 +698,83 @@ platform's positive answer marks an audit deleted. If you know it is deleted (th
 older platform answering a repeat delete with 404), `dagnam audit delete ./audit
 --already-deleted` removes the local files; that cannot be undone, so check `dagnam whoami` first. A delete the platform reports `halted` (something was
 refused) removes nothing local and exits 1; the next delete asks again.
+
+If a training run's create was never answered (a Ctrl+C or a lost connection while it was being
+submitted), the run may exist and be billing although no id of it reached this machine. The next
+`dagnam audit run` looks in the audit's project for a fine-tuning job on that candidate's dataset
+version. It follows the job that carries this audit's id instead of submitting again, however long
+ago it was asked, and it submits only when no run of that version is listed. `audit cancel` and
+`audit delete` find that job the same way and stop or delete it with the rest.
+
+A run of that version **without this audit's id** may be one you started yourself, so dagnam never
+takes, cancels or deletes it; it only names it. `audit run` then stops there, `audit cancel` shows
+it as `blocked`, and `audit delete` deletes nothing until you either delete the run yourself
+(`dagnam training cancel <id>`, `dagnam training delete <id>`) or pass `--unanswered-dealt-with`,
+which deletes the rest and leaves the run as it is; a published audit then stays, with the dataset
+the run reads, until you delete the run. `--already-deleted` leaves it too. A `--local-only`
+audit's runs carry no id, so all of them are only named. A `--local-only` `audit delete` that finds
+no run listed yet deletes nothing, because the run may still appear: wait a few minutes, and if the
+project still lists none, pass `--unanswered-dealt-with`. If
+`audit cancel` finds no run listed yet, it says so and exits 1: run it again in a minute; if none
+is listed after a few minutes, nothing was started.
+
+**A run that is not the audit's.** Whatever `audit delete` removes itself (everything of a
+`--local-only` audit; for a published one, what the platform declined to claim), it first lists the
+runs that read each dataset and belong to the project. One the audit did not record, such as a run
+you started by hand on its data, keeps that dataset or project: the receipt shows it as `kept
+[read_by_other_run]` and the command does not fail for it. The exit status and the receipt's
+`audit_status` do not cover such rows: the item is still there. The directory is not marked deleted
+but waiting (`delete_waiting`): `audit run`, `audit cancel` and `audit scan` refuse it (scan into a
+new `--out`), and `audit delete` after you delete that run removes what was kept. A run list that
+cannot be read is a `blocked` row and nothing it covers is deleted: run the delete again.
+
+**Weights that are in use.** The platform does not remove a model version that a deployment or a
+training run uses: the receipt shows it as `kept [weights_served]`, and the command does not fail for
+it. A run ends and an endpoint can be deleted, so the delete waits for this too, for a published
+audit as for a `--local-only` one: the directory is marked waiting, and each later `audit delete`
+tries the version again and removes it once nothing uses it. If you mean to keep what uses it, run
+`dagnam audit delete ./audit --keep-served-weights` (`keep_served_weights=True` in Python): a version
+that nothing uses is still removed, one in use stays in your account with the project around it, and
+the directory is finished, so a later `audit delete` does not come back to it. For a published audit
+the model entry and the project that the platform kept around the version stay too. The website has
+no button to delete a model version or a model entry, and `dagnam models` has no delete. Once
+nothing uses the version and you no longer need it, remove it, then its entry, with the library, and
+delete the project on the website:
+
+```python
+import dagnam
+
+client = dagnam.DagnamClient(dagnam.get_api_url(), dagnam.get_api_key())
+client.purge_model_version("<version id>")  # DELETE /v2/registry/versions/{id}
+client.delete_model_entry("<entry id>")  # DELETE /v2/registry/models/{id}
+```
+
+If an endpoint's create was never answered (a Ctrl+C or a lost connection while it was being
+made), the endpoint may exist and be billing although no id of it reached this machine. The next
+`dagnam audit run` first looks for an endpoint of that name, project and model version and takes it
+(with a new key) instead of creating another. If an endpoint of the project serves that version
+under another name, the run stops, names it and creates nothing. If none serves it, the run creates
+one, and until an answer carries an id, no refusal clears the record. `audit cancel` stops everything else, shows it as
+`blocked` under the name `audit-<workload>-<candidate>` and exits 1; `audit delete` deletes nothing.
+To deal with it by hand, check that `dagnam whoami` shows the account that ran the audit, then find
+it with the command the row prints (`dagnam deployments list --search <name> --project-id <id>
+--json`; the plain table cuts long names), run `dagnam deployments delete <id>` for the one whose
+`model_version_id` the row names (a forced rescan leaves an older endpoint of the same name), and
+once that search lists none of that version run `dagnam audit delete ./audit
+--unanswered-dealt-with`. The flag does not take your word alone: the project's endpoints are first
+searched for that version, under any name (a renamed endpoint still bills), and nothing is deleted
+while one is listed or the list cannot be read. It says nothing about the
+account: `--already-deleted` is still a separate word.
+
+For a `--local-only` audit this machine does the stopping itself. An endpoint still on its first
+deployment cannot be paused, so `dagnam audit cancel` deletes it, and so does a run whose wait for
+it times out: it has never served, and would otherwise come up and be billed.
+
+A run that learns of a cancel reads the platform's receipt for it and leaves what that stopped
+alone; an endpoint you resumed by hand since is left running and named. It asks for the cancel again
+while that receipt is not there yet, cannot be told from an earlier cancel's, or does not say
+something this directory started is stopped or kept, and that second cancel pauses a resumed
+endpoint too.
 
 **An endpoint that is serving.** On a platform that supports it, `dagnam audit delete` deletes
 nothing while an endpoint of the audit is serving, because deleting it would break any app that
@@ -580,10 +796,12 @@ its next step. A deleted audit's directory refuses `run` and `cancel`.
 An audit that was never published (`--local-only`, or a run that never reached `create_audit`) has
 no platform record, so `state.json`'s own ids -- only what this directory created -- are stopped
 and deleted from here, each re-read to confirm it is gone; a registry version is purged through its
-own route (`DELETE /api/v1/model-versions/{id}`), never by deleting its registry entry, and one the
-platform cannot purge is reported `blocked [platform_only]`; one a live endpoint serves is refused
-by the platform and shown as `kept [weights_served]` (the delete finishes around it). A dataset a
-project this directory did not create has linked is `kept [in_use_elsewhere]`, never deleted, and
+own route (`DELETE /v2/registry/versions/{id}`), never by deleting its registry entry, and one the
+platform cannot purge is reported `blocked [platform_only]`; one a deployment or a training run uses
+is refused by the platform and shown as `kept [weights_served]` (the delete waits for it, see
+above). A dataset a
+project this directory did not create has linked (a deleted project you can still restore counts)
+is `kept [in_use_elsewhere]`, never deleted, and
 recorded in `state.json` so no later walk or cancel touches it; if the owner's projects cannot be
 read to check (an answer of the wrong shape, a failed read, more than 100 pages of projects), the
 dataset is `blocked`, not guessed at. The project stays while anything in it
@@ -702,9 +920,10 @@ It is idempotent and reversible — re-running updates in place, and
   harness's auto-discovered skills directory (`~/.claude/skills/dagnam`,
   `~/.agents/skills/dagnam`). Versions are stamped to match the installed SDK, so the
   skill never drifts from the CLI/SDK it documents.
-- **Claude Code:** the `PreToolUse` guard hook, added to `~/.claude/settings.json`. The
-  plugin files are also copied to `~/.claude/plugins/dagnam`, which Claude Code does not load
-  by itself.
+- **Claude Code:** the `PreToolUse` guard hook, added to `~/.claude/settings.json`, and the
+  `dagnam-runner` subagent, written to `~/.claude/agents/dagnam-runner.md`. A different file of
+  that name is left as it is. The plugin files are also copied to `~/.claude/plugins/dagnam`,
+  which Claude Code does not load by itself.
 - **Codex:** skill metadata (`openai.yaml`) plus the guard hook, added to
   `~/.codex/hooks.json`. **Codex does not run a new hook until you trust it:** approve it
   when Codex asks at its next start.
@@ -717,20 +936,71 @@ The hook runs the Python you installed from. Run `dagnam agent uninstall` before
 environment, and `dagnam agent install` again after recreating it: without the interpreter
 nothing is blocked.
 
-**Dry-run / preview-by-default guardrail.** Read, build, generate, and preview actions
-run freely. Anything that **spends money, is irreversible, or is public** — creating a
-training job or deployment, deleting a project/job/deployment, or publishing to the hub
-— is gated: the agent must show an execution plan and get your explicit confirmation
-first. This is enforced behaviorally by the skill and hardened by a `PreToolUse` hook
-(`python -m dagnam._agent.guardhook`), which blocks with exit code 2 and is **fail-open**, so
-it can never wedge the agent.
+**Dry-run / preview-by-default guardrail.** Read, build, generate and preview actions run
+freely, and so does a single prediction. Anything that **spends money, destroys something,
+acts in your name or makes something public** is gated: the agent must show an execution plan
+and get your explicit confirmation first. This is enforced behaviorally by the skill and
+hardened by a `PreToolUse` hook (`python -m dagnam._agent.guardhook`), which blocks with exit
+code 2 and is **fail-open**, so it can never wedge the agent.
 
-The hook is a safety net with limits:
+The hook asks before these, as CLI commands and as SDK calls:
 
-- It checks a fixed list of commands, not every paid or destructive one: for example,
-  `dagnam audit run`, `dagnam deployments resume`, `dagnam dataset delete`,
-  `dagnam projects bulk-delete` and `dagnam hub delete` are not on it.
-- It reads the command line only, not a script the command runs.
+- **Spends:** creating, resuming, restarting or restoring a training job, fine-tuning,
+  evaluating, deploying, a new deployment revision, resuming a deployment or keeping it warm,
+  attaching, detaching or deleting a serving pool, switching a deployment to or from shared
+  serving, batch and streaming inference, and a workload audit.
+- **Destroys:** deleting or cancelling anything, rotating a deployment key, revoking a
+  project's share link, and `dagnam agent uninstall`.
+- **Publishes or acts in your name:** publishing to the Hub, making anything `public` or
+  `unlisted`, turning share links back on, linking a design, reviewing or reporting a model,
+  and accepting a license.
+
+It does not ask before pausing, uploads and model pushes that are not made public, or edits to
+names and descriptions.
+
+The hook guards against an agent's honest mistakes, not a hostile author. It reads the text of
+the command line with quotes and backslashes removed, and counts the guarded actions named in it:
+
+- **One guarded command per call.** Two or more are refused, even with `DAGNAM_CONFIRM=1` on
+  each, and so is one program that names two (`python -c`, a here-document, a `bash -c` or `ssh`
+  string).
+- **One needs `DAGNAM_CONFIRM=1`** where a command starts, in front of the action: at the start
+  of the line, after `;`, `&&`, `|`, `(`, `)` or `{`, on a new line, or first inside a quoted
+  string (`ssh box 'DAGNAM_CONFIRM=1 ...'`).
+- **`evaluate` and `deployments warm`** count when `--scorer` or `--on` comes anywhere after
+  them, even past a `;` or `&&`. So a listing before a run, or beside another command that takes
+  the flag, counts too: run it alone.
+
+Its limits:
+
+- **A confirmation in an earlier command's argument counts.** The hook cannot tell
+  `echo "DAGNAM_CONFIRM=1 is needed"; dagnam training delete a`, or a `--description` that starts
+  with the token in front of a later command, from a confirmation you wrote. Only one after the
+  action is ignored.
+- **Loops count once.** A loop, `map`, `xargs`, `find -exec` or a function that runs one named
+  command many times runs under one confirmation. A paid SDK call counts when it is written,
+  called or passed on (`map(dagnam.restart, ids)`); `resume` and `restart` passed on need
+  `dagnam.`, `training.` or `deployments.` in front, or an import from `dagnam`.
+- **Scripts are not seen.** It does not see what a script file runs, a request sent straight to
+  the API (only the license acceptance route is checked), a resource module imported under
+  another name (`from dagnam.resources import training as t`), a command or value held in a
+  variable (`--visibility $V`), or a command given as a list
+  (`subprocess.run(['dagnam', 'training', 'create'])`).
+- **A `visibility` value on a client variable can go uncounted.** In one program,
+  `c.create_training_job(p); c.update_project(p, visibility='public')` runs under one
+  confirmation: without a second `dagnam` between them the value reads as part of the first call.
+- It does not read the shell, so text that only names a guarded action counts too: a comment, a
+  `grep delete_project` beside the command, a commit message, or an import by name next to its
+  call (write `dagnam.delete_dataset(...)`). Run the guarded command alone.
+- Any import from the `foundation`, `evaluations`, `deployments`, `training`, `projects`,
+  `project_versions`, `hub`, `hub_publish`, `hub_lineage` or `hub_files` resource module
+  (`from dagnam.resources.hub import get`) asks, because a function called by its bare name
+  (`submit`, `create`, `delete`) cannot be told from a free one. Two such imports in one call are
+  refused even with the confirmation, harmless ones too: import one per call, or write the call
+  through the module (`dagnam.hub.get(...)`).
+- So do `--help` on a guarded command (two in one call are refused even with the prefix), writing
+  a file whose text names two actions, and a failure message that names one after the command
+  (`|| echo 'training create failed'`).
 - In Claude Code on Windows it covers only the Bash tool, with Git Bash installed. Without Git
   Bash, and for the PowerShell tool, nothing is blocked. Codex on Windows has not been tested.
 - A project whose `.claude/settings.json` sets `disableAllHooks` turns it off.
@@ -750,7 +1020,8 @@ The client is resilient to transient platform failures out of the box:
   its run, deployment and audit creates derive the key from the request, so a
   run you interrupt and start again finds what the first attempt created
   instead of paying for it twice, for as long as the platform keeps the answer
-  (24 hours).
+  (24 hours). A deleted deployment is not replayed: the same ask deploys a new,
+  billable one.
 - **Cross-process cache safety.** Cache writes and LRU eviction are serialized
   with a file lock, so multiple processes sharing a cache root don't corrupt it.
 - **Credential-safe logging.** Namespaced loggers
@@ -768,9 +1039,11 @@ force full checksum re-verification on every load.
 
 The config file lives at `~/.dagnam/config.json`.
 
+It holds settings; the login itself is stored as described under
+[Authentication](#authentication).
+
 ```json
 {
-  "api_key": "sk_...",
   "api_url": "https://api.dagnam.ai",
   "max_cache_size": 10737418240,
   "max_checkpoint_cache_size": 10737418240
@@ -783,6 +1056,7 @@ Environment variables:
 | --- | --- |
 | `DAGNAM_API_KEY` | API key used by client and CLI calls |
 | `DAGNAM_API_URL` | API base URL override |
+| `DAGNAM_WEB_URL` | Website that `dagnam login` opens and `dagnam register` asks |
 | `DAGNAM_DEBUG` | Any non-empty value re-raises the real traceback instead of the rendered error block (same as `--debug`) |
 | `DAGNAM_CACHE_LOCK_TIMEOUT` | Dataset cache-lock acquisition timeout in seconds; an unparseable value falls back to the default |
 | `DAGNAM_DATASET_ID` | Training dataset id recorded when `dagnam.training.init` registers a local run |
@@ -803,7 +1077,17 @@ Set by the platform inside training jobs — not intended for manual use:
 ## Compatibility
 
 The SDK talks to the hosted Dagnam API (`https://api.dagnam.ai`), which always
-runs its current version. Use the latest SDK release with it.
+runs its current version. Use the latest SDK release with it. dagnam 0.27 needs a platform that
+serves API v2 and raises `PlatformTooOldError` against one that does not; stay on `dagnam<0.26`
+there.
+
+| dagnam | Platform it needs |
+| --- | --- |
+| `0.27.x` | serves API v2 |
+| `0.25.x` and older | serves API v1 |
+
+Until the hosted platform serves API v2, the only published releases that speak it are the 0.26.0
+release candidates, which `pip install dagnam` does not pick up.
 
 **The platform is upgraded first, then the SDK is released.** The workload audit
 redacts your rows with the `dagnam-contracts` version this SDK installs, and the

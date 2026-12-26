@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import io
 import json
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 import requests
 
@@ -45,26 +45,22 @@ from dagnam._core.exceptions import (
     PayloadTooLargeError,
     ProjectNotFoundError,
     ResponseError,
-    TaskNotFoundError,
     TrainingJobNotFoundError,
     TrainingStateError,
     UploadError,
     VersionKeptError,
 )
 from dagnam._types import (
-    JsonArray,
     JsonObject,
     JsonResponseLike,
     JsonValue,
     QueryParams,
     QueryScalar,
     ResponseLike,
-    ensure_json_array,
     ensure_json_object,
     ensure_json_value,
 )
 
-API_BASE = "/api/v1"
 INVALID_URL_CODES = frozenset({"invalid_url", "url_rejected"})
 _TEXT_CONTENT_MARKERS = ("text/", "json", "xml", "javascript", "yaml", "html")
 
@@ -77,15 +73,6 @@ def build_url(api_url: str, path: str) -> str:
 def quote_path_segment(value: str) -> str:
     """Percent-encode an untrusted value for use as one URL path segment."""
     return quote(str(value), safe="")
-
-
-def same_origin(api_url: str, url: str) -> bool:
-    """True when ``url`` has the API's scheme and host: the only origin the API key may go to."""
-    base, other = urlparse(api_url), urlparse(url)
-    return (base.scheme.lower(), base.netloc.lower()) == (
-        other.scheme.lower(),
-        other.netloc.lower(),
-    )
 
 
 def _response_status(resp: JsonResponseLike) -> int:
@@ -109,29 +96,12 @@ def response_json_object(resp: JsonResponseLike) -> JsonObject:
         raise ResponseError(_response_status(resp), f"malformed response body: {exc}") from exc
 
 
-def response_json_array(resp: JsonResponseLike) -> JsonArray:
-    """Decode a response body and validate that it is a JSON array."""
-    try:
-        return ensure_json_array(resp.json())
-    except UNPARSEABLE_BODY as exc:
-        raise ResponseError(_response_status(resp), f"malformed response body: {exc}") from exc
-
-
 def bearer_headers(api_key: str, *, extra: Mapping[str, str] | None = None) -> dict[str, str]:
     """Return {Authorization: Bearer <key>} plus object extras."""
     h = {"Authorization": f"Bearer {api_key}"}
     if extra:
         h.update(extra)
     return h
-
-
-def stream_query_params(token: str) -> dict[str, str]:
-    """Query params carrying a short-lived stream-access token for SSE reads.
-
-    Long-lived API keys stay in headers; only short-lived, resource-scoped stream
-    tokens appear in URL query strings.
-    """
-    return {"token": token}
 
 
 def requests_query_params(params: QueryParams | None) -> list[tuple[str, str]] | None:
@@ -338,6 +308,13 @@ def raise_for_training_state(resp: ResponseLike, job_id: str) -> None:
     raise_for_training_job(resp, job_id)
 
 
+def raise_for_saved_model(resp: ResponseLike, job_id: str) -> None:
+    """:func:`raise_for_training_state`, with the 410 of a final model no longer stored."""
+    if _status_code(resp) == 410:
+        raise TrainingStateError(_text(resp), reason="checkpoint_gone")
+    raise_for_training_state(resp, job_id)
+
+
 def raise_for_checkpoint(resp: ResponseLike, checkpoint_id: str) -> None:
     raise_for_generic(resp, CheckpointNotFoundError, checkpoint_id)
 
@@ -385,19 +362,27 @@ def raise_for_model(resp: ResponseLike, model_id: str | None = None) -> None:
 
 
 def raise_for_purge(resp: JsonResponseLike, model_id: str | None = None) -> None:
-    """``raise_for_model``, except a 409 whose ``detail`` says ``status: kept`` keeps its body.
+    """``raise_for_model``, except the 409 ``weights_served`` is a decision to keep the version.
 
-    The platform's refusal of a version a live endpoint serves is a decision, not a failure: the
-    parsed ``detail`` rides on :class:`VersionKeptError` instead of being flattened to its message.
+    The platform refuses to purge a version that a deployment, a training run or the model catalogue
+    uses; that is
+    raised as :class:`VersionKeptError` carrying its ``kept`` row, not as a failure.
     """
     if _status_code(resp) == 409:
         try:
             body = resp.json()
         except UNPARSEABLE_BODY:
             body = None
-        detail = body.get("detail") if isinstance(body, dict) else None
-        if isinstance(detail, dict) and detail.get("status") == "kept":
-            raise VersionKeptError(detail)
+        if isinstance(body, dict) and body.get("code") == "weights_served":
+            raise VersionKeptError(
+                {
+                    "kind": "model_version",
+                    "id": model_id,
+                    "status": "kept",
+                    "code": "weights_served",
+                    "message": body.get("detail") or body.get("title"),
+                }
+            )
     raise_for_model(resp, model_id)
 
 
@@ -443,7 +428,3 @@ def raise_for_upload(resp: ResponseLike) -> None:
             raise InvalidURLError(_text(resp) or "The dataset source URL was rejected")
         raise UploadError(_text(resp))
     raise APIError(code, _text(resp))
-
-
-def raise_for_task(resp: ResponseLike, task_id: str) -> None:
-    raise_for_generic(resp, TaskNotFoundError, task_id)

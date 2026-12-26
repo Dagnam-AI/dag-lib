@@ -32,6 +32,7 @@ from dagnam.cli.presentation import ErrorReport, sanitize_terminal_text
 from dagnam.cli.refusal_reports import (
     credits_report,
     email_report,
+    license_report,
     pending_deletion_report,
     permission_report,
     quota_report,
@@ -137,8 +138,16 @@ def render_report(report: ErrorReport, *, color: bool) -> str:
 
 
 def render_error(exc: BaseException) -> str:
-    """Render any exception into the unified error block."""
-    return render_report(_report_for(exc), color=color_enabled())
+    """Render any exception into the unified error block.
+
+    An SDK error's notes (what it left behind, and how to finish or remove it) are bullets.
+    """
+    from dagnam._core.exceptions import DagnamError
+
+    report = _report_for(exc)
+    if isinstance(exc, DagnamError):
+        report.bullets.extend(getattr(exc, "__notes__", ()))
+    return render_report(report, color=color_enabled())
 
 
 def render_message(message: str, *, hint: str | None = None) -> str:
@@ -265,6 +274,8 @@ def _http_report(exc: BaseException) -> ErrorReport:
             ],
         )
     if code in (400, 422):
+        if api_exc.code:
+            fields = [*fields, ("Code", api_exc.code)]
         return ErrorReport(
             title=f"the request was rejected by the API (HTTP {code})",
             fields=fields,
@@ -291,9 +302,10 @@ def _auth_report(exc: BaseException) -> ErrorReport:
         title="authentication failed",
         fields=[("Detail", str(exc))],
         tries=[
-            ("dagnam login", "sign in with a fresh API key"),
-            ("dagnam whoami", "see which key and server are configured"),
-            ("", "Not logged in yet? Create an API key in your account settings."),
+            ("dagnam login", "sign in through your browser"),
+            ("dagnam login --device", "sign in from a computer with no browser"),
+            ("dagnam login --key", "use an API key from Settings"),
+            ("dagnam whoami", "check your account and workspace"),
         ],
     )
 
@@ -415,6 +427,8 @@ def _registry() -> tuple[tuple[type[BaseException], Callable[[BaseException], Er
         # The subclass first: a pending deletion is also an AccountSuspendedError.
         (m.AccountPendingDeletionError, pending_deletion_report),
         (m.AccountSuspendedError, suspended_report),
+        # A PermissionDeniedError too, so it comes first.
+        (platform.LicenseAcceptanceRequiredError, license_report),
         (m.PermissionDeniedError, permission_report),
         (platform.PlatformTooOldError, platform_too_old_report),
         (platform.ClientTooOldError, client_too_old_report),

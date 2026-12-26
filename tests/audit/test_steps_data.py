@@ -113,7 +113,9 @@ def test_resolve_version_handles_no_versions_yet(
             ],
         ]
     )
-    monkeypatch.setattr(platform, "list_dataset_versions", lambda dataset_id: next(listings))
+    monkeypatch.setattr(
+        platform, "list_dataset_versions", lambda dataset_id: {"items": next(listings)}
+    )
     assert ctx.step(resolve_version(state, ctx)).version_id == "ds-1-v1"
 
 
@@ -182,17 +184,17 @@ def test_split_renames_the_holdout_and_the_new_version_replaces_the_old(
 def test_split_rejection_is_recorded(
     make_ctx: Callable[..., StepContext], platform: FakePlatform
 ) -> None:
-    platform.split_result = {"status": "rejected", "reason": "row 3 repeats across splits"}
+    platform.split_result = {"status": "rejected", "error_code": "contaminated"}
     ctx = make_ctx()
     step = ctx.step(_through_split(AuditState(), ctx))
     assert step.split_done is None
-    assert step.error == "split_rejected: row 3 repeats across splits"
+    assert step.error == "split_rejected: contaminated"
 
 
 def test_split_without_a_new_version_keeps_the_uploaded_one(
     make_ctx: Callable[..., StepContext], platform: FakePlatform
 ) -> None:
-    platform.split_result = {"status": "completed"}
+    platform.split_result = {"status": "succeeded"}
     ctx = make_ctx()
     step = ctx.step(_through_split(AuditState(), ctx))
     assert step.split_done is True
@@ -294,50 +296,43 @@ def test_the_newest_of_several_uploads_is_the_one_adopted(
 
 
 class TestPublished:
-    """A published audit's upload is tagged by the platform at creation; the audit id is the key."""
+    """The upload takes no audit id, so a published audit claims the dataset right after it."""
 
-    def test_the_upload_names_the_audit_and_carries_no_key_in_its_description(
+    def test_the_upload_is_claimed_for_the_audit(
         self, make_ctx: Callable[..., StepContext], platform: FakePlatform
     ) -> None:
-        state = AuditState(project_nonce="nonce-a", audit_id="audit-1")
+        state = AuditState(project_id="proj-1", project_nonce="nonce-a", audit_id="audit-1")
 
         step = make_ctx().step(upload(state, make_ctx()))
 
         assert step.dataset_id == "ds-1"
         assert platform.dataset_tags == {"ds-1": "audit-1"}
-        assert (
-            platform.dataset_rows["ds-1"][1]
-            == "workload audit w1/head_tune: derived, redacted rows"
-        )
+        assert state.claim_pending is False
+        assert platform.dataset_rows["ds-1"][1].endswith(" [nonce-a/w1/head_tune]")
 
-    def test_a_lost_upload_is_adopted_by_the_audits_tag_and_the_name(
+    def test_a_lost_upload_is_adopted_by_its_key_and_then_claimed(
         self, make_ctx: Callable[..., StepContext], platform: FakePlatform
     ) -> None:
+        def fresh() -> AuditState:
+            return AuditState(project_id="proj-1", project_nonce="nonce-a", audit_id="audit-1")
+
         platform.lost_uploads = 1
         with pytest.raises(APIError):
-            upload(AuditState(audit_id="audit-1"), make_ctx())
+            upload(fresh(), make_ctx())
 
         ctx = make_ctx(floor=0.5)
-        step = ctx.step(upload(AuditState(audit_id="audit-1"), ctx))
+        step = ctx.step(upload(fresh(), ctx))
 
         assert step.dataset_id == "ds-1"
-        assert platform.call_log[3:] == ["get_audit", "list_datasets"]
+        assert platform.dataset_tags == {"ds-1": "audit-1"}
         assert len(platform.uploads) == 1
-
-    def test_another_audits_dataset_of_the_same_name_is_never_adopted(
-        self, make_ctx: Callable[..., StepContext], platform: FakePlatform
-    ) -> None:
-        platform.dataset_rows["ds-9"] = ("audit-w1-head_tune", "")
-        platform.dataset_tags["ds-9"] = "audit-2"
-        ctx = make_ctx()
-        assert ctx.step(upload(AuditState(audit_id="audit-1"), ctx)).dataset_id == "ds-1"
 
 
 @pytest.mark.parametrize(
     "fresh",
     [
         lambda: AuditState(project_id="proj-1", project_nonce="nonce-a"),
-        lambda: AuditState(audit_id="audit-1"),
+        lambda: AuditState(project_id="proj-1", project_nonce="nonce-a", audit_id="audit-1"),
     ],
     ids=["unpublished", "published"],
 )

@@ -17,6 +17,7 @@ import numpy.typing as npt
 
 from dagnam._core.exceptions import DataPlanError
 from dagnam._types import IndexedDataset, NativeSplit, TensorflowDataset
+from dagnam.data import ports
 from dagnam.data.dataset import DagnamDataset
 from dagnam.data.dataset.hooks import _with_collate, _wrap_collate
 from dagnam.data.dataset.to_pytorch import audio_binding_options
@@ -27,6 +28,7 @@ from dagnam.data.loaders import (
     image_folder,
     tf as tf_loader,
 )
+from dagnam.data.pictures import transform_picture
 from dagnam.training import report_data
 
 if TYPE_CHECKING:
@@ -42,8 +44,9 @@ NativeRow = tuple[IndexedDataset, int, "npt.NDArray[np.int64] | None"]
 class LoadedSource:
     """One source's rows and which of them each part takes.
 
-    Exactly one of ``arrays`` (table), ``samples`` (class folder) and ``native``
-    (built-in dataset) is set; ``parts`` and ``identities`` index into it.
+    Exactly one of ``arrays`` (table), ``named`` (table with named inputs),
+    ``samples`` (class folder) and ``native`` (built-in dataset, or a table's picture
+    column) is set; ``parts`` and ``identities`` index into it.
     """
 
     position: int
@@ -55,14 +58,28 @@ class LoadedSource:
     arrays: tuple[npt.NDArray[np.generic], npt.NDArray[np.generic]] | None = None
     samples: list[tuple[Path, int]] | None = None
     native: list[NativeRow] | None = None
+    #: The inputs by name, and the labels.
+    named: tuple[ports.Named, npt.NDArray[np.generic]] | None = None
+    #: The transform of each picture input, by name (``input`` for a source with one); ``None``
+    #: without one.
+    pictures: dict[str, dict[str, object]] | None = None
+    #: The labels of a picture table, whose rows are ``native``; ``None`` elsewhere.
+    labels: npt.NDArray[np.generic] | None = None
 
 
 class _PooledRows:
-    """Rows of several built-in datasets as one indexable dataset."""
+    """Rows of several built-in datasets or picture tables as one indexable dataset."""
 
-    def __init__(self, rows: list[NativeRow], input_kind: object) -> None:
+    def __init__(
+        self,
+        rows: list[NativeRow],
+        input_kind: object,
+        picture_transform: Callable[[object], object] | None = None,
+    ) -> None:
         self._rows = rows
-        self.input_kind = input_kind
+        self._picture_transform = picture_transform
+        # What a picture transform gives is the sample as it is: the loader moves no axis of it.
+        self.input_kind = input_kind if picture_transform is None else None
 
     def __len__(self) -> int:
         return len(self._rows)
@@ -70,6 +87,8 @@ class _PooledRows:
     def __getitem__(self, index: int) -> tuple[object, object]:
         store, local, lookup = self._rows[index]
         x, y = cast("tuple[object, object]", store[local])
+        if self._picture_transform is not None:
+            x = transform_picture(cast("npt.NDArray[np.generic]", x), self._picture_transform)
         return x, y if lookup is None else np.asarray(lookup[np.asarray(y, dtype=np.int64)])
 
 
@@ -126,20 +145,44 @@ class DataPool:
         return features, labels
 
     @staticmethod
+    def _named(
+        taken: list[tuple[LoadedSource, list[int]]],
+    ) -> tuple[ports.Named, npt.NDArray[np.generic]]:
+        pairs = [
+            (s.named, np.array(rows, dtype=np.intp)) for s, rows in taken if s.named is not None
+        ]
+        inputs = {
+            name: np.concatenate([named[0][name][rows] for named, rows in pairs])
+            for name in pairs[0][0][0]
+        }
+        return inputs, np.concatenate([named[1][rows] for named, rows in pairs])
+
+    def _require_one_input(self) -> None:
+        """Refuse named inputs in a converter that would read them as one."""
+        if self._kind == "ports":
+            raise DataPlanError("Several inputs load in PyTorch only for now.")
+
+    @staticmethod
     def _samples(taken: list[tuple[LoadedSource, list[int]]]) -> list[tuple[Path, int]]:
         return [s.samples[i] for s, rows in taken if s.samples is not None for i in rows]
 
-    def _native_dataset(self, taken: list[tuple[LoadedSource, list[int]]]) -> DagnamDataset:
+    def _native_dataset(
+        self,
+        taken: list[tuple[LoadedSource, list[int]]],
+        picture_transform: Callable[[object], object] | None = None,
+    ) -> DagnamDataset:
         first = self._sources[0].dataset
         pooled = _PooledRows(
             [s.native[i] for s, rows in taken if s.native is not None for i in rows],
             getattr(first.native_train, "input_kind", None),
+            picture_transform,
         )
         return DagnamDataset(
             first.raw_meta,
             first.data_dir,
             _native_train=cast("NativeSplit", pooled),
             _native_test=cast("NativeSplit", pooled),
+            _native_val=cast("NativeSplit", pooled),
         )
 
     def to_pytorch_loader(
@@ -157,13 +200,25 @@ class DataPool:
         spectrogram_transform: Callable[[object], object] | None = None,
         vocab_size: int | None = None,
     ) -> DataLoader[object]:
-        """A PyTorch DataLoader over every source's ``split`` rows (see ``DagnamDataset``)."""
+        """A PyTorch DataLoader over every source's ``split`` rows (see ``DagnamDataset``).
+
+        With named inputs each batch is ``({name: tensor}, target)``.
+
+        ``transform`` reaches a table's pictures as it reaches an image folder's: a PIL image,
+        here already resized as the plan says, and what it gives is the sample. A built-in
+        dataset's takes it on its ``[H, W, C]`` array. A table's numbers never see it.
+        """
         taken = self._take(split)
         shuffle = split == "train" if shuffle is None else shuffle
         first = self._sources[0]
         if self._kind == "native":
-            native = self._native_dataset(taken)
-            # A native "val" is cut from native train, so val reads the pooled rows as "test".
+            # A table of pictures is pooled as a built-in dataset is, but takes its transform
+            # as an image folder does.
+            picture_transform = None
+            if first.pictures is not None:
+                picture_transform, transform = transform, None
+            native = self._native_dataset(taken, picture_transform)
+            # The pooled rows stand for every part, so nothing is cut from them here.
             return native.to_pytorch_loader(
                 split="train" if split == "train" else "test",
                 batch_size=batch_size,
@@ -177,6 +232,19 @@ class DataPool:
                 batch_transform=batch_transform,
                 vocab_size=vocab_size,
             )
+        if self._kind == "ports":
+            inputs, labels = self._named(taken)
+            loader = ports.create_pytorch_loader(
+                inputs,
+                labels,
+                split,
+                batch_size,
+                num_workers,
+                shuffle,
+                first.pictures,
+                transform,
+            )
+            return _with_collate(loader, collate_fn, batch_transform)
         if self._kind == "table":
             loader = csv_loader.create_pytorch_loader(
                 first.dataset,
@@ -231,13 +299,12 @@ class DataPool:
         sequence_length: int | None = None,
     ) -> TensorflowDataset:
         """A ``tf.data.Dataset`` over every source's ``split`` rows."""
+        self._require_one_input()
         taken = self._take(split)
         shuffle = split == "train" if shuffle is None else shuffle
         first = self._sources[0].dataset
         if self._kind == "native":
-            # With no native test set, "train" is every pooled row.
             native = self._native_dataset(taken)
-            native.native_test = None
             return native.to_tensorflow_dataset(
                 split="train",
                 batch_size=batch_size,
@@ -296,12 +363,12 @@ class DataPool:
         sequence_length: int | None = None,
     ) -> list[FlaxBatch]:
         """Flax batches over every source's ``split`` rows."""
+        self._require_one_input()
         taken = self._take(split)
         shuffle = split == "train" if shuffle is None else shuffle
         first = self._sources[0].dataset
         if self._kind == "native":
             native = self._native_dataset(taken)
-            native.native_test = None
             return cast(
                 "list[FlaxBatch]",
                 native.to_flax_dataset(

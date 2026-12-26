@@ -18,7 +18,13 @@ from dagnam._types import (
     TensorflowDataset,
     ensure_json_object,
 )
-from dagnam.data._polars_utils import encode_label_series, numeric_columns, tokenize_text
+from dagnam.data._polars_utils import (
+    encode_label_series,
+    numeric_features,
+    pad_sequences,
+    tokenize_text,
+)
+from dagnam.data.dataset.native import require_split
 from dagnam.data.dataset.to_flax import FlaxDatasetMixin
 from dagnam.data.dataset.to_polars import PolarsDatasetMixin
 from dagnam.data.dataset.to_pytorch import PytorchDatasetMixin
@@ -68,6 +74,7 @@ class DagnamDataset(
         _native_test_tf: TensorflowDataset | None = None,
         _native_train_flax: list[FlaxBatch] | None = None,
         _native_test_flax: list[FlaxBatch] | None = None,
+        _native_val: NativeSplit | None = None,
     ) -> None:
         self.id = self._required_str(meta, "id")
         self.name = self._required_str(meta, "name")
@@ -83,6 +90,8 @@ class DagnamDataset(
         self._data: pl.DataFrame | dict[str, list[object]] | list[object] | None = None
         self._native_train: NativeSplit | None = _native_train
         self._native_test: NativeSplit | None = _native_test
+        #: A published validation part; without one the converters cut it from train.
+        self.native_val: NativeSplit | None = _native_val
         # Framework-native dataset objects are retained for converter-level
         # compatibility; generic system loaders populate _native_train/_test.
         self._native_train_tf = _native_train_tf
@@ -267,12 +276,7 @@ class DagnamDataset(
         num_words: int = 20000,
     ) -> npt.NDArray[np.int32]:
         """Pad/truncate variable-length integer sequences (e.g. IMDB)."""
-        result = np.zeros((len(sequences), maxlen), dtype=np.int32)
-        for i, seq in enumerate(sequences):
-            filtered = [w if w < num_words else 0 for w in seq]
-            trunc = filtered[:maxlen]
-            result[i, : len(trunc)] = trunc
-        return result
+        return pad_sequences(sequences, maxlen=maxlen, num_words=num_words)
 
     @staticmethod
     @override
@@ -338,7 +342,13 @@ class DagnamDataset(
             yield from self._data
             return
 
-        native = self._native_test if split == "test" else self._native_train
+        native = self._native_train
+        if native is not None:
+            require_split(self.name, split, self._native_test)
+            if split == "val" and self.native_val is None:
+                raise ValueError(f"Dataset {self.name!r} has no val split of its own to iterate.")
+            if split != "train":
+                native = self.native_val if split == "val" else self._native_test
         if isinstance(native, tuple) and len(native) == 2:
             features, labels = native
             for feature, label in zip(features, labels, strict=False):
@@ -406,8 +416,7 @@ class DagnamDataset(
         label_col = self.detect_label_column(df)
         labels = self._encode_label_values(df[label_col])
         feature_cols = [col for col in df.columns if col != label_col]
-        numeric_cols = numeric_columns(df, feature_cols)
-        features = df.select(numeric_cols).to_numpy()
+        features = numeric_features(df, feature_cols, stored=self.format) if df.height else ()
 
         indices = self.indices_for_split(
             df.height,

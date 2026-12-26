@@ -22,9 +22,36 @@ if TYPE_CHECKING:
 _JOB_GET_TRY = ("dagnam training get <id>", "check the job's current status")
 _TRAINING_STATE_TITLES: dict[str | None, tuple[str, tuple[str, str]]] = {
     "not_paused": ("the training job is not paused", _JOB_GET_TRY),
+    "resume_optimizer_state_unsupported": (
+        "this run's checkpoints hold no optimizer state",
+        (
+            "--optimizer-state weights_only",
+            "run the command again with this to start with a fresh optimizer",
+        ),
+    ),
+    "resume_weights_only_not_offered": (
+        "this run's checkpoints restore the optimizer state",
+        ("", "Run the command again without --optimizer-state weights_only."),
+    ),
     "checkpoint_unavailable": (
         "the paused job's saved checkpoint cannot be read",
         ("dagnam checkpoint list <id>", "see which checkpoints are saved, then restore one"),
+    ),
+    "storage_full": (
+        "the workspace's storage is full",
+        ("dagnam usage", "see what is used; free some storage, then pause again"),
+    ),
+    # ``training save-model`` refusals that no amount of waiting changes.
+    **dict.fromkeys(
+        (
+            "not_a_design_run",
+            "not_a_platform_run",
+            "design_framework_unsupported",
+            "no_final_model",
+            "final_model_too_large",
+            "design_unavailable",
+        ),
+        ("this run's model cannot be saved", _JOB_GET_TRY),
     ),
     "not_accepting_checkpoints": ("the training job is not accepting checkpoints", _JOB_GET_TRY),
     "job_not_cancellable": ("the training job cannot be cancelled now", _JOB_GET_TRY),
@@ -34,6 +61,10 @@ _TRAINING_STATE_TITLES: dict[str | None, tuple[str, tuple[str, str]]] = {
         ("dagnam training list", "find the retrain that is already running"),
     ),
 }
+_CANNOT_RESUME = (
+    "the training job cannot be resumed",
+    ("dagnam checkpoint list <id>", "see which checkpoints are saved"),
+)
 _TRAINING_NOT_READY = (
     "the training job is not ready for that yet",
     ("", "Wait a few minutes, then retry."),
@@ -42,7 +73,10 @@ _TRAINING_NOT_READY = (
 
 def training_state_report(exc: BaseException) -> ErrorReport:
     state = cast("TrainingStateError", exc)
-    title, hint = _TRAINING_STATE_TITLES.get(state.reason, _TRAINING_NOT_READY)
+    fallback = _TRAINING_NOT_READY
+    if (state.reason or "").startswith("resume_"):
+        fallback = _CANNOT_RESUME
+    title, hint = _TRAINING_STATE_TITLES.get(state.reason, fallback)
     return ErrorReport(title=title, fields=[("Detail", state.message)], tries=[hint])
 
 
@@ -79,11 +113,12 @@ def compute_refusal_report(exc: BaseException) -> ErrorReport:
         fields.append(("Reason", refusal.reason_code))
     if refusal.needed_bytes is not None and refusal.have_bytes is not None:
         fields.append(("Memory", f"needs {refusal.needed_bytes} bytes, has {refusal.have_bytes}"))
-    tries = (
-        [("", f"The platform suggests: {_suggestion_text(refusal.suggestion)}")]
-        if refusal.suggestion
-        else [("", "No change to this request makes it fit; choose a different compute class.")]
-    )
+    if refusal.suggestion:
+        tries = [("", f"The platform suggests: {_suggestion_text(refusal.suggestion)}")]
+    elif refusal.reason_code == "gpu_cap":
+        tries = [("dagnam deployments list", "delete a deployment that holds a GPU, then retry")]
+    else:
+        tries = [("", "No change to this request makes it fit; choose a different compute class.")]
     return ErrorReport(title="that compute choice cannot be used", fields=fields, tries=tries)
 
 
@@ -92,6 +127,15 @@ def price_changed_report(exc: BaseException) -> ErrorReport:
     fields = [("Detail", moved.message)]
     if moved.credits_per_hour is not None:
         fields.append(("New price", f"{moved.credits_per_hour} credits per hour"))
+    if moved.offer is not None:
+        fields.append(
+            (
+                "In force",
+                f"offer {moved.offer}: {moved.tokens_in} credits per million input tokens,"
+                f" {moved.tokens_out} per million output tokens; a wake-up at most"
+                f" {moved.wake_fee_credits_max} credits",
+            )
+        )
     return ErrorReport(
         title="the price moved since you looked",
         fields=fields,

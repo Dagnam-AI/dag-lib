@@ -151,7 +151,7 @@ def table_rows(
         label_col = detect_label_column(df, dagnam_ds.feature_schema)
         feature_cols = [c for c in df.columns if c != label_col]
     labels = encode_target_series(df[label_col], dagnam_ds.class_names, binding)
-    features = materialize_feature_matrix(df, feature_cols, binding)
+    features = materialize_feature_matrix(df, feature_cols, binding, stored=dagnam_ds.format)
     # Server-declared membership wins when the dataset has any; the ratio
     # partition is the fallback for a dataset the platform never split.
     split_indices = select_split_indices(

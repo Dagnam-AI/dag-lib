@@ -66,6 +66,16 @@ def test_a_moved_price_says_to_look_again() -> None:
     assert "New price" not in _plain(PriceChangedError("Look again."))
 
 
+def test_a_moved_token_price_names_the_terms_in_force() -> None:
+    moved = PriceChangedError(
+        "Look again.", offer="demo-pool", tokens_in=12, tokens_out=23, wake_fee_credits_max=4
+    )
+    text = " ".join(_plain(moved).split())
+    assert "offer demo-pool" in text
+    assert "12 credits per million input tokens, 23 per million output tokens" in text
+    assert "at most 4 credits" in text
+
+
 @pytest.mark.parametrize(
     ("reason", "title"),
     [
@@ -81,3 +91,45 @@ def test_a_training_state_reason_has_its_own_wording(reason: str | None, title: 
     report = error_messages.training_state_report(TrainingStateError("Nope.", reason=reason))
     assert title in report.title
     assert ("Detail", "Nope.") in report.fields
+
+
+@pytest.mark.parametrize(
+    ("reason", "title", "command", "note"),
+    [
+        (
+            "resume_optimizer_state_unsupported",
+            "this run's checkpoints hold no optimizer state",
+            "--optimizer-state weights_only",
+            "run the command again with this to start with a fresh optimizer",
+        ),
+        (
+            "resume_weights_only_not_offered",
+            "this run's checkpoints restore the optimizer state",
+            "",
+            "Run the command again without --optimizer-state weights_only.",
+        ),
+    ],
+)
+def test_an_optimizer_state_refusal_names_the_flag(
+    reason: str, title: str, command: str, note: str
+) -> None:
+    report = error_messages.training_state_report(TrainingStateError("Nope.", reason=reason))
+    assert report.title == title
+    assert report.tries == [(command, note)]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "not_a_design_run",
+        "not_a_platform_run",
+        "design_framework_unsupported",
+        "no_final_model",
+        "final_model_too_large",
+        "design_unavailable",
+    ],
+)
+def test_a_model_that_can_never_be_saved_does_not_say_to_wait(reason: str) -> None:
+    report = error_messages.training_state_report(TrainingStateError("Nope.", reason=reason))
+    assert report.title == "this run's model cannot be saved"
+    assert report.tries == [("dagnam training get <id>", "check the job's current status")]

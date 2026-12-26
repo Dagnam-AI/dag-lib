@@ -45,11 +45,41 @@ class _Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.received: list[_Received] = []
         self.status = 201
+        self.calls: list[str] = []
         self.heard = threading.Event()
 
 
 class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
+        server = cast("_Server", self.server)
+        server.calls.append(self.path)
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert self.headers["Authorization"] == "Bearer run-token"
+        if self.path.endswith("/complete"):
+            assert payload == {"parts": []}
+            self.reply(server.status, {"id": "ck-live"})
+        else:
+            self.reply(
+                201,
+                {
+                    "upload": {"id": "u"},
+                    "put": {
+                        "url": f"http://127.0.0.1:{server.server_address[1]}/storage",
+                        "method": "PUT",
+                        "headers": {},
+                    },
+                },
+            )
+
+    def reply(self, status: int, value: object) -> None:
+        body = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_PUT(self) -> None:
         server = cast("_Server", self.server)
         got = _Received()
         got.headers = {key.lower(): value for key, value in self.headers.items()}
@@ -69,12 +99,7 @@ class _Handler(BaseHTTPRequestHandler):
         server.heard.set()
         if remaining:  # the client gave up mid-body: there is nobody to answer
             return
-        body = json.dumps({"checkpoint_id": "ck-live", "size_bytes": got.length}).encode()
-        self.send_response(server.status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.reply(200, {})
 
     @override
     def log_message(self, format: str, *args: object) -> None:
@@ -146,9 +171,10 @@ def test_a_large_file_goes_out_with_a_length_and_without_being_loaded(
     assert got.headers["content-length"] == str(SPARSE_BYTES)
     assert "transfer-encoding" not in got.headers
     assert got.length == SPARSE_BYTES
-    assert got.headers["authorization"] == "Bearer run-token"
-    assert got.headers["content-type"] == "application/octet-stream"
-    assert got.path == "/api/v1/training/jobs/job-1/checkpoints/push?epoch=2&step=70&name=huge.pth"
+    assert "authorization" not in got.headers
+    assert got.path == "/storage"
+    base = "/v2/training/jobs/job-1/run/checkpoints"
+    assert server.calls == [base, base + "/u/complete"]
     assert got.sha256 == _zeros_digest(SPARSE_BYTES)
     assert peak < PEAK_LIMIT, f"peak {peak} bytes for a {SPARSE_BYTES} byte file"
 
@@ -171,7 +197,7 @@ def test_a_directory_with_a_large_file_streams_as_a_tar_without_being_loaded(
     assert "transfer-encoding" not in got.headers
     assert got.length == len(expected)
     assert got.sha256 == _digest_of(expected)
-    assert got.path.endswith("&name=ckpt.tar")
+    assert got.path == "/storage"
     assert peak < PEAK_LIMIT, f"peak {peak} bytes for a {SPARSE_BYTES} byte tree"
 
 
@@ -240,6 +266,6 @@ def test_a_file_that_shrinks_mid_send_abandons_the_push_without_a_stall(
     assert len(lines) == 1
     assert "changed while it was being sent" in lines[0]
     assert server.heard.wait(10)
-    [got] = server.received
+    got = server.received[0]
     assert not got.complete
     assert got.length < 4 * 1024 * 1024

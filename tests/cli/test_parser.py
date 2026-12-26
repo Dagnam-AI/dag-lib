@@ -10,6 +10,7 @@ import pytest
 
 from dagnam.cli import _parser
 from dagnam.cli.common import DOCS_URL
+from dagnam.cli.main import build_parser
 
 
 class TestSuggest:
@@ -39,9 +40,10 @@ class TestFormatRootHelp:
         assert "Official CLI for Dagnam.AI" in out
         assert "Commands:" in out
         assert "  Auth:" in out
-        assert "    login        Authenticate and store an API key." in out
-        assert "    logout       Remove stored credentials." in out
-        assert "    whoami       Show the current authenticated identity." in out
+        words = " ".join(out.split())
+        assert "login Sign in through a browser or use an API key." in words
+        assert "logout Remove stored credentials." in words
+        assert "whoami Show the current authenticated identity." in words
         assert "Examples:" in out
         assert DOCS_URL in out
         # Compact help must NOT contain the multi-line ASCII art block.
@@ -71,8 +73,9 @@ class TestFormatRootHelp:
             "    version      Show version and environment info.",
             "    agent        Install the Dagnam Agent Skill into Claude Code / Codex.",
         )
+        words = " ".join(out.split())
         for line in expected_lines:
-            assert line in out
+            assert " ".join(line.split()) in words
 
     def test_banner_help_includes_ascii_art(self) -> None:
         from dagnam.cli.common import format_ascii_art
@@ -114,6 +117,17 @@ class TestParserErrors:
         assert "unknown subcommand 'lst'" in err
         assert "Did you mean 'list'?" in err
 
+    def test_a_bad_flag_value_is_not_called_a_subcommand(self, capsys: object) -> None:
+        parser = _parser.DagnamArgumentParser(prog="dagnam training resume")
+        parser.add_argument("--optimizer-state", choices=("required", "weights_only"))
+        with pytest.raises(SystemExit) as exc:
+            parser.parse_args(["--optimizer-state", "weights"])
+        assert exc.value.code == 2  # type: ignore[union-attr]
+        err = capsys.readouterr().err  # type: ignore[attr-defined]
+        assert "unknown --optimizer-state value 'weights'" in err
+        assert "Did you mean 'weights_only'?" in err
+        assert "subcommand" not in err
+
     def test_unknown_command_no_close_match_omits_suggestion(self, capsys: object) -> None:
         parser = _root()
         with pytest.raises(SystemExit):
@@ -130,6 +144,14 @@ class TestParserErrors:
         err = capsys.readouterr().err  # type: ignore[attr-defined]
         assert "unknown option '--verboze'" in err
         assert "Did you mean '--verbose'?" in err
+
+    def test_a_shortened_flag_is_refused_on_a_subcommand(self, capsys: object) -> None:
+        # ``--sc`` for ``--scorer`` would start a paid run the agent guard does not see.
+        argv = ["evaluate", "--version", "v", "--dataset-version", "d", "--sc", "accuracy@1"]
+        with pytest.raises(SystemExit) as exc:
+            build_parser().parse_args(argv)
+        assert exc.value.code == 2  # type: ignore[union-attr]
+        assert "unknown option '--sc'" in capsys.readouterr().err  # type: ignore[attr-defined]
 
     def test_other_error_falls_through(self, capsys: object) -> None:
         parser = _parser.DagnamArgumentParser(prog="dagnam")

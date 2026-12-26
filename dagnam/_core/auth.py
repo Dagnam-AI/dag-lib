@@ -9,6 +9,7 @@ import os
 from typing import Optional
 from urllib.parse import urlparse
 
+from dagnam._core import credential_store, signin
 from dagnam._core.config import get_config_value
 from dagnam._core.exceptions import AuthError
 
@@ -17,6 +18,7 @@ _logger = logging.getLogger(__name__)
 _DEFAULT_API_URL = "https://api.dagnam.ai"
 
 # Module-level inline state, set via configure()
+_web_url: str | None = None
 _api_key: Optional[str] = None
 _api_url: Optional[str] = None
 
@@ -74,15 +76,25 @@ def web_url_from_api_url(api_url: str) -> str:
     return ""
 
 
-def configure(api_key: Optional[str] = None, api_url: Optional[str] = None) -> None:
+def configure(
+    api_key: Optional[str] = None, api_url: Optional[str] = None, *, web_url: str | None = None
+) -> None:
     """Store inline credentials in module-level state."""
-    global _api_key, _api_url
+    global _api_key, _api_url, _web_url
+    _web_url = web_url
     _api_key = api_key
     _api_url = api_url
 
 
+def get_web_url(api_url: str | None = None) -> str:
+    """The website to sign in on; "" when ``api_url`` names a platform with no known one."""
+    explicit = _web_url or os.environ.get("DAGNAM_WEB_URL")
+    guessed = "https://dagnam.ai" if api_url is None else web_url_from_api_url(api_url)
+    return (explicit or guessed).rstrip("/")
+
+
 def get_api_key(override: Optional[str] = None) -> str:
-    """Resolve API key: override → inline → DAGNAM_API_KEY env var → config file.
+    """Resolve a bearer from override, inline key, environment, saved login or legacy config.
 
     Raises AuthError if no key found in object source.
     """
@@ -96,6 +108,19 @@ def get_api_key(override: Optional[str] = None) -> str:
     if env_key is not None:
         return env_key
 
+    try:
+        saved = credential_store.load()
+    except AuthError:
+        # A locked or unreachable keychain must not cost a key saved by an earlier release.
+        legacy = get_config_value("api_key")
+        if isinstance(legacy, str):
+            return legacy
+        raise
+    if saved is not None:
+        kind, blob = saved
+        if kind == "session":
+            return signin.AccessToken.of(signin.Session.load(blob))
+        return signin.BoundKey.load(blob)
     config_key = get_config_value("api_key")
     if isinstance(config_key, str):
         return config_key

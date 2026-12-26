@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path, PurePosixPath
 import tarfile
@@ -12,7 +13,7 @@ import numpy.typing as npt
 from PIL import Image
 
 from dagnam.data.loaders.archive import extract_once
-from dagnam.data.loaders.system.decoders.base import DecodeError
+from dagnam.data.loaders.system.decoders.base import DecodeError, SplitNotDeclaredError
 
 # Decompression-bomb bounds, matching dagnam.data.loaders.archive: a malicious
 # server can serve a checksum-matching tar that expands to exhaust disk/inodes.
@@ -69,6 +70,43 @@ def _check_image_pixels(image: Image.Image) -> None:
         )
 
 
+def split_members(base: Path, spec: dict[str, Any], names: Sequence[str], split: str) -> list[int]:
+    """Return the positions in ``names`` that are in ``split``, by the lists the layout names.
+
+    ``spec["split_lists"]`` maps a part to a text file under ``base``. Each line
+    starts with one sample's relative path, with or without its extension. A part
+    with a list holds what it lists; ``train`` without one holds every sample no
+    other list names. Without ``split_lists`` every sample is a training sample.
+
+    Raises:
+        SplitNotDeclaredError: ``val`` or ``test`` has no list.
+        DecodeError: a named list is missing, two lists share a sample, or the
+            part holds no sample.
+    """
+    lists = spec.get("split_lists", {})
+    if not isinstance(lists, dict):
+        raise DecodeError("layout split_lists must be an object")
+    if split != "train" and split not in lists:
+        raise SplitNotDeclaredError(split)
+    positions: dict[str, int] = {}
+    for position, name in enumerate(names):
+        positions[name] = positions[PurePosixPath(name).with_suffix("").as_posix()] = position
+    parts: dict[str, set[int]] = {}
+    for part, filename in cast("dict[str, str]", lists).items():
+        path = safe_subpath(base, filename)
+        if not path.is_file():
+            raise DecodeError(f"the {part} list {filename!r} is not among this dataset's files")
+        lines = (line.split() for line in path.read_text(encoding="utf-8").splitlines())
+        parts[part] = {positions[words[0]] for words in lines if words and words[0] in positions}
+    listed = set[int]().union(*parts.values())
+    if sum(map(len, parts.values())) != len(listed):
+        raise DecodeError("the dataset's split lists share samples")
+    members = parts[split] if split in parts else set(range(len(names))) - listed
+    if not members:
+        raise DecodeError(f"no file of this dataset is in its {split} split")
+    return sorted(members)
+
+
 def extensions(spec: dict[str, Any]) -> tuple[str, ...]:
     raw = spec.get("ext", [])
     if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
@@ -119,10 +157,34 @@ def unpack_tar_once(tarball: Path, destination: Path) -> Path:
     return roots[0] if len(roots) == 1 else destination
 
 
-def read_rgb(path: Path) -> npt.NDArray[np.uint8]:
-    with Image.open(path) as image:
+def to_rgb(image: Image.Image) -> Image.Image:
+    """``image`` as 8-bit RGB: the one conversion of every picture loader.
+
+    Grey of more than 8 bits keeps its highest 8. ``convert`` alone clips it to white, and clips 32-bit and
+    floating-point pictures (Pillow's ``I`` and ``F``) the same way, so those two are refused.
+    The platform's serving and evaluation scripts scale 16-bit grey alike.
+
+    Raises:
+        DecodeError: the pixels are 32-bit or floating-point.
+    """
+    if image.mode in ("I", "F"):
+        raise DecodeError(
+            "The picture holds 32-bit or floating-point values, which dagnam does not read. "
+            "Save it with 8 or 16 bits per channel."
+        )
+    if image.mode.startswith("I;16"):
+        # A TIFF may hold 12 bits in this mode (0..4095), which a shift by 8 would leave nearly black.
+        tags = cast("dict[int, tuple[int, ...]]", getattr(image, "tag_v2", {}))
+        bits = tags.get(258, (16,))[0]  # BitsPerSample
+        image = Image.fromarray((np.asarray(image) >> (bits - 8)).astype(np.uint8))
+    return image.convert("RGB")
+
+
+def read_rgb(path: Path, formats: tuple[str, ...] | None = None) -> npt.NDArray[np.uint8]:
+    """Decode an image file as RGB. ``formats`` limits what Pillow may try; ``None`` tries all."""
+    with Image.open(path, formats=formats) as image:
         _check_image_pixels(image)
-        return np.asarray(image.convert("RGB"))
+        return np.asarray(to_rgb(image))
 
 
 def read_mask(path: Path) -> npt.NDArray[np.uint8]:

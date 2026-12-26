@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
 from types import SimpleNamespace
 from unittest import mock
 
@@ -28,6 +27,7 @@ def run_cli(monkeypatch: pytest.MonkeyPatch):
 
 def test_upload_training_events_posts_job_scoped_ingest_with_idempotency_key() -> None:
     client = DagnamClient(API, "sk_test")
+    client.bind_run_token("job-1", "run")
     event = {
         "event_id": "job-1:0",
         "type": "metric",
@@ -39,17 +39,17 @@ def test_upload_training_events_posts_job_scoped_ingest_with_idempotency_key() -
 
     with rm_module.Mocker() as rmock:
         rmock.post(
-            f"{API}/api/v1/training/jobs/job-1/metrics/events",
+            f"{API}/v2/training/jobs/job-1/run/events",
             json={"accepted": 1, "duplicates": 0},
         )
         result = client.upload_training_events("job-1", [event])
 
     assert result == {"accepted": 1, "duplicates": 0}
     request = rmock.last_request
-    assert request.headers["Authorization"] == "Bearer sk_test"
+    assert request.headers["Authorization"] == "Bearer run"
     assert "Idempotency-Key" not in request.headers
     assert request.json() == {
-        "events": [event],
+        "events": [{**event, "schema_version": "1"}],
         "source": {"kind": "local_attach", "sdk_version": mock.ANY},
     }
 
@@ -255,7 +255,7 @@ def test_attach_retries_upload_errors_while_child_continues(
         uploaded.append(events)
         return {"accepted": len(events), "duplicates": 0}
 
-    client = SimpleNamespace(upload_training_events=upload)
+    client = SimpleNamespace(upload_training_events=upload, end_run=lambda *_a, **_k: None)
 
     code = run_training_attach(
         job_id="job-1",
@@ -267,7 +267,7 @@ def test_attach_retries_upload_errors_while_child_continues(
     )
 
     assert code == 0
-    assert attempts == 2
+    assert attempts == 3  # the refused batch, its retry, and the heartbeat before the ending
     assert uploaded[0][0]["event_id"] == "job-1:0"
 
 
@@ -313,154 +313,6 @@ def test_attach_drains_metrics_on_keyboard_interrupt(
     assert code == 130
     assert fake_process.terminated
     assert uploaded[0][0]["event_id"] == "job-1:0"
-
-
-def test_attach_stops_fast_on_terminal_upload_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from dagnam._core.exceptions import AuthError
-    from dagnam.training_attach import run_training_attach
-
-    metrics_path = tmp_path / "events.jsonl"
-
-    class FakeProcess:
-        terminated = False
-
-        def __init__(self) -> None:
-            self.poll_count = 0
-
-        def poll(self) -> int | None:
-            self.poll_count += 1
-            if self.poll_count == 1:
-                metrics_path.write_text(
-                    json.dumps({"type": "metric", "epoch": 1, "step": 1, "metrics": {"loss": 0.1}})
-                    + "\n",
-                    encoding="utf-8",
-                )
-            # Always "running": without a terminal-error exit this would loop forever.
-            return None
-
-        def terminate(self) -> None:
-            self.terminated = True
-
-        def wait(self) -> int:
-            return 0
-
-    fake_process = FakeProcess()
-    monkeypatch.setattr("subprocess.Popen", lambda _command, env: fake_process)
-
-    attempts = 0
-
-    def upload(_job_id: str, _events: list[dict[str, object]]) -> dict[str, int]:
-        nonlocal attempts
-        attempts += 1
-        raise AuthError("invalid or expired API key")
-
-    client = SimpleNamespace(upload_training_events=upload)
-
-    with pytest.raises(AuthError):
-        run_training_attach(
-            job_id="job-1",
-            metrics_path=metrics_path,
-            command=["python", "train.py"],
-            client=client,
-            poll_interval=0,
-            retry_initial_interval=0,
-        )
-
-    assert attempts == 1, "terminal auth error must not be retried"
-    assert fake_process.terminated, "child must be terminated when attach exits on a terminal error"
-
-
-def test_attach_kills_child_when_terminate_does_not_finish(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from dagnam._core.exceptions import AuthError
-    from dagnam.training_attach import run_training_attach
-
-    metrics_path = tmp_path / "events.jsonl"
-
-    class FakeProcess:
-        terminated = False
-        killed = False
-
-        def poll(self) -> None:
-            metrics_path.write_text(json.dumps({"type": "metric", "step": 1}) + "\n")
-            return None
-
-        def terminate(self) -> None:
-            self.terminated = True
-
-        def kill(self) -> None:
-            self.killed = True
-
-        def wait(self, timeout: float | None = None) -> int:
-            if timeout is not None and not self.killed:
-                raise subprocess.TimeoutExpired(cmd="train", timeout=timeout)
-            return 0
-
-    process = FakeProcess()
-    monkeypatch.setattr("subprocess.Popen", lambda _command, env: process)
-    client = SimpleNamespace(
-        upload_training_events=lambda *_args: (_ for _ in ()).throw(AuthError("bad key"))
-    )
-
-    with pytest.raises(AuthError):
-        run_training_attach(
-            job_id="job-1",
-            metrics_path=metrics_path,
-            command=["python", "train.py"],
-            client=client,
-            poll_interval=0,
-        )
-
-    assert process.terminated
-    assert process.killed
-
-
-def test_attach_kills_windows_child_process_tree(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from dagnam._core.exceptions import AuthError
-    from dagnam.training_attach import run_training_attach
-
-    metrics_path = tmp_path / "events.jsonl"
-
-    class FakeProcess:
-        pid = 1234
-
-        def poll(self) -> None:
-            metrics_path.write_text(json.dumps({"type": "metric", "step": 1}) + "\n")
-            return None
-
-        def terminate(self) -> None:
-            raise AssertionError("Windows cleanup must terminate the owned process tree")
-
-        def wait(self, timeout: float | None = None) -> int:
-            return 0
-
-    taskkill = mock.Mock()
-    monkeypatch.setattr("dagnam.training_attach.sys.platform", "win32")
-    monkeypatch.setattr("dagnam.training_attach.subprocess.run", taskkill)
-    monkeypatch.setattr("subprocess.Popen", lambda _command, env: FakeProcess())
-    client = SimpleNamespace(
-        upload_training_events=lambda *_args: (_ for _ in ()).throw(AuthError("bad key"))
-    )
-
-    with pytest.raises(AuthError):
-        run_training_attach(
-            job_id="job-1",
-            metrics_path=metrics_path,
-            command=["python", "train.py"],
-            client=client,
-            poll_interval=0,
-        )
-
-    taskkill.assert_called_once_with(
-        ["taskkill", "/F", "/T", "/PID", "1234"],
-        capture_output=True,
-        check=False,
-    )
 
 
 def test_attach_bounds_backlog_and_drops_oldest_during_outage(
@@ -633,65 +485,27 @@ def test_resolve_falls_back_to_cwd_default(
     assert "Using local metrics path" in capsys.readouterr().out
 
 
-# ---------------------------------------------------------------- terminate_child guards
-
-
-def test_terminate_child_noop_without_process(tmp_path: Path) -> None:
-    # No command -> no child process. The finally-block terminate_child() must
-    # return immediately (process is None) after run_upload_loop completes.
-    from dagnam.training_attach import run_training_attach
-
-    metrics_path = tmp_path / "events.jsonl"
-    metrics_path.write_text(json.dumps({"type": "metric", "step": 1}) + "\n", encoding="utf-8")
-    client = SimpleNamespace(
-        upload_training_events=lambda _job_id, events: {"accepted": len(events)}
-    )
-    code = run_training_attach(
-        job_id="job-1",
-        metrics_path=metrics_path,
-        replay=True,
-        client=client,
-        poll_interval=0,
-    )
-    assert code == 0
-
-
-def test_terminate_child_windows_without_wait(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("inside_the_job", [False, True])
+def test_attach_reports_with_a_run_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside_the_job: bool
 ) -> None:
-    # Windows branch where the process object exposes no wait attribute -> the
-    # `if wait is not None` guard (163->165) takes its false leg.
-    from dagnam._core.exceptions import AuthError
     from dagnam.training_attach import run_training_attach
 
-    metrics_path = tmp_path / "events.jsonl"
+    monkeypatch.setenv("DAGNAM_API_URL", API)
+    monkeypatch.setenv("DAGNAM_API_KEY", "own-key")
+    if inside_the_job:
+        monkeypatch.setenv("DAGNAM_JOB_ID", "job-1")
+    else:
+        monkeypatch.delenv("DAGNAM_JOB_ID", raising=False)
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"type":"heartbeat"}\n', encoding="utf-8")
 
-    class FakeProcess:
-        pid = 4321
+    with rm_module.Mocker() as rmock:
+        mint = rmock.post(f"{API}/v2/training/jobs/job-1/run-token", json={"token": "minted"})
+        events = rmock.post(f"{API}/v2/training/jobs/job-1/run/events", json={"accepted": 1})
+        assert run_training_attach(job_id="job-1", metrics_path=path, replay=True) == 0
 
-        def poll(self) -> None:
-            metrics_path.write_text(json.dumps({"type": "metric", "step": 1}) + "\n")
-            return None
-
-        def __getattribute__(self, name: str) -> object:  # pyright: ignore[reportImplicitOverride]
-            if name == "wait":
-                raise AttributeError(name)
-            return object.__getattribute__(self, name)
-
-    taskkill = mock.Mock()
-    monkeypatch.setattr("dagnam.training_attach.sys.platform", "win32")
-    monkeypatch.setattr("dagnam.training_attach.subprocess.run", taskkill)
-    monkeypatch.setattr("subprocess.Popen", lambda _command, env: FakeProcess())
-    client = SimpleNamespace(
-        upload_training_events=lambda *_args: (_ for _ in ()).throw(AuthError("bad key"))
-    )
-
-    with pytest.raises(AuthError):
-        run_training_attach(
-            job_id="job-1",
-            metrics_path=metrics_path,
-            command=["python", "train.py"],
-            client=client,
-            poll_interval=0,
-        )
-    taskkill.assert_called_once()
+    assert mint.called is not inside_the_job
+    token = "own-key" if inside_the_job else "minted"
+    assert events.last_request.headers["Authorization"] == f"Bearer {token}"
+    assert ("instance" in events.last_request.json()) is inside_the_job

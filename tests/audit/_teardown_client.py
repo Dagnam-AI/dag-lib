@@ -9,6 +9,9 @@ which still deletes a whole registry entry is caught doing it.
 
 from __future__ import annotations
 
+from typing import override
+
+from tests.audit._platform_list import ListsDeployments
 from tests.audit._teardown_world import MISSING, SDK, TeardownPlatform, World
 
 from dagnam._core.exceptions import (
@@ -19,6 +22,8 @@ from dagnam._core.exceptions import (
     ModelNotFoundError,
     ProjectNotFoundError,
     TrainingJobNotFoundError,
+    TrainingStateError,
+    VersionKeptError,
 )
 from dagnam._types import JsonArray, JsonObject
 from dagnam.audit.cleanup_kinds import CleanupClient
@@ -26,7 +31,7 @@ from dagnam.audit.cleanup_kinds import CleanupClient
 CLAIM_MAX = 200
 
 
-class WorldClient:
+class WorldClient(ListsDeployments):
     """Implements :class:`CleanupClient` over a :class:`World`."""
 
     api_url = "https://x"
@@ -100,13 +105,17 @@ class WorldClient:
         found = self.world.get(rid)
         return found is not None and found.kind == kind
 
+    def get_audit_receipt(self, audit_id: str) -> JsonObject:
+        """No walk is pending: the cancel and delete above answer their receipt directly."""
+        raise APIError(404, "no receipt yet")
+
     def cancel_training_job(self, job_id: str) -> JsonObject:
         self.calls.append(f"cancel_training_job:{job_id}")
         if not self._owned("training_job", job_id):
             raise TrainingJobNotFoundError(job_id)
         job = self.world.res[job_id]
         if job.status != "running":
-            raise APIError(400, "Cannot cancel job with status completed")
+            raise TrainingStateError("The job has ended.", reason="job_not_cancellable")
         job.status = "cancelled"
         self.world.destroyed.append((SDK, "stop", job_id))
         return {"id": job_id, "status": "cancelled"}
@@ -128,6 +137,9 @@ class WorldClient:
             "name": deployment_id,
             "status": "paused" if paused else "running",
         }
+
+    def get_deployment_revisions(self, deployment_id: str) -> JsonObject:
+        return {"items": [{"id": "rev-1", "is_active": True}]}
 
     def delete_deployment(self, deployment_id: str) -> JsonObject | None:
         self.calls.append(f"delete_deployment:{deployment_id}")
@@ -163,12 +175,15 @@ class WorldClient:
         found = self.world.res.get(version_id)
         if found is None or found.kind != "model_version" or not found.alive:
             raise ModelNotFoundError(version_id)
+        if found.served_by:  # the platform refuses a version an endpoint serves
+            raise VersionKeptError({"status": "kept", "code": "weights_served"})
         found.revoked = True
         if found.bytes:
             found.bytes = False
             self.world.destroyed.append((SDK, "weights", version_id))
         return {"kind": "model_version", "id": version_id, "status": "deleted", "code": "deleted"}
 
+    @override
     def get_training_job(self, job_id: str) -> JsonObject:
         if not self._owned("training_job", job_id):
             raise TrainingJobNotFoundError(job_id)
@@ -176,17 +191,17 @@ class WorldClient:
 
     def bulk_delete_training_jobs(self, job_ids: list[str]) -> JsonObject:
         self.calls.append("bulk_delete_training_jobs:" + ",".join(job_ids))
-        errors: JsonArray = []
+        refused: JsonArray = []
         deleted = 0
         for job_id in job_ids:
             if not self._owned("training_job", job_id):
-                errors.append({"job_id": job_id, "error": "Not found or not authorized"})
+                refused.append({"id": job_id, "code": "not_found"})
             elif self.world.res[job_id].status == "running":
-                errors.append({"job_id": job_id, "error": "Cannot delete job with status running"})
+                refused.append({"id": job_id, "code": "job_not_deletable"})
             else:
                 self.world.destroy(SDK, job_id)
                 deleted += 1
-        return {"deleted": deleted, "errors": errors}
+        return {"deleted": deleted, "refused": refused}
 
     def get_dataset_meta(self, dataset_id: str, version: str | None = None) -> JsonObject:
         if not self._owned("dataset", dataset_id):
@@ -206,19 +221,16 @@ class WorldClient:
             raise ProjectNotFoundError(project_id)
         return {"id": project_id}
 
-    def list_projects(self, **filter_params: str | int) -> JsonObject | str | None:
-        """Every project of the owner's, on one page."""
-        self.calls.append("list_projects")
-        items: JsonArray = [{"id": r.id} for r in self.world.alive("project")]
-        return {"items": items, "pages": 1, "total": len(items)}
-
-    def get_project_datasets(self, project_id: str) -> JsonObject:
-        """The datasets linked into one project, grouped by role."""
-        self.calls.append(f"get_project_datasets:{project_id}")
-        linked: JsonArray = [
-            {"id": r.id} for r in self.world.alive("dataset") if project_id in r.links
+    def get_dataset_projects(self, dataset_id: str) -> JsonObject:
+        """The live projects a dataset is linked into (the world deletes a project for good)."""
+        self.calls.append(f"get_dataset_projects:{dataset_id}")
+        if not self._owned("dataset", dataset_id):
+            raise DatasetNotFoundError(dataset_id)
+        links = self.world.res[dataset_id].links
+        items: JsonArray = [
+            {"project_id": r.id} for r in self.world.alive("project") if r.id in links
         ]
-        return {"training": linked}
+        return {"items": items, "next_cursor": None}
 
     def delete_project(self, project_id: str) -> None:
         self.calls.append(f"delete_project:{project_id}")

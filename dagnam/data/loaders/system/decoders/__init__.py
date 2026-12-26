@@ -7,7 +7,6 @@ from dagnam.data.loaders.system.decoders.audio_folder import AudioFolderDecoder
 from dagnam.data.loaders.system.decoders.base import DecodeError, FormatDecoder
 from dagnam.data.loaders.system.decoders.image_folder import ImageFolderDecoder
 from dagnam.data.loaders.system.decoders.image_mask_folder import ImageMaskFolderDecoder
-from dagnam.data.loaders.system.decoders.tabular import TabularDecoder
 from dagnam.data.loaders.system.decoders.text import TextDecoder
 
 DECODERS: dict[str, FormatDecoder] = {
@@ -15,7 +14,6 @@ DECODERS: dict[str, FormatDecoder] = {
     "audio_folder": AudioFolderDecoder(),
     "image_folder": ImageFolderDecoder(),
     "image_mask_folder": ImageMaskFolderDecoder(),
-    "tabular": TabularDecoder(),
     "text": TextDecoder(),
 }
 

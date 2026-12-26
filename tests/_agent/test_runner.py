@@ -144,7 +144,7 @@ def test_watch_training_summarizes_and_returns_zero_on_complete(
     _patch_stream(
         monkeypatch,
         [
-            _FakeEvent("metric", {"name": "loss", "value": 0.5, "step": 1}),
+            _FakeEvent("metrics", [{"metric_type": "loss", "value": 0.5, "step": 1}, "noise"]),
             _FakeEvent("log", "non-dict payload is tolerated"),
             _FakeEvent("complete", {"job_id": "j1"}),
         ],
@@ -159,11 +159,12 @@ def test_watch_training_summarizes_and_returns_zero_on_complete(
 def test_watch_training_returns_one_on_failure(
     monkeypatch: PytestMonkeyPatch, capsys: StrCapture
 ) -> None:
-    _patch_stream(monkeypatch, [_FakeEvent("failed", {"error": "OOM"})])
+    _patch_stream(monkeypatch, [_FakeEvent("end", {"status": "failed"})])
+    monkeypatch.setattr(training_mod, "get_training_job", lambda *_a, **_k: {})
     code = runner.watch_training("j1")
     out = capsys.readouterr().out
     assert code == 1
-    assert "OOM" in out
+    assert "unknown" in out
 
 
 def test_watch_training_returns_one_on_cancel(monkeypatch: PytestMonkeyPatch) -> None:

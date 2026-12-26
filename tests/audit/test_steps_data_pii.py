@@ -152,9 +152,9 @@ def test_pii_result_without_counts_or_pass_list_cannot_agree(
     )
     monkeypatch.setattr(
         platform,
-        "get_dataset_task_status",
-        lambda task_id: {
-            "status": "SUCCESS",
+        "get_dataset_operation",
+        lambda _d, _o: {
+            "status": "succeeded",
             "result": {"counts_by_code": None, "pass_list": None},
         },
     )

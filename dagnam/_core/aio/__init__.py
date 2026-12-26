@@ -13,8 +13,10 @@ from dagnam._core.aio.foundation import AsyncFoundationMixin
 from dagnam._core.aio.hub import AsyncHubMixin
 from dagnam._core.aio.inference import AsyncInferenceMixin
 from dagnam._core.aio.models import AsyncModelsMixin
+from dagnam._core.aio.playground import AsyncPlaygroundMixin
+from dagnam._core.aio.predictions import AsyncPredictionsMixin
 from dagnam._core.aio.projects import AsyncProjectsMixin
-from dagnam._core.aio.training import AsyncTrainingMixin
+from dagnam._core.aio.runs import AsyncRunsClientMixin
 
 
 class AsyncDagnamClient(
@@ -28,8 +30,10 @@ class AsyncDagnamClient(
     AsyncModelsMixin,
     AsyncProjectsMixin,
     AsyncCodegenMixin,
-    AsyncTrainingMixin,
+    AsyncRunsClientMixin,
     AsyncFoundationMixin,
+    AsyncPredictionsMixin,
+    AsyncPlaygroundMixin,
     BaseAsyncDagnamClient,
 ):
     """Async wrapper around the Dagnam.AI REST API using ``httpx``."""

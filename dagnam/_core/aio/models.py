@@ -1,255 +1,196 @@
-"""Async model registry client methods."""
+"""Async model registry client methods (API v2)."""
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
 
-from dagnam._core.aio.base import BaseAsyncDagnamClient, redirect_location, refuse_second_redirect
-from dagnam._core.client.base_download import scrub_secret_params
-from dagnam._core.client.common import (
-    quote_path_segment,
-    raise_for_generic,
-    raise_for_model,
-    response_json_value,
+from dagnam._core.aio.base import redirect_location, refuse_second_redirect
+from dagnam._core.aio.base_stream import aread_error_prefix
+from dagnam._core.aio.dataset_upload import AsyncDatasetUploadMixin
+from dagnam._core.client.common import raise_for_model, raise_for_purge, response_json_object
+from dagnam._core.client.dataset_upload import FileSource
+from dagnam._core.client.hub import TERMS_CHANGED
+from dagnam._core.client.models import (
+    artifact_reservation,
+    check_artifact_format,
+    entry_path,
+    license_subject,
+    version_path,
 )
-from dagnam._core.exceptions import APIError, ModelNotFoundError, ResponseError
-from dagnam._types import (
-    JsonArray,
-    JsonObject,
-    JsonValue,
-    QueryParams,
-    QueryValue,
-    ensure_json_array,
-    ensure_json_object,
-)
+from dagnam._core.exceptions import APIError, ModelError, ResponseError
+from dagnam._core.pagination import page_params
+from dagnam._core.wire import v2
+from dagnam._types import JsonObject, QueryParams, QueryValue
 
 
-class AsyncModelsMixin(BaseAsyncDagnamClient):
+class AsyncModelsMixin(AsyncDatasetUploadMixin):
     """Async model registry resource methods."""
 
-    async def _registry_req(
+    async def _registry(
         self,
         method: str,
         path: str,
         *,
         model_id: str | None = None,
         params: QueryParams | None = None,
-        json_body: JsonValue = None,
-        idempotent: bool = False,
-    ) -> JsonValue | str | None:
-        """Issue an authenticated request against a registry route.
-
-        ``idempotent=True`` mints an ``Idempotency-Key`` so a transient
-        failure on a create POST (entry/version/artifact-initiate) retries
-        into a server-side replay instead of orphaning a duplicate draft.
-        """
-        resp = await self._request(
+        body: JsonObject | None = None,
+        keyed: bool = False,
+        raise_for: Callable[[httpx.Response], None] | None = None,
+    ) -> JsonObject:
+        response = await self._request(
             method,
             path,
             params=params,
-            json=json_body,
-            raise_for=lambda r: raise_for_model(r, model_id),
-            idempotent=idempotent,
+            json=body,
+            raise_for=raise_for or (lambda r: raise_for_model(r, model_id)),
+            idempotent=keyed,  # only where the route honours Idempotency-Key
         )
-        if not resp.content:
-            return None
-        try:
-            return response_json_value(resp)
-        except ResponseError:
-            return resp.text
+        return {} if response.status_code == 204 else response_json_object(response)
 
     # ---------------------------------------------------------------- entries
 
     async def create_model_entry(self, payload: JsonObject) -> JsonObject:
-        return ensure_json_object(
-            await self._registry_req("POST", "/api/v1/models", json_body=payload, idempotent=True)
-        )
+        return await self._registry("POST", v2("/registry/models"), body=payload, keyed=True)
 
     async def get_model_entry(self, model_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._registry_req(
-                "GET", f"/api/v1/models/{quote_path_segment(model_id)}", model_id=model_id
-            )
-        )
+        return await self._registry("GET", entry_path(model_id), model_id=model_id)
 
-    async def list_model_entries(self, **filter_params: QueryValue) -> JsonArray:
-        return ensure_json_array(
-            await self._registry_req("GET", "/api/v1/models", params=filter_params)
-        )
+    async def list_model_entries(self, **filter_params: QueryValue) -> JsonObject:
+        """One page. Filters: ``search``, ``visibility``, ``sort_by``, ``order``, ``cursor``, ``limit``."""
+        # httpx sends ``None`` as an empty value, which the server refuses as a cursor.
+        params = {key: value for key, value in filter_params.items() if value is not None}
+        return await self._registry("GET", v2("/registry/models"), params=params)
 
     async def update_model_entry(self, model_id: str, payload: JsonObject) -> JsonObject:
-        return ensure_json_object(
-            await self._registry_req(
-                "PATCH",
-                f"/api/v1/models/{quote_path_segment(model_id)}",
-                model_id=model_id,
-                json_body=payload,
-            )
-        )
+        return await self._registry("PATCH", entry_path(model_id), model_id=model_id, body=payload)
 
     async def delete_model_entry(self, model_id: str) -> None:
-        await self._registry_req(
-            "DELETE", f"/api/v1/models/{quote_path_segment(model_id)}", model_id=model_id
-        )
-
-    async def purge_model_version(self, version_id: str) -> JsonObject | None:
-        """``DELETE /api/v1/model-versions/{id}``: this one version's weights, never its entry."""
-        answer = await self._registry_req(
-            "DELETE",
-            f"/api/v1/model-versions/{quote_path_segment(version_id)}",
-            model_id=version_id,
-        )
-        return answer if isinstance(answer, dict) else None
+        await self._registry("DELETE", entry_path(model_id), model_id=model_id)
 
     # --------------------------------------------------------------- versions
 
     async def create_model_version(self, model_id: str, payload: JsonObject) -> JsonObject:
-        return ensure_json_object(
-            await self._registry_req(
-                "POST",
-                f"/api/v1/models/{quote_path_segment(model_id)}/versions",
-                model_id=model_id,
-                json_body=payload,
-                idempotent=True,
-            )
+        return await self._registry(
+            "POST",
+            entry_path(model_id) + "/versions",
+            model_id=model_id,
+            body=payload,
+            keyed=True,
         )
 
-    async def list_model_versions(self, model_id: str) -> JsonArray:
-        return ensure_json_array(
-            await self._registry_req(
-                "GET", f"/api/v1/models/{quote_path_segment(model_id)}/versions", model_id=model_id
-            )
+    async def list_model_versions(
+        self, model_id: str, *, cursor: str | None = None, limit: int | None = None
+    ) -> JsonObject:
+        return await self._registry(
+            "GET",
+            entry_path(model_id) + "/versions",
+            model_id=model_id,
+            params=page_params(limit, cursor),
         )
 
     async def get_model_version(self, version_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._registry_req(
-                "GET",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}",
-                model_id=version_id,
-            )
+        return await self._registry("GET", version_path(version_id), model_id=version_id)
+
+    async def purge_model_version(self, version_id: str) -> JsonObject | None:
+        """``DELETE /v2/registry/versions/{id}``: this one version's weights, never its entry."""
+        answer = await self._registry(
+            "DELETE",
+            version_path(version_id),
+            model_id=version_id,
+            raise_for=lambda r: raise_for_purge(r, version_id),
         )
+        return answer or None
 
     async def get_model_version_lineage(self, version_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._registry_req(
-                "GET",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}/lineage",
-                model_id=version_id,
-            )
+        return await self._registry(
+            "GET", version_path(version_id) + "/lineage", model_id=version_id
+        )
+
+    async def finalize_model_version(self, version_id: str) -> JsonObject:
+        return await self._registry(
+            "POST", version_path(version_id) + "/finalize", model_id=version_id
+        )
+
+    async def get_task_contract(self, key: str, version: str) -> JsonObject:
+        return await self._registry(
+            "GET", v2("/registry/task-contracts/{k}/versions/{v}", k=key, v=version)
         )
 
     # -------------------------------------------------------------- artifacts
 
-    async def initiate_model_artifact(self, version_id: str, payload: JsonObject) -> JsonObject:
-        return ensure_json_object(
-            await self._registry_req(
-                "POST",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}/artifacts:initiate",
-                model_id=version_id,
-                json_body=payload,
-                idempotent=True,
-            )
+    async def list_model_version_artifacts(self, version_id: str) -> JsonObject:
+        return await self._registry(
+            "GET", version_path(version_id) + "/artifacts", model_id=version_id
         )
 
-    async def complete_model_artifact(
-        self, version_id: str, artifact_id: str, payload: JsonObject
+    async def upload_model_artifact(
+        self, version_id: str, file_path: str | Path, *, artifact_type: str, logical_key: str
     ) -> JsonObject:
-        return ensure_json_object(
-            await self._registry_req(
-                "POST",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}"
-                f"/artifacts/{quote_path_segment(artifact_id)}/complete",
-                model_id=version_id,
-                json_body=payload,
-            )
+        """Reserve, send to storage and complete one artifact; it is ``pending`` until verified."""
+        check_artifact_format(file_path)
+        source = FileSource(Path(file_path))
+        # Off the event loop: the declaration hashes the whole file.
+        declared = await asyncio.to_thread(artifact_reservation, source, artifact_type, logical_key)
+        return await self._upload_file(
+            version_path(version_id) + "/artifacts/uploads",
+            source,
+            declared,
+            raise_for=lambda r: raise_for_model(r, version_id),
         )
-
-    async def finalize_model_version(self, version_id: str) -> JsonObject:
-        return ensure_json_object(
-            await self._registry_req(
-                "POST",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}/finalize",
-                model_id=version_id,
-            )
-        )
-
-    async def get_task_contract(self, key: str, version: str) -> JsonObject:
-        return ensure_json_object(
-            await self._registry_req(
-                "GET",
-                f"/api/v1/task-contracts/{quote_path_segment(key)}"
-                f"/versions/{quote_path_segment(version)}",
-            )
-        )
-
-    async def list_model_version_artifacts(self, version_id: str) -> JsonArray:
-        return ensure_json_array(
-            await self._registry_req(
-                "GET",
-                f"/api/v1/model-versions/{quote_path_segment(version_id)}/artifacts",
-                model_id=version_id,
-            )
-        )
-
-    async def upload_model_artifact_direct(self, upload_url: str, file_path: Path) -> None:
-        """Async mirror of ``ModelsClientMixin.upload_model_artifact_direct``.
-
-        Unlike the sync version, ``httpx`` sets its own multipart boundary
-        Content-Type even when routed through ``self._request`` (see
-        ``AsyncHubMixin.upload_model_file``), so no raw-client workaround is
-        needed here.
-        """
-        with file_path.open("rb") as fh:
-            resp = await self._request("POST", upload_url, files={"file": (file_path.name, fh)})
-        raise_for_model(resp)
-
-    async def _raise_for_model_artifact(self, resp: httpx.Response, artifact_id: str) -> None:
-        await resp.aread()  # read the body so the mapper sees its markers
-        raise_for_generic(resp, ModelNotFoundError, artifact_id)
 
     async def download_model_artifact(
         self, version_id: str, artifact_id: str, dest_path: Path
-    ) -> tuple[Path, str | None]:
-        """Download one artifact to ``dest_path``.
-
-        Async mirror of ``ModelsClientMixin.download_model_artifact_stream``
-        (itself mirroring ``AsyncCheckpointsMixin.download_checkpoint``): follows
-        a 307/308 redirect to a presigned object-storage URL (fetched WITHOUT
-        the API key) on ``STORAGE_BACKEND=s3``, or streams the body directly on
-        ``local``. Both paths stream straight to disk. Returns
-        ``(dest_path, expected_sha256)`` — the caller must verify the digest.
-        """
-        path = (
-            f"/api/v1/model-versions/{quote_path_segment(version_id)}"
-            f"/artifacts/{quote_path_segment(artifact_id)}/download"
+    ) -> Path:
+        """Async mirror of ``ModelsClientMixin.download_model_artifact_stream``."""
+        url = self.api_url + v2(
+            "/registry/versions/{v}/artifacts/{a}/content", v=version_id, a=artifact_id
         )
-        url = f"{self.api_url}{path}"
-        dest = Path(dest_path)
-        location: str | None = None
-        expected_checksum: str | None = None
         try:
-            async with self._client.stream("GET", url, headers=self._headers()) as resp:
-                expected_checksum = resp.headers.get("x-checksum-sha256")
-                location = redirect_location(resp, self.api_url)
+            async with self._client.stream(
+                "GET", url, headers=await self._auth_headers()
+            ) as response:
+                location = redirect_location(response, self.api_url)
                 if location is None:
-                    if not resp.is_success:
-                        await self._raise_for_model_artifact(resp, artifact_id)
-                    await self._stream_response_to_file(resp, dest)
-                    return dest, expected_checksum
+                    if response.status_code >= 400:
+                        raise_for_model(await aread_error_prefix(response), artifact_id)
+                    raise ResponseError(response.status_code, "Missing storage redirect")
+            async with (
+                httpx.AsyncClient(timeout=self.timeout) as storage,
+                storage.stream("GET", location) as data,
+            ):
+                refuse_second_redirect(data)
+                if data.status_code != 200:
+                    raise APIError(data.status_code, "Storage download refused")
+                await self._stream_response_to_file(data, Path(dest_path))
+        except httpx.HTTPError:
+            raise APIError(0, "Artifact download interrupted") from None
+        return Path(dest_path)
 
-            # Presigned redirect: stream the object-storage URL without auth
-            # (the signature is in the query string, never a forwarded header).
-            async with self._client.stream("GET", location) as resp:
-                refuse_second_redirect(resp)
-                expected_checksum = expected_checksum or resp.headers.get("x-checksum-sha256")
-                if not resp.is_success:
-                    await self._raise_for_model_artifact(resp, artifact_id)
-                await self._stream_response_to_file(resp, dest)
-        except httpx.ConnectError as exc:
-            raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
-        except httpx.TimeoutException as exc:
-            raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
-        return dest, expected_checksum
+    # --------------------------------------------------------------- licenses
+
+    async def recorded_license_terms(
+        self, *, catalog_entry_id: str | None = None, version_id: str | None = None
+    ) -> JsonObject:
+        subject = license_subject(catalog_entry_id, version_id)
+        return await self._registry("GET", v2("/registry/licence-terms"), params=dict(subject))
+
+    async def accept_recorded_license(
+        self,
+        license: str,
+        *,
+        catalog_entry_id: str | None = None,
+        version_id: str | None = None,
+        terms_sha256: str = "",
+    ) -> None:
+        body: JsonObject = dict(license_subject(catalog_entry_id, version_id))
+        body["accept"] = [{"licence": license, "terms_sha256": terms_sha256}]
+        try:
+            await self._registry("POST", v2("/registry/licence-acceptance"), body=body)
+        except ModelError as exc:
+            if str(exc) != "accept":  # the field name the platform's 422 answers with
+                raise
+            raise ModelError(TERMS_CHANGED) from exc

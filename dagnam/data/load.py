@@ -28,6 +28,7 @@ from dagnam._core.auth import get_api_key, get_api_url
 from dagnam._core.client import DagnamClient
 from dagnam._core.config import get_config_value
 from dagnam._core.exceptions import ChecksumError, DagnamError, DatasetNotFoundError
+from dagnam._core.pagination import iter_items
 from dagnam._types import JsonObject, ensure_json_object
 from dagnam.data.cache import (
     DEFAULT_CACHE_DIR,
@@ -67,11 +68,14 @@ def _system_dataset_id(client: DagnamClient, name: str) -> str:
     ``DatasetNotFoundError``.
     """
     wanted = name.casefold()
-    for row in client.list_system_datasets():
+    for row in iter_items(
+        lambda cursor: client.list_datasets(scope="all", source_type="system", cursor=cursor)
+    ):
         if str(row.get("name", "")).casefold() == wanted:
             return str(row["id"])
     raise DatasetNotFoundError(
-        name, hint="No built-in dataset has that name; dagnam.datasets.list_system() lists them."
+        name,
+        hint='No built-in dataset has that name; dagnam.datasets.list(scope="all", source_type="system") lists them.',
     )
 
 
@@ -159,26 +163,28 @@ def load_dataset(
     meta = client.get_dataset_meta(dataset_id, version=version)
 
     if meta.get("source_type") == "system":
-        try:
+        table = _table_meta(meta)
+        if table is not None:
+            meta = table
+        else:
+            # No download fallback: the raw files would be split again by ratio,
+            # which mixes a dataset's published test rows into training.
             from dagnam.data.loaders.system import load_system_dataset
 
             return _finalize(load_system_dataset(meta, binding=binding), split)
-        except Exception as exc:
-            # Native resolution is the preferred path; if it fails (e.g. the
-            # framework library or tfds isn't installed) fall back to the
-            # server-side download below, but surface the real cause first.
-            logger.warning(
-                "Native system-dataset load failed for %r; falling back to download: %s",
-                dataset_id,
-                exc,
-            )
 
     cache_dir_path: Path | None = Path(cache_dir) if cache_dir is not None else None
     cache_key = f"{dataset_id}@{version}" if version else dataset_id
-    checksum = _required_meta_str(meta, "checksum")
-    effective_download_url = (
-        presigned_url or download_url or _optional_meta_str(meta, "download_url")
+    checksum = (
+        None
+        if "checksum" in meta and meta["checksum"] is None
+        else _required_meta_str(meta, "checksum")
     )
+    if checksum is None:
+        logger.warning(
+            "Downloading dataset %s without a checksum; verification unavailable", dataset_id
+        )
+    effective_download_url = presigned_url or download_url
 
     # Fast path: a valid cache hit (cheap size+mtime, or a full re-hash when
     # verify=True) skips the lock and download entirely.
@@ -218,15 +224,17 @@ def load_dataset(
                 download_url=effective_download_url,
                 filename=_optional_meta_str(meta, "filename"),
                 version=version,
-                resume=resume,
+                # Without a checksum nothing would catch a wrong old partial.
+                resume=resume and checksum is not None,
                 show_progress=show_progress,
             )
 
-            local_checksum = compute_file_checksum(downloaded_file)
-            expected_checksum = checksum.removeprefix("sha256:")
+            local_checksum = (
+                compute_file_checksum(downloaded_file) if checksum is not None else None
+            )
+            expected_checksum = checksum.removeprefix("sha256:") if checksum is not None else None
             if local_checksum != expected_checksum:
-                # Leave the corrupt bytes in staging_dir for inspection rather
-                # than silently resuming from them next time.
+                # Never resume from corrupt bytes.
                 shutil.rmtree(staging_dir, ignore_errors=True)
                 raise ChecksumError(
                     f"Checksum mismatch for dataset '{dataset_id}': "
@@ -241,8 +249,10 @@ def load_dataset(
             # Stat the FINAL path, post-rename -- recording the staging path's
             # mtime would make the next verify_cached() cheap-check fail
             # spuriously (see cache.save_metadata's contract note).
-            save_metadata(cache_key, meta, base_dir=cache_dir_path, data_file=final_data_file)
-            save_checksum(cache_key, checksum, base_dir=cache_dir_path)
+            # A signed URL is a short-lived credential: never written to disk.
+            kept = {k: v for k, v in meta.items() if not k.startswith("download_url")}
+            save_metadata(cache_key, kept, base_dir=cache_dir_path, data_file=final_data_file)
+            save_checksum(cache_key, checksum or "", base_dir=cache_dir_path)
             touch_cache(cache_key, base_dir=cache_dir_path)
     except filelock.Timeout as exc:
         raise DagnamError(f"Timed out acquiring cache lock for {cache_key}") from exc
@@ -282,13 +292,16 @@ def _load_internal(
     meta = ensure_json_object(json.loads(meta_path.read_text(encoding="utf-8")))
 
     if meta.get("source_type") == "system":
-        # A system dataset is always resolved via its framework-native loader;
-        # its sidecar carries no real on-disk file (the relative file_path is a
-        # codegen placeholder), so let any loader error propagate with its real
-        # cause rather than masking it as a FileNotFoundError below.
-        from dagnam.data.loaders.system import load_system_dataset
+        table = _table_meta(meta)
+        if table is None:
+            # A native loader's sidecar need carry no real on-disk file (the
+            # relative file_path is a codegen placeholder), so let any loader
+            # error propagate with its real cause rather than masking it as a
+            # FileNotFoundError below.
+            from dagnam.data.loaders.system import load_system_dataset
 
-        return load_system_dataset(meta, binding=binding)
+            return load_system_dataset(meta, binding=binding)
+        meta = table
 
     root, files = meta.get("root"), meta.get("files")
     if isinstance(root, str) and root and isinstance(files, list) and files:
@@ -310,6 +323,27 @@ _TABLE_SUFFIXES = {
     "json": (".json", ".jsonl"),
     "jsonl": (".jsonl",),
 }
+
+
+def _table_meta(meta: JsonObject) -> JsonObject | None:
+    """Return what a built-in table is loaded by, or ``None`` for a natively decoded dataset.
+
+    A built-in dataset is loaded natively only when its ``format`` has a decoder.
+    Any other is a table file, read like an upload: its ``format`` becomes the
+    file's suffix.
+    """
+    from dagnam.data.loaders.system.decoders import DECODERS
+
+    if str(meta.get("format")) in DECODERS:
+        return None
+    files = meta.get("files")
+    entries = files if isinstance(files, list) else []
+    listed = [entry.get("path") for entry in entries if isinstance(entry, dict)]
+    for name in (*listed, meta.get("filename"), meta.get("file_path")):
+        suffix = Path(name).suffix.lower().removeprefix(".") if isinstance(name, str) else ""
+        if suffix in _TABLE_SUFFIXES:
+            return {**meta, "format": suffix}
+    return meta
 
 
 def _listed_view(dataset_id: str, fmt: object, root: Path, files: Sequence[object]) -> Path:

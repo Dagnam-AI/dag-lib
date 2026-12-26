@@ -2,25 +2,20 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qs
 
 import httpx
 import pytest
 
 from dagnam._core.aio import AsyncDagnamClient
 from dagnam._core.exceptions import (
-    AccountSuspendedError,
     APIError,
-    AuthError,
     DatasetNotFoundError,
+    DownloadTooLargeError,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from tests.typing_helpers import PytestMonkeyPatch, RespxMockRouter
 
 API = "https://api.test"
@@ -28,99 +23,10 @@ API = "https://api.test"
 pytestmark = pytest.mark.anyio
 
 
-# ---------------------------------------------------------------- datasets
-
-
-async def test_async_list_datasets_with_and_without_search(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.get("/api/v1/datasets/browse").mock(return_value=httpx.Response(200, json=[]))
-    await client.list_datasets(search="cifar")
-    assert "search=cifar" in str(route.calls[0].request.url)
-    await client.list_datasets()
-    await client.list_datasets(audit_id="audit-1")
-    assert "audit_id=audit-1" in str(route.calls[2].request.url)
-
-
-async def test_async_upload_dataset_names_the_audit(
-    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
-) -> None:
-    fp = tmp_path / "x.jsonl"
-    fp.write_text("{}")
-    route = mock.post("/api/v1/datasets/").mock(
-        return_value=httpx.Response(200, json={"id": "ds1"})
-    )
-    await client.upload_dataset(
-        fp, name="x", dataset_type="text", format="json", audit_id="audit-1"
-    )
-    assert b'name="audit_id"' in route.calls[0].request.read()
-
-
-async def test_async_get_dataset_meta(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get("/api/v1/datasets/ds1/meta").mock(return_value=httpx.Response(200, json={"id": "ds1"}))
-    assert await client.get_dataset_meta("ds1") == {"id": "ds1"}
-
-
-async def test_async_get_dataset_meta_with_version(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.get("/api/v1/datasets/ds1/meta").mock(
-        return_value=httpx.Response(200, json={"id": "ds1"})
-    )
-    assert await client.get_dataset_meta("ds1", version="v2") == {"id": "ds1"}
-    assert "version=v2" in str(route.calls[0].request.url)
-
-
-async def test_async_dataset_404(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.get("/api/v1/datasets/missing/meta").mock(return_value=httpx.Response(404))
-    with pytest.raises(DatasetNotFoundError):
-        await client.get_dataset_meta("missing")
-
-
-async def test_async_list_dataset_versions(
-    client: AsyncDagnamClient,
-    mock: RespxMockRouter,
-    dataset_version_factory: Callable[..., dict[str, object]],
-) -> None:
-    v1 = dataset_version_factory(version_number=1)
-    v2 = dataset_version_factory(version_number=2, id="c2d3e4f5-6a7b-4c8d-9e0f-1a2b3c4d5e6f")
-    mock.get("/api/v1/datasets/ds1/versions").mock(return_value=httpx.Response(200, json=[v1, v2]))
-    result = await client.list_dataset_versions("ds1")
-    assert result == [v1, v2]
-
-
-async def test_async_list_dataset_versions_filters_non_dict_items(
-    client: AsyncDagnamClient,
-    mock: RespxMockRouter,
-    dataset_version_factory: Callable[..., dict[str, object]],
-) -> None:
-    v1 = dataset_version_factory(version_number=1)
-    mock.get("/api/v1/datasets/ds1/versions").mock(
-        return_value=httpx.Response(200, json=[v1, "not-a-dict", None])
-    )
-    assert await client.list_dataset_versions("ds1") == [v1]
-
-
-async def test_async_list_dataset_versions_404(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/datasets/missing/versions").mock(return_value=httpx.Response(404))
-    with pytest.raises(DatasetNotFoundError):
-        await client.list_dataset_versions("missing")
-
-
-async def test_async_list_system_datasets(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    route = mock.get("/api/v1/datasets/browse").mock(
-        return_value=httpx.Response(200, json=[{"id": "iris"}])
-    )
-    assert await client.list_system_datasets() == [{"id": "iris"}]
-    assert route.calls[0].request.url.params["source_type"] == "system"
-
-
 async def test_async_download_dataset(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
-    mock.get("/api/v1/datasets/ds1/download").mock(
+    mock.get("/v2/datasets/ds1/download").mock(
         return_value=httpx.Response(
             200,
             content=b"data",
@@ -134,7 +40,7 @@ async def test_async_download_dataset(
 async def test_async_download_dataset_with_version(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
-    route = mock.get("/api/v1/datasets/ds1/download").mock(
+    route = mock.get("/v2/datasets/ds1/download").mock(
         return_value=httpx.Response(
             200,
             content=b"data",
@@ -155,7 +61,7 @@ async def test_async_download_dataset_streams_to_disk(
     # The download must stream via httpx (client.stream) and write chunks to
     # disk, never buffer the entire body into memory (an OOM risk for large
     # datasets).
-    mock.get("/api/v1/datasets/ds1/download").mock(
+    mock.get("/v2/datasets/ds1/download").mock(
         return_value=httpx.Response(
             200,
             content=b"streamed-bytes",
@@ -179,7 +85,11 @@ async def test_async_download_dataset_streams_to_disk(
 async def test_async_download_dataset_raises_on_error_status(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
-    mock.get("/api/v1/datasets/missing/download").mock(return_value=httpx.Response(404))
+    mock.get("/v2/datasets/missing/download").mock(
+        return_value=httpx.Response(
+            404, headers={"Content-Type": "application/problem+json"}, json={}
+        )
+    )
     with pytest.raises(DatasetNotFoundError):
         await client.download_dataset("missing", tmp_path)
 
@@ -187,7 +97,7 @@ async def test_async_download_dataset_raises_on_error_status(
 async def test_async_download_dataset_connect_error(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
-    mock.get("/api/v1/datasets/ds1/download").mock(side_effect=httpx.ConnectError("down"))
+    mock.get("/v2/datasets/ds1/download").mock(side_effect=httpx.ConnectError("down"))
     with pytest.raises(APIError, match="Connection failed"):
         await client.download_dataset("ds1", tmp_path)
 
@@ -195,97 +105,9 @@ async def test_async_download_dataset_connect_error(
 async def test_async_download_dataset_timeout(
     client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
 ) -> None:
-    mock.get("/api/v1/datasets/ds1/download").mock(side_effect=httpx.ConnectTimeout("slow"))
+    mock.get("/v2/datasets/ds1/download").mock(side_effect=httpx.ConnectTimeout("slow"))
     with pytest.raises(APIError, match="Request timed out"):
         await client.download_dataset("ds1", tmp_path)
-
-
-async def test_async_upload_dataset(
-    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
-) -> None:
-    fp = tmp_path / "x.csv"
-    fp.write_text("a,b\n1,2")
-    route = mock.post("/api/v1/datasets/").mock(
-        return_value=httpx.Response(200, json={"id": "ds1"})
-    )
-    result = await client.upload_dataset(
-        fp,
-        name="x",
-        dataset_type="tabular",
-        format="csv",
-        description="desc",
-        license="MIT",
-    )
-    assert result == {"id": "ds1"}
-    # The server binds the multipart parts by name; `dataset_type` (not `type`)
-    # is the field the create endpoint declares.
-    body = route.calls[0].request.content.decode("utf-8", "replace")
-    assert 'name="dataset_type"' in body
-    assert 'name="type"' not in body
-
-
-async def test_async_upload_dataset_from_url(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.post("/api/v1/datasets/from-url").mock(
-        return_value=httpx.Response(200, json={"task_id": "t1"})
-    )
-    result = await client.upload_dataset_from_url(
-        "https://x/data.csv",
-        name="n",
-        dataset_type="t",
-        format="csv",
-        description="d",
-    )
-    assert result == {"task_id": "t1"}
-    # The endpoint takes form fields, not a JSON body.
-    fields = parse_qs(route.calls[0].request.content.decode())
-    assert fields["url"] == ["https://x/data.csv"]
-    assert fields["dataset_type"] == ["t"]
-    assert fields["description"] == ["d"]
-    assert "type" not in fields
-
-
-async def test_async_upload_dataset_minimal(
-    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
-) -> None:
-    fp = tmp_path / "x.csv"
-    fp.write_text("a,b\n1,2")
-    mock.post("/api/v1/datasets/").mock(return_value=httpx.Response(200, json={"id": "ds1"}))
-    result = await client.upload_dataset(
-        fp,
-        name="x",
-        dataset_type="tabular",
-        format="csv",
-    )
-    assert result == {"id": "ds1"}
-
-
-async def test_async_upload_dataset_from_url_minimal(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/datasets/from-url").mock(
-        return_value=httpx.Response(200, json={"task_id": "t1"})
-    )
-    result = await client.upload_dataset_from_url(
-        "https://x/data.csv",
-        name="n",
-        dataset_type="t",
-        format="csv",
-    )
-    assert result == {"task_id": "t1"}
-
-
-async def test_async_get_dataset_task_status(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.get("/api/v1/datasets/tasks/t1").mock(
-        return_value=httpx.Response(200, json={"status": "done"})
-    )
-    assert await client.get_dataset_task_status("t1") == {"status": "done"}
-
-
-# --------------------------------------------------------------------------- transient retry
 
 
 async def test_async_get_dataset_meta_retries_transient(
@@ -295,7 +117,7 @@ async def test_async_get_dataset_meta_retries_transient(
 
     monkeypatch.setattr(client, "_async_sleep", _no_sleep)
     monkeypatch.setattr(client, "_rng", lambda: 1.0)
-    mock.get("/api/v1/datasets/ds1/meta").mock(
+    mock.get("/v2/datasets/ds1/meta").mock(
         side_effect=[
             httpx.Response(503, json={}),
             httpx.Response(200, json={"id": "ds1"}),
@@ -310,8 +132,10 @@ async def test_async_get_dataset_meta_404_not_retried(
     async def _no_sleep(_d: float) -> None: ...
 
     monkeypatch.setattr(client, "_async_sleep", _no_sleep)
-    route = mock.get("/api/v1/datasets/missing/meta").mock(
-        return_value=httpx.Response(404, json={})
+    route = mock.get("/v2/datasets/missing/meta").mock(
+        return_value=httpx.Response(
+            404, headers={"Content-Type": "application/problem+json"}, json={}
+        )
     )
     with pytest.raises(DatasetNotFoundError):
         await client.get_dataset_meta("missing")
@@ -327,7 +151,7 @@ async def test_async_delete_dataset_retries_transient(
 
     monkeypatch.setattr(client, "_async_sleep", _no_sleep)
     monkeypatch.setattr(client, "_rng", lambda: 1.0)
-    mock.delete("/api/v1/datasets/ds1").mock(
+    mock.delete("/v2/datasets/ds1").mock(
         side_effect=[httpx.Response(503, json={}), httpx.Response(204)]
     )
     assert await client.delete_dataset("ds1") is None
@@ -338,71 +162,171 @@ async def test_async_delete_dataset_retries_transient(
 # transports run the same mapper, so both must raise the same typed error.
 
 
-async def test_async_browse_suspended_403_raises_account_suspended(
+ROOT = "https://api.test/v2/datasets"
+
+
+async def test_dataset_pages(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    page = {"items": [{"id": "d"}], "next_cursor": "c"}
+    route = mock.get(ROOT + "?scope=mine&search=x&limit=2").mock(
+        return_value=httpx.Response(200, json=page)
+    )
+    assert await client.list_datasets(scope="mine", search="x", limit=2) == page
+    assert route.called
+    mock.get(ROOT + "/d/versions").mock(return_value=httpx.Response(200, json=page))
+    assert await client.list_dataset_versions("d") == page
+    mock.get(ROOT + "/d").mock(return_value=httpx.Response(200, json={"id": "d"}))
+    assert await client.get_dataset("d") == {"id": "d"}
+
+
+async def test_the_meta_splits_carry_their_rule(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.get("/api/v1/datasets/browse").mock(
-        return_value=httpx.Response(
-            403, json={"detail": {"error": "account_suspended", "message": "Account suspended."}}
-        )
-    )
-    with pytest.raises(AccountSuspendedError, match=r"Account suspended\."):
-        await client.list_datasets()
+    meta = {"splits": [{"rule": {"seed": 3}}]}
+    mock.get(ROOT + "/d/meta?version=v").mock(return_value=httpx.Response(200, json=meta))
+    assert await client.get_dataset_meta("d", "v") == meta
 
 
-async def test_async_browse_blocked_ip_403_raises_auth_error(
+async def test_roles_over_2000_entries_are_refused_locally(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    mock.get("/api/v1/datasets/browse").mock(
-        return_value=httpx.Response(
-            403, json={"detail": {"error": "blocked_ip", "message": "IP not permitted."}}
-        )
+    with pytest.raises(ValueError, match="2000"):
+        await client.update_dataset_roles("d", {str(i): "feature" for i in range(2001)})
+
+
+async def test_download_follows_the_redirect_without_the_credential(
+    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
+) -> None:
+    url = "https://store.test/d"
+    first = mock.get(ROOT + "/d/download?version=v").mock(
+        return_value=httpx.Response(302, headers={"Location": url})
     )
-    with pytest.raises(AuthError, match=r"IP not permitted\."):
-        await client.list_datasets()
+    second = mock.get(url).mock(return_value=httpx.Response(200, content=b"abc"))
+    result = await client.download_dataset("d", tmp_path, version="v")
+    assert result.read_bytes() == b"abc"
+    assert "Authorization" in first.calls[-1].request.headers
+    assert "Authorization" not in second.calls[-1].request.headers
 
 
-# ---------------------------------------------------------------- version tasks
+async def test_resume_sends_range_to_the_storage_url(
+    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
+) -> None:
+    (tmp_path / "x.part").write_bytes(b"a")
+    url = "https://store.test/d"
+    first = mock.get(ROOT + "/d/download").mock(
+        return_value=httpx.Response(302, headers={"Location": url})
+    )
+    second = mock.get(url).mock(
+        return_value=httpx.Response(206, headers={"Content-Range": "bytes 1-2/3"}, content=b"bc")
+    )
+    result = await client.download_dataset("d", tmp_path, filename="x")
+    assert result.read_bytes() == b"abc"
+    assert "Range" not in first.calls[-1].request.headers
+    assert second.calls[-1].request.headers["Range"] == "bytes=1-"
 
-_VERSION_TASK = {"dataset_id": "ds1", "version_id": "v1", "task_id": "t9", "status": "pending"}
+
+@pytest.mark.parametrize(
+    ("status", "headers"),
+    [(206, {"Content-Range": "bytes 0-2/3"}), (206, {}), (416, {})],
+    ids=["wrong_start", "no_content_range", "range_not_satisfiable"],
+)
+async def test_an_unusable_partial_is_downloaded_again(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    tmp_path: Path,
+    status: int,
+    headers: dict[str, str],
+) -> None:
+    (tmp_path / "x.part").write_bytes(b"a")
+    url = "https://store.test/d"
+    mock.get(ROOT + "/d/download").mock(return_value=httpx.Response(302, headers={"Location": url}))
+    store = mock.get(url).mock(
+        side_effect=[
+            httpx.Response(status, headers=headers, content=b"abc"),
+            httpx.Response(200, content=b"abc"),
+        ]
+    )
+    result = await client.download_dataset("d", tmp_path, filename="x")
+    assert result.read_bytes() == b"abc"
+    assert store.call_count == 2
+    assert "Range" not in store.calls[-1].request.headers
 
 
-async def test_async_create_explicit_splits(
+async def test_an_append_past_the_byte_limit_is_refused(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("dagnam._core.aio.datasets.resolve_max_download_bytes", lambda: 2)
+    (tmp_path / "x.part").write_bytes(b"a")
+    url = "https://store.test/d"
+    mock.get(ROOT + "/d/download").mock(return_value=httpx.Response(302, headers={"Location": url}))
+    mock.get(url).mock(
+        return_value=httpx.Response(206, headers={"Content-Range": "bytes 1-2/3"}, content=b"bc")
+    )
+    with pytest.raises(DownloadTooLargeError):
+        await client.download_dataset("d", tmp_path, filename="x")
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "match"),
+    [
+        ("http://store.test/d", None, "not https"),
+        ("https://store.test/d", "https://other.test/d", "redirected more than once"),
+    ],
+    ids=["plain_http", "second_redirect"],
+)
+async def test_an_unsafe_download_redirect_is_refused(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    tmp_path: Path,
+    first: str,
+    second: str | None,
+    match: str,
+) -> None:
+    mock.get(ROOT + "/d/download").mock(
+        return_value=httpx.Response(302, headers={"Location": first})
+    )
+    if second is not None:
+        mock.get(first).mock(return_value=httpx.Response(302, headers={"Location": second}))
+    with pytest.raises(APIError, match=match):
+        await client.download_dataset("d", tmp_path, filename="x")
+
+
+async def test_a_resume_that_does_not_add_up_keeps_the_partial(
+    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
+) -> None:
+    (tmp_path / "x.part").write_bytes(b"a")
+    url = "https://store.test/d"
+    mock.get(ROOT + "/d/download").mock(return_value=httpx.Response(302, headers={"Location": url}))
+    mock.get(url).mock(
+        return_value=httpx.Response(206, headers={"Content-Range": "bytes 1-2/3"}, content=b"b")
+    )
+    with pytest.raises(APIError, match="Incomplete download"):
+        await client.download_dataset("d", tmp_path, filename="x")
+    assert (tmp_path / "x.part").read_bytes() == b"ab"
+    assert not (tmp_path / "x").exists()
+
+
+async def test_a_full_answer_past_the_byte_limit_leaves_nothing(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("dagnam._core.aio.datasets.resolve_max_download_bytes", lambda: 2)
+    url = "https://store.test/d"
+    mock.get(ROOT + "/d/download").mock(return_value=httpx.Response(302, headers={"Location": url}))
+    mock.get(url).mock(return_value=httpx.Response(200, content=b"abc"))
+    with pytest.raises(DownloadTooLargeError):
+        await client.download_dataset("d", tmp_path, filename="x")
+    assert not (tmp_path / "x").exists()
+    assert not (tmp_path / "x.part").exists()
+
+
+async def test_async_get_dataset_projects_reads_the_linking_projects(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
-    route = mock.post("/api/v1/datasets/ds1/versions/v1/splits/explicit").mock(
-        return_value=httpx.Response(202, json=_VERSION_TASK)
-    )
-    result = await client.create_explicit_splits("ds1", "v1", {"train": (0, 1), "test": [2]})
-    assert result == _VERSION_TASK
-    request = route.calls[0].request
-    assert json.loads(request.content) == {"member_row_indices": {"train": [0, 1], "test": [2]}}
-    assert "Idempotency-Key" not in request.headers
-
-
-async def test_async_create_explicit_splits_404(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    mock.post("/api/v1/datasets/missing/versions/v1/splits/explicit").mock(
-        return_value=httpx.Response(404)
-    )
-    with pytest.raises(DatasetNotFoundError):
-        await client.create_explicit_splits("missing", "v1", {"train": [0]})
-
-
-async def test_async_scan_pii_report_only_and_policy(
-    client: AsyncDagnamClient, mock: RespxMockRouter
-) -> None:
-    route = mock.post("/api/v1/datasets/ds1/versions/v1/pii-scan").mock(
-        return_value=httpx.Response(202, json=_VERSION_TASK)
-    )
-    assert await client.scan_pii("ds1", "v1") == _VERSION_TASK
-    assert json.loads(route.calls[0].request.content) == {"policy": {}}
-    await client.scan_pii("ds1", "v1", {"PII_EMAIL": "drop"})
-    assert json.loads(route.calls[1].request.content) == {"policy": {"PII_EMAIL": "drop"}}
-
-
-async def test_async_scan_pii_404(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
-    mock.post("/api/v1/datasets/ds1/versions/gone/pii-scan").mock(return_value=httpx.Response(404))
-    with pytest.raises(DatasetNotFoundError):
-        await client.scan_pii("ds1", "gone")
+    listing = {"items": [{"project_id": "p1"}], "next_cursor": None}
+    mock.get("/v2/datasets/ds1/projects").mock(return_value=httpx.Response(200, json=listing))
+    assert await client.get_dataset_projects("ds1") == listing

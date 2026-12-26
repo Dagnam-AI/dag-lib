@@ -13,13 +13,14 @@ from dagnam.data.loaders.system.decoders._helpers import (
     extensions,
     safe_subpath,
     spec_dict,
+    split_members,
     unpack_tar_once,
 )
 from dagnam.data.loaders.system.decoders.base import DecodeError
 
 
-def _audio_root(artifact_dir: Path, configured_dir: str) -> Path:
-    """Resolve the directory that holds the class subdirectories.
+def _audio_root(artifact_dir: Path, configured_dir: str) -> tuple[Path, Path]:
+    """Resolve the unpacked dataset and the directory that holds the class subdirectories.
 
     Extracts a shipped tarball if present (mirrors ``image_mask_folder``), then
     honours an explicit layout ``dir`` when it exists, else falls back to the
@@ -33,8 +34,8 @@ def _audio_root(artifact_dir: Path, configured_dir: str) -> Path:
     if configured_dir:
         candidate = safe_subpath(base, configured_dir)
         if candidate.exists():
-            return candidate
-    return base
+            return base, candidate
+    return base, base
 
 
 def read_wav(path: Path) -> npt.NDArray[np.float32]:
@@ -55,12 +56,11 @@ class AudioFolderDecoder:
     """Decode wav class subdirectories into audio and label columns."""
 
     def decode(self, artifact_dir: Path, layout: dict[str, object], split: str) -> ColumnStore:
-        del split
         audio_spec = spec_dict(layout, "audio")
         audio_exts = extensions(audio_spec)
         # _audio_root always resolves to an existing directory (the extracted root,
         # an honoured configured subdir, or the artifact dir itself).
-        root = _audio_root(artifact_dir, str(audio_spec.get("dir", "")))
+        base, root = _audio_root(artifact_dir, str(audio_spec.get("dir", "")))
         classes = sorted(
             item for item in root.iterdir() if item.is_dir() and not item.name.startswith("_")
         )
@@ -77,9 +77,14 @@ class AudioFolderDecoder:
                 labels.append(label)
         if not paths:
             raise DecodeError(f"audio_folder: no audio files under {root}")
+        names = [path.relative_to(root).as_posix() for path in paths]
+        members = split_members(base, audio_spec, names, split)
+        paths = [paths[i] for i in members]
+        labels = [labels[i] for i in members]
         return ColumnStore(
             {
                 "audio": Column.lazy(paths, read_wav),
                 "label": Column.eager(np.asarray(labels, dtype=np.int64)),
-            }
+            },
+            class_names=tuple(item.name for item in classes),
         )

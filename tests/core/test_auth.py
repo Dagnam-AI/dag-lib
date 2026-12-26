@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 from tests.typing_helpers import PytestMonkeyPatch
 
-from dagnam._core import auth as auth_mod, config as config_mod
+from dagnam._core import auth as auth_mod, config as config_mod, credential_store, dpop, signin
+from dagnam._core.client import DagnamClient
 from dagnam._core.exceptions import AuthError
 
 
@@ -201,3 +202,73 @@ def test_web_url_from_api_url_matches_the_host_exactly() -> None:
     # A path on a known host is still that host.
     assert auth_mod.web_url_from_api_url("https://api.dagnam.ai/v1") == "https://dagnam.ai"
     assert auth_mod.web_url_from_api_url("http://localhost") == "http://localhost:5173"
+
+
+def test_the_environment_key_wins_over_a_stored_session(
+    isolated_config: Path, monkeypatch: PytestMonkeyPatch
+) -> None:
+    current = signin.Session("dat_example", "drt_example", 42, dpop.new_key())
+    credential_store.save("session", current.dump())
+    assert auth_mod.get_api_key() == "dat_example"
+    monkeypatch.setenv("DAGNAM_API_KEY", "override")
+    assert auth_mod.get_api_key() == "override"
+    monkeypatch.delenv("DAGNAM_API_KEY")
+    credential_store.save("key", signin.BoundKey("stored", "https://api.dagnam.ai").dump())
+    assert auth_mod.get_api_key() == "stored"
+
+
+def test_web_url(monkeypatch: PytestMonkeyPatch) -> None:
+    assert auth_mod.get_web_url() == "https://dagnam.ai"
+    monkeypatch.setenv("DAGNAM_WEB_URL", "https://web.test/")
+    assert auth_mod.get_web_url() == "https://web.test"
+    auth_mod.configure(web_url="https://other.test")
+    assert auth_mod.get_web_url() == "https://other.test"
+
+
+def test_an_unreadable_keychain_falls_back_to_the_saved_key() -> None:
+    from unittest.mock import patch
+
+    from dagnam._core import auth, credential_store
+    from dagnam._core.config import save_config
+    from dagnam._core.exceptions import AuthError
+
+    error = AuthError("Cannot access the system keychain.")
+    with patch.object(credential_store, "load", side_effect=error):
+        with pytest.raises(AuthError, match="keychain"):
+            auth.get_api_key()
+        save_config({"api_key": "sk_legacy"})
+        assert auth.get_api_key() == "sk_legacy"
+
+
+def test_web_url_follows_the_api_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dagnam._core import auth
+
+    monkeypatch.delenv("DAGNAM_WEB_URL", raising=False)
+    auth.configure()
+    assert auth.get_web_url("https://api.dagnam.ai") == "https://dagnam.ai"
+    assert auth.get_web_url("http://localhost:8000") == "http://localhost:5173"
+    assert auth.get_web_url("https://api.example.org") == ""
+    monkeypatch.setenv("DAGNAM_WEB_URL", "https://web.test/")
+    assert auth.get_web_url("https://api.example.org") == "https://web.test"
+
+
+def test_a_saved_key_is_refused_for_another_api(isolated_config: Path) -> None:
+    """A login cut short must not leave one API's key to be sent to another."""
+    credential_store.save("key", signin.BoundKey("sk_a", "https://a.test").dump())
+    config_mod.save_config({"api_url": "https://b.test"})
+    key = auth_mod.get_api_key()
+    assert key == "sk_a"
+    with pytest.raises(AuthError, match="another API URL"):
+        DagnamClient("https://b.test", key)
+    assert DagnamClient("https://a.test/", key).api_key == "sk_a"
+
+
+@pytest.mark.parametrize(
+    "blob",
+    ["sk_bare", "[]", '{"key": "sk"}', '{"key": "", "api_url": "https://a.test"}'],
+    ids=["not_json", "not_an_object", "no_api_url", "empty_key"],
+)
+def test_a_saved_key_without_its_api_is_refused(isolated_config: Path, blob: str) -> None:
+    credential_store.save("key", blob)
+    with pytest.raises(AuthError, match="dagnam login"):
+        auth_mod.get_api_key()

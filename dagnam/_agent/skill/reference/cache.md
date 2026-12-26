@@ -18,3 +18,5 @@ Datasets and checkpoints are cached on disk so repeat runs are fast and offline-
 
 ## Cache trust boundary
 The cache directory is **trusted**: a cache hit loads the stored file without re-hashing it (for speed). Keep the cache root private: the default under `~/.dagnam` is user-private. Do **not** point `cache_dir=` (or a `base_dir`) at a shared/world-writable location, where another local user could swap a cached file for a same-size payload; the SDK warns once if it detects a group/world-writable cache root. If you must use a shared cache, pass `verify=True` to force a full checksum re-verification on every load.
+
+A null checksum triggers a warning. The SDK downloads fresh bytes without verifying them, even with `verify=True`. A supplied checksum must match before the download enters the cache. Resume requests send the byte range to storage after the API redirect.

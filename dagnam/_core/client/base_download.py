@@ -17,7 +17,8 @@ from tqdm import tqdm
 
 from dagnam._core.config import get_config_value
 from dagnam._core.exceptions import APIError, DownloadTooLargeError
-from dagnam._core.transfer import is_safe_target
+from dagnam._core.files import open_partial, replacing
+from dagnam._core.transfer import is_safe_target, no_netrc
 from dagnam._types import ResponseLike
 
 _CHUNK_SIZE = 8192  # 8KB
@@ -103,8 +104,9 @@ class DownloadMixin:
         """Write a streaming response body to ``dest`` with a tqdm progress bar.
 
         Bounded by ``max_download_bytes``: an oversized ``Content-Length`` is
-        rejected up-front, and a body that crosses the ceiling mid-stream aborts
-        and deletes the partial file so a hostile server cannot fill the disk.
+        rejected up-front, and a body that crosses the ceiling mid-stream aborts,
+        so a hostile server cannot fill the disk. ``dest`` changes only once the
+        whole body is on disk, and a link there is replaced, never followed.
         """
         max_bytes = resolve_max_download_bytes()
         total = resp.headers.get("Content-Length")
@@ -117,29 +119,25 @@ class DownloadMixin:
 
         dest.parent.mkdir(parents=True, exist_ok=True)
         written = 0
-        try:
-            with (
-                closing(resp),
-                open(dest, "wb") as fh,
-                tqdm(
-                    total=total_bytes,
-                    unit="B",
-                    unit_scale=True,
-                    unit_divisor=1024,
-                    disable=_progress_disabled(total_bytes, show_progress=show_progress),
-                ) as bar,
-            ):
-                for chunk in resp.iter_content(chunk_size=_CHUNK_SIZE):
-                    written += len(chunk)
-                    if written > max_bytes:
-                        raise DownloadTooLargeError(
-                            0, f"Download exceeded max_download_bytes={max_bytes}"
-                        )
-                    fh.write(chunk)
-                    bar.update(len(chunk))
-        except DownloadTooLargeError:
-            dest.unlink(missing_ok=True)
-            raise
+        with (
+            closing(resp),
+            replacing(dest) as fh,
+            tqdm(
+                total=total_bytes,
+                unit="B",
+                unit_scale=True,
+                unit_divisor=1024,
+                disable=_progress_disabled(total_bytes, show_progress=show_progress),
+            ) as bar,
+        ):
+            for chunk in resp.iter_content(chunk_size=_CHUNK_SIZE):
+                written += len(chunk)
+                if written > max_bytes:
+                    raise DownloadTooLargeError(
+                        0, f"Download exceeded max_download_bytes={max_bytes}"
+                    )
+                fh.write(chunk)
+                bar.update(len(chunk))
         return dest
 
     def _get_stream(self, url: str) -> requests.Response:
@@ -178,18 +176,17 @@ class DownloadMixin:
         try:
             return requests.get(
                 url,
+                auth=no_netrc,
                 timeout=(STREAM_CONNECT_TIMEOUT, STREAM_READ_TIMEOUT),
                 stream=True,
                 allow_redirects=ALLOW_REDIRECTS,
             )
-        except requests.ConnectionError as exc:
-            raise APIError(0, f"Connection failed: {scrub_secret_params(str(exc))}") from exc
-        except requests.Timeout as exc:
-            raise APIError(0, f"Request timed out: {scrub_secret_params(str(exc))}") from exc
+        except requests.ConnectionError:
+            raise APIError(0, "Connection failed") from None  # its text holds the signed URL
+        except requests.Timeout:
+            raise APIError(0, "Request timed out") from None
         except requests.RequestException as exc:
-            raise APIError(
-                0, f"Request failed: {type(exc).__name__}"
-            ) from exc  # its text holds the URL
+            raise APIError(0, f"Request failed: {type(exc).__name__}") from None
 
     @staticmethod
     def _append_stream_to_file(
@@ -198,7 +195,7 @@ class DownloadMixin:
         *,
         show_progress: bool = True,
     ) -> None:
-        """Append streaming response body to an existing file.
+        """Append streaming response body to a resumable partial file.
 
         Bounded by ``max_download_bytes`` over the *resumed total* (already-written
         bytes plus the incoming body), so resuming cannot be used to sidestep the
@@ -218,7 +215,7 @@ class DownloadMixin:
         try:
             with (
                 closing(resp),
-                open(dest, "ab") as fh,
+                open_partial(dest) as fh,
                 tqdm(
                     total=total_bytes,
                     unit="B",

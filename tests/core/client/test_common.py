@@ -27,7 +27,6 @@ from dagnam._core.exceptions import (
     ProjectNotFoundError,
     QuotaExceededError,
     ResponseError,
-    TaskNotFoundError,
     TrainingJobNotFoundError,
     UploadError,
 )
@@ -94,10 +93,6 @@ def test_response_json_object_returns_object() -> None:
     assert common.response_json_object(_JsonResp({"a": 1})) == {"a": 1}
 
 
-def test_response_json_array_returns_array() -> None:
-    assert common.response_json_array(_JsonResp([1, 2, 3])) == [1, 2, 3]
-
-
 # requests_query_params --------------------------------------------------
 
 
@@ -142,21 +137,6 @@ def test_quote_path_segment_encodes_slashes() -> None:
     assert common.quote_path_segment("a/b?c") == "a%2Fb%3Fc"
 
 
-@pytest.mark.parametrize(
-    ("url", "expected"),
-    [
-        ("https://api.test/api/v1/hub/models/m1/files/f1/content?token=t", True),
-        ("HTTPS://API.TEST/x", True),
-        ("http://api.test/x", False),
-        ("https://api.test:8443/x", False),
-        ("https://bucket.example.com/m1/f1?X-Amz-Signature=abc", False),
-        ("/api/v1/hub/models/m1/files/f1/content", False),
-    ],
-)
-def test_same_origin_compares_scheme_and_host(url: str, expected: bool) -> None:
-    assert common.same_origin("https://api.test", url) is expected
-
-
 # Header builders --------------------------------------------------------
 
 
@@ -167,10 +147,6 @@ def test_bearer_headers_with_extras() -> None:
 
 def test_bearer_headers_without_extras() -> None:
     assert common.bearer_headers("KEY") == {"Authorization": "Bearer KEY"}
-
-
-def test_stream_query_params_uses_short_lived_token_query() -> None:
-    assert common.stream_query_params("abc") == {"token": "abc"}
 
 
 def test_inference_headers_removed() -> None:
@@ -449,11 +425,6 @@ def test_raise_for_checkpoint_404() -> None:
         common.raise_for_checkpoint(_resp(404), "ckpt-1")
 
 
-def test_raise_for_task_404() -> None:
-    with pytest.raises(TaskNotFoundError):
-        common.raise_for_task(_resp(404), "task-1")
-
-
 # raise_for_deployment ---------------------------------------------------
 
 
@@ -700,11 +671,6 @@ def test_response_json_object_maps_decode_error() -> None:
 def test_response_json_object_maps_wrong_shape() -> None:
     with pytest.raises(ResponseError):
         common.response_json_object(_RaisingResp(payload=[1, 2, 3]))  # list, not object
-
-
-def test_response_json_array_maps_wrong_shape() -> None:
-    with pytest.raises(ResponseError):
-        common.response_json_array(_RaisingResp(payload={"a": 1}))
 
 
 def test_response_json_value_maps_decode_error() -> None:

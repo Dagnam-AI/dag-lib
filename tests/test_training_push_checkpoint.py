@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch, StrCapture
 
 API = "https://api.test"
-PUSH = f"{API}/api/v1/training/jobs/job-1/checkpoints/push"
+PUSH = f"{API}/v2/training/jobs/job-1/run/checkpoints"
 
 
 @pytest.fixture
@@ -45,7 +45,16 @@ def test_a_pushed_checkpoint_returns_its_id(reporter, tmp_path: Path) -> None:
     checkpoint = tmp_path / "checkpoint_epoch_1.pth"
     checkpoint.write_bytes(b"w")
     with rm_module.Mocker() as m:
-        m.post(PUSH, status_code=201, json={"checkpoint_id": "ck-1"})
+        m.post(
+            PUSH,
+            status_code=201,
+            json={
+                "upload": {"id": "u"},
+                "put": {"url": "https://store.test/key", "method": "PUT", "headers": {}},
+            },
+        )
+        m.put("https://store.test/key", status_code=200)
+        m.post(PUSH + "/u/complete", json={"id": "ck-1"})
         assert training.push_checkpoint(checkpoint, epoch=1, step=10) == "ck-1"
 
 

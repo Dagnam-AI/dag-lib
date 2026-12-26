@@ -7,6 +7,7 @@ the installed version is read via ``importlib.metadata``.
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
 from importlib import resources
 from importlib.metadata import PackageNotFoundError, version
@@ -68,6 +69,7 @@ class InstallResult:
     skill_dest: Path
     method: str  # "symlink" | "copy"
     wrote: list[Path] = field(default_factory=list)
+    runner_error: str | None = None  # why the runner subagent could not be written
 
 
 def _home() -> Path:
@@ -120,11 +122,61 @@ def _claude_plugin_dir() -> Path:
     return _claude_home() / "plugins" / "dagnam"
 
 
+def _runner_asset() -> Path:
+    return _assets_root() / "claude" / "agents" / "dagnam-runner.md"
+
+
+def _runner_dest() -> Path:
+    """Where Claude Code loads a user's subagents from; it does not load the plugin tree."""
+    return _claude_home() / "agents" / "dagnam-runner.md"
+
+
+def _runner_is_free_or_ours() -> bool:
+    """True if nothing is in the runner's place, or a copy this package wrote.
+
+    "Wrote" is this release's file, or the one in the installed plugin tree, which the last
+    install copied from the same place. Anything else, a link included, is the user's.
+    Raises ``OSError`` if the folder cannot be searched.
+    """
+    dest = _runner_dest()
+    if dest.is_symlink():
+        return False
+    try:
+        content = dest.read_bytes()
+    except FileNotFoundError:
+        return True
+    except OSError:  # a directory, or a file this cannot read
+        return False
+    shipped = (_runner_asset(), _claude_plugin_dir() / "agents" / "dagnam-runner.md")
+    return any(path.is_file() and path.read_bytes() == content for path in shipped)
+
+
+def _runner_to_touch() -> Path | None:
+    """The runner's place if install may write it and uninstall may remove it, else None."""
+    with contextlib.suppress(OSError):  # install says why when it tries to write
+        if _runner_is_free_or_ours():
+            return _runner_dest()
+    return None
+
+
+def _place_runner() -> Path | None:
+    """Write the runner and return its path, or None if the file there is the user's.
+
+    Raises ``OSError`` if it cannot be written.
+    """
+    if not _runner_is_free_or_ours():
+        return None
+    dest = _runner_dest()
+    _replace_file(dest, _runner_asset().read_bytes(), f"{dest} is read-only.")
+    return dest
+
+
 def plan_for(harness: Harness) -> InstallPlan:
     """Describe the install destinations for a harness without writing anything."""
     extra: tuple[Path, ...] = (_hook_config(harness),)
     if harness == "claude":
-        extra = (_claude_plugin_dir(), *extra)
+        runner = _runner_to_touch()
+        extra = (_claude_plugin_dir(), *((runner,) if runner else ()), *extra)
     return InstallPlan(harness=harness, skill_dest=_skill_dest(harness), extra_dests=extra)
 
 
@@ -223,6 +275,33 @@ def _without_guard(groups: list[object]) -> list[object]:
     return kept
 
 
+def _replace_file(path: Path, data: bytes, refusal: str) -> None:
+    """Write ``data`` to ``path`` in one step, so a failure part way leaves what was there.
+
+    Raises ``PermissionError(refusal)`` for a read-only file and ``OSError`` if it cannot be
+    replaced.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    target = path.resolve()  # write through a symlink, which stays a symlink
+    mode = None
+    if target.exists():
+        if not os.access(target, os.W_OK):  # a rename would get past a read-only file
+            raise PermissionError(refusal)
+        mode = stat.S_IMODE(target.stat().st_mode)
+    handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+    temporary = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        if mode is not None:
+            temporary.chmod(mode)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _write_hook_config(path: Path, config: dict[str, object]) -> None:
     """Replace ``path`` in one step, so a failure part way cannot empty the user's file.
 
@@ -238,25 +317,7 @@ def _write_hook_config(path: Path, config: dict[str, object]) -> None:
         ) from exc
     # A lone surrogate, valid in JSON only as an escape, has no UTF-8 form: write the escape back.
     data = (text + "\n").encode("utf-8", "backslashreplace")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    target = path.resolve()  # write through a symlink, which stays a symlink
-    mode = None
-    if target.exists():
-        if not os.access(target, os.W_OK):  # a rename would get past a read-only file
-            raise PermissionError(f"{path} is read-only, so the Dagnam guard was not changed.")
-        mode = stat.S_IMODE(target.stat().st_mode)
-    handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
-    temporary = Path(name)
-    try:
-        with os.fdopen(handle, "wb") as out:
-            out.write(data)
-            out.flush()
-            os.fsync(out.fileno())
-        if mode is not None:
-            temporary.chmod(mode)
-        temporary.replace(target)
-    finally:
-        temporary.unlink(missing_ok=True)
+    _replace_file(path, data, f"{path} is read-only, so the Dagnam guard was not changed.")
 
 
 def _with_guard(groups: list[object]) -> list[object]:
@@ -329,21 +390,32 @@ def install_harness(harness: Harness, *, method: str = "copy") -> InstallResult:
     """Install the skill, the adapter files and the guard hook for one harness. Idempotent.
 
     Raises ``ValueError`` or ``OSError``, with nothing installed, if the harness's hook config
-    cannot be read or written.
+    cannot be read or written. The runner subagent is optional: if it cannot be written, the
+    rest is installed and ``runner_error`` says why.
     """
     config = _add_guard_hook(harness)  # first, so a refusal leaves nothing half installed
     dest = _skill_dest(harness)
     used = _place_skill(method, dest)
     wrote = [config, dest]
+    runner_error = None
     if harness == "claude":
         plugin_dir = _claude_plugin_dir()
+        try:  # before the plugin tree, whose old copy says what an earlier install wrote
+            runner = _place_runner()
+        except OSError as exc:
+            runner_error = str(exc)
+        else:
+            if runner:
+                wrote.append(runner)
         _copy_tree(_assets_root() / "claude", plugin_dir)
         _stamp_version(plugin_dir / ".claude-plugin" / "plugin.json")
         _stamp_claude_guard_interpreter(plugin_dir / "hooks" / "hooks.json")
         wrote.append(plugin_dir)
     else:  # codex
         _install_codex_extras(wrote)
-    return InstallResult(harness=harness, skill_dest=dest, method=used, wrote=wrote)
+    return InstallResult(
+        harness=harness, skill_dest=dest, method=used, wrote=wrote, runner_error=runner_error
+    )
 
 
 def _stamp_claude_guard_interpreter(guard_path: Path) -> None:
@@ -361,15 +433,20 @@ def uninstall_harness(harness: Harness) -> list[Path]:
     """Remove what ``install_harness`` wrote for a harness. Returns removed paths. Idempotent.
 
     Raises ``ValueError`` or ``OSError``, with nothing removed, if the guard cannot be taken out
-    of the harness's hook config.
+    of the harness's hook config. A runner subagent that cannot be removed raises ``OSError``
+    after everything else is removed.
     """
     removed = _remove_guard_hook(harness)  # first, so a refusal leaves nothing half removed
     dest = _skill_dest(harness)
     if _remove_dest(dest):
         removed.append(dest)
     if harness == "claude":
+        runner = _runner_to_touch()  # asked while the plugin copy is still there
         plugin_dir = _claude_plugin_dir()
         if plugin_dir.exists():
             shutil.rmtree(plugin_dir)
             removed.append(plugin_dir)
+        if runner and runner.exists():
+            runner.unlink()  # last, so a failure here leaves nothing else behind
+            removed.append(runner)
     return removed

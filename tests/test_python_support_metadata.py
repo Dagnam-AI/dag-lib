@@ -91,17 +91,17 @@ def test_ml_extras_have_installable_floors() -> None:
     optional_dependencies = pyproject["project"]["optional-dependencies"]
 
     # torchvision backs the PyTorch image loaders (ImageFolder/transforms).
-    # torch>=2.13.0 is the validated security floor shared with audio/all
-    # (2.12.1 and below carry GHSA-rrmf-rvhw-rf47); keep this in step with
+    # torch>=2.15.0 is the validated security floor shared with audio
+    # (2.14 carries GHSA-v32g-mr63-3j83); keep this in step with
     # pyproject.
-    assert optional_dependencies["pytorch"] == ["torch>=2.13.0", "torchvision>=0.19"]
+    assert optional_dependencies["pytorch"] == ["torch>=2.15.0", "torchvision>=0.19"]
     # Audio decoding uses SoundFile so uploaded WAV/FLAC/MP3 data does not depend
     # on a machine-global FFmpeg shared-library installation. Torchaudio remains
     # required for generated MFCC/Mel transforms, but TorchCodec is not a loader
     # dependency.
     assert optional_dependencies["audio"] == [
-        "torch>=2.13.0",
-        "torchaudio>=2.0",
+        "torch>=2.15.0",
+        "torchaudio>=2.11.1",
         "soundfile>=0.13",
     ]
     # TF 2.12 cannot install on Python 3.12; 2.16 is the first 3.12-capable release.

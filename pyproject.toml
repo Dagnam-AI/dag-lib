@@ -35,7 +35,9 @@ classifiers = [
     # License classifier intentionally omitted - PEP 639 SPDX expression
     # in `license = "Apache-2.0"` is the canonical source of truth and
     # newer setuptools/hatchling reject duplicate `License ::` classifiers.
-    "Operating System :: OS Independent",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
@@ -51,6 +53,7 @@ dependencies = [
     # cert-verify bypass on session reuse) and requests is the client that
     # carries the API key.
     "requests>=2.32.0",
+    "cryptography>=44.0.1",
     # numpy is imported eagerly by the dataset layer (dagnam.data.dataset.base),
     # so it is required for any dataset operation, not optional.
     "numpy>=1.24",
@@ -71,14 +74,17 @@ dependencies = [
     "filelock>=4.2.8",
     # The canonical component/parameter validation contract, shared verbatim
     # with the backend and the Studio so all three reach identical verdicts.
-    # Has ZERO runtime dependencies by design, so it costs this SDK no
-    # transitive deps.
+    # Its one runtime dependency is dagnam-core, which this SDK requires
+    # anyway, so it costs no extra transitive deps.
     # Capped below the next minor: the contract's PII class list and score
     # shape are a wire protocol with the platform, so a contract minor is only
     # ever picked up by an SDK release built and tested against it. An open
     # floor let a new contract reach an already published SDK whose platform
     # still ran the old one, and every audit stopped at its PII check.
-    "dagnam-contracts>=0.5.0,<0.6",
+    "dagnam-contracts>=0.7.1,<0.8",
+    # The compiled engine for hash tokenising and row splitting. A platform with no native
+    # wheel gets its stub wheel, and the same work then runs in Python.
+    "dagnam-core>=0.3.0,<0.4",
 ]
 
 [project.optional-dependencies]
@@ -88,13 +94,14 @@ streaming = ["sseclient-py>=1.7"]
 audit = ["keyring>=25"]
 # torchvision supplies ImageFolder + transforms for the PyTorch image loaders
 # (dagnam.data.loaders.image_folder); it is a real runtime dep of this extra.
-# torch>=2.13.0 is the validated security floor shared with the audio/all extras
-# (2.12.1 and below carry GHSA-rrmf-rvhw-rf47); torchvision>=0.19 pairs with it.
-pytorch = ["torch>=2.13.0", "torchvision>=0.19"]
+# torch>=2.15.0 is the validated security floor shared with the audio/all extras
+# (2.14 reads local files through a weights-only load, GHSA-v32g-mr63-3j83);
+# torchvision>=0.19 pairs with it.
+pytorch = ["torch>=2.15.0", "torchvision>=0.19"]
 # SoundFile decodes uploaded WAV/FLAC/MP3 files without a machine-global FFmpeg
 # shared-library install. Torchaudio remains the framework transform dependency
 # for generated MFCC/Mel nodes; TorchCodec is deliberately not a loader dep.
-audio = ["torch>=2.13.0", "torchaudio>=2.0", "soundfile>=0.13"]
+audio = ["torch>=2.15.0", "torchaudio>=2.11.1", "soundfile>=0.13"]
 # TensorFlow added Python 3.12 support in 2.16 (2.12 tops out at 3.11), so the
 # floor must be >=2.16 to be installable on the supported interpreters.
 # keras is TensorFlow's own dependency (tensorflow declares only keras>=3.12.0),
@@ -111,10 +118,14 @@ flax = [
     "flax>=0.7",
 ]
 aio = ["httpx>=0.27", "httpx-sse>=0.4"]
+# `dagnam convert-to-safetensors` loads an untrusted file: 2.15.0 is past every known weights-only
+# loader flaw (2.14 can read local files, GHSA-v32g-mr63-3j83). `resources/convert.py` checks the
+# same floor at run time.
+convert = ["safetensors>=0.4", "torch>=2.15.0"]
 all = [
-    "torch>=2.13.0",
+    "torch>=2.15.0",
     "torchvision>=0.19",
-    "torchaudio>=2.0",
+    "torchaudio>=2.11.1",
     "soundfile>=0.13",
     "tensorflow>=2.16",
     # Security floor, mirrors the `tensorflow` extra above.
@@ -124,6 +135,7 @@ all = [
     "httpx>=0.27",
     "httpx-sse>=0.4",
     "sseclient-py>=1.7",
+    "safetensors>=0.4",
 ]
 
 [project.scripts]
@@ -434,6 +446,9 @@ ban-relative-imports = "all"
 quote-style = "double"
 indent-style = "space"
 docstring-code-format = true
+# Python files only. ruff 0.17 began formatting code blocks in Markdown, which
+# would rewrite the README and the shipped skill reference.
+exclude = ["*.md"]
 
 [tool.poe.tasks]
 lint = { cmd = "ruff check", help = "Lint with ruff" }
@@ -472,3 +487,18 @@ type = "layers"
 # and only `cli` reaches down into it.
 layers = ["cli", "resources", "audit", "data", "_core"]
 containers = ["dagnam"]
+
+# `evaluation` is run-side code a generated evaluation script imports: numpy and
+# `dagnam_contracts` only, so it needs no account and no HTTP client.
+[[tool.importlinter.contracts]]
+name = "evaluation imports nothing else of the SDK"
+type = "forbidden"
+source_modules = ["dagnam.evaluation"]
+forbidden_modules = [
+    "dagnam.cli",
+    "dagnam.resources",
+    "dagnam.audit",
+    "dagnam.data",
+    "dagnam._core",
+    "dagnam.training",
+]

@@ -188,11 +188,12 @@ def test_the_backfill_of_an_errored_candidate_ends_at_its_terminal_failure(
 def test_the_platform_s_own_halted_409_reads_as_the_cancel(
     requests_mock: RequestsMocker, make_ctx: Callable[..., StepContext]
 ) -> None:
-    """The wire form, through the real client: FastAPI's ``{"detail": "audit is halted"}``."""
+    """The wire form, through the real client: the problem's ``code`` is ``audit_halted``."""
     requests_mock.patch(
-        "https://x/api/v1/audits/audit-1/candidates/cand-1",
+        "https://x/v2/audits/audit-1/candidates/cand-1",
         status_code=409,
-        json={"detail": "audit is halted"},
+        headers={"Content-Type": "application/problem+json"},
+        json={"code": "audit_halted", "detail": "The audit is halted."},
     )
     publisher = Publisher(
         DagnamClient("https://x", "k"), AuditState(project_id="proj-1", audit_id=AUDIT_ID)

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest import mock
 
 import pytest
+
+from dagnam._core.exceptions import LROTimeoutError
 
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, StrCapture
@@ -81,7 +84,7 @@ def test_deployments_list_prints_pagination_footer(run_cli: CliRunner, capsys: S
     )
     with mock.patch("dagnam.deployments", fake):
         run_cli(["deployments", "list"])
-    assert "Page 1 of 3 - showing 1 of 3" in capsys.readouterr().out
+    assert "Showing 1 of 3" in capsys.readouterr().out
 
 
 def test_deployments_get(run_cli: CliRunner, capsys: StrCapture) -> None:
@@ -103,8 +106,18 @@ def test_deployments_deploy_version_prints_the_key_once(
         )
     )
     with mock.patch("dagnam.deployments", fake):
-        assert run_cli(["deployments", "deploy-version", "mv-1"]) == 0
-    fake.deploy_model_version.assert_called_once_with("mv-1", name=None, project_id=None)
+        args = ["deployments", "deploy-version", "mv-1", "--name", "bot", "--project-id", "p1"]
+        assert run_cli(args) == 0
+    fake.deploy_model_version.assert_called_once_with(
+        "mv-1",
+        name="bot",
+        project_id="p1",
+        gpu=None,
+        context_window=None,
+        warm=False,
+        kv_cache=None,
+        idempotency_key=None,
+    )
     captured = capsys.readouterr()
     assert captured.out.count("dep-secret") == 1
     assert "will not be shown again" in captured.out
@@ -133,14 +146,80 @@ def test_deployments_deploy_version_forwards_flags_and_saves_json(
                 str(out_path),
             ]
         )
-    fake.deploy_model_version.assert_called_once_with("mv-1", name="bot", project_id="p1")
+    fake.deploy_model_version.assert_called_once_with(
+        "mv-1",
+        name="bot",
+        project_id="p1",
+        gpu=None,
+        context_window=None,
+        warm=False,
+        kv_cache=None,
+        idempotency_key=None,
+    )
     assert json.loads(capsys.readouterr().out)["api_key"] == "dep-secret"
     assert json.loads(out_path.read_text(encoding="utf-8"))["api_key"] == "dep-secret"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+@pytest.mark.parametrize("existing", [False, True], ids=["new file", "loose existing file"])
+def test_the_saved_key_file_is_readable_by_its_owner_only(
+    run_cli: CliRunner, tmp_path: Path, existing: bool
+) -> None:
+    out_path = tmp_path / "deployment.json"
+    if existing:
+        out_path.write_text("old content that is longer than the new" * 10, encoding="utf-8")
+        out_path.chmod(0o644)
+    fake = SimpleNamespace(deploy_model_version=mock.Mock(return_value={"api_key": "dk"}))
+    with mock.patch("dagnam.deployments", fake):
+        args = ["deployments", "deploy-version", "mv-1", "--name", "n", "--project-id", "p1"]
+        assert run_cli([*args, "--output", str(out_path)]) == 0
+    assert out_path.stat().st_mode & 0o777 == 0o600
+    assert json.loads(out_path.read_text(encoding="utf-8")) == {"api_key": "dk"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
+def test_a_link_at_the_key_file_is_replaced_not_followed(
+    run_cli: CliRunner, tmp_path: Path
+) -> None:
+    other = tmp_path / "other"
+    other.write_text("mine", encoding="utf-8")
+    out_path = tmp_path / "deployment.json"
+    out_path.symlink_to(other)
+    fake = SimpleNamespace(deploy_model_version=mock.Mock(return_value={"api_key": "dk"}))
+    with mock.patch("dagnam.deployments", fake):
+        args = ["deployments", "deploy-version", "mv-1", "--name", "n", "--project-id", "p1"]
+        assert run_cli([*args, "--output", str(out_path)]) == 0
+    assert other.read_text(encoding="utf-8") == "mine"
+    assert not out_path.is_symlink()
+    assert json.loads(out_path.read_text(encoding="utf-8")) == {"api_key": "dk"}
+
+
+def test_an_output_that_cannot_be_written_still_shows_the_key(
+    run_cli: CliRunner, capsys: StrCapture, tmp_path: Path
+) -> None:
+    fake = SimpleNamespace(deploy_model_version=mock.Mock(return_value={"api_key": "dk"}))
+    with mock.patch("dagnam.deployments", fake):
+        args = ["deployments", "deploy-version", "mv-1", "--name", "n", "--project-id", "p1"]
+        assert run_cli([*args, "--output", str(tmp_path / "missing" / "d.json")]) == 1
+    assert "dk" in capsys.readouterr().out
+
+
+def test_a_wait_that_runs_out_says_the_change_may_still_finish(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    operation = mock.Mock()
+    operation.wait.side_effect = LROTimeoutError("timed out")
+    fake = SimpleNamespace(pause=mock.Mock(return_value=operation))
+    with mock.patch("dagnam.deployments", fake):
+        with pytest.raises(SystemExit) as stopped:
+            run_cli(["deployments", "pause", "dep-1"])
+    assert stopped.value.code == 1
+    assert "may still finish" in capsys.readouterr().err
+
+
 def test_deployments_pause(run_cli: CliRunner, capsys: StrCapture) -> None:
     chain = mock.Mock()
-    chain.wait.return_value = None
+    chain.wait.return_value = chain
     fake = SimpleNamespace(pause=mock.Mock(return_value=chain))
     with mock.patch("dagnam.deployments", fake):
         run_cli(["deployments", "pause", "dep-1"])
@@ -149,7 +228,7 @@ def test_deployments_pause(run_cli: CliRunner, capsys: StrCapture) -> None:
 
 def test_deployments_resume(run_cli: CliRunner, capsys: StrCapture) -> None:
     chain = mock.Mock()
-    chain.wait.return_value = None
+    chain.wait.return_value = chain
     fake = SimpleNamespace(resume=mock.Mock(return_value=chain))
     with mock.patch("dagnam.deployments", fake):
         run_cli(["deployments", "resume", "dep-1"])
@@ -182,7 +261,7 @@ def test_deployments_metrics(run_cli: CliRunner, capsys: StrCapture) -> None:
     [
         ["deployments", "list"],
         ["deployments", "get", "x"],
-        ["deployments", "deploy-version", "mv-1"],
+        ["deployments", "deploy-version", "mv-1", "--name", "n", "--project-id", "p1"],
         ["deployments", "pause", "x"],
         ["deployments", "resume", "x"],
         ["deployments", "delete", "x"],
@@ -273,11 +352,11 @@ def test_deployments_update_takes_only_a_name(
 
 
 def test_deployments_revisions(run_cli: CliRunner, capsys: StrCapture) -> None:
-    fake = SimpleNamespace(revisions=mock.Mock(return_value=[{"id": "rev1"}]))
+    fake = SimpleNamespace(revisions=mock.Mock(return_value={"items": [{"id": "rev1"}]}))
     with mock.patch("dagnam.deployments", fake):
-        run_cli(["deployments", "revisions", "dep-1", "--page", "2", "--limit", "5"])
-    assert "rev1" in capsys.readouterr().out
-    fake.revisions.assert_called_once_with("dep-1", page=2, limit=5)
+        run_cli(["deployments", "revisions", "dep-1", "--cursor", "c1", "--limit", "5"])
+    fake.revisions.assert_called_once_with("dep-1", limit=5, cursor="c1")
+    assert '"rev1"' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -306,7 +385,10 @@ def test_removed_deployment_commands_are_unknown(
 def test_deployments_warm_sets_the_pin(
     run_cli: CliRunner, capsys: StrCapture, flag: str, expected: bool
 ) -> None:
-    fake = SimpleNamespace(set_warm=mock.Mock(return_value={"warm": expected}))
+    operation = mock.Mock()
+    operation.wait.return_value = operation
+    fake = SimpleNamespace(set_warm=mock.Mock(return_value=operation))
+    operation.result.return_value = {"warm": expected}
     with mock.patch("dagnam.deployments", fake):
         assert run_cli(["deployments", "warm", "dep-1", flag]) == 0
     fake.set_warm.assert_called_once_with("dep-1", expected)
@@ -332,3 +414,50 @@ def test_deployments_warm_reports_a_deployment_that_is_not_serving(
     with mock.patch("dagnam.deployments", fake):
         assert run_cli(["deployments", "warm", "dep-1", "--on"]) == 1
     assert "not serving" in capsys.readouterr().err
+
+
+def test_options_show_what_is_selectable_and_why_not(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    rows = [
+        {
+            "class": "gpu-a",
+            "gpu_count": 1,
+            "selectable": True,
+            "credits_per_hour": 5,
+            "context_window": 4096,
+            "cold_start_seconds": {"low": 120, "high": 300, "billed": True},
+        },
+        {
+            "class": "gpu-b",
+            "gpu_count": 1,
+            "selectable": False,
+            "reason": "too small",
+            "suggestion": None,
+        },
+    ]
+    with mock.patch("dagnam.deployments.compute_options", return_value={"options": rows}):
+        assert run_cli(["deployments", "options", "mv-1"]) == 0
+    out = capsys.readouterr().out
+    assert "starting takes about 120-300 seconds and is billed" in out
+    assert "gpu-b:1 unavailable: too small" in out
+
+
+def test_deployments_list_all_follows_the_cursor(run_cli: CliRunner, capsys: StrCapture) -> None:
+    pages = [
+        {"items": [{"id": "dep-first"}], "total": 2, "next_cursor": "c2"},
+        {"items": [{"id": "dep-second"}], "total": 2, "next_cursor": None},
+    ]
+    with mock.patch("dagnam.deployments.list", side_effect=pages) as listed:
+        assert run_cli(["deployments", "list", "--all"]) == 0
+    assert [call.kwargs["cursor"] for call in listed.call_args_list] == [None, "c2"]
+    out = capsys.readouterr().out
+    assert "dep-first" in out
+    assert "dep-second" in out
+
+
+def test_options_say_when_nothing_fits(run_cli: CliRunner, capsys: StrCapture) -> None:
+    answer = {"options": [], "nothing_fits": "the model is too large"}
+    with mock.patch("dagnam.deployments.compute_options", return_value=answer):
+        assert run_cli(["deployments", "options", "mv-1"]) == 0
+    assert "Nothing fits: the model is too large" in capsys.readouterr().out

@@ -67,7 +67,7 @@ def test_load_waveform_falls_back_to_torchaudio(
             self.shape = tuple(int(dim) for dim in data.shape)
 
         def mean(self, dim: int | None = None) -> _T:
-            return _T(self._data.mean(axis=dim))
+            return _T(np.asarray(self._data.mean(axis=dim)))
 
         def numpy(self) -> WaveformArray:
             return self._data

@@ -16,7 +16,7 @@ from tests.typing_helpers import RequestsMocker
 
 from dagnam._core.exceptions import APIError
 from dagnam.audit.candidates import SFT_SMALL, CandidateKind
-from dagnam.audit.frontier import replay_holdout
+from dagnam.audit.frontier import EndpointNotStartedError, replay_holdout
 from dagnam.audit.readers.messages import effective_response
 from dagnam.audit.secrets import SECRETS_FILE
 from dagnam.audit.state import AuditState, StepState
@@ -216,6 +216,33 @@ def test_an_interrupted_replay_resumes_where_it_stopped_and_counts_both_halves(
     assert step.latency["calls"] == 4
     assert platform.balance_reads == 2  # once before the first attempt, once after the last
     assert step.replay_cost_credits == 4.0
+
+
+def test_a_ctrl_c_as_an_answer_is_written_down_does_not_pay_for_its_row_again(
+    make_ctx: Callable[..., StepContext],
+    requests_mock: RequestsMocker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The interrupt lands after the answer arrived and before its line is in the file."""
+    seen = serve_chat(requests_mock, teacher)
+    interrupt = iter([True])
+
+    def cut(endpoint: Any, rows: Any, *, on_result: Callable[[int, str | None, float], None]):
+        def heard(position: int, reply: str | None, ms: float) -> None:
+            if next(interrupt, False):
+                raise KeyboardInterrupt
+            on_result(position, reply, ms)
+
+        return replay_holdout(endpoint, rows, on_result=heard)
+
+    monkeypatch.setattr("dagnam.audit.steps_serve.replay_holdout", cut)
+    ctx = make_ctx()
+    state = _served(_trained(), ctx)
+    with pytest.warns(UserWarning, match="Interrupted"), pytest.raises(KeyboardInterrupt):
+        replay_and_score(state, ctx)
+    step = ctx.step(replay_and_score(state, ctx))
+    assert len(seen) == 4  # one paid call a row, over both attempts
+    assert step.scored is True
 
 
 def test_a_resumed_replay_retries_the_rows_that_failed(
@@ -431,3 +458,20 @@ def test_replay_needs_the_key(
     state = _served(_trained(), ctx)
     (audit_dir / SECRETS_FILE).write_text("{}")
     assert ctx.step(replay_and_score(state, ctx)).error is not None
+
+
+def test_an_endpoint_that_never_starts_halts_the_audit_and_leaves_the_candidate_open(
+    make_ctx: Callable[..., StepContext], platform: FakePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never_starts(*_args: object, **_kwargs: object) -> None:
+        raise EndpointNotStartedError
+
+    monkeypatch.setattr("dagnam.audit.steps_serve.replay_holdout", never_starts)
+    ctx = make_ctx()
+
+    state = replay_and_score(_served(_trained(), ctx), ctx)
+
+    assert state.halted is not None
+    assert state.halted["reason"] == "error"
+    assert "did not start" in str(state.halted["detail"])
+    assert (ctx.step(state).scored, ctx.step(state).error) == (None, None)

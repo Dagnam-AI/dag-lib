@@ -59,6 +59,14 @@ class Ticket:
     part_count: int
 
 
+def no_netrc(request: requests.PreparedRequest) -> requests.PreparedRequest:
+    """An ``auth`` that adds nothing: it stops ``.netrc`` credentials reaching storage.
+
+    Proxy and CA settings from the environment still apply.
+    """
+    return request
+
+
 class Source(Protocol):
     """The bytes to send: a length, and the chunks, which may be iterated again to retry."""
 
@@ -162,14 +170,19 @@ class Counted:
     def __init__(self, source: Source, progress: Progress | None) -> None:
         self._source = source
         self._progress = progress
+        self._reported = 0
 
     def __len__(self) -> int:
         return len(self._source)
 
     def __iter__(self) -> Iterator[bytes]:
+        seen = 0
         for chunk in self._source:
-            if self._progress is not None:
-                self._progress(len(chunk))
+            seen += len(chunk)
+            # A retried PUT reads the source again: report each byte once.
+            if self._progress is not None and seen > self._reported:
+                self._progress(seen - self._reported)
+                self._reported = seen
             yield chunk
 
 
@@ -214,23 +227,19 @@ def send(
     api_url: str,
     request_parts: Callable[[list[int]], list[tuple[int, Presigned]]],
     progress: Progress | None = None,
-    http: requests.Session | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[JsonObject]:
     """Send ``source`` as ``ticket`` says; ``[]`` for a single ``PUT``, else the ``{part_number, etag}`` rows.
 
     ``request_parts`` asks the platform to sign the given part numbers (ten at a time).
     """
-    session = http or requests.Session()
-    try:
+    with requests.Session() as session:
+        session.auth = no_netrc
         if ticket.put is not None:
             check_target(ticket.put, api_url)
             _put(session, ticket.put, Counted(source, progress), len(source), sleep)
             return []
         return _send_parts(session, ticket, source, api_url, request_parts, progress, sleep)
-    finally:
-        if http is None:
-            session.close()
 
 
 def _send_parts(

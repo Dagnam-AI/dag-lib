@@ -21,7 +21,7 @@ blip on the last one, a Ctrl+C mid-send -- goes out on the next run.
 
 A run resumes its audit once, before anything else (:meth:`Publisher.resume`),
 and every publish after that says ``resume: false``: a cancel on the website at
-any later point is the 409 "audit is halted" the next publish gets, and a
+any later point is the 409 ``audit_halted`` the next publish gets, and a
 delete is the uniform 404 -- either one ends the run. A platform without the
 resume route gets the older behaviour: the first publish resumes.
 """
@@ -62,7 +62,7 @@ _LOGGER = logging.getLogger("dagnam.audit.publish")
 UNKNOWN_VERSION = "0+unknown"
 """What a source checkout with no installed distribution reports as its version."""
 
-AUDIT_HALTED = "audit is halted"
+AUDIT_HALTED = "audit_halted"
 """The 409 a publish that does not resume gets from an audit the account halted."""
 CANCELLED = "cancelled"
 DELETED = "deleted"
@@ -142,28 +142,29 @@ class Publisher:
         """Mirror ``state`` from here on: the one ``run_audit`` loaded, not the CLI's copy."""
         self._state = state
 
-    def resume(self) -> None:
+    def resume(self) -> bool:
         """Un-halt the audit once, before this run waits on anything.
 
         Every publish after it says ``resume: false``, so a cancel that lands
         during the run's first long wait sticks. An audit the account deleted
         stops the run here; on a platform without the route (or any other
-        failure) the first publish resumes the audit instead.
+        failure) the first publish resumes the audit instead. ``True`` if it was applied.
         """
         target = self._target()
         if target is None:
-            return
+            return False
         client, audit_id = target
         try:
             client.resume_audit(audit_id)
         except Exception as exc:
             if isinstance(exc, APIError) and exc.status_code == NOT_FOUND and self.gone():
-                return
+                return False
             _LOGGER.warning(
                 "audit publish: resume_audit failed (%s); the first publish resumes it", exc
             )
-            return
+            return False
         self._resume = False
+        return True
 
     def gone(self) -> bool:
         """Whether the account deleted this audit (then publishing ends as ``deleted``).
@@ -385,13 +386,13 @@ class Publisher:
         """One request, told whether to resume the audit; ``None`` once the account ended it.
 
         The resume is spent by :meth:`resume` or, on an older platform, by the
-        first request the account applies; after that a 409 "audit is halted"
+        first request the account applies; after that a 409 ``audit_halted``
         is a cancel, and a 404 that :meth:`gone` settles is a delete.
         """
         try:
             result = call(self._resume)
         except APIError as exc:
-            if exc.status_code == CONFLICT_STATUS and exc.message == AUDIT_HALTED:
+            if exc.code == AUDIT_HALTED:
                 _LOGGER.warning("audit publish: the audit was cancelled in your account; stopping")
                 self.stopped = CANCELLED
                 return None

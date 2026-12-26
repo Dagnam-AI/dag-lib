@@ -29,10 +29,16 @@ from dagnam._core.exceptions import (
     ProjectNotFoundError,
     StreamError,
     TrainingJobNotFoundError,
+    TrainingStateError,
     UploadError,
+)
+from dagnam._core.exceptions_platform import (
+    ComputeNotSelectableError,
+    LicenseAcceptanceRequiredError,
 )
 from dagnam.cli import errors as errors_mod
 from dagnam.cli.common import DOCS_URL
+from dagnam.cli.presentation import ErrorReport
 
 if TYPE_CHECKING:
     from tests.typing_helpers import PytestMonkeyPatch
@@ -112,7 +118,7 @@ def test_styled_error_label_plain_without_tty() -> None:
 
 
 def test_render_report_aligns_fields_and_tries() -> None:
-    report = errors_mod.ErrorReport(
+    report = ErrorReport(
         title="something broke",
         fields=[("URL", "http://x"), ("Cause", "refused")],
         bullets=["first problem", "second problem"],
@@ -139,7 +145,7 @@ def test_render_report_aligns_fields_and_tries() -> None:
 def test_render_report_sanitizes_server_supplied_escapes() -> None:
     # A hostile backend error body (the Detail field) must not reach the TTY as
     # a live escape; title and bullets are sanitised too.
-    report = errors_mod.ErrorReport(
+    report = ErrorReport(
         title="\x1b]0;pwned\x07broke",
         fields=[("Detail", "\x1b[31mred\x9b2J")],
         bullets=["\x1bhostile bullet"],
@@ -273,7 +279,9 @@ def test_auth_error_suggests_login() -> None:
     out = errors_mod.render_error(AuthError("No API key found."))
     assert "Error: authentication failed" in out
     assert "dagnam login" in out
-    assert "Not logged in yet?" in out
+    assert "dagnam login --key" in out
+    assert "dagnam login --device" in out
+    assert "browser" in out
 
 
 def test_architecture_validation_lists_problems() -> None:
@@ -311,6 +319,15 @@ def test_not_found_errors_suggest_list_command(exc: DagnamError, list_command: s
     out = errors_mod.render_error(exc)
     assert "not found" in out
     assert list_command in out
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_a_rejected_request_prints_its_code(status: int) -> None:
+    error = APIError(status, "no runner", code="evaluation_subject_unsupported")
+    out = errors_mod.render_error(error)
+    assert "no runner" in out
+    assert "evaluation_subject_unsupported" in out
+    assert "Code" not in errors_mod.render_error(APIError(status, "bad payload"))
 
 
 def test_hub_rule_error_prints_the_message_and_its_code() -> None:
@@ -359,3 +376,70 @@ def test_unexpected_error_shows_type_and_redacts_message() -> None:
     assert "unexpected error (ValueError)" in out
     assert "--debug" in out
     assert "internal detail" not in out
+
+
+def test_a_license_refusal_shows_the_terms_and_the_command() -> None:
+    exc = LicenseAcceptanceRequiredError(
+        "Accept it", model_id="m1", license="gemma", terms_url="https://example.test/terms"
+    )
+    text = errors_mod.render_error(exc)
+    assert "https://example.test/terms" in text
+    assert "dagnam hub accept-license m1 --license gemma" in text
+
+
+def test_full_storage_and_the_gpu_limit_say_what_to_free() -> None:
+    full = TrainingStateError("The workspace's storage is full", reason="storage_full")
+    assert "dagnam usage" in errors_mod.render_error(full)
+    capped = ComputeNotSelectableError(
+        "Every GPU is in use", code="compute_not_selectable", reason_code="gpu_cap"
+    )
+    assert "dagnam deployments list" in errors_mod.render_error(capped)
+
+
+def test_terms_with_no_link_point_at_the_license_file() -> None:
+    exc = LicenseAcceptanceRequiredError(
+        "Accept it", model_id="m1", license="custom", terms_sha256="ab"
+    )
+    text = errors_mod.render_error(exc)
+    assert "dagnam hub files m1" in text
+    assert "dagnam hub download m1 --file-id <file-id>" in text
+
+
+def test_a_resume_refusal_points_at_the_checkpoints() -> None:
+    exc = TrainingStateError("Its design changed.", reason="resume_design_changed")
+    assert "dagnam checkpoint list" in errors_mod.render_error(exc)
+
+
+def test_a_recorded_license_refusal_names_the_id_to_accept_on() -> None:
+    exc = LicenseAcceptanceRequiredError("Accept it", catalog_entry_id="c1", license="gemma")
+    text = errors_mod.render_error(exc)
+    assert "dagnam hub accept-license --catalog-entry-id c1 --license gemma" in text
+
+
+def test_an_inherited_license_points_at_the_base_models_files() -> None:
+    exc = LicenseAcceptanceRequiredError(
+        "Accept it", model_id="m1", license="custom", base_model_id="b1"
+    )
+    assert "dagnam hub files b1" in errors_mod.render_error(exc)
+
+
+def test_an_inherited_license_with_no_base_page_cannot_be_shown_or_accepted_here() -> None:
+    exc = LicenseAcceptanceRequiredError(
+        "Accept it", model_id="m1", license="custom", inherited=True
+    )
+    text = errors_mod.render_error(exc)
+    assert "cannot be shown" in text
+    assert "hub files" not in text
+    assert "accept-license" not in text
+
+
+def test_a_note_on_an_sdk_error_is_shown() -> None:
+    exc = DagnamError("the upload failed")
+    exc.add_note("draft version v1 is kept")
+    assert "draft version v1 is kept" in errors_mod.render_error(exc)
+
+
+def test_notes_on_an_unexpected_error_stay_hidden() -> None:
+    exc = RuntimeError("boom")
+    exc.add_note("internal detail")
+    assert "internal detail" not in errors_mod.render_error(exc)

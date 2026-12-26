@@ -93,6 +93,41 @@ def test_preview_decodes_image_samples(
     saved = list(tmp_path.glob("*.png"))
     assert len(saved) == 1
     assert saved[0].read_bytes() == _PNG
+    plain = tmp_path / "plain"
+    plain.write_bytes(b"")
+    assert saved[0].stat().st_mode == plain.stat().st_mode  # the default file mode
+
+
+def test_preview_without_out_saves_under_the_temp_directory(
+    run_cli: CliRunner,
+    capsys: StrCapture,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cwd, temp = tmp_path / "cwd", tmp_path / "temp"
+    cwd.mkdir()
+    temp.mkdir()
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(temp))
+    sample = {"image": base64.b64encode(_PNG).decode()}
+    payload = {"samples": [sample, sample], "statistics": {}}
+    with mock.patch("dagnam.preview_dataset", mock.Mock(return_value=payload)):
+        run_cli(["dataset", "preview", "../ds-1"])
+    saved = sorted(temp.glob("dagnam-preview-*/ds-1-sample*-image.png"))
+    assert len(saved) == 2
+    assert len(list(temp.iterdir())) == 1  # one folder for all the pictures
+    assert list(cwd.iterdir()) == []
+    assert f"Saved image to {saved[0]}" in capsys.readouterr().out
+
+
+def test_preview_without_pictures_makes_no_folder(
+    run_cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+    payload = {"samples": [{"label": 3}], "statistics": {}}
+    with mock.patch("dagnam.preview_dataset", mock.Mock(return_value=payload)):
+        run_cli(["dataset", "preview", "ds-1"])
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_preview_multiple_rows_share_columns(run_cli: CliRunner, capsys: StrCapture) -> None:
