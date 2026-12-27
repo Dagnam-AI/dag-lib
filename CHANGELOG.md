@@ -7,39 +7,6 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-
-- Dataset versions and deleted datasets: `dagnam.datasets.delete_version`, `list_deleted`, `restore`
-  and `cancel_operation`, and `dagnam dataset delete-version|deleted|restore|cancel-operation`.
-- `dagnam.deployments.rollback` and `dagnam deployments rollback`: serve the version that served
-  before.
-- `dagnam.export_checkpoint` and `dagnam checkpoint export`: make a final model from one
-  checkpoint. The CLI prints the price and asks first. `dagnam.continue_quote` reads that price.
-- `dagnam.request_run_archive`, `get_run_archive` and `download_run_archive`, and
-  `dagnam training archive|archive-status|archive-download`: ask for a ZIP of a finished run, see
-  when it is ready and save it.
-- `max_credits` and `clear_max_credits` on `dagnam.restart`, `resume`, `restore_checkpoint` and
-  `export_checkpoint`, and `--max-credits` / `--no-max-credits` on `training restart|resume|restore`
-  and `checkpoint export`: set or remove the new run's credit limit (left out, it keeps the old
-  run's).
-- `idempotency_key` (`--idempotency-key`) on the same four: a restart, resume, restore or export
-  with no answer now says the run may have started and names the key that answers it for
-  24 hours.
-- `checkpoint export`, `deployments deploy-version` and `create-revision` refused for a reused
-  idempotency key (the price or a flag moved) now say what already exists and where to find it.
-- `create_revision` takes `replaces` (`--replaces`), and `attach_pool` takes `rate_id`
-  (`--rate-id`). The sync and async clients have the matching methods for all of the above.
-
-### Changed
-
-- A project title or dataset name the library makes from a directory or file name is cut to 50
-  characters. A name you give is sent as it is.
-- Leaving a serving pool is sent once. With no answer the error carries a note that the switch may
-  have been made.
-- A lost answer to a dataset version delete or an operation cancel notes that it may have been
-  done.
-- A deleted dataset can be restored for 7 days; `dagnam dataset delete` and its help say so.
-
 ## [0.27.0] - unreleased
 
 The first final release that speaks API v2 only. There is no final 0.26.0: this release holds
@@ -115,6 +82,27 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   number per row, the place of the row's value in the plan's class list, ready for an embedding
   layer. A value that is not in the list, or an empty cell, is refused with its row.
 - `dagnam dataset upload` accepts `--json`. Its output was already JSON and is unchanged.
+- Dataset versions and deleted datasets: `dagnam.datasets.delete_version`, `list_deleted`, `restore`
+  and `cancel_operation`, and `dagnam dataset delete-version|deleted|restore|cancel-operation`.
+- `dagnam.deployments.rollback` and `dagnam deployments rollback`: serve the version that served
+  before.
+- `dagnam.export_checkpoint` and `dagnam checkpoint export`: make a final model from one
+  checkpoint. The CLI prints the price and asks first. `dagnam.continue_quote` reads that price.
+- `dagnam.request_run_archive`, `get_run_archive` and `download_run_archive`, and
+  `dagnam training archive|archive-status|archive-download`: ask for a ZIP of a finished run, see
+  when it is ready and save it.
+- `max_credits` and `clear_max_credits` on `dagnam.restart`, `resume`, `restore_checkpoint` and
+  `export_checkpoint`, and `--max-credits` / `--no-max-credits` on `training restart|resume|restore`
+  and `checkpoint export`: set or remove the new run's credit limit (left out, it keeps the old
+  run's).
+- `idempotency_key` (`--idempotency-key`) on the same four: a restart, resume, restore or export
+  with no answer now says the run may have started and names the key that answers it for
+  24 hours.
+- `checkpoint export`, `deployments deploy-version` and `create-revision` refused for a reused
+  idempotency key (the price or a flag moved) now say what already exists and where to find it.
+- `create_revision` takes `replaces` (`--replaces`), and `attach_pool` takes `rate_id`
+  (`--rate-id`). The sync and async clients have the matching methods for these and for the dataset,
+  rollback, checkpoint export and run archive calls.
 
 ### Changed
 
@@ -163,6 +151,13 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 - Text hash tokenising and row splitting run in the compiled engine of `dagnam-core` (a new
   dependency) where there is a native wheel for the platform, and in Python elsewhere. The ids and
   the split of every row are unchanged.
+- A project title or dataset name the library makes from a directory or file name is cut to 50
+  characters. A name you give is sent as it is.
+- Leaving a serving pool is sent once. With no answer the error carries a note that the switch may
+  have been made.
+- A lost answer to a dataset version delete or an operation cancel notes that it may have been
+  done.
+- A deleted dataset can be restored for 7 days; `dagnam dataset delete` and its help say so.
 
 ### Fixed
 
