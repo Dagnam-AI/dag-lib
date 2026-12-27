@@ -73,13 +73,13 @@ _SDK_MODULE_CALLS = (
     r"datasets\s*\.\s*(?:delete|cancel)",
     r"training\s*\.\s*(?:create|delete)",
     # ``resume`` and ``restart`` are plain words, so passed on they need the module in front
-    r"(?:dagnam|training|deployments?)\s*\.\s*(?:resume|restart)\b",
+    r"(?:dagnam|training|training_continue|deployments?)\s*\.\s*(?:resume|restart)\b",
     r"(?:projects?|project_versions)\s*\.\s*delete",
     r"playground\s*\.\s*delete",
     r"hub(?:_lineage|_files)?\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
     r"hub_publish\s*\.\s*(?:publish|finalize)",  # its ``create_payload`` only builds a dict
     # a function imported from one of these by its bare name says nothing where it is called
-    r"resources\s*\.\s*(?:foundation|evaluations|deployments|deployment_pools|deployment_revisions|training|projects"
+    r"resources\s*\.\s*(?:foundation|evaluations|deployments|deployment_pools|deployment_revisions|training|training_continue|projects"
     r"|project_versions|playground|datasets|training_exports|hub|hub_publish|hub_lineage|hub_files)\s+import\b"
     # the classes that only name a model to score call nothing
     r"(?!\s+(?:(?:VersionRef|CatalogueRef|RunRef)[ \t]*,?[ \t]*)+(?:[;\n]|$))",

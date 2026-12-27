@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 from dagnam._core.client import DagnamClient
@@ -18,3 +19,13 @@ def test_each_call_delegates_with_text_ids() -> None:
     )
     training_exports.request_run_archive("j1", client=client)
     client.request_run_archive.assert_called_once_with("j1")
+
+
+def test_the_archive_is_read_and_saved_under_a_safe_name(tmp_path: Path) -> None:
+    client = MagicMock(spec=DagnamClient)
+    training_exports.get_run_archive("j1", client=client)
+    client.get_run_archive.assert_called_once_with("j1")
+    training_exports.download_run_archive("../j1", tmp_path, client=client)
+    job, dest = client.download_run_archive.call_args.args
+    assert job == "../j1"
+    assert dest.parent == tmp_path

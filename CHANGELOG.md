@@ -15,7 +15,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
   before.
 - `dagnam.export_checkpoint` and `dagnam checkpoint export`: make a final model from one
   checkpoint. The CLI prints the price and asks first. `dagnam.continue_quote` reads that price.
-- `dagnam.request_run_archive` and `dagnam training archive`: ask for a ZIP of a finished run.
+- `dagnam.request_run_archive`, `get_run_archive` and `download_run_archive`, and
+  `dagnam training archive|archive-status|archive-download`: ask for a ZIP of a finished run, see
+  when it is ready and save it.
+- `max_credits` and `clear_max_credits` on `dagnam.restart` and `dagnam.resume`, and
+  `--max-credits` / `--no-max-credits` on `training restart` and `training resume`: set or remove
+  the new run's credit limit (left out, it keeps the old run's).
 - `create_revision` takes `replaces` (`--replaces`), and `attach_pool` takes `rate_id`
   (`--rate-id`). The sync and async clients have the matching methods for all of the above.
 

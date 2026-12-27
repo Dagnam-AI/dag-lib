@@ -12,6 +12,8 @@ from dagnam.cli.training import (
     cmd_stream,
     cmd_training_allowed_strategies,
     cmd_training_archive,
+    cmd_training_archive_download,
+    cmd_training_archive_status,
     cmd_training_attach,
     cmd_training_cancel,
     cmd_training_create,
@@ -188,6 +190,17 @@ def register_training(subparsers: SubParsersAction) -> None:
     training_restore.add_argument("checkpoint_id", help="ID of the checkpoint to restore from.")
     training_restore.set_defaults(func=cmd_training_restore)
 
+    for capped in (training_restart, training_resume):
+        cap = capped.add_mutually_exclusive_group()
+        cap.add_argument(
+            "--max-credits",
+            type=int,
+            help="Most the new run may be charged, in Usage Credits. Default: the old run's limit.",
+        )
+        cap.add_argument(
+            "--no-max-credits", action="store_true", help="Give the new run no credit limit."
+        )
+
     for continuing in (training_resume, training_restore):
         continuing.add_argument(
             "--optimizer-state",
@@ -208,6 +221,25 @@ def register_training(subparsers: SubParsersAction) -> None:
     )
     training_archive.add_argument("job_id", help="ID of the training job.")
     training_archive.set_defaults(func=cmd_training_archive)
+
+    archive_status = training_sub.add_parser(
+        "archive-status",
+        help="Show where a run's ZIP is.",
+        description="Show the latest ZIP asked for of a run: its status, size and expiry.",
+    )
+    archive_status.add_argument("job_id", help="ID of the training job.")
+    archive_status.set_defaults(func=cmd_training_archive_status)
+
+    archive_download = training_sub.add_parser(
+        "archive-download",
+        help="Download a run's finished ZIP.",
+        description="Download the finished ZIP of a run.",
+    )
+    archive_download.add_argument("job_id", help="ID of the training job.")
+    archive_download.add_argument(
+        "--output-dir", default=".", help="Directory to save into (default: current directory)."
+    )
+    archive_download.set_defaults(func=cmd_training_archive_download)
 
     training_strategies = training_sub.add_parser(
         "allowed-strategies",

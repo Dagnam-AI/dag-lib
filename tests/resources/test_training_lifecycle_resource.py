@@ -9,6 +9,7 @@ wrapper's delegation to the resolved client - plus the shared
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -189,3 +190,17 @@ def test_final_evaluation_off_reaches_the_config_of_create_estimate_and_price() 
         c.training_compute_options,
     ):
         assert method.call_args.args[0]["config"]["final_evaluation"] is False
+
+
+@pytest.mark.parametrize("call", [restart, resume])
+def test_a_continued_run_sends_a_credit_limit_only_when_told(
+    call: Callable[..., object],
+) -> None:
+    c = MagicMock(spec=DagnamClient)
+    method = c.restart_training_job if call is restart else c.resume_training_job
+    call("j1", max_credits=9, client=c)
+    method.assert_called_with("j1", max_credits=9)
+    call("j1", clear_max_credits=True, client=c)
+    method.assert_called_with("j1", max_credits=None)
+    with pytest.raises(ValueError, match="not both"):
+        call("j1", max_credits=9, clear_max_credits=True, client=c)

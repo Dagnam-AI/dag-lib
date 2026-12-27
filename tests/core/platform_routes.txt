@@ -150,6 +150,7 @@
 /v2/training/jobs/delete
 /v2/training/jobs/{job_id}
 /v2/training/jobs/{job_id}/archive
+/v2/training/jobs/{job_id}/archive/download
 /v2/training/jobs/{job_id}/cancel
 /v2/training/jobs/{job_id}/checkpoints
 /v2/training/jobs/{job_id}/checkpoints/{checkpoint_id}/download

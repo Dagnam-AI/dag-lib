@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from pathlib import Path
 import time
 
 import httpx
 from httpx_sse import EventSource
 
+from dagnam._core.aio.base import redirect_location, refuse_second_redirect
 from dagnam._core.aio.compute import AsyncComputeMixin
 from dagnam._core.client.common import (
     quote_path_segment,
@@ -20,7 +22,10 @@ from dagnam._core.client.common import (
     response_json_value,
 )
 from dagnam._core.client.dataset_upload import fields
+from dagnam._core.client.predictions import STORAGE_REFUSED
+from dagnam._core.client.training import raise_for_run_archive
 from dagnam._core.exceptions import (
+    APIError,
     LROTimeoutError,
     ResponseError,
     TrainingJobNotFoundError,
@@ -115,12 +120,13 @@ class AsyncTrainingMixin(AsyncComputeMixin):
             )
         )
 
-    async def restart_training_job(self, job_id: str) -> JsonObject:
+    async def restart_training_job(self, job_id: str, **settings: JsonValue) -> JsonObject:
         """Restart a terminal job. ``POST /v2/training/jobs/{id}/restart``."""
         return ensure_json_object(
             await self._training_req(
                 "POST",
                 f"/v2/training/jobs/{quote_path_segment(job_id)}/restart",
+                json_body=settings or None,
                 idempotent=True,
                 job_id=job_id,
             )
@@ -206,6 +212,42 @@ class AsyncTrainingMixin(AsyncComputeMixin):
                 job_id=job_id,
             )
         )
+
+    async def get_run_archive(self, job_id: str) -> JsonObject:
+        """The run's latest archive. ``GET /v2/training/jobs/{id}/archive``.
+
+        ``status`` is ``pending``, ``processing``, ``completed`` or ``failed``.
+        """
+        response = await self._request(
+            "GET",
+            f"/v2/training/jobs/{quote_path_segment(job_id)}/archive",
+            raise_for=lambda r: raise_for_run_archive(r, job_id),
+        )
+        return response_json_object(response)
+
+    async def download_run_archive(self, job_id: str, dest_path: Path) -> Path:
+        """Save the run's finished archive to ``dest_path`` (as the sync client does)."""
+        url = f"{self.api_url}/v2/training/jobs/{quote_path_segment(job_id)}/archive/download"
+        dest = Path(dest_path)
+        try:
+            async with self._client.stream("GET", url, headers=await self._auth_headers()) as resp:
+                location = redirect_location(resp, self.api_url)
+                if location is None:
+                    if not resp.is_success:
+                        await resp.aread()  # the error body, for the mapper
+                        raise_for_run_archive(resp, job_id)
+                    await self._stream_response_to_file(resp, dest)
+            if location is not None:
+                # Without the API key: the signature is in the URL.
+                async with self._client.stream("GET", location) as resp:
+                    refuse_second_redirect(resp)
+                    if not resp.is_success:
+                        raise APIError(resp.status_code, STORAGE_REFUSED)
+                    await self._stream_response_to_file(resp, dest)
+        except httpx.HTTPError as exc:
+            # Its text can hold the signed URL.
+            raise APIError(0, f"Download failed: {type(exc).__name__}") from None
+        return dest
 
     async def save_model(
         self, job_id: str, *, wait: bool = True, timeout: float = 300

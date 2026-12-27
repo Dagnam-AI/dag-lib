@@ -89,7 +89,7 @@ FREE_CLI = """
     projects thumbnail;
     projects unlink-dataset; projects update; projects versions compare; projects versions get;
     projects versions latest; projects versions list; projects versions restore; register;
-    inference run; stream; training allowed-strategies; training archive; training attach; training dag; training download-code;
+    inference run; stream; training allowed-strategies; training archive; training archive-download; training archive-status; training attach; training dag; training download-code;
     training estimate; training get; training list; training logs; training metrics;
     training metrics-summary; training options; training pause; training save-model; usage; version; whoami;
     workspace list
@@ -140,6 +140,7 @@ GUARDED_SDK = """
     projects.bulk_delete projects.delete projects.delete_version projects.revoke_share
     training.cancel_training_job training.create_training_job training.delete_training_jobs
     training.restart training.restore_checkpoint training.resume
+    training_continue.restart training_continue.restore_checkpoint training_continue.resume
 
     evaluations.evaluate
     hub_files.await_clean_files hub_files.delete_file hub_files.link_design

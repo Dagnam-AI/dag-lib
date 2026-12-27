@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 from dagnam._core._resume import created_body
 from dagnam._core.client.base import (
     DEFAULT_TIMEOUT,
+    is_success_response,
     requests,
 )
 from dagnam._core.client.base_download import (
     ALLOW_REDIRECTS,
+    is_redirect_response,
 )
 from dagnam._core.client.common import (
+    ResponseLike,
     quote_path_segment,
     raise_for_checkpoint,
     raise_for_generic,
@@ -25,9 +29,21 @@ from dagnam._core.client.common import (
 )
 from dagnam._core.client.compute import ComputeClientMixin
 from dagnam._core.client.dataset_upload import fields
-from dagnam._core.exceptions import ResponseError, TrainingJobNotFoundError
+from dagnam._core.client.predictions import STORAGE_REFUSED
+from dagnam._core.exceptions import APIError, ResponseError, TrainingJobNotFoundError
 from dagnam._core.lro import LongRunningOperation
 from dagnam._types import JsonObject, JsonValue, QueryParams, QueryValue
+
+
+def raise_for_run_archive(resp: ResponseLike, job_id: str) -> None:
+    """The platform's refusal about a run's archive; its 404 does not say what is missing."""
+    if resp.status_code == 404:
+        raise APIError(
+            404,
+            f"No archive of training job '{job_id}': the job was not found, or it has none to"
+            " give (never asked for, failed or expired).",
+        )
+    raise_for_generic(resp)
 
 
 class TrainingClientMixin(ComputeClientMixin):
@@ -118,12 +134,13 @@ class TrainingClientMixin(ComputeClientMixin):
             )
         )
 
-    def restart_training_job(self, job_id: str) -> JsonObject:
+    def restart_training_job(self, job_id: str, **settings: JsonValue) -> JsonObject:
         """Restart a terminal job. ``POST /v2/training/jobs/{id}/restart``."""
         return self._expect_object(
             self._training_request(
                 "POST",
                 f"/v2/training/jobs/{quote_path_segment(job_id)}/restart",
+                json_body=settings or None,
                 idempotent=True,
                 job_id=job_id,
             )
@@ -210,6 +227,41 @@ class TrainingClientMixin(ComputeClientMixin):
                 job_id=job_id,
             )
         )
+
+    def get_run_archive(self, job_id: str) -> JsonObject:
+        """The run's latest archive. ``GET /v2/training/jobs/{id}/archive``.
+
+        ``status`` is ``pending``, ``processing``, ``completed`` or ``failed``.
+        """
+        response = self._request(
+            "GET",
+            f"{self.api_url}/v2/training/jobs/{quote_path_segment(job_id)}/archive",
+            raise_for=lambda r: raise_for_run_archive(r, job_id),
+        )
+        return response_json_object(response)
+
+    def download_run_archive(self, job_id: str, dest_path: Path) -> Path:
+        """Save the run's finished archive to ``dest_path``.
+
+        ``GET /v2/training/jobs/{id}/archive/download``, a redirect to storage that is followed
+        without the API key. ``dest_path`` changes only once the whole file is on disk.
+        """
+        resp = self._get_stream(
+            f"{self.api_url}/v2/training/jobs/{quote_path_segment(job_id)}/archive/download"
+        )
+        if is_redirect_response(resp):
+            resp = self._follow_one_redirect(resp)
+            if not is_success_response(resp):
+                resp.close()
+                raise APIError(resp.status_code, STORAGE_REFUSED)
+        elif not is_success_response(resp):
+            _ = resp.content  # the (small) error body, for the mapper
+            raise_for_run_archive(resp, job_id)
+        try:
+            return self._stream_response_to_file(resp, Path(dest_path))
+        except requests.RequestException as exc:
+            # Its text can hold the signed URL.
+            raise APIError(0, f"Download failed: {type(exc).__name__}") from None
 
     def save_model(self, job_id: str, *, wait: bool = True, timeout: float = 300) -> JsonObject:
         """Save a design run's model. ``POST /v2/training/jobs/{id}/model``.

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+import requests
 
 from dagnam._core.exceptions import APIError
 
@@ -43,3 +45,71 @@ def test_an_archive_is_asked_for_once(client: DagnamClient, rmock: RequestsMocke
     rmock.post(f"{JOB}/archive", status_code=202, json={"id": "a1", "status": "pending"})
     assert client.request_run_archive("j1") == {"id": "a1", "status": "pending"}
     assert rmock.last_request.body is None
+
+
+ARCHIVE = f"{JOB}/archive"
+
+
+def test_the_archive_state_is_read(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.get(ARCHIVE, json={"id": "a1", "status": "processing"})
+    assert client.get_run_archive("j1") == {"id": "a1", "status": "processing"}
+
+
+@pytest.mark.parametrize(("status", "text"), [(404, "No archive"), (409, "still being")])
+def test_an_archive_that_cannot_be_given_says_why(
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path, status: int, text: str
+) -> None:
+    body = {"detail": "The export is still being prepared; try again shortly"}
+    rmock.get(f"{ARCHIVE}/download", status_code=status, json=body)
+    with pytest.raises(APIError, match=text):
+        client.download_run_archive("j1", tmp_path / "run.zip")
+    assert not (tmp_path / "run.zip").exists()
+
+
+def test_the_archive_is_saved_without_sending_the_key_to_storage(
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
+) -> None:
+    signed = "https://storage.test/run.zip?signature=s"
+    rmock.get(f"{ARCHIVE}/download", status_code=302, headers={"Location": signed})
+    rmock.get(signed, content=b"zipped")
+    saved = client.download_run_archive("j1", tmp_path / "run.zip")
+    assert saved.read_bytes() == b"zipped"
+    assert "Authorization" not in rmock.last_request.headers
+
+
+def test_a_storage_refusal_names_no_url(
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path
+) -> None:
+    signed = "https://storage.test/run.zip?signature=s"
+    rmock.get(f"{ARCHIVE}/download", status_code=302, headers={"Location": signed})
+    rmock.get(signed, status_code=403)
+    with pytest.raises(APIError) as raised:
+        client.download_run_archive("j1", tmp_path / "run.zip")
+    assert "signature" not in str(raised.value)
+
+
+def test_a_broken_transfer_names_no_url(
+    client: DagnamClient, rmock: RequestsMocker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rmock.get(f"{ARCHIVE}/download", content=b"z")
+
+    def broken(*_: object, **__: object) -> Path:
+        raise requests.ConnectionError("https://storage.test/run.zip?signature=s")
+
+    monkeypatch.setattr(client, "_stream_response_to_file", broken)
+    with pytest.raises(APIError, match="Download failed: ConnectionError"):
+        client.download_run_archive("j1", tmp_path / "run.zip")
+
+
+@pytest.mark.parametrize(
+    ("settings", "body"), [({}, None), ({"max_credits": None}, {"max_credits": None})]
+)
+def test_restart_sends_a_body_only_with_a_setting(
+    client: DagnamClient,
+    rmock: RequestsMocker,
+    settings: dict[str, int | None],
+    body: dict[str, int | None] | None,
+) -> None:
+    rmock.post(f"{JOB}/restart", status_code=201, json={"id": "j2"})
+    client.restart_training_job("j1", **settings)
+    assert (rmock.last_request.json() if rmock.last_request.body else None) == body

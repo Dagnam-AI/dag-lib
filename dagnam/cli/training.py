@@ -325,7 +325,9 @@ def cmd_training_metrics_summary(args: argparse.Namespace) -> None:
 def cmd_training_restart(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.restart(args.job_id)
+    result = dagnam.restart(
+        args.job_id, max_credits=args.max_credits, clear_max_credits=args.no_max_credits
+    )
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
 
@@ -333,7 +335,12 @@ def cmd_training_restart(args: argparse.Namespace) -> None:
 def cmd_training_resume(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.resume(args.job_id, optimizer_state=args.optimizer_state)
+    result = dagnam.resume(
+        args.job_id,
+        optimizer_state=args.optimizer_state,
+        max_credits=args.max_credits,
+        clear_max_credits=args.no_max_credits,
+    )
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
 
@@ -352,6 +359,18 @@ def cmd_training_archive(args: argparse.Namespace) -> None:
     import dagnam
 
     print_json(dagnam.request_run_archive(args.job_id))
+
+
+def cmd_training_archive_status(args: argparse.Namespace) -> None:
+    import dagnam
+
+    print_json(dagnam.get_run_archive(args.job_id))
+
+
+def cmd_training_archive_download(args: argparse.Namespace) -> None:
+    import dagnam
+
+    print(dagnam.download_run_archive(args.job_id, args.output_dir))
 
 
 def _render_estimate(result: object) -> str:

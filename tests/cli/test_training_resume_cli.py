@@ -29,7 +29,9 @@ def test_training_resume_prints_the_job_and_suggests_streaming(
     resume = mock.Mock(return_value={"id": "j1", "status": "pending"})
     with mock.patch("dagnam.resume", resume):
         assert run_cli(["training", "resume", "j1"]) == 0
-    resume.assert_called_once_with("j1", optimizer_state=None)
+    resume.assert_called_once_with(
+        "j1", optimizer_state=None, max_credits=None, clear_max_credits=False
+    )
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {"id": "j1", "status": "pending"}
     assert "Next: dagnam stream j1" in captured.err

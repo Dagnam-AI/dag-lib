@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import UUID
 
 from dagnam._core.client import DagnamClient
+from dagnam._core.client.common import quote_path_segment
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject
 
@@ -72,4 +74,47 @@ def request_run_archive(
     return resolve_client(client, api_key, api_url).request_run_archive(str(job_id))
 
 
-__all__ = ["continue_quote", "export_checkpoint", "request_run_archive"]
+def get_run_archive(
+    job_id: str | UUID,
+    *,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Where the run's latest archive is.
+
+    ``status`` is ``pending``, ``processing``, ``completed`` or ``failed``, with ``size_bytes``
+    once made and ``expires_at``.
+
+    >>> dagnam.get_run_archive("job-1")["status"]
+    """
+    return resolve_client(client, api_key, api_url).get_run_archive(str(job_id))
+
+
+def download_run_archive(
+    job_id: str | UUID,
+    out: str | Path = ".",
+    *,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> Path:
+    """Save the run's finished archive in the directory ``out`` and return the file.
+
+    Raises:
+        APIError: ``status_code`` 409 while it is being made, 404 when there is none to give.
+
+    >>> dagnam.download_run_archive("job-1", "downloads")
+    """
+    job = str(job_id)
+    dest = Path(out) / f"run_{quote_path_segment(job)}.zip"
+    return resolve_client(client, api_key, api_url).download_run_archive(job, dest)
+
+
+__all__ = [
+    "continue_quote",
+    "download_run_archive",
+    "export_checkpoint",
+    "get_run_archive",
+    "request_run_archive",
+]

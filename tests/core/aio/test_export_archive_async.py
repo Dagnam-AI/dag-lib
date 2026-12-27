@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import httpx
@@ -53,3 +54,74 @@ async def test_an_archive_is_asked_for_once(
     route.mock(return_value=httpx.Response(202, json={"id": "a1"}))
     assert await client.request_run_archive("j1") == {"id": "a1"}
     assert route.calls[-1].request.content == b""
+
+
+ARCHIVE = f"{JOB}/archive"
+SIGNED = "https://storage.test/run.zip"
+
+
+async def test_the_archive_state_is_read(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    mock.get(ARCHIVE).mock(return_value=httpx.Response(200, json={"status": "processing"}))
+    assert await client.get_run_archive("j1") == {"status": "processing"}
+
+
+async def test_the_archive_is_saved_without_sending_the_key_to_storage(
+    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
+) -> None:
+    mock.get(f"{ARCHIVE}/download").mock(
+        return_value=httpx.Response(302, headers={"Location": SIGNED})
+    )
+    storage = mock.get(SIGNED).mock(return_value=httpx.Response(200, content=b"zipped"))
+    saved = await client.download_run_archive("j1", tmp_path / "run.zip")
+    assert saved.read_bytes() == b"zipped"
+    assert "authorization" not in storage.calls[-1].request.headers
+
+
+async def test_a_direct_answer_is_saved(
+    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path
+) -> None:
+    mock.get(f"{ARCHIVE}/download").mock(return_value=httpx.Response(200, content=b"zipped"))
+    saved = await client.download_run_archive("j1", tmp_path / "run.zip")
+    assert saved.read_bytes() == b"zipped"
+
+
+@pytest.mark.parametrize(("status", "text"), [(404, "No archive"), (409, "still being")])
+async def test_an_archive_that_cannot_be_given_says_why(
+    client: AsyncDagnamClient, mock: RespxMockRouter, tmp_path: Path, status: int, text: str
+) -> None:
+    body = {"detail": "The export is still being prepared; try again shortly"}
+    mock.get(f"{ARCHIVE}/download").mock(return_value=httpx.Response(status, json=body))
+    with pytest.raises(APIError, match=text):
+        await client.download_run_archive("j1", tmp_path / "run.zip")
+
+
+@pytest.mark.parametrize(
+    "storage", [httpx.Response(403), httpx.ConnectError("https://storage.test/?signature=s")]
+)
+async def test_a_storage_failure_names_no_url(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    tmp_path: Path,
+    storage: httpx.Response | Exception,
+) -> None:
+    mock.get(f"{ARCHIVE}/download").mock(
+        return_value=httpx.Response(302, headers={"Location": SIGNED})
+    )
+    mock.get(SIGNED).mock(side_effect=[storage])
+    with pytest.raises(APIError) as raised:
+        await client.download_run_archive("j1", tmp_path / "run.zip")
+    assert "signature" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("settings", "body"), [({}, b""), ({"max_credits": 9}, b'{"max_credits":9}')]
+)
+async def test_restart_sends_a_body_only_with_a_setting(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    settings: dict[str, int],
+    body: bytes,
+) -> None:
+    route = mock.post(f"{JOB}/restart").mock(return_value=httpx.Response(201, json={"id": "j2"}))
+    await client.restart_training_job("j1", **settings)
+    assert route.calls[-1].request.content.replace(b" ", b"") == body

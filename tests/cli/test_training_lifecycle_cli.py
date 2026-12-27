@@ -11,6 +11,8 @@ import json
 from typing import TYPE_CHECKING
 from unittest import mock
 
+import pytest
+
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, StrCapture
 
@@ -24,7 +26,7 @@ def test_training_restart_prints_and_suggests_stream(
     restart = mock.Mock(return_value={"id": "j2", "status": "pending"})
     with mock.patch("dagnam.restart", restart):
         run_cli(["training", "restart", "j1"])
-    restart.assert_called_once_with("j1")
+    restart.assert_called_once_with("j1", max_credits=None, clear_max_credits=False)
     captured = capsys.readouterr()
     assert '"id": "j2"' in captured.out
     assert "Next: dagnam stream j2" in captured.err
@@ -252,3 +254,31 @@ def test_training_archive_asks_and_prints(run_cli: CliRunner, capsys: StrCapture
         run_cli(["training", "archive", "j1"])
     ask.assert_called_once_with("j1")
     assert '"id": "a1"' in capsys.readouterr().out
+
+
+def test_training_archive_status_prints(run_cli: CliRunner, capsys: StrCapture) -> None:
+    read = mock.Mock(return_value={"status": "completed"})
+    with mock.patch("dagnam.get_run_archive", read):
+        run_cli(["training", "archive-status", "j1"])
+    read.assert_called_once_with("j1")
+    assert '"status": "completed"' in capsys.readouterr().out
+
+
+def test_training_archive_download_prints_the_file(run_cli: CliRunner, capsys: StrCapture) -> None:
+    save = mock.Mock(return_value="out/run_j1.zip")
+    with mock.patch("dagnam.download_run_archive", save):
+        run_cli(["training", "archive-download", "j1", "--output-dir", "out"])
+    save.assert_called_once_with("j1", "out")
+    assert "out/run_j1.zip" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("flags", "cap", "clear"),
+    [(["--max-credits", "9"], 9, False), (["--no-max-credits"], None, True)],
+)
+def test_training_restart_changes_the_credit_limit(
+    run_cli: CliRunner, flags: list[str], cap: int | None, clear: bool
+) -> None:
+    with mock.patch("dagnam.restart", mock.Mock(return_value={})) as restart:
+        run_cli(["training", "restart", "j1", *flags])
+    restart.assert_called_once_with("j1", max_credits=cap, clear_max_credits=clear)

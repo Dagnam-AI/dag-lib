@@ -131,7 +131,9 @@ from dagnam.resources.training import (
 )
 from dagnam.resources.training_exports import (
     continue_quote,
+    download_run_archive,
     export_checkpoint,
+    get_run_archive,
     request_run_archive,
 )
 from dagnam.training import (
@@ -234,6 +236,7 @@ __all__ = [
     "download_code",
     "download_dag",
     "download_project_thumbnail",
+    "download_run_archive",
     "enable_debug_logging",
     "encode_text",
     "estimate_resources",
@@ -244,6 +247,7 @@ __all__ = [
     "get_api_url",
     "get_cache_dir",
     "get_config_value",
+    "get_run_archive",
     "get_training_job",
     "hub",
     "inference",
