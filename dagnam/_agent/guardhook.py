@@ -38,7 +38,7 @@ _GAP = r"\s+"
 _CLI_VERBS = {
     "training": "create|delete|cancel|resume|restart|restore",
     "checkpoint": "export",
-    "deployments?": rf"create|delete|deploy-version|resume|rollback|shared|pool{_GAP}(?:attach|detach|delete)",
+    "deployments?": rf"create|delete|deploy-version|resume|rollback|rotate-key|shared|pool{_GAP}(?:attach|detach|delete)",
     "projects?": rf"delete|bulk-delete|versions{_GAP}delete|shares{_GAP}revoke",
     "dataset": "delete|cancel-operation",
     "playground": "delete",
@@ -53,6 +53,11 @@ _CLI_VERBS = {
 _CLI_FLAGS = (
     r"\bevaluate\b(?=.*?--scorer)",  # without --scorer the command only lists what applies
     rf"\bdeployments?{_GAP}warm\b(?=.*?--on\b)",  # --off stops the charge
+    # A deployment update can raise or remove its credit limit, so anything not plainly a rename
+    # asks: a limit flag, arguments the text does not show, a body or kwargs built first.
+    rf"\bdeployments?{_GAP}update\b(?=.*?--(?:no-)?max-credits\b|[^;&|\n]*?[$`])",
+    r"\b(?:update_deployment|deployments\s*\.\s*update)\b",  # plain renames are gone by now
+    r"\bdeployments\s+as\s+(?P<alias>\w+)\b(?=.*?\b(?P=alias)\s*\.\s*update\b)",
 )
 # Arguments that are costly on any command: after a guarded one they are part of it.
 _MODIFIERS = (
@@ -64,6 +69,7 @@ _MODIFIERS = (
 _SDK_MODULE_CALLS = (
     r"(?:foundation|evaluations)\s*\.\s*(?:evaluate|submit)\b",  # called or only passed on
     r"deployments?\s*\.\s*(?:create|delete|rollback)",
+    r"deployment_revisions\s*\.\s*rollback\b",
     r"datasets\s*\.\s*(?:delete|cancel)",
     r"training\s*\.\s*(?:create|delete)",
     # ``resume`` and ``restart`` are plain words, so passed on they need the module in front
@@ -73,7 +79,7 @@ _SDK_MODULE_CALLS = (
     r"hub(?:_lineage|_files)?\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
     r"hub_publish\s*\.\s*(?:publish|finalize)",  # its ``create_payload`` only builds a dict
     # a function imported from one of these by its bare name says nothing where it is called
-    r"resources\s*\.\s*(?:foundation|evaluations|deployments|deployment_pools|training|projects"
+    r"resources\s*\.\s*(?:foundation|evaluations|deployments|deployment_pools|deployment_revisions|training|projects"
     r"|project_versions|playground|datasets|training_exports|hub|hub_publish|hub_lineage|hub_files)\s+import\b"
     # the classes that only name a model to score call nothing
     r"(?!\s+(?:(?:VersionRef|CatalogueRef|RunRef)[ \t]*,?[ \t]*)+(?:[;\n]|$))",
@@ -85,6 +91,7 @@ _SDK_NAMES = (
     "create_evaluation|restart_training_job|resume_training_job|restore_from_checkpoint",
     "resume_deployment|set_deployment_warm|set_warm|run_audit|replay_holdout",
     "export_checkpoint|rollback_deployment|cancel_dataset_operation",
+    r"rotate_key\b",  # by its bare name, so an aliased module counts too
     r"(?:resume|restart)\s*\(|restore_checkpoint\b",
     # ``from dagnam import restart as again``: looked ahead at, so it swallows no other name
     r"dagnam\s+import\s+(?=(?:\([\w\s,]*?|[\w, \t]*?)\b(?:resume|restart)\b)",
@@ -120,6 +127,21 @@ _ACTION = re.compile(
     ),
     re.DOTALL,
 )
+
+
+def _quoted(chars: str) -> str:
+    """A string literal of ``chars`` only, as written in a command line."""
+    return rf"""(?:'{chars}*'|"{chars}*"|\\"{chars}*\\")"""
+
+
+# A deployment update that is plainly a rename, the only one that asks nothing. Read with its
+# quotes, so that a ``)`` inside the name cannot pass for the end of the call.
+_ID = rf"(?:{_quoted(r'[\w.-]')}|[A-Za-z_][\w.]*)"
+_NAME = rf"(?:{_quoted(r'[\w .-]')}|[A-Za-z_][\w.]*)"
+_PLAIN_RENAME = re.compile(
+    rf"(?:\bupdate_deployment|\.\s*update)\s*\(\s*{_ID}\s*,\s*"
+    rf"""(?:name\s*=\s*{_NAME}|\{{\s*\\?["']name\\?["']\s*:\s*{_NAME}\s*\}})\s*\)"""
+)
 _DAGNAM = re.compile(r"\bdagnam\b")
 _QUOTING = re.compile(r"""['"\\]""")
 # Where the next ``dagnam`` command starts.
@@ -150,8 +172,9 @@ _DENY_REASON = (
 )
 
 
-def _mentions(text: str) -> int:
-    """How many guarded actions ``text`` names after ``dagnam``."""
+def _mentions(command: str) -> int:
+    """How many guarded actions ``command`` names after ``dagnam``."""
+    text = _QUOTING.sub("", _PLAIN_RENAME.sub(" renamed ", command))
     start = _DAGNAM.search(text)
     if not start:
         return 0
@@ -168,11 +191,11 @@ def _mentions(text: str) -> int:
 
 def _blocked(command: str) -> bool:
     line = _ESCAPED_SPACE.sub("\n", command.replace("\\\n", ""))
-    mentions = _mentions(_QUOTING.sub("", line))
+    mentions = _mentions(line)
     if mentions != 1:
         return mentions > 1
     confirmed = _CONFIRMED.search(line)
-    return not (confirmed and _mentions(_QUOTING.sub("", line[confirmed.end() :])))
+    return not (confirmed and _mentions(line[confirmed.end() :]))
 
 
 def main() -> int:

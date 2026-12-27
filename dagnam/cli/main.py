@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 import sys
+import time
 from typing import TYPE_CHECKING, Any, NoReturn, override
 
 from dagnam.cli._parser import DagnamArgumentParser
@@ -110,6 +111,7 @@ def build_parser() -> DagnamArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command-line interface."""
+    from dagnam._core import config, update_notice
     from dagnam.cli._parser import format_root_help
     from dagnam.cli.common import configure_console_encoding, run_command
 
@@ -140,7 +142,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Bare ``dagnam``: friendly welcome with the full banner.
         print(format_root_help(banner=True), end="")
         return 0
-    return run_command(args)
+    try:
+        return run_command(args)
+    finally:  # some commands leave through ``sys.exit``
+        update_notice.emit(sys.stderr, now=time.time(), stamp=config.CONFIG_DIR / "update-notice")
 
 
 if __name__ == "__main__":

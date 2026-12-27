@@ -17,7 +17,7 @@ import re
 from typing import Awaitable, Callable, override
 import uuid
 
-from dagnam._core import signin
+from dagnam._core import signin, update_notice
 from dagnam._core._resume import UNAVAILABLE_WAIT_CAP, idempotency_unavailable
 from dagnam._core._retry import RetryBudget, run_with_retry_async
 from dagnam._core.aio.base_stream import AsyncStreamMixin
@@ -155,6 +155,8 @@ class BaseAsyncDagnamClient(AsyncStreamMixin):
                     0,
                     f"Connection failed: {detail}",
                 ) from None
+            if url.startswith(self.api_url + "/"):  # redirects are never followed here
+                update_notice.note(resp.headers)
             return resp
 
         unanswered = False  # an attempt so far may have been carried out

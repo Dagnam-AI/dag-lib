@@ -945,8 +945,9 @@ code 2 and is **fail-open**, so it can never wedge the agent.
 
 The hook asks before these, as CLI commands and as SDK calls:
 
-- **Spends:** creating, resuming, restarting or restoring a training job, fine-tuning,
-  evaluating, deploying, a new deployment revision, resuming a deployment or keeping it warm,
+- **Spends:** creating, resuming, restarting or restoring a training job, fine-tuning, evaluating,
+  deploying, a new deployment revision, changing or removing a deployment's credit limit (any
+  deployment update that is not plainly a rename), resuming a deployment or keeping it warm,
   attaching, detaching or deleting a serving pool, switching a deployment to or from shared
   serving, batch and streaming inference, and a workload audit.
 - **Destroys:** deleting or cancelling anything, rotating a deployment key, revoking a
@@ -1060,6 +1061,11 @@ Environment variables:
 | `DAGNAM_DEBUG` | Any non-empty value re-raises the real traceback instead of the rendered error block (same as `--debug`) |
 | `DAGNAM_CACHE_LOCK_TIMEOUT` | Dataset cache-lock acquisition timeout in seconds; an unparseable value falls back to the default |
 | `DAGNAM_DATASET_ID` | Training dataset id recorded when `dagnam.training.init` registers a local run |
+| `DAGNAM_NO_UPDATE_NOTICE` | Any non-empty value stops the `dagnam` command from saying that a newer version exists |
+
+When a newer version exists, a `dagnam` command that talked to the platform says so in one line
+on standard error as it ends: only when standard error is a terminal, and at most once a day.
+Using `dagnam` from Python prints nothing. The library never updates itself.
 
 Set by the platform inside training jobs — not intended for manual use:
 

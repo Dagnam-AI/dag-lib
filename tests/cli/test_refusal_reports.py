@@ -13,6 +13,7 @@ from dagnam._core.exceptions import (
     PermissionDeniedError,
     QuotaExceededError,
 )
+from dagnam._core.exceptions_platform import RolesChangedError
 from dagnam.cli import errors as errors_mod, refusal_reports
 from dagnam.cli.presentation import ErrorReport
 
@@ -196,3 +197,21 @@ def test_a_run_promotional_credits_cannot_pay_for_says_so() -> None:
     out = errors_mod.render_error(exc)
     assert "Promotional credits pay for training and evaluation runs on a CPU only." in out
     assert "Promotional" not in errors_mod.render_error(_credits())
+
+
+def test_roles_saved_since_shows_the_current_roles() -> None:
+    report = errors_mod.render_error(
+        RolesChangedError(
+            "Saved since.", current={"column_roles": {"a": "feature"}, "roles_version": 6}
+        )
+    )
+    assert "Saved since." in report
+    assert "a=feature" in report
+    assert "--roles-version 6" in report
+
+
+def test_roles_saved_since_without_roles_shows_the_sentence_alone() -> None:
+    report = errors_mod.render_error(RolesChangedError("Saved since.", current={}))
+    assert "Saved since." in report
+    assert "Current roles" not in report
+    assert "--roles-version" not in report

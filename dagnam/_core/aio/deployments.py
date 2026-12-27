@@ -12,7 +12,11 @@ from dagnam._core.client.common import (
     raise_for_generic,
     response_json_object,
 )
-from dagnam._core.client.deployment_notes import note_unconfirmed_switch, unanswered_create
+from dagnam._core.client.deployment_notes import (
+    note_unconfirmed_rotation,
+    note_unconfirmed_switch,
+    unanswered_create,
+)
 from dagnam._core.client.deployments import (
     deployment_path,
     given,
@@ -99,6 +103,7 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         rate_id: str | None = None,
         context_window: int | None = None,
         kv_cache: str | None = None,
+        max_credits: int | None = None,
         idempotency_key: str | None = None,
     ) -> JsonObject:
         """Deploy a registry model version once (see the sync twin)."""
@@ -116,6 +121,7 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
                     rate_id=rate_id,
                     context_window=context_window,
                     kv_cache=kv_cache,
+                    max_credits=max_credits,
                 ),
                 raise_for=lambda r: raise_for_deployment(r, "deployment"),
                 idempotent=True,
@@ -138,10 +144,19 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
                 raise DeploymentKeyError(str(created["id"]), exc) from exc
         return created
 
-    async def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
-        return await self._deployment_object(
-            "POST", deployment_path(deployment_id, "/rotate-key"), deployment_id=deployment_id
-        )
+    async def rotate_deployment_key(
+        self, deployment_id: str, *, revoke_previous: bool = False
+    ) -> JsonObject:
+        try:
+            return await self._deployment_object(
+                "POST",
+                deployment_path(deployment_id, "/rotate-key"),
+                deployment_id=deployment_id,
+                json_body={"revoke_previous": True} if revoke_previous else None,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_rotation(exc, deployment_id)
+            raise
 
     async def list_deployment_platforms(self) -> JsonObject:
         return await self._deployment_object("GET", "/v2/deployment-platforms")

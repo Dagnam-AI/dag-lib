@@ -40,7 +40,15 @@ def test_update_dataset_roles_delegates() -> None:
     )
     assert result == {"roles_confirmed": True}
     c.update_dataset_roles.assert_called_once_with(
-        "ds-1", {"a": "target"}, task_type_hint="classification"
+        "ds-1", {"a": "target"}, task_type_hint="classification", roles_version=None
+    )
+
+
+def test_update_dataset_roles_passes_a_named_version() -> None:
+    c = MagicMock(spec=DagnamClient)
+    datasets.update_dataset_roles("ds-1", {"a": "target"}, roles_version=2, client=c)
+    c.update_dataset_roles.assert_called_once_with(
+        "ds-1", {"a": "target"}, task_type_hint=None, roles_version=2
     )
 
 

@@ -303,3 +303,38 @@ async def test_async_refused_switch_back_carries_no_note(
     with pytest.raises(DeploymentNotFoundError) as said:
         await client.unset_deployment_shared("d1")
     assert not getattr(said.value, "__notes__", ())
+
+
+async def test_async_a_create_names_the_credit_cap_only_when_given(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    created = {"id": "dep-1", "api_key": "dk", "secret_redacted": False}
+    create = mock.post(f"{BASE}/from-model-version").mock(
+        return_value=httpx.Response(201, json=created)
+    )
+    await client.deploy_model_version("mv", name="n", project_id="p")
+    await client.deploy_model_version("mv", name="n", project_id="p", max_credits=500)
+    bodies = [json.loads(c.request.content) for c in create.calls]
+    assert "max_credits" not in bodies[0]
+    assert bodies[1]["max_credits"] == 500
+
+
+async def test_async_rotation_sends_a_body_only_to_end_the_old_key(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    rotate = mock.post(f"{BASE}/d1/rotate-key").mock(return_value=httpx.Response(200, json={}))
+    await client.rotate_deployment_key("d1")
+    await client.rotate_deployment_key("d1", revoke_previous=True)
+    assert rotate.calls[0].request.content == b""
+    assert json.loads(rotate.calls[1].request.content) == {"revoke_previous": True}
+
+
+async def test_async_unanswered_rotation_says_the_key_may_have_been_replaced(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    client._async_sleep = _no_sleep
+    route = mock.post(f"{BASE}/d1/rotate-key").mock(side_effect=httpx.ConnectError("lost"))
+    with pytest.raises(APIError) as said:
+        await client.rotate_deployment_key("d1")
+    assert route.call_count == 1
+    assert "The key may already have been replaced" in " ".join(said.value.__notes__)

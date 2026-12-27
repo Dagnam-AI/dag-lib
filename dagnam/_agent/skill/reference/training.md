@@ -1,7 +1,7 @@
 # Training reference
 
 ## CLI (`dagnam training ...`, add `--json` where supported)
-- `dagnam training options <project_id>` lists compute choices and prices. Pass the same settings to `training create <project_id>`. Use `--gpu CLASS[:COUNT]` to select a row. Check the rate and estimated credits with the user before paid creation. Add `--rate-id <rate_id>` (from `training options --json`) to create only at the price the user agreed to. If prices change, run options again.
+- `dagnam training options <project_id>` lists compute choices and prices. Pass the same settings to `training create <project_id>`. Use `--gpu CLASS[:COUNT]` to select a row. Check the rate and estimated credits with the user before paid creation. Add `--rate-id <rate_id>` (from `training options --json`) to create only at the price the user agreed to, and `--max-credits N` to stop the run once it has been charged that much. If prices change, run options again.
 - Settings such as `--epochs`, `--batch-size`, `--learning-rate`, `--optimizer`, `--loss-function` and `--config @overrides.json` are optional. Repeat `--dataset-id ID[:ROLE]`, pin with `--dataset-version ID=VERSION`, or specify `--seed`, `--train-split`, `--val-split` and `--test-split`. Omitted values come from the saved design.
 - A platform run of your design ends with a priced pass over the test split; `--no-final-evaluation` on `training options`, `estimate` and `create` (SDK: `final_evaluation=False`) turns it off.
 - `dagnam training save-model <job_id>` saves the model of a completed PyTorch platform run of your design as a registry version and waits until its files are checked. Free and safe to repeat. `training create <project_id> --init-from <version_id>` starts a run from a saved version's weights.

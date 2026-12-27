@@ -60,6 +60,7 @@ EXCEPTION_EXPORTS = [
     "ProjectNotFoundError",
     "QuotaExceededError",
     "ResponseError",
+    "RolesChangedError",
     "RunFailedError",
     "StreamError",
     "TrainingJobNotFoundError",

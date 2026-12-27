@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import time
+from unittest import mock
 
 import pytest
 import requests
 
-from dagnam._core import auth, credential_store as store, dpop, signin
+from dagnam._core import auth, credential_store as store, dpop, signin, update_notice
 from dagnam._core.client.base import BaseDagnamClient
 from dagnam._core.client.common import raise_for_generic
 from dagnam._core.exceptions import APIError, AuthError, DatasetNotFoundError
+from dagnam._core.update_notice import HEADER
 from dagnam._core.wire import USER_AGENT
 
 _IN_PROGRESS = {"detail": "A request with this Idempotency-Key is in progress"}
@@ -399,3 +401,23 @@ def test_the_only_send_of_a_call_has_no_earlier_one(requests_mock):
         c._request("POST", "/api/v1/things", raise_for=lambda r: raise_for_generic(r))
 
     assert exc.value.after_unanswered is False
+
+
+def test_every_answer_is_checked_for_the_latest_version(requests_mock):
+    requests_mock.get("https://api.test/api/v1/ping", json={}, headers={HEADER: "1.3.0"})
+    with mock.patch.object(update_notice, "_latest", None):
+        _client()._request("GET", "/api/v1/ping", raise_for=raise_for_generic)
+        assert update_notice.line("1.2.0") is not None
+
+
+@pytest.mark.parametrize("path", ["/api/v1/moved", "https://other.test/x"])
+def test_another_host_never_names_the_latest_version(requests_mock, path):
+    requests_mock.get(
+        "https://api.test/api/v1/moved",
+        status_code=302,
+        headers={"Location": "https://other.test/x"},
+    )
+    requests_mock.get("https://other.test/x", json={}, headers={HEADER: "9.0.0"})
+    with mock.patch.object(update_notice, "_latest", None):
+        _client()._request("GET", path, raise_for=raise_for_generic)
+        assert update_notice.line("1.2.0") is None

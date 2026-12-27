@@ -227,9 +227,32 @@ def test_roles_builds_dict_and_forwards(run_cli: CliRunner, capsys: StrCapture) 
             ]
         )
     roles.assert_called_once_with(
-        "ds-1", {"a": "target", "b": "feature"}, task_type_hint="classification"
+        "ds-1",
+        {"a": "target", "b": "feature"},
+        task_type_hint="classification",
+        roles_version=None,
     )
     assert json.loads(capsys.readouterr().out) == result
+
+
+def test_roles_names_the_version_that_was_looked_at(run_cli: CliRunner) -> None:
+    with mock.patch("dagnam.update_dataset_roles", mock.Mock(return_value={})) as roles:
+        run_cli(["dataset", "roles", "ds-1", "--set", "a=target", "--roles-version", "0"])
+    roles.assert_called_once_with("ds-1", {"a": "target"}, task_type_hint=None, roles_version=0)
+
+
+def test_info_shows_the_roles_version_read_before_the_roles(
+    run_cli: CliRunner, capsys: StrCapture, monkeypatch: PytestMonkeyPatch
+) -> None:
+    monkeypatch.setenv("DAGNAM_API_KEY", "k")
+    client = mock.Mock()
+    client.get_dataset.return_value = {"id": "ds-1", "roles_version": 0}
+    client.get_dataset_meta.return_value = {"id": "ds-1", "column_roles": {"a": "target"}}
+    with mock.patch("dagnam._core.client.DagnamClient", return_value=client):
+        run_cli(["dataset", "info", "ds-1", "--json"])
+    assert json.loads(capsys.readouterr().out)["roles_version"] == 0
+    # a save between the two reads must leave the shown version older than the shown roles
+    assert [c[0] for c in client.method_calls] == ["get_dataset", "get_dataset_meta"]
 
 
 def test_roles_rejects_malformed_set(run_cli: CliRunner, capsys: StrCapture) -> None:

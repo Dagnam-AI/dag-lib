@@ -162,6 +162,7 @@ def cmd_training_create(args: argparse.Namespace) -> None:
             init_from_version_id=args.init_from,
             max_duration_seconds=args.max_duration_seconds,
             confirm_resource_warning=args.confirm_resource_warning,
+            max_credits=args.max_credits,
         )
     except ComputeNotSelectableError as exc:
         error(
@@ -205,6 +206,11 @@ def cmd_training_get(args: argparse.Namespace) -> None:
         if result.get("error_message"):
             print(f"Paused: {sanitize_terminal_text(result['error_message'])}")
         print_next_step(f"dagnam training resume {result.get('id') or args.job_id}")
+    else:
+        # Why a run stopped, in the platform's own words, whatever they are.
+        said = [result.get(key) for key in ("error_category", "error_message")]
+        if any(said):
+            print(f"Reason: {sanitize_terminal_text(': '.join(str(s) for s in said if s))}")
 
 
 def _render_jobs(result: object) -> str:

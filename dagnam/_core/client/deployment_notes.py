@@ -40,3 +40,14 @@ def note_unconfirmed_switch(exc: DagnamError, deployment_id: str) -> None:
             " serving_switching and serving_leaving of the deployment"
             f" (dagnam deployments get {deployment_id})."
         )
+
+
+def note_unconfirmed_rotation(exc: DagnamError, deployment_id: str) -> None:
+    """Note on ``exc`` that the key may have been replaced, when it may."""
+    stands = create_may_stand(exc) if isinstance(exc, APIError) else exc.after_unanswered
+    if stands:
+        exc.add_note(
+            "The key may already have been replaced, and only one previous key is kept, so"
+            " rotating again can end the key your apps use at once. Check key_prefix first"
+            f" (dagnam deployments get {deployment_id})."
+        )

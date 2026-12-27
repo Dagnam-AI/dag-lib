@@ -36,6 +36,7 @@ from dagnam.cli.refusal_reports import (
     pending_deletion_report,
     permission_report,
     quota_report,
+    roles_changed_report,
     state_report,
     suspended_report,
 )
@@ -434,6 +435,7 @@ def _registry() -> tuple[tuple[type[BaseException], Callable[[BaseException], Er
         (platform.ClientTooOldError, client_too_old_report),
         (platform.ComputeNotSelectableError, compute_refusal_report),
         (platform.PriceChangedError, price_changed_report),
+        (platform.RolesChangedError, roles_changed_report),
         (m.APIError, _api_report),
         (m.DagnamError, _plain_report),
     )

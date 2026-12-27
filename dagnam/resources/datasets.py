@@ -405,16 +405,23 @@ def update_dataset_roles(
     column_roles: dict[str, str],
     task_type_hint: Optional[str] = None,
     *,
+    roles_version: Optional[int] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
     """Set a dataset's per-column roles (and an optional task-type hint).
 
+    The save names the ``roles_version`` it was made against (the dataset read carries it);
+    left out, the dataset is read first. Saved by someone else since then, nothing is saved:
+    :class:`~dagnam.exceptions.RolesChangedError`, whose ``current`` holds the roles as they are.
+
     >>> dagnam.update_dataset_roles("ds-1", {"species": "target"})
     """
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.update_dataset_roles(dataset_id, column_roles, task_type_hint=task_type_hint)
+    return resolved.update_dataset_roles(
+        dataset_id, column_roles, task_type_hint=task_type_hint, roles_version=roles_version
+    )
 
 
 __all__ = [

@@ -28,6 +28,7 @@ from dagnam.resources.deployment_pools import (
     share,
     unshare,
 )
+from dagnam.resources.deployment_revisions import revisions, rollback
 from dagnam.resources.inference import inference_stream
 
 
@@ -153,22 +154,6 @@ def logs(
     )
 
 
-def revisions(
-    deployment_id: str,
-    *,
-    limit: Optional[int] = None,
-    cursor: Optional[str] = None,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """One page of revisions, newest first; each names what it serves in ``capabilities``."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.get_deployment_revisions(
-        _stringify_id(deployment_id), limit=limit, cursor=cursor
-    )
-
-
 def compute_options(
     model_version_id: str,
     *,
@@ -220,6 +205,7 @@ def deploy_model_version(
     context_window: Optional[int] = None,
     warm: bool = False,
     kv_cache: Optional[str] = None,
+    max_credits: Optional[int] = None,
     idempotency_key: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -239,6 +225,9 @@ def deploy_model_version(
     that deployment's key). Once that deployment is deleted, the same key and
     arguments make a new, billable one.
 
+    ``max_credits`` is the most the deployment may ever be charged: at the limit it is paused
+    until the limit is raised or removed (:func:`update`) and it is resumed.
+
     >>> dep = dagnam.deployments.deploy_model_version(
     ...     "mv_123", name="support-bot", project_id="p_1"
     ... )
@@ -254,6 +243,7 @@ def deploy_model_version(
         rate_id=rate_id,
         context_window=context_window,
         kv_cache=kv_cache,
+        max_credits=max_credits,
         idempotency_key=idempotency_key,
     )
 
@@ -323,14 +313,52 @@ def create_revision(
 def update(
     deployment_id: str,
     *,
-    name: str,
+    name: Optional[str] = None,
+    max_credits: Optional[int] = None,
+    clear_max_credits: bool = False,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> JsonObject:
-    """Rename a deployment. Serving capacity is managed by the platform."""
+    """Rename a deployment, or set (``max_credits``) or remove (``clear_max_credits``) its limit.
+
+    Only what is given changes. Serving capacity is managed by the platform.
+    """
+    if max_credits is not None and clear_max_credits:
+        raise ValueError("give max_credits or clear_max_credits, not both")
+    payload: JsonObject = {}
+    if name is not None:
+        payload["name"] = name
+    if max_credits is not None or clear_max_credits:
+        payload["max_credits"] = max_credits
+    if not payload:
+        raise ValueError("update needs a name, max_credits or clear_max_credits")
     resolved = resolve_client(client, api_key, api_url)
-    return resolved.update_deployment(_stringify_id(deployment_id), {"name": name})
+    return resolved.update_deployment(_stringify_id(deployment_id), payload)
+
+
+def rotate_key(
+    deployment_id: str,
+    *,
+    revoke_previous: bool = False,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """Replace a deployment's key; the result carries the new ``api_key`` exactly once.
+
+    The previous key keeps working for 24 hours, so apps can move over. For a leaked key pass
+    ``revoke_previous=True``: it, and any older one, stops working at once.
+
+    Only one previous key is kept: a second rotation ends the one before at once. After a lost
+    answer, check ``key_prefix`` before rotating again.
+
+    >>> dagnam.deployments.rotate_key("dep_abc123", revoke_previous=True)["api_key"]
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.rotate_deployment_key(
+        _stringify_id(deployment_id), revoke_previous=revoke_previous
+    )
 
 
 def set_warm(
@@ -365,28 +393,6 @@ def delete(
     resolved = resolve_client(client, api_key, api_url)
     dep_id = _stringify_id(deployment_id)
     return accepted(resolved, dep_id, resolved.delete_deployment(dep_id))
-
-
-def rollback(
-    deployment_id: str,
-    *,
-    idempotency_key: Optional[str] = None,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Go back to the version that served before. **This costs credits.**
-
-    The platform makes a new revision of the earlier version and answers it; it serves once
-    activated, always in a container of the deployment's own, also for a pooled deployment.
-    A :class:`~dagnam.DeploymentStateError` says why there is nothing to go back to.
-
-    >>> dagnam.deployments.rollback("dep_abc123")
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.rollback_deployment(
-        _stringify_id(deployment_id), idempotency_key=idempotency_key
-    )
 
 
 def pause(
@@ -460,6 +466,7 @@ __all__ = [
     "resume",
     "revisions",
     "rollback",
+    "rotate_key",
     "set_warm",
     "share",
     "unshare",

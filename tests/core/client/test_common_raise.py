@@ -33,7 +33,11 @@ from dagnam._core.exceptions import (
     TrainingStateError,
     UploadError,
 )
-from dagnam._core.exceptions_platform import ComputeNotSelectableError, PriceChangedError
+from dagnam._core.exceptions_platform import (
+    ComputeNotSelectableError,
+    PriceChangedError,
+    RolesChangedError,
+)
 
 # 401, 402 ----------------------------------------------------------------------
 
@@ -417,3 +421,23 @@ def test_a_moved_token_price_carries_the_terms_in_force() -> None:
         4,
     )
     assert (exc.rate_id, exc.credits_per_hour) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("members", "current"),
+    [({"current": {"roles_version": 2}}, {"roles_version": 2}), ({"current": "x"}, {})],
+)
+def test_roles_saved_since_the_read(members: dict[str, object], current: dict[str, object]) -> None:
+    exc = _exc(409, "roles_changed", detail="Saved since.", **members)
+    assert isinstance(exc, RolesChangedError)
+    assert (exc.current, exc.message, exc.code) == (current, "Saved since.", "roles_changed")
+
+
+def test_an_answer_too_large_is_not_an_upload_or_plan_refusal() -> None:
+    exc = _exc(413, "answer_too_large", detail="The answer is over the limit.")
+    assert type(exc) is APIError
+    assert (exc.status_code, exc.code, exc.message) == (
+        413,
+        "answer_too_large",
+        "The answer is over the limit.",
+    )

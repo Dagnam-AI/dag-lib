@@ -20,7 +20,11 @@ from dagnam._core.client.common import (
     requests_query_params,
     response_json_object,
 )
-from dagnam._core.client.deployment_notes import note_unconfirmed_switch, unanswered_create
+from dagnam._core.client.deployment_notes import (
+    note_unconfirmed_rotation,
+    note_unconfirmed_switch,
+    unanswered_create,
+)
 from dagnam._core.exceptions import APIError, DagnamError
 from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject, JsonValue, QueryParams
@@ -45,6 +49,7 @@ def version_body(
     rate_id: str | None,
     context_window: int | None,
     kv_cache: str | None = None,
+    max_credits: int | None = None,
 ) -> JsonObject:
     """The body of ``POST /v2/deployments/from-model-version``; unset members are left out."""
     body: JsonObject = {
@@ -62,6 +67,8 @@ def version_body(
         body["context_window"] = context_window
     if kv_cache is not None:
         body["kv_cache"] = kv_cache
+    if max_credits is not None:
+        body["max_credits"] = max_credits
     return body
 
 
@@ -172,6 +179,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
         rate_id: str | None = None,
         context_window: int | None = None,
         kv_cache: str | None = None,
+        max_credits: int | None = None,
         idempotency_key: str | None = None,
     ) -> JsonObject:
         """Deploy a registry model version. ``POST /v2/deployments/from-model-version``.
@@ -182,7 +190,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
         deployment ends the replay: the same key and body then make a new, billable
         one. A replay carries no key, so one is re-issued through
         :meth:`rotate_deployment_key`, which
-        revokes the earlier one: a caller who replays with its own
+        leaves the earlier one working for 24 hours only: a caller who replays with its own
         ``idempotency_key`` must store the new key.
         """
         key = idempotency_key or str(uuid.uuid4())
@@ -200,6 +208,7 @@ class DeploymentsClientMixin(BaseDagnamClient):
                     rate_id=rate_id,
                     context_window=context_window,
                     kv_cache=kv_cache,
+                    max_credits=max_credits,
                 ),
                 timeout=DEFAULT_TIMEOUT,
                 allow_redirects=ALLOW_REDIRECTS,
@@ -221,15 +230,25 @@ class DeploymentsClientMixin(BaseDagnamClient):
                 raise DeploymentKeyError(str(created["id"]), exc) from exc
         return created
 
-    def rotate_deployment_key(self, deployment_id: str) -> JsonObject:
+    def rotate_deployment_key(
+        self, deployment_id: str, *, revoke_previous: bool = False
+    ) -> JsonObject:
         """Replace the deployment's key. ``POST /v2/deployments/{id}/rotate-key``.
 
-        Returns ``{key_prefix, api_key}``; the new key is shown only here and
-        the previous one stops working at once.
+        Returns ``{key_prefix, api_key}``; the new key is shown only here. The
+        previous one keeps working for 24 hours, unless ``revoke_previous`` (a leaked key), which
+        ends it at once. Only one previous key is kept: a second rotation ends the one before.
         """
-        return self._deployment_object(
-            "POST", deployment_path(deployment_id, "/rotate-key"), deployment_id=deployment_id
-        )
+        try:
+            return self._deployment_object(
+                "POST",
+                deployment_path(deployment_id, "/rotate-key"),
+                deployment_id=deployment_id,
+                json_body={"revoke_previous": True} if revoke_previous else None,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_rotation(exc, deployment_id)
+            raise
 
     def list_deployment_platforms(self) -> JsonObject:
         """The serving platforms. ``GET /v2/deployment-platforms``."""

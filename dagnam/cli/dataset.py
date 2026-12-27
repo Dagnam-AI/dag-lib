@@ -151,7 +151,11 @@ def cmd_dataset_info(args: argparse.Namespace) -> None:
     api_url = auth.get_api_url()
 
     client = clients.DagnamClient(api_url, api_key)
+    # Read before the roles: a save in between then refuses ``--roles-version``, not passes it.
+    version = client.get_dataset(dataset_id).get("roles_version")
     meta = client.get_dataset_meta(dataset_id)
+    if version is not None:
+        meta["roles_version"] = version
 
     safe_meta = _redact_dataset_meta(meta, show_download_url=args.show_download_url)
     if args.output:
@@ -300,19 +304,6 @@ def cmd_dataset_delete(args: argparse.Namespace) -> None:
     print(f"Dataset {args.dataset_id} deleted.")
 
 
-def cmd_dataset_roles(args: argparse.Namespace) -> None:
-    column_roles: dict[str, str] = {}
-    for item in args.set:
-        column, sep, role = item.partition("=")
-        if not sep or not column:
-            error(f"Invalid --set value {item!r}; expected col=role.")
-        column_roles[column] = role
-    result = dagnam.update_dataset_roles(
-        args.dataset_id, column_roles, task_type_hint=args.task_type_hint
-    )
-    print_json(result)
-
-
 def cmd_dataset_upload(args: argparse.Namespace) -> None:
     path = Path(args.path)
     if not path.is_file():
@@ -446,23 +437,6 @@ def register_dataset(subparsers: SubParsersAction) -> None:
         "--yes", action="store_true", help="Skip the typed confirmation prompt."
     )
     dataset_delete.set_defaults(func=cmd_dataset_delete)
-    dataset_roles = dataset_sub.add_parser(
-        "roles",
-        help="Set dataset column roles.",
-        description="Assign per-column roles (and an optional task-type hint) for a dataset.",
-    )
-    dataset_roles.add_argument("dataset_id", help="ID of the dataset.")
-    dataset_roles.add_argument(
-        "--set",
-        action="append",
-        required=True,
-        metavar="COL=ROLE",
-        help="Assign a column role, e.g. --set species=target (repeatable).",
-    )
-    dataset_roles.add_argument(
-        "--task-type-hint", help="Optional task-type hint (e.g. classification)."
-    )
-    dataset_roles.set_defaults(func=cmd_dataset_roles)
     dataset_upload = dataset_sub.add_parser(
         "upload", help="Upload a local dataset file.", description="Upload a dataset file."
     )
