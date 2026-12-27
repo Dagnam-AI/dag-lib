@@ -68,7 +68,8 @@ the result of `get_api_key()`, which can also be a session access token.
   administratively suspended, calls raise `dagnam.AccountSuspendedError`. It is
   not self-clearing; contact support. If the account is scheduled for deletion,
   calls raise `dagnam.AccountPendingDeletionError`; the owner can cancel the
-  deletion in the web app, after which calls work again. Both are `APIError`
+  deletion in the web app, after which calls work again (not one that Dagnam staff
+  scheduled). Both are `APIError`
   subclasses with `.status_code == 403`, as is `EmailNotVerifiedError`, so an
   existing `except dagnam.APIError` handler still catches them. A request from
   a blocked IP address raises `dagnam.AuthError` (no dedicated type, since an
