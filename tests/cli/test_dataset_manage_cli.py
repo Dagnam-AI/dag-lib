@@ -268,13 +268,17 @@ def test_roles_rejects_malformed_set(run_cli: CliRunner, capsys: StrCapture) -> 
 
 
 @pytest.mark.parametrize(
-    ("typed", "sent"),
-    [([], "s" * 50), (["--name", "n" * 80], "n" * 80)],
+    ("stem", "typed", "sent"),
+    [
+        ("s" * 80, [], "s" * 50),
+        ("s" * 80, ["--name", "n" * 80], "n" * 80),
+        ("s" * 49 + " tail", [], "s" * 49),
+    ],
 )
 def test_upload_cuts_only_the_name_it_makes(
-    run_cli: CliRunner, tmp_path: Path, typed: list[str], sent: str
+    run_cli: CliRunner, tmp_path: Path, stem: str, typed: list[str], sent: str
 ) -> None:
-    data_file = tmp_path / f"{'s' * 80}.csv"
+    data_file = tmp_path / f"{stem}.csv"
     data_file.write_text("a\n1\n")
     args = ["dataset", "upload", str(data_file), "--type", "tabular", "--format", "csv"]
     with mock.patch("dagnam.datasets.upload") as upload:

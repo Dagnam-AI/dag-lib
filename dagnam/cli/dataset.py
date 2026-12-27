@@ -308,7 +308,7 @@ def cmd_dataset_upload(args: argparse.Namespace) -> None:
     path = Path(args.path)
     if not path.is_file():
         error(f"No such file: {path}")
-    name = args.name or path.stem[:50]
+    name = args.name or path.stem[:50].rstrip()
     result = dagnam.datasets.upload(
         str(path),
         name,

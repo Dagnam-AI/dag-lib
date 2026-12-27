@@ -276,7 +276,7 @@ type Answer = tuple[str | None, float]
 
 def project_title(audit_dir: Path) -> str:
     """The title of an audit's new project, cut to the 50 characters a title may hold."""
-    return f"workload-audit-{audit_dir.resolve().name}"[:50]
+    return f"workload-audit-{audit_dir.resolve().name}"[:50].rstrip()
 
 
 def workload_meta(audit_dir: Path, workload_id: str) -> dict[str, Any]:

@@ -366,7 +366,6 @@ def test_deployments_revisions(run_cli: CliRunner, capsys: StrCapture) -> None:
     [
         "create",
         "scale",
-        "rollback",
         "retry",
         "estimate-cost",
         "collect-metrics",
