@@ -265,3 +265,19 @@ def test_roles_rejects_malformed_set(run_cli: CliRunner, capsys: StrCapture) -> 
     assert exc_info.value.code == 1
     assert "Invalid --set" in capsys.readouterr().err
     roles.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("typed", "sent"),
+    [([], "s" * 50), (["--name", "n" * 80], "n" * 80)],
+)
+def test_upload_cuts_only_the_name_it_makes(
+    run_cli: CliRunner, tmp_path: Path, typed: list[str], sent: str
+) -> None:
+    data_file = tmp_path / f"{'s' * 80}.csv"
+    data_file.write_text("a\n1\n")
+    args = ["dataset", "upload", str(data_file), "--type", "tabular", "--format", "csv"]
+    with mock.patch("dagnam.datasets.upload") as upload:
+        upload.return_value.wait.return_value.result.return_value = {"id": "ds1"}
+        assert run_cli([*args, *typed]) == 0
+    assert upload.call_args.args[1] == sent

@@ -308,7 +308,7 @@ def cmd_dataset_upload(args: argparse.Namespace) -> None:
     path = Path(args.path)
     if not path.is_file():
         error(f"No such file: {path}")
-    name = args.name or path.stem
+    name = args.name or path.stem[:50]
     result = dagnam.datasets.upload(
         str(path),
         name,
@@ -441,7 +441,9 @@ def register_dataset(subparsers: SubParsersAction) -> None:
         "upload", help="Upload a local dataset file.", description="Upload a dataset file."
     )
     dataset_upload.add_argument("path", help="Path to the dataset file.")
-    dataset_upload.add_argument("--name", help="Dataset name (default: file stem).")
+    dataset_upload.add_argument(
+        "--name", help="Dataset name (default: file stem, cut to 50 characters)."
+    )
     dataset_upload.add_argument(
         "--type", required=True, help="Dataset type (e.g. tabular, image, audio)."
     )

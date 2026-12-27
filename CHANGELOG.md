@@ -32,6 +32,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A project title or dataset name the library makes from a directory or file name is cut to 50
+  characters. A name you give is sent as it is.
 - Leaving a serving pool is sent once. With no answer the error carries a note that the switch may
   have been made.
 - A lost answer to a dataset version delete or an operation cancel notes that it may have been

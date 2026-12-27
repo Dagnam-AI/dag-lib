@@ -47,6 +47,7 @@ from dagnam.audit.steps import (
     StepContext,
     answer_field,
     error_code,
+    project_title,
     workload_meta,
 )
 from dagnam.audit.steps_data import pii_scan, resolve_version, split, upload, wait_pii, wait_split
@@ -314,7 +315,7 @@ def run_audit_held(
         if state.project_id is None:
             created = client.create_project(
                 {
-                    "title": f"workload-audit-{audit_dir.resolve().name}",
+                    "title": project_title(audit_dir),
                     "framework": "pytorch",
                     "visibility": "private",
                 },

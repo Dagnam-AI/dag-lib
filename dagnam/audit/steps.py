@@ -274,6 +274,11 @@ type Answer = tuple[str | None, float]
 """One replayed row: the answer (``None`` when the call failed) and its round trip in ms."""
 
 
+def project_title(audit_dir: Path) -> str:
+    """The title of an audit's new project, cut to the 50 characters a title may hold."""
+    return f"workload-audit-{audit_dir.resolve().name}"[:50]
+
+
 def workload_meta(audit_dir: Path, workload_id: str) -> dict[str, Any]:
     """One workload's ``meta.json``, read through the checked folder (never a link, never outside)."""
     return json.loads(read_regular(checked_workload_dir(audit_dir, workload_id) / "meta.json"))
@@ -411,6 +416,7 @@ __all__ = [
     "answer_field",
     "answered_rows",
     "error_code",
+    "project_title",
     "read_replay",
     "regular_path",
     "replay_file",

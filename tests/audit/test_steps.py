@@ -19,6 +19,7 @@ from dagnam.audit.steps import (
     StepContext,
     answer_field,
     error_code,
+    project_title,
     replay_file,
     required,
     string_field,
@@ -154,3 +155,8 @@ def test_a_field_the_platforms_answer_lacks_is_said_so_not_a_key_error() -> None
         answer_field({"status": "ok"}, "id", "the create")
     with pytest.raises(PlatformAnswerError):
         answer_field({"id": None}, "id", "the create")
+
+
+@pytest.mark.parametrize("directory", ["audit", "d" * 80, "\u00e9" * 80])
+def test_the_project_title_fits_a_title(tmp_path: Path, directory: str) -> None:
+    assert project_title(tmp_path / directory) == f"workload-audit-{directory}"[:50]
