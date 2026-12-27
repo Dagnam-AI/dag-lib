@@ -20,14 +20,20 @@ def create_may_stand(exc: APIError) -> bool:
     return exc.after_unanswered or in_progress or not 400 <= exc.status_code < 500
 
 
+def _may_stand_sentence(made: str, key: str) -> str:
+    return (
+        f"The {made} may have been created: run the same command again with idempotency key {key}"
+        " within 24 hours to get it instead of making a second one."
+    )
+
+
 def unanswered_create(exc: APIError, key: str, made: str = "deployment") -> APIError:
     """``exc`` from a create with no usable answer, naming the key that replays it."""
     if not create_may_stand(exc):
         return exc  # the platform refused it: nothing was made
     error = APIError(
         exc.status_code,
-        f"{exc.message} The {made} may have been created: run the same command again with"
-        f" idempotency key {key} to get it instead of making a second one.",
+        f"{exc.message} {_may_stand_sentence(made, key)}",
         code=exc.code,
         request_id=exc.request_id,
     )
@@ -37,12 +43,21 @@ def unanswered_create(exc: APIError, key: str, made: str = "deployment") -> APIE
 
 @contextmanager
 def keyed_run(given: str | None) -> Generator[str]:
-    """The key to start a paid run with; with no usable answer the error names it."""
+    """The key to start a paid run with; whatever ends the call, the error names it.
+
+    Not after a plain refusal: nothing was started.
+    """
     key = given or str(uuid.uuid4())
     try:
         yield key
     except APIError as exc:
         raise unanswered_create(exc, key, "run") from exc
+    except DagnamError as exc:  # a 401 or 404 after a lost try says nothing about that try
+        note_if_may_stand(exc, _may_stand_sentence("run", key))
+        raise
+    except BaseException as exc:  # Ctrl+C or a cancelled task: the request may be out
+        exc.add_note(_may_stand_sentence("run", key))
+        raise
 
 
 def note_if_may_stand(exc: DagnamError, note: str) -> None:

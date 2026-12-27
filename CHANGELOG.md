@@ -23,7 +23,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   and `checkpoint export`: set or remove the new run's credit limit (left out, it keeps the old
   run's).
 - `idempotency_key` (`--idempotency-key`) on the same four: a restart, resume, restore or export
-  with no answer now says the run may have started and names the key that answers it.
+  with no answer now says the run may have started and names the key that answers it for
+  24 hours.
 - `create_revision` takes `replaces` (`--replaces`), and `attach_pool` takes `rate_id`
   (`--rate-id`). The sync and async clients have the matching methods for all of the above.
 

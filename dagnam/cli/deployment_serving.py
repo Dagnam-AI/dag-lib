@@ -134,7 +134,8 @@ def register_serving(deployment_sub: SubParsersAction) -> None:
     )
     add_kv_cache_arg(revise, " Left out: the engine's own, not the current.")
     revise.add_argument(
-        "--idempotency-key", help="Re-running with the same key answers the first revision."
+        "--idempotency-key",
+        help="Re-running with the same key within 24 hours answers the first revision.",
     )
     revise.add_argument(
         "--replaces",
@@ -153,7 +154,8 @@ def register_serving(deployment_sub: SubParsersAction) -> None:
     )
     back.add_argument("deployment_id", help="ID of the deployment.")
     back.add_argument(
-        "--idempotency-key", help="Re-running with the same key answers the first revision."
+        "--idempotency-key",
+        help="Re-running with the same key within 24 hours answers the first revision.",
     )
     back.set_defaults(func=cmd_deployments_rollback)
 

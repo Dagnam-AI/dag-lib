@@ -51,7 +51,8 @@ def export_checkpoint(
     with :func:`~dagnam.resources.training.save_model`. Only who started the run may do this.
 
     With no answer the run may have started: the error names an idempotency key, and the same
-    call with it as ``idempotency_key`` answers that run.
+    call with it as ``idempotency_key`` answers that run for 24 hours; after that it starts a new
+    one. At another ``rate_id`` the key is refused (``idempotency_mismatch``).
 
     >>> rate = dagnam.continue_quote("job-1")["rate_id"]
     >>> job = dagnam.export_checkpoint("job-1", "ckpt-1", rate_id=rate)

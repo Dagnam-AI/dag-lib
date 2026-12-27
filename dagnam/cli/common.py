@@ -245,7 +245,8 @@ def add_run_start_args(command: argparse.ArgumentParser) -> None:
     )
     command.add_argument(
         "--idempotency-key",
-        help="Re-running with the same key and flags answers the first run, not a second one.",
+        help="Within 24 hours, re-running with the same key and flags answers the first run, not a"
+        " second one.",
     )
 
 

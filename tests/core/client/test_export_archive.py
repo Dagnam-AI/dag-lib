@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 import requests
 
-from dagnam._core.exceptions import APIError
+from dagnam._core.exceptions import APIError, AuthError
 
 if TYPE_CHECKING:
     from tests.typing_helpers import RequestsMocker
@@ -148,3 +148,25 @@ def test_a_refused_run_start_names_no_key(
     with pytest.raises(APIError) as refused:
         getattr(client, method)(*ids, idempotency_key="mine")
     assert "mine" not in refused.value.message
+
+
+def test_a_lost_try_then_a_401_still_names_the_key(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    client._sleep = lambda _seconds: None
+    rmock.post(
+        f"{JOB}/restart",
+        [{"exc": requests.ConnectionError}, {"status_code": 401, "json": {"detail": "no"}}],
+    )
+    with pytest.raises(AuthError) as lost:
+        client.restart_training_job("j1", idempotency_key="mine")
+    assert "idempotency key mine within 24 hours" in lost.value.__notes__[0]
+
+
+def test_an_interrupted_run_start_names_the_key(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.post(f"{JOB}/resume", exc=KeyboardInterrupt)
+    with pytest.raises(KeyboardInterrupt) as stopped:
+        client.resume_training_job("j1", idempotency_key="mine")
+    assert "idempotency key mine" in stopped.value.__notes__[0]

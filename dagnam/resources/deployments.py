@@ -221,7 +221,7 @@ def deploy_model_version(
     not fit is refused, never replaced. Left out, the platform takes the cheapest
     that holds the model. ``kv_cache="fp8"`` keeps the KV cache in 8-bit floating
     point (a language model only, where the platform offers it). Each call is a new deployment; pass the same
-    ``idempotency_key`` to make a re-run answer the first one (it also replaces
+    ``idempotency_key`` (it lasts 24 hours) to make a re-run answer the first one (it also replaces
     that deployment's key). Once that deployment is deleted, the same key and
     arguments make a new, billable one.
 

@@ -40,7 +40,8 @@ def restart(
 
     The new run keeps the old run's credit limit unless ``max_credits`` sets another or
     ``clear_max_credits`` removes it. With no answer the error names an idempotency key: give it
-    as ``idempotency_key`` to get that run instead of starting a second one.
+    as ``idempotency_key`` within 24 hours to get that run instead of starting a second one. The
+    key lasts 24 hours; after that it starts a new run.
     """
     settings = cap_change(max_credits, clear_max_credits)
     resolved = resolve_client(client, api_key, api_url)

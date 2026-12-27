@@ -119,15 +119,23 @@ def cmd_checkpoint_export(args: argparse.Namespace) -> None:
     if not isinstance(rate, str):
         error("Not started: the platform named no rate for this price.")
     confirm_or_abort("Start this export at the price above?", assume_yes=args.yes)
-    job = dagnam.export_checkpoint(
-        args.job_id,
-        args.checkpoint_id,
-        rate_id=rate,
-        max_duration_seconds=limit,
-        max_credits=args.max_credits,
-        clear_max_credits=args.no_max_credits,
-        idempotency_key=args.idempotency_key,
-    )
+    try:
+        job = dagnam.export_checkpoint(
+            args.job_id,
+            args.checkpoint_id,
+            rate_id=rate,
+            max_duration_seconds=limit,
+            max_credits=args.max_credits,
+            clear_max_credits=args.no_max_credits,
+            idempotency_key=args.idempotency_key,
+        )
+    except dagnam.APIError as exc:
+        if exc.code == "idempotency_mismatch":  # the key has a run; the price or a flag moved
+            exc.add_note(
+                "A run already exists for this idempotency key. Find it with"
+                " `dagnam training list` before you start another export."
+            )
+        raise
     print_json(job)
     print_next_step(f"dagnam training save-model {job.get('id') or '<job-id>'}")
 

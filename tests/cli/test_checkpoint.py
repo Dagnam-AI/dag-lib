@@ -215,3 +215,15 @@ def test_export_without_a_rate_starts_nothing(run_cli: CliRunner) -> None:
     ):
         run_cli(["checkpoint", "export", "j1", "c1", "--yes"])
     export.assert_not_called()
+
+
+def test_export_refusing_its_key_says_a_run_exists(run_cli: CliRunner, capsys: StrCapture) -> None:
+    from dagnam._core.exceptions import APIError
+
+    refused = APIError(409, "Key used with another request.", code="idempotency_mismatch")
+    with (
+        mock.patch("dagnam.continue_quote", return_value=QUOTE),
+        mock.patch("dagnam.export_checkpoint", side_effect=refused),
+    ):
+        assert run_cli(["checkpoint", "export", "j1", "c1", "--yes"]) == 1
+    assert "dagnam training list" in capsys.readouterr().err

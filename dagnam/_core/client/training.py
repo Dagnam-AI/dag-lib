@@ -142,7 +142,7 @@ class TrainingClientMixin(ComputeClientMixin):
     ) -> JsonObject:
         """Restart a terminal job. ``POST /v2/training/jobs/{id}/restart``.
 
-        With no usable answer the error names the key that replays the call.
+        With no usable answer the error names the key that replays the call for 24 hours.
         """
         with keyed_run(idempotency_key) as key:
             return self._expect_object(
