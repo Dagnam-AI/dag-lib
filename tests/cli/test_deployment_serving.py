@@ -185,3 +185,11 @@ def test_rollback_and_the_new_flags(run_cli: CliRunner, capsys: StrCapture) -> N
     fake.rollback.assert_called_once_with("d1", idempotency_key="k")
     assert fake.create_revision.call_args.kwargs["replaces"] == "rev-1"
     fake.attach_pool.assert_called_once_with("d1", rate_id="r1")
+
+
+def test_a_revision_refusing_its_key_says_it_exists(run_cli: CliRunner, capsys: StrCapture) -> None:
+    refused = APIError(409, "Key used with another request.", code="idempotency_mismatch")
+    fake = SimpleNamespace(create_revision=mock.Mock(side_effect=refused))
+    with mock.patch("dagnam.deployments", fake):
+        assert run_cli(["deployments", "create-revision", "d1", "v1", "--gpu", "gpu-a"]) == 1
+    assert "deployments revisions d1" in capsys.readouterr().err

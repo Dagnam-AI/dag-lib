@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 import json
 import os
@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, NoReturn
 from dagnam._core.text import sanitize_terminal_text
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     # argparse exposes no public type for the object returned by
     # ``ArgumentParser.add_subparsers()``; ``_SubParsersAction`` is the canonical
@@ -230,6 +230,19 @@ def format_ascii_art(columns: int | None = None, *, color: bool | None = None) -
 
         color = color_enabled(sys.stdout)
     return _colorize_banner(plain) if color else plain
+
+
+@contextmanager
+def noting_a_used_key(note: str) -> Generator[None]:
+    """Add ``note`` when an idempotency key is refused: its first call was already carried out."""
+    from dagnam._core.exceptions import APIError
+
+    try:
+        yield
+    except APIError as exc:
+        if exc.code == "idempotency_mismatch":  # the price or a flag moved since
+            exc.add_note(note)
+        raise
 
 
 def add_run_start_args(command: argparse.ArgumentParser) -> None:

@@ -25,6 +25,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `idempotency_key` (`--idempotency-key`) on the same four: a restart, resume, restore or export
   with no answer now says the run may have started and names the key that answers it for
   24 hours.
+- `checkpoint export`, `deployments deploy-version` and `create-revision` refused for a reused
+  idempotency key (the price or a flag moved) now say what already exists and where to find it.
 - `create_revision` takes `replaces` (`--replaces`), and `attach_pool` takes `rate_id`
   (`--rate-id`). The sync and async clients have the matching methods for all of the above.
 

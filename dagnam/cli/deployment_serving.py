@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING
 
-from dagnam.cli.common import error, print_json
+from dagnam.cli.common import error, noting_a_used_key, print_json
 
 if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
@@ -22,8 +22,11 @@ def add_kv_cache_arg(command: argparse.ArgumentParser, note: str = "") -> None:
 def cmd_deployments_create_revision(args: argparse.Namespace) -> None:
     import dagnam
 
-    print_json(
-        dagnam.deployments.create_revision(
+    with noting_a_used_key(
+        "A revision already exists for this idempotency key. Find it with"
+        f" `dagnam deployments revisions {args.deployment_id}` before you create another."
+    ):
+        revision = dagnam.deployments.create_revision(
             args.deployment_id,
             model_version_id=args.version_id,
             gpu=args.gpu,
@@ -33,7 +36,7 @@ def cmd_deployments_create_revision(args: argparse.Namespace) -> None:
             replaces=args.replaces,
             idempotency_key=args.idempotency_key,
         )
-    )
+    print_json(revision)
 
 
 def cmd_deployments_rollback(args: argparse.Namespace) -> None:
@@ -135,7 +138,7 @@ def register_serving(deployment_sub: SubParsersAction) -> None:
     add_kv_cache_arg(revise, " Left out: the engine's own, not the current.")
     revise.add_argument(
         "--idempotency-key",
-        help="Re-running with the same key within 24 hours answers the first revision.",
+        help="Re-running with the same key and flags within 24 hours answers the first revision.",
     )
     revise.add_argument(
         "--replaces",
