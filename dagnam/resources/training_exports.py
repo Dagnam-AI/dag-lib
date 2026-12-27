@@ -1,4 +1,4 @@
-"""Getting a finished run's work out: a model from one checkpoint, or a ZIP of everything."""
+"""Getting a finished run's work out: a model from one checkpoint, or a ZIP of its checkpoints, model and record."""
 
 from __future__ import annotations
 
