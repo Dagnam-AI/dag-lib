@@ -74,11 +74,15 @@ def request_run_archive(
     api_key: str | None = None,
     api_url: str | None = None,
 ) -> JsonObject:
-    """Ask for a ZIP of everything a finished run made: checkpoints, model and record.
+    """Ask for a ZIP of a finished run's checkpoints, model and record.
 
-    It is made later and kept for 7 days. Answers ``id``, ``status``, ``size_bytes``,
-    ``created_at`` and ``expires_at``. A run that is still going, or one whose archive is
-    already being made, is refused.
+    It holds the run's checkpoints, the model of a fine-tuning run, and a record of its
+    settings and results. It does not hold logs or generated code. It is made later and kept
+    for 7 days from when you ask, but deleting the run deletes its ZIP too, so download it
+    first. Answers ``id``, ``status``, ``size_bytes``, ``created_at`` and ``expires_at``.
+
+    A run that is still going is refused. You can have one ZIP being made at a time in a
+    workspace, whichever run it is of, and ask for 3 a day (UTC).
 
     >>> dagnam.request_run_archive("job-1")["status"]
     """

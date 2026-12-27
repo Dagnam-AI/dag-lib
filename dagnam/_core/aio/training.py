@@ -229,7 +229,7 @@ class AsyncTrainingMixin(AsyncComputeMixin):
         )
 
     async def request_run_archive(self, job_id: str) -> JsonObject:
-        """Ask for a ZIP of everything a run made. ``POST /v2/training/jobs/{id}/archive``.
+        """Ask for a ZIP of a run's checkpoints, model and record. ``POST /v2/training/jobs/{id}/archive``.
 
         Answers ``{id, status, size_bytes, created_at, expires_at}``; it is made later.
         Sent once.
