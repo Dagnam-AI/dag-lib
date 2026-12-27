@@ -326,7 +326,10 @@ def cmd_training_restart(args: argparse.Namespace) -> None:
     import dagnam
 
     result = dagnam.restart(
-        args.job_id, max_credits=args.max_credits, clear_max_credits=args.no_max_credits
+        args.job_id,
+        max_credits=args.max_credits,
+        clear_max_credits=args.no_max_credits,
+        idempotency_key=args.idempotency_key,
     )
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
@@ -340,6 +343,7 @@ def cmd_training_resume(args: argparse.Namespace) -> None:
         optimizer_state=args.optimizer_state,
         max_credits=args.max_credits,
         clear_max_credits=args.no_max_credits,
+        idempotency_key=args.idempotency_key,
     )
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
@@ -349,7 +353,12 @@ def cmd_training_restore(args: argparse.Namespace) -> None:
     import dagnam
 
     result = dagnam.restore_checkpoint(
-        args.job_id, args.checkpoint_id, optimizer_state=args.optimizer_state
+        args.job_id,
+        args.checkpoint_id,
+        optimizer_state=args.optimizer_state,
+        max_credits=args.max_credits,
+        clear_max_credits=args.no_max_credits,
+        idempotency_key=args.idempotency_key,
     )
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")

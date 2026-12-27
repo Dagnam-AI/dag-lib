@@ -62,9 +62,10 @@ DATASETS = "https://api.test/v2/datasets"
 
 def test_a_version_delete_is_sent_once(client: DagnamClient, rmock: RequestsMocker) -> None:
     rmock.delete(ROOT, status_code=503)
-    with pytest.raises(APIError):
+    with pytest.raises(APIError) as lost:
         client.delete_dataset_version("d", "v")
     assert rmock.call_count == 1
+    assert "may have been deleted" in lost.value.__notes__[0]
     rmock.delete(ROOT, status_code=204)
     client.delete_dataset_version("d", "v")
     assert rmock.last_request.body is None
@@ -98,9 +99,10 @@ def test_deleted_datasets_are_listed_and_restored(
 def test_an_operation_cancel_is_sent_once(client: DagnamClient, rmock: RequestsMocker) -> None:
     url = f"{DATASETS}/d/operations/a/cancel"
     rmock.post(url, status_code=503)
-    with pytest.raises(APIError):
+    with pytest.raises(APIError) as lost:
         client.cancel_dataset_operation("d", "a")
     assert rmock.call_count == 1
+    assert "cancel may have been made" in lost.value.__notes__[0]
     assert "Idempotency-Key" not in rmock.last_request.headers
     rmock.post(url, status_code=202, json={"id": "a", "status": "cancelled"})
     assert client.cancel_dataset_operation("d", "a")["status"] == "cancelled"

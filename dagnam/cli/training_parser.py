@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dagnam.cli.common import add_collection_output_args
+from dagnam.cli.common import add_collection_output_args, add_run_start_args
 from dagnam.cli.training import (
     cmd_stream,
     cmd_training_allowed_strategies,
@@ -190,16 +190,8 @@ def register_training(subparsers: SubParsersAction) -> None:
     training_restore.add_argument("checkpoint_id", help="ID of the checkpoint to restore from.")
     training_restore.set_defaults(func=cmd_training_restore)
 
-    for capped in (training_restart, training_resume):
-        cap = capped.add_mutually_exclusive_group()
-        cap.add_argument(
-            "--max-credits",
-            type=int,
-            help="Most the new run may be charged, in Usage Credits. Default: the old run's limit.",
-        )
-        cap.add_argument(
-            "--no-max-credits", action="store_true", help="Give the new run no credit limit."
-        )
+    for starting in (training_restart, training_resume, training_restore):
+        add_run_start_args(starting)
 
     for continuing in (training_resume, training_restore):
         continuing.add_argument(
@@ -237,7 +229,10 @@ def register_training(subparsers: SubParsersAction) -> None:
     )
     archive_download.add_argument("job_id", help="ID of the training job.")
     archive_download.add_argument(
-        "--output-dir", default=".", help="Directory to save into (default: current directory)."
+        "--output-dir",
+        default=".",
+        help="Directory to save into (default: current directory). A file of the same name there"
+        " is replaced.",
     )
     archive_download.set_defaults(func=cmd_training_archive_download)
 

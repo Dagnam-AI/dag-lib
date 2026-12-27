@@ -15,7 +15,7 @@ def test_each_call_delegates_with_text_ids() -> None:
     client.get_continue_quote.assert_called_once_with("j1")
     training_exports.export_checkpoint("j1", "c1", rate_id="r1", client=client)
     client.export_checkpoint.assert_called_once_with(
-        "j1", "c1", rate_id="r1", max_duration_seconds=None
+        "j1", "c1", rate_id="r1", max_duration_seconds=None, idempotency_key=None
     )
     training_exports.request_run_archive("j1", client=client)
     client.request_run_archive.assert_called_once_with("j1")

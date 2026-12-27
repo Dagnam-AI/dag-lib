@@ -123,5 +123,33 @@ async def test_restart_sends_a_body_only_with_a_setting(
     body: bytes,
 ) -> None:
     route = mock.post(f"{JOB}/restart").mock(return_value=httpx.Response(201, json={"id": "j2"}))
-    await client.restart_training_job("j1", **settings)
+    await client.restart_training_job("j1", idempotency_key=None, **settings)
     assert route.calls[-1].request.content.replace(b" ", b"") == body
+
+
+RUN_STARTS: list[tuple[str, tuple[str, ...], str]] = [
+    ("export_checkpoint", ("j1", "c1"), f"{JOB}/checkpoints/c1/restore"),
+    ("restore_from_checkpoint", ("j1", "c1"), f"{JOB}/checkpoints/c1/restore"),
+    ("restart_training_job", ("j1",), f"{JOB}/restart"),
+    ("resume_training_job", ("j1",), f"{JOB}/resume"),
+]
+
+
+@pytest.mark.parametrize(("method", "ids", "url"), RUN_STARTS)
+async def test_a_run_start_with_no_answer_names_the_key_it_sent(
+    client: AsyncDagnamClient,
+    mock: RespxMockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    ids: tuple[str, ...],
+    url: str,
+) -> None:
+    async def no_wait(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(client, "_async_sleep", no_wait)
+    route = mock.post(url).mock(side_effect=httpx.ConnectError("gone"))
+    with pytest.raises(APIError, match="idempotency key mine"):
+        await getattr(client, method)(*ids, idempotency_key="mine")
+    assert route.call_count > 1
+    assert {call.request.headers["Idempotency-Key"] for call in route.calls} == {"mine"}

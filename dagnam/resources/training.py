@@ -23,7 +23,12 @@ from dagnam._core.sse import (
 from dagnam._types import JsonObject, QueryValue
 from dagnam.resources.codegen import write_job_dag, write_job_zip
 from dagnam.resources.training_config import build_training_config
-from dagnam.resources.training_continue import restart, restore_checkpoint, resume
+from dagnam.resources.training_continue import (
+    OptimizerState as OptimizerState,
+    restart,
+    restore_checkpoint,
+    resume,
+)
 
 TrainingEvent = SSEEvent
 

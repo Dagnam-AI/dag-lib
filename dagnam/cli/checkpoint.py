@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from dagnam.cli.common import (
     add_collection_output_args,
+    add_run_start_args,
     confirm_or_abort,
     error,
     human_size,
@@ -94,6 +95,10 @@ def cmd_checkpoint_download(args: argparse.Namespace) -> None:
     print(str(path))
 
 
+# The platform's time limit for an export given none.
+_DEFAULT_EXPORT_SECONDS = 900
+
+
 def cmd_checkpoint_export(args: argparse.Namespace) -> None:
     import dagnam
 
@@ -105,7 +110,7 @@ def cmd_checkpoint_export(args: argparse.Namespace) -> None:
         sanitize_terminal_text(
             f"{quote.get('display_name')} ({quote.get('class')} x{quote.get('gpu_count')}):"
             f" {quote.get('credits_per_hour')} credits per hour, billed for the time it takes"
-            f"{'' if limit is None else f', at most {limit} s'}."
+            f", at most {_DEFAULT_EXPORT_SECONDS if limit is None else limit} s."
         ),
         file=sys.stderr,
         flush=True,
@@ -115,7 +120,13 @@ def cmd_checkpoint_export(args: argparse.Namespace) -> None:
         error("Not started: the platform named no rate for this price.")
     confirm_or_abort("Start this export at the price above?", assume_yes=args.yes)
     job = dagnam.export_checkpoint(
-        args.job_id, args.checkpoint_id, rate_id=rate, max_duration_seconds=limit
+        args.job_id,
+        args.checkpoint_id,
+        rate_id=rate,
+        max_duration_seconds=limit,
+        max_credits=args.max_credits,
+        clear_max_credits=args.no_max_credits,
+        idempotency_key=args.idempotency_key,
     )
     print_json(job)
     print_next_step(f"dagnam training save-model {job.get('id') or '<job-id>'}")
@@ -160,9 +171,12 @@ def register_checkpoint(subparsers: SubParsersAction) -> None:
     checkpoint_export.add_argument("job_id", help="ID of the training job.")
     checkpoint_export.add_argument("checkpoint_id", help="ID of the checkpoint.")
     checkpoint_export.add_argument(
-        "--max-duration-seconds", type=int, help="Time limit, 1 to 86400 (default: 900)."
+        "--max-duration-seconds",
+        type=int,
+        help=f"Time limit, 1 to 86400 (default: {_DEFAULT_EXPORT_SECONDS}).",
     )
     checkpoint_export.add_argument(
         "--yes", action="store_true", help="Start without asking for confirmation."
     )
+    add_run_start_args(checkpoint_export)
     checkpoint_export.set_defaults(func=cmd_checkpoint_export)

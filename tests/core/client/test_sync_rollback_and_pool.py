@@ -33,6 +33,7 @@ def test_rollback_posts_no_body_with_an_idempotency_key(
 def test_a_rollback_with_no_answer_names_its_key(
     client: DagnamClient, rmock: RequestsMocker
 ) -> None:
+    client._sleep = lambda _seconds: None
     rmock.post(f"{BASE}/d1/rollback", exc=requests_lib.ConnectionError)
     with pytest.raises(APIError, match="idempotency key mine") as lost:
         client.rollback_deployment("d1", idempotency_key="mine")

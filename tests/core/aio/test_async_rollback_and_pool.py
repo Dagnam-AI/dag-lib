@@ -44,8 +44,12 @@ async def test_a_refused_rollback_is_typed(
 
 
 async def test_a_rollback_with_no_answer_names_its_key(
-    client: AsyncDagnamClient, mock: RespxMockRouter
+    client: AsyncDagnamClient, mock: RespxMockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    async def no_wait(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(client, "_async_sleep", no_wait)
     mock.post(f"{BASE}/d1/rollback").mock(side_effect=httpx.ConnectError("gone"))
     with pytest.raises(APIError, match="idempotency key mine"):
         await client.rollback_deployment("d1", idempotency_key="mine")

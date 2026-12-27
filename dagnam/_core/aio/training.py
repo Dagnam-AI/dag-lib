@@ -22,6 +22,7 @@ from dagnam._core.client.common import (
     response_json_value,
 )
 from dagnam._core.client.dataset_upload import fields
+from dagnam._core.client.deployment_notes import keyed_run
 from dagnam._core.client.predictions import STORAGE_REFUSED
 from dagnam._core.client.training import raise_for_run_archive
 from dagnam._core.exceptions import (
@@ -57,6 +58,7 @@ class AsyncTrainingMixin(AsyncComputeMixin):
         params: QueryParams | None = None,
         json_body: JsonValue = None,
         idempotent: bool = False,
+        idempotency_key: str | None = None,
     ) -> JsonValue | str | None:
         """Issue an authenticated training request and decode the body.
 
@@ -78,6 +80,7 @@ class AsyncTrainingMixin(AsyncComputeMixin):
                 r, TrainingJobNotFoundError if job_id else None, job_id
             ),
             idempotent=idempotent,
+            idempotency_key=idempotency_key,
         )
         if not resp.content:
             return None
@@ -120,44 +123,66 @@ class AsyncTrainingMixin(AsyncComputeMixin):
             )
         )
 
-    async def restart_training_job(self, job_id: str, **settings: JsonValue) -> JsonObject:
+    async def restart_training_job(
+        self, job_id: str, *, idempotency_key: str | None = None, **settings: JsonValue
+    ) -> JsonObject:
         """Restart a terminal job. ``POST /v2/training/jobs/{id}/restart``."""
-        return ensure_json_object(
-            await self._training_req(
-                "POST",
-                f"/v2/training/jobs/{quote_path_segment(job_id)}/restart",
-                json_body=settings or None,
-                idempotent=True,
-                job_id=job_id,
+        with keyed_run(idempotency_key) as key:
+            return ensure_json_object(
+                await self._training_req(
+                    "POST",
+                    f"/v2/training/jobs/{quote_path_segment(job_id)}/restart",
+                    json_body=settings or None,
+                    idempotent=True,
+                    idempotency_key=key,
+                    job_id=job_id,
+                )
             )
-        )
 
     async def pause_training_job(self, job_id: str) -> JsonObject:
         """Request a pause. The job may still be running when accepted."""
         return await self._job_action(job_id, "pause", None)
 
-    async def resume_training_job(self, job_id: str, **settings: JsonValue) -> JsonObject:
-        """Start a new job from the paused job's checkpoint."""
-        return await self._job_action(job_id, "resume", settings)
+    async def resume_training_job(
+        self, job_id: str, *, idempotency_key: str | None = None, **settings: JsonValue
+    ) -> JsonObject:
+        """Start a new job from the paused job's checkpoint (keyed as a restart is)."""
+        with keyed_run(idempotency_key) as key:
+            return await self._job_action(job_id, "resume", settings, idempotency_key=key)
 
     async def restore_from_checkpoint(
-        self, job_id: str, checkpoint_id: str, **settings: JsonValue
+        self,
+        job_id: str,
+        checkpoint_id: str,
+        *,
+        idempotency_key: str | None = None,
+        **settings: JsonValue,
     ) -> JsonObject:
-        return await self._job_action(
-            job_id,
-            f"checkpoints/{quote_path_segment(checkpoint_id)}/restore",
-            settings,
-            checkpoint_id,
-        )
+        """Start a new job from a checkpoint (keyed as a restart is)."""
+        with keyed_run(idempotency_key) as key:
+            return await self._job_action(
+                job_id,
+                f"checkpoints/{quote_path_segment(checkpoint_id)}/restore",
+                settings,
+                checkpoint_id,
+                idempotency_key=key,
+            )
 
     async def _job_action(
-        self, job_id: str, action: str, body: JsonObject | None, checkpoint_id: str | None = None
+        self,
+        job_id: str,
+        action: str,
+        body: JsonObject | None,
+        checkpoint_id: str | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> JsonObject:
         response = await self._request(
             "POST",
             f"/v2/training/jobs/{quote_path_segment(job_id)}/{action}",
             json=body,
             idempotent=body is not None,
+            idempotency_key=idempotency_key,
             raise_for=lambda r: (
                 raise_for_saved_model(r, job_id)
                 if action == "model"
@@ -175,6 +200,8 @@ class AsyncTrainingMixin(AsyncComputeMixin):
         *,
         rate_id: str | None = None,
         max_duration_seconds: int | None = None,
+        idempotency_key: str | None = None,
+        **settings: JsonValue,
     ) -> JsonObject:
         """Start a run that only turns a checkpoint into a final model. **Costs credits.**
 
@@ -185,8 +212,10 @@ class AsyncTrainingMixin(AsyncComputeMixin):
         return await self.restore_from_checkpoint(
             job_id,
             checkpoint_id,
+            idempotency_key=idempotency_key,
             export_only=True,
             **fields(rate_id=rate_id, max_duration_seconds=max_duration_seconds),
+            **settings,
         )
 
     async def get_continue_quote(self, job_id: str) -> JsonObject:

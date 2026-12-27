@@ -9,6 +9,7 @@ from dagnam._core.client import DagnamClient
 from dagnam._core.client.common import quote_path_segment
 from dagnam._core.resolver import resolve_client
 from dagnam._types import JsonObject
+from dagnam.resources.training_continue import cap_change
 
 
 def continue_quote(
@@ -34,6 +35,9 @@ def export_checkpoint(
     *,
     rate_id: str | None = None,
     max_duration_seconds: int | None = None,
+    max_credits: int | None = None,
+    clear_max_credits: bool = False,
+    idempotency_key: str | None = None,
     client: DagnamClient | None = None,
     api_key: str | None = None,
     api_url: str | None = None,
@@ -46,13 +50,19 @@ def export_checkpoint(
     :class:`~dagnam.PriceChangedError`. Answers the new job; when it completes, save its model
     with :func:`~dagnam.resources.training.save_model`. Only who started the run may do this.
 
-    >>> job = dagnam.export_checkpoint("job-1", "ckpt-1")
+    With no answer the run may have started: the error names an idempotency key, and the same
+    call with it as ``idempotency_key`` answers that run.
+
+    >>> rate = dagnam.continue_quote("job-1")["rate_id"]
+    >>> job = dagnam.export_checkpoint("job-1", "ckpt-1", rate_id=rate)
     """
     return resolve_client(client, api_key, api_url).export_checkpoint(
         str(job_id),
         str(checkpoint_id),
         rate_id=rate_id,
         max_duration_seconds=max_duration_seconds,
+        idempotency_key=idempotency_key,
+        **cap_change(max_credits, clear_max_credits),
     )
 
 
@@ -100,6 +110,8 @@ def download_run_archive(
     api_url: str | None = None,
 ) -> Path:
     """Save the run's finished archive in the directory ``out`` and return the file.
+
+    A file of the same name there (``run_<job id>.zip``) is replaced.
 
     Raises:
         APIError: ``status_code`` 409 while it is being made, 404 when there is none to give.

@@ -11,6 +11,8 @@ from dagnam._core.client.common import (
     response_json_object,
 )
 from dagnam._core.client.dataset_upload import fields
+from dagnam._core.client.deployment_notes import note_if_may_stand
+from dagnam._core.exceptions import DagnamError
 from dagnam._core.pagination import page_params
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, JsonValue, QueryParams
@@ -108,13 +110,21 @@ class DatasetOperationsMixin(BaseDagnamClient):
 
         A second send would report "not found" for a delete that worked.
         """
-        self._request(
-            "DELETE",
-            v2("/datasets/{d}/versions/{v}", d=dataset_id, v=version_id),
-            raise_for=lambda r: raise_for_dataset(r, dataset_id),
-            allow_redirects=False,
-            retry=False,
-        )
+        try:
+            self._request(
+                "DELETE",
+                v2("/datasets/{d}/versions/{v}", d=dataset_id, v=version_id),
+                raise_for=lambda r: raise_for_dataset(r, dataset_id),
+                allow_redirects=False,
+                retry=False,
+            )
+        except DagnamError as exc:
+            note_if_may_stand(
+                exc,
+                "The version may have been deleted. Before trying again, list the versions"
+                f" (dagnam dataset versions {dataset_id}).",
+            )
+            raise
 
     def list_deleted_datasets(
         self, *, limit: int | None = None, cursor: str | None = None
@@ -135,10 +145,18 @@ class DatasetOperationsMixin(BaseDagnamClient):
 
     def cancel_dataset_operation(self, dataset_id: str, operation_id: str) -> JsonObject:
         """``POST /v2/datasets/{id}/operations/{operation}/cancel``, sent once."""
-        response = self._request(
-            "POST",
-            v2("/datasets/{d}/operations/{o}/cancel", d=dataset_id, o=operation_id),
-            raise_for=lambda r: raise_for_dataset(r, dataset_id),
-            allow_redirects=False,
-        )
+        try:
+            response = self._request(
+                "POST",
+                v2("/datasets/{d}/operations/{o}/cancel", d=dataset_id, o=operation_id),
+                raise_for=lambda r: raise_for_dataset(r, dataset_id),
+                allow_redirects=False,
+            )
+        except DagnamError as exc:
+            note_if_may_stand(
+                exc,
+                "The cancel may have been made. Cancelling an operation that is already over"
+                " is refused with operation_not_cancellable.",
+            )
+            raise
         return response_json_object(response)

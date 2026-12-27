@@ -26,7 +26,9 @@ def test_training_restart_prints_and_suggests_stream(
     restart = mock.Mock(return_value={"id": "j2", "status": "pending"})
     with mock.patch("dagnam.restart", restart):
         run_cli(["training", "restart", "j1"])
-    restart.assert_called_once_with("j1", max_credits=None, clear_max_credits=False)
+    restart.assert_called_once_with(
+        "j1", max_credits=None, clear_max_credits=False, idempotency_key=None
+    )
     captured = capsys.readouterr()
     assert '"id": "j2"' in captured.out
     assert "Next: dagnam stream j2" in captured.err
@@ -49,7 +51,14 @@ def test_training_restore_prints_and_suggests_stream(
     restore = mock.Mock(return_value={"id": "j2"})
     with mock.patch("dagnam.restore_checkpoint", restore):
         run_cli(["training", "restore", "j1", "c1"])
-    restore.assert_called_once_with("j1", "c1", optimizer_state=None)
+    restore.assert_called_once_with(
+        "j1",
+        "c1",
+        optimizer_state=None,
+        max_credits=None,
+        clear_max_credits=False,
+        idempotency_key=None,
+    )
     captured = capsys.readouterr()
     assert '"id": "j2"' in captured.out
     assert "Next: dagnam stream j2" in captured.err
@@ -281,4 +290,12 @@ def test_training_restart_changes_the_credit_limit(
 ) -> None:
     with mock.patch("dagnam.restart", mock.Mock(return_value={})) as restart:
         run_cli(["training", "restart", "j1", *flags])
-    restart.assert_called_once_with("j1", max_credits=cap, clear_max_credits=clear)
+    restart.assert_called_once_with(
+        "j1", max_credits=cap, clear_max_credits=clear, idempotency_key=None
+    )
+
+
+def test_a_run_start_passes_the_given_idempotency_key(run_cli: CliRunner) -> None:
+    with mock.patch("dagnam.restore_checkpoint", mock.Mock(return_value={})) as restore:
+        run_cli(["training", "restore", "j1", "c1", "--idempotency-key", "mine"])
+    assert restore.call_args.kwargs["idempotency_key"] == "mine"

@@ -111,5 +111,40 @@ def test_restart_sends_a_body_only_with_a_setting(
     body: dict[str, int | None] | None,
 ) -> None:
     rmock.post(f"{JOB}/restart", status_code=201, json={"id": "j2"})
-    client.restart_training_job("j1", **settings)
+    client.restart_training_job("j1", idempotency_key=None, **settings)
     assert (rmock.last_request.json() if rmock.last_request.body else None) == body
+
+
+RUN_STARTS: list[tuple[str, tuple[str, ...], str]] = [
+    ("export_checkpoint", ("j1", "c1"), f"{JOB}/checkpoints/c1/restore"),
+    ("restore_from_checkpoint", ("j1", "c1"), f"{JOB}/checkpoints/c1/restore"),
+    ("restart_training_job", ("j1",), f"{JOB}/restart"),
+    ("resume_training_job", ("j1",), f"{JOB}/resume"),
+]
+
+
+@pytest.mark.parametrize(("method", "ids", "url"), RUN_STARTS)
+def test_a_run_start_with_no_answer_names_the_key_it_sent(
+    client: DagnamClient, rmock: RequestsMocker, method: str, ids: tuple[str, ...], url: str
+) -> None:
+    client._sleep = lambda _seconds: None
+    rmock.post(url, exc=requests.ConnectionError)
+    with pytest.raises(APIError, match="run may have been created") as lost:
+        getattr(client, method)(*ids)
+    sent = {request.headers["Idempotency-Key"] for request in rmock.request_history}
+    assert len(rmock.request_history) > 1
+    assert len(sent) == 1
+    assert sent.pop() in lost.value.message
+    rmock.post(url, status_code=201, json={"id": "j2"})
+    assert getattr(client, method)(*ids, idempotency_key="mine") == {"id": "j2"}
+    assert rmock.last_request.headers["Idempotency-Key"] == "mine"
+
+
+@pytest.mark.parametrize(("method", "ids", "url"), RUN_STARTS)
+def test_a_refused_run_start_names_no_key(
+    client: DagnamClient, rmock: RequestsMocker, method: str, ids: tuple[str, ...], url: str
+) -> None:
+    rmock.post(url, status_code=422, json={"detail": "bad"})
+    with pytest.raises(APIError) as refused:
+        getattr(client, method)(*ids, idempotency_key="mine")
+    assert "mine" not in refused.value.message

@@ -29,6 +29,7 @@ from dagnam._core.client.common import (
 )
 from dagnam._core.client.compute import ComputeClientMixin
 from dagnam._core.client.dataset_upload import fields
+from dagnam._core.client.deployment_notes import keyed_run
 from dagnam._core.client.predictions import STORAGE_REFUSED
 from dagnam._core.exceptions import APIError, ResponseError, TrainingJobNotFoundError
 from dagnam._core.lro import LongRunningOperation
@@ -59,6 +60,7 @@ class TrainingClientMixin(ComputeClientMixin):
         json_body: JsonValue = None,
         timeout: int = DEFAULT_TIMEOUT,
         idempotent: bool = False,
+        idempotency_key: str | None = None,
         read_back: Callable[[str], JsonObject] | None = None,
     ) -> JsonValue | str | None:
         """Issue an authenticated training-job request and decode the body.
@@ -84,6 +86,7 @@ class TrainingClientMixin(ComputeClientMixin):
             timeout=timeout,
             allow_redirects=ALLOW_REDIRECTS,
             idempotent=idempotent,
+            idempotency_key=idempotency_key,
         )
         if not resp.content:
             return None
@@ -134,44 +137,69 @@ class TrainingClientMixin(ComputeClientMixin):
             )
         )
 
-    def restart_training_job(self, job_id: str, **settings: JsonValue) -> JsonObject:
-        """Restart a terminal job. ``POST /v2/training/jobs/{id}/restart``."""
-        return self._expect_object(
-            self._training_request(
-                "POST",
-                f"/v2/training/jobs/{quote_path_segment(job_id)}/restart",
-                json_body=settings or None,
-                idempotent=True,
-                job_id=job_id,
+    def restart_training_job(
+        self, job_id: str, *, idempotency_key: str | None = None, **settings: JsonValue
+    ) -> JsonObject:
+        """Restart a terminal job. ``POST /v2/training/jobs/{id}/restart``.
+
+        With no usable answer the error names the key that replays the call.
+        """
+        with keyed_run(idempotency_key) as key:
+            return self._expect_object(
+                self._training_request(
+                    "POST",
+                    f"/v2/training/jobs/{quote_path_segment(job_id)}/restart",
+                    json_body=settings or None,
+                    idempotent=True,
+                    idempotency_key=key,
+                    job_id=job_id,
+                )
             )
-        )
 
     def pause_training_job(self, job_id: str) -> JsonObject:
         """Request a pause. The job may still be running when accepted."""
         return self._job_action(job_id, "pause", None)
 
-    def resume_training_job(self, job_id: str, **settings: JsonValue) -> JsonObject:
-        """Start a new job from the paused job's checkpoint."""
-        return self._job_action(job_id, "resume", settings)
+    def resume_training_job(
+        self, job_id: str, *, idempotency_key: str | None = None, **settings: JsonValue
+    ) -> JsonObject:
+        """Start a new job from the paused job's checkpoint (keyed as a restart is)."""
+        with keyed_run(idempotency_key) as key:
+            return self._job_action(job_id, "resume", settings, idempotency_key=key)
 
     def restore_from_checkpoint(
-        self, job_id: str, checkpoint_id: str, **settings: JsonValue
+        self,
+        job_id: str,
+        checkpoint_id: str,
+        *,
+        idempotency_key: str | None = None,
+        **settings: JsonValue,
     ) -> JsonObject:
-        return self._job_action(
-            job_id,
-            f"checkpoints/{quote_path_segment(checkpoint_id)}/restore",
-            settings,
-            checkpoint_id,
-        )
+        """Start a new job from a checkpoint (keyed as a restart is)."""
+        with keyed_run(idempotency_key) as key:
+            return self._job_action(
+                job_id,
+                f"checkpoints/{quote_path_segment(checkpoint_id)}/restore",
+                settings,
+                checkpoint_id,
+                idempotency_key=key,
+            )
 
     def _job_action(
-        self, job_id: str, action: str, body: JsonObject | None, checkpoint_id: str | None = None
+        self,
+        job_id: str,
+        action: str,
+        body: JsonObject | None,
+        checkpoint_id: str | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> JsonObject:
         response = self._request(
             "POST",
             f"{self.api_url}/v2/training/jobs/{quote_path_segment(job_id)}/{action}",
             json=body,
             idempotent=body is not None,
+            idempotency_key=idempotency_key,
             raise_for=lambda r: (
                 raise_for_saved_model(r, job_id)
                 if action == "model"
@@ -190,6 +218,8 @@ class TrainingClientMixin(ComputeClientMixin):
         *,
         rate_id: str | None = None,
         max_duration_seconds: int | None = None,
+        idempotency_key: str | None = None,
+        **settings: JsonValue,
     ) -> JsonObject:
         """Start a run that only turns a checkpoint into a final model. **Costs credits.**
 
@@ -200,8 +230,10 @@ class TrainingClientMixin(ComputeClientMixin):
         return self.restore_from_checkpoint(
             job_id,
             checkpoint_id,
+            idempotency_key=idempotency_key,
             export_only=True,
             **fields(rate_id=rate_id, max_duration_seconds=max_duration_seconds),
+            **settings,
         )
 
     def get_continue_quote(self, job_id: str) -> JsonObject:
@@ -237,6 +269,7 @@ class TrainingClientMixin(ComputeClientMixin):
             "GET",
             f"{self.api_url}/v2/training/jobs/{quote_path_segment(job_id)}/archive",
             raise_for=lambda r: raise_for_run_archive(r, job_id),
+            allow_redirects=ALLOW_REDIRECTS,
         )
         return response_json_object(response)
 
@@ -249,15 +282,16 @@ class TrainingClientMixin(ComputeClientMixin):
         resp = self._get_stream(
             f"{self.api_url}/v2/training/jobs/{quote_path_segment(job_id)}/archive/download"
         )
-        if is_redirect_response(resp):
-            resp = self._follow_one_redirect(resp)
-            if not is_success_response(resp):
-                resp.close()
-                raise APIError(resp.status_code, STORAGE_REFUSED)
-        elif not is_success_response(resp):
-            _ = resp.content  # the (small) error body, for the mapper
-            raise_for_run_archive(resp, job_id)
         try:
+            if is_redirect_response(resp):
+                resp = self._follow_one_redirect(resp)
+                if not is_success_response(resp):
+                    resp.close()
+                    raise APIError(resp.status_code, STORAGE_REFUSED)
+            elif not is_success_response(resp):
+                _ = resp.content  # the (small) error body, for the mapper
+                raise_for_run_archive(resp, job_id)
+            resp.raw.enforce_content_length = True  # urllib3 1.x saves a cut-off body otherwise
             return self._stream_response_to_file(resp, Path(dest_path))
         except requests.RequestException as exc:
             # Its text can hold the signed URL.

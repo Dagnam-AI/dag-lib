@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
+import uuid
+
 from dagnam._core._resume import IN_PROGRESS_TEXT
 from dagnam._core.exceptions import APIError, DagnamError
 
@@ -31,23 +35,38 @@ def unanswered_create(exc: APIError, key: str, made: str = "deployment") -> APIE
     return error
 
 
-def note_unconfirmed_switch(exc: DagnamError, deployment_id: str) -> None:
-    """Note on ``exc`` that a switch to or from shared serving may have been made, when it may."""
+@contextmanager
+def keyed_run(given: str | None) -> Generator[str]:
+    """The key to start a paid run with; with no usable answer the error names it."""
+    key = given or str(uuid.uuid4())
+    try:
+        yield key
+    except APIError as exc:
+        raise unanswered_create(exc, key, "run") from exc
+
+
+def note_if_may_stand(exc: DagnamError, note: str) -> None:
+    """Add ``note`` to ``exc`` when the platform may have done what was asked."""
     stands = create_may_stand(exc) if isinstance(exc, APIError) else exc.after_unanswered
     if stands:
-        exc.add_note(
-            "The switch may have been made. Before trying again, read serving_mode,"
-            " serving_switching and serving_leaving of the deployment"
-            f" (dagnam deployments get {deployment_id})."
-        )
+        exc.add_note(note)
+
+
+def note_unconfirmed_switch(exc: DagnamError, deployment_id: str) -> None:
+    """Note on ``exc`` that a switch to or from shared serving may have been made, when it may."""
+    note_if_may_stand(
+        exc,
+        "The switch may have been made. Before trying again, read serving_mode,"
+        " serving_switching and serving_leaving of the deployment"
+        f" (dagnam deployments get {deployment_id}).",
+    )
 
 
 def note_unconfirmed_rotation(exc: DagnamError, deployment_id: str) -> None:
     """Note on ``exc`` that the key may have been replaced, when it may."""
-    stands = create_may_stand(exc) if isinstance(exc, APIError) else exc.after_unanswered
-    if stands:
-        exc.add_note(
-            "The key may already have been replaced, and only one previous key is kept, so"
-            " rotating again can end the key your apps use at once. Check key_prefix first"
-            f" (dagnam deployments get {deployment_id})."
-        )
+    note_if_may_stand(
+        exc,
+        "The key may already have been replaced, and only one previous key is kept, so"
+        " rotating again can end the key your apps use at once. Check key_prefix first"
+        f" (dagnam deployments get {deployment_id}).",
+    )

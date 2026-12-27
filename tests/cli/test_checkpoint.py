@@ -167,10 +167,19 @@ def test_export_prints_the_cost_before_it_starts(
         refused = capsys.readouterr()
         assert "gpu-a" in refused.err
         assert "7 credits per hour" in refused.err
+        assert "at most 900 s" in refused.err
         export.assert_not_called()
         with mock.patch("builtins.input", return_value="yes"):
             run_cli(["checkpoint", "export", "j1", "c1"])
-    export.assert_called_once_with("j1", "c1", rate_id="r1", max_duration_seconds=None)
+    export.assert_called_once_with(
+        "j1",
+        "c1",
+        rate_id="r1",
+        max_duration_seconds=None,
+        max_credits=None,
+        clear_max_credits=False,
+        idempotency_key=None,
+    )
     assert "dagnam training save-model j2" in capsys.readouterr().err
 
 
@@ -187,7 +196,15 @@ def test_export_without_a_terminal_needs_yes(
         quote.assert_not_called()
         export.assert_not_called()
         run_cli(["checkpoint", "export", "j1", "c1", "--yes", "--max-duration-seconds", "60"])
-    export.assert_called_once_with("j1", "c1", rate_id="r1", max_duration_seconds=60)
+    export.assert_called_once_with(
+        "j1",
+        "c1",
+        rate_id="r1",
+        max_duration_seconds=60,
+        max_credits=None,
+        clear_max_credits=False,
+        idempotency_key=None,
+    )
 
 
 def test_export_without_a_rate_starts_nothing(run_cli: CliRunner) -> None:

@@ -73,9 +73,10 @@ async def test_a_version_delete_is_sent_once(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     route = mock.delete(ROOT).mock(return_value=httpx.Response(503))
-    with pytest.raises(APIError):
+    with pytest.raises(APIError) as lost:
         await client.delete_dataset_version("d", "v")
     assert route.call_count == 1
+    assert "may have been deleted" in lost.value.__notes__[0]
     route.mock(return_value=httpx.Response(204))
     await client.delete_dataset_version("d", "v")
     assert route.calls[-1].request.content == b""
@@ -102,9 +103,10 @@ async def test_an_operation_cancel_is_sent_once(
     client: AsyncDagnamClient, mock: RespxMockRouter
 ) -> None:
     route = mock.post(f"{DATASETS}/d/operations/a/cancel").mock(return_value=httpx.Response(503))
-    with pytest.raises(APIError):
+    with pytest.raises(APIError) as lost:
         await client.cancel_dataset_operation("d", "a")
     assert route.call_count == 1
+    assert "cancel may have been made" in lost.value.__notes__[0]
     assert "Idempotency-Key" not in route.calls[-1].request.headers
     route.mock(return_value=httpx.Response(202, json={"id": "a", "status": "cancelled"}))
     assert (await client.cancel_dataset_operation("d", "a"))["status"] == "cancelled"

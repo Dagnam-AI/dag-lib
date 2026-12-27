@@ -232,6 +232,23 @@ def format_ascii_art(columns: int | None = None, *, color: bool | None = None) -
     return _colorize_banner(plain) if color else plain
 
 
+def add_run_start_args(command: argparse.ArgumentParser) -> None:
+    """The flags of a command that continues a run: its credit limit and its idempotency key."""
+    cap = command.add_mutually_exclusive_group()
+    cap.add_argument(
+        "--max-credits",
+        type=int,
+        help="Most the new run may be charged, in Usage Credits. Default: the old run's limit.",
+    )
+    cap.add_argument(
+        "--no-max-credits", action="store_true", help="Give the new run no credit limit."
+    )
+    command.add_argument(
+        "--idempotency-key",
+        help="Re-running with the same key and flags answers the first run, not a second one.",
+    )
+
+
 def add_collection_output_args(command: argparse.ArgumentParser) -> None:
     """Add the shared ``--json``/``--verbose``/``--output`` options to a command."""
     command.add_argument(
