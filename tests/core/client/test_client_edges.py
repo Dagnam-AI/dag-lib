@@ -11,7 +11,7 @@ import requests
 from dagnam._core.client import DagnamClient
 from dagnam._core.client.common import raise_for_model
 from dagnam._core.client.dataset_upload import patient, signed_parts
-from dagnam._core.client.deployments import unanswered_create
+from dagnam._core.client.deployment_notes import unanswered_create
 from dagnam._core.client.projects import warn_partly_deleted
 from dagnam._core.exceptions import (
     APIError,

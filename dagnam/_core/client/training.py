@@ -24,6 +24,7 @@ from dagnam._core.client.common import (
     response_json_value,
 )
 from dagnam._core.client.compute import ComputeClientMixin
+from dagnam._core.client.dataset_upload import fields
 from dagnam._core.exceptions import ResponseError, TrainingJobNotFoundError
 from dagnam._core.lro import LongRunningOperation
 from dagnam._types import JsonObject, JsonValue, QueryParams, QueryValue
@@ -164,6 +165,51 @@ class TrainingClientMixin(ComputeClientMixin):
             allow_redirects=ALLOW_REDIRECTS,
         )
         return response_json_object(response)
+
+    def export_checkpoint(
+        self,
+        job_id: str,
+        checkpoint_id: str,
+        *,
+        rate_id: str | None = None,
+        max_duration_seconds: int | None = None,
+    ) -> JsonObject:
+        """Start a run that only turns a checkpoint into a final model. **Costs credits.**
+
+        ``POST /v2/training/jobs/{id}/checkpoints/{checkpoint}/restore`` with
+        ``export_only``. ``rate_id`` is the price of :meth:`get_continue_quote`; a
+        different one in force is refused with :class:`~dagnam.PriceChangedError`.
+        """
+        return self.restore_from_checkpoint(
+            job_id,
+            checkpoint_id,
+            export_only=True,
+            **fields(rate_id=rate_id, max_duration_seconds=max_duration_seconds),
+        )
+
+    def get_continue_quote(self, job_id: str) -> JsonObject:
+        """What continuing a run costs per hour. ``GET .../continue-quote``."""
+        return self._expect_object(
+            self._training_request(
+                "GET",
+                f"/v2/training/jobs/{quote_path_segment(job_id)}/continue-quote",
+                job_id=job_id,
+            )
+        )
+
+    def request_run_archive(self, job_id: str) -> JsonObject:
+        """Ask for a ZIP of everything a run made. ``POST /v2/training/jobs/{id}/archive``.
+
+        Answers ``{id, status, size_bytes, created_at, expires_at}``; it is made later.
+        Sent once.
+        """
+        return self._expect_object(
+            self._training_request(
+                "POST",
+                f"/v2/training/jobs/{quote_path_segment(job_id)}/archive",
+                job_id=job_id,
+            )
+        )
 
     def save_model(self, job_id: str, *, wait: bool = True, timeout: float = 300) -> JsonObject:
         """Save a design run's model. ``POST /v2/training/jobs/{id}/model``.

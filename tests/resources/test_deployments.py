@@ -139,3 +139,17 @@ def test_a_revision_sends_the_idle_window_and_kv_cache_only_when_named() -> None
         "model_version_id": "mv",
         "capacity_mode": "serverless",
     }
+
+
+def test_rollback_delegates() -> None:
+    client = _client()
+    deployments.rollback("d1", idempotency_key="k", client=client)
+    client.rollback_deployment.assert_called_once_with("d1", idempotency_key="k")
+
+
+def test_create_revision_sends_replaces_when_the_caller_read_one() -> None:
+    client = _client()
+    deployments.create_revision("d1", model_version_id="mv", client=client)
+    assert "replaces" not in client.create_deployment_revision.call_args.args[1]
+    deployments.create_revision("d1", model_version_id="mv", replaces="rev-1", client=client)
+    assert client.create_deployment_revision.call_args.args[1]["replaces"] == "rev-1"

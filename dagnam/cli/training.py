@@ -342,6 +342,12 @@ def cmd_training_restore(args: argparse.Namespace) -> None:
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
 
 
+def cmd_training_archive(args: argparse.Namespace) -> None:
+    import dagnam
+
+    print_json(dagnam.request_run_archive(args.job_id))
+
+
 def _render_estimate(result: object) -> str:
     data = result if isinstance(result, dict) else {}
     lines = [

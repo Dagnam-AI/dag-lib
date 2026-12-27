@@ -1,0 +1,42 @@
+"""What an error says about a request the platform may have carried out."""
+
+from __future__ import annotations
+
+from dagnam._core._resume import IN_PROGRESS_TEXT
+from dagnam._core.exceptions import APIError, DagnamError
+
+
+def create_may_stand(exc: APIError) -> bool:
+    """Whether a create's error leaves open that the deployment exists.
+
+    Only a refusal closes it, and "a request with this key is in progress" is not one. A refusal
+    of a later send says nothing about an earlier one that had no answer.
+    """
+    in_progress = exc.code == "idempotency_in_progress" or exc.message == IN_PROGRESS_TEXT
+    return exc.after_unanswered or in_progress or not 400 <= exc.status_code < 500
+
+
+def unanswered_create(exc: APIError, key: str, made: str = "deployment") -> APIError:
+    """``exc`` from a create with no usable answer, naming the key that replays it."""
+    if not create_may_stand(exc):
+        return exc  # the platform refused it: nothing was made
+    error = APIError(
+        exc.status_code,
+        f"{exc.message} The {made} may have been created: run the same command again with"
+        f" idempotency key {key} to get it instead of making a second one.",
+        code=exc.code,
+        request_id=exc.request_id,
+    )
+    error.after_unanswered = exc.after_unanswered  # a caller reads it to keep its record
+    return error
+
+
+def note_unconfirmed_switch(exc: DagnamError, deployment_id: str) -> None:
+    """Note on ``exc`` that a switch to or from shared serving may have been made, when it may."""
+    stands = create_may_stand(exc) if isinstance(exc, APIError) else exc.after_unanswered
+    if stands:
+        exc.add_note(
+            "The switch may have been made. Before trying again, read serving_mode,"
+            " serving_switching and serving_leaving of the deployment"
+            f" (dagnam deployments get {deployment_id})."
+        )

@@ -241,3 +241,14 @@ def test_training_allowed_strategies_json_prints_raw(
     with mock.patch("dagnam.allowed_strategies", mock.Mock(return_value=body)):
         run_cli(["training", "allowed-strategies", "--json"])
     assert json.loads(capsys.readouterr().out) == body
+
+
+# ----------------------------------------------------------------- archive
+
+
+def test_training_archive_asks_and_prints(run_cli: CliRunner, capsys: StrCapture) -> None:
+    ask = mock.Mock(return_value={"id": "a1", "status": "pending"})
+    with mock.patch("dagnam.request_run_archive", ask):
+        run_cli(["training", "archive", "j1"])
+    ask.assert_called_once_with("j1")
+    assert '"id": "a1"' in capsys.readouterr().out

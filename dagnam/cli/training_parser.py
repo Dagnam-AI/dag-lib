@@ -11,6 +11,7 @@ from dagnam.cli.common import add_collection_output_args
 from dagnam.cli.training import (
     cmd_stream,
     cmd_training_allowed_strategies,
+    cmd_training_archive,
     cmd_training_attach,
     cmd_training_cancel,
     cmd_training_create,
@@ -193,6 +194,17 @@ def register_training(subparsers: SubParsersAction) -> None:
                 "Default: required."
             ),
         )
+
+    training_archive = training_sub.add_parser(
+        "archive",
+        help="Ask for a ZIP of everything a run made.",
+        description=(
+            "Ask for a ZIP of a finished run's checkpoints, foundation model and record. It is "
+            "made later and kept for 7 days."
+        ),
+    )
+    training_archive.add_argument("job_id", help="ID of the training job.")
+    training_archive.set_defaults(func=cmd_training_archive)
 
     training_strategies = training_sub.add_parser(
         "allowed-strategies",

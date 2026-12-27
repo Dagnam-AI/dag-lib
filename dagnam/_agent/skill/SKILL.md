@@ -49,14 +49,15 @@ problem, tell the user to run `dagnam login` (browser), `dagnam login --device` 
 Read / build / generate / preview run freely. For anything that **spends money, is
 irreversible, or is public** you MUST first show a plan and get explicit user confirmation
 before executing:
-- **Spends:** create, resume, restart or restore a training job (charged up front), start a
-  fine-tune or an evaluation, deploy, create a deployment revision, resume or keep warm a
+- **Spends:** create, resume, restart or restore a training job (charged up front), export a
+  checkpoint, start a fine-tune or an evaluation, deploy, create a deployment revision, roll a
+  deployment back, resume or keep warm a
   deployment, attach, detach or delete a serving pool, switch a deployment to or from shared
   serving (the user accepts its token price and isolation statement), run batch or streaming
   inference (a single prediction needs no approval), run a workload audit (`dagnam audit run`, which uploads, trains and serves).
-- **Destroys:** delete anything (dataset, project or version, training job, deployment, hub
+- **Destroys:** delete anything (dataset or dataset version, project or version, training job, deployment, hub
   model, file or version, saved Playground session), revoke a project's share link, cancel a
-  training job, `audit cancel` / `audit delete`, rotate a deployment key, `agent uninstall`.
+  training job or dataset operation, `audit cancel` / `audit delete`, rotate a deployment key, `agent uninstall`.
 - **Publishes or acts in the user's name:** publish to the hub, make anything `public` or
   `unlisted`, link a design to a model, restore a project's share links, review or report a
   model, accept a model's license.

@@ -4,10 +4,23 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import sys
 from typing import TYPE_CHECKING
 
-from dagnam.cli.common import add_collection_output_args, human_size
-from dagnam.cli.presentation import Column, emit_result, render_table
+from dagnam.cli.common import (
+    add_collection_output_args,
+    confirm_or_abort,
+    error,
+    human_size,
+    print_json,
+    print_next_step,
+)
+from dagnam.cli.presentation import (
+    Column,
+    emit_result,
+    render_table,
+    sanitize_terminal_text,
+)
 
 if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
@@ -81,12 +94,39 @@ def cmd_checkpoint_download(args: argparse.Namespace) -> None:
     print(str(path))
 
 
+def cmd_checkpoint_export(args: argparse.Namespace) -> None:
+    import dagnam
+
+    if not args.yes and not sys.stdin.isatty():
+        error("Not started: run this in a terminal to confirm the price, or add --yes.")
+    quote = dagnam.continue_quote(args.job_id)
+    limit = args.max_duration_seconds
+    print(
+        sanitize_terminal_text(
+            f"{quote.get('display_name')} ({quote.get('class')} x{quote.get('gpu_count')}):"
+            f" {quote.get('credits_per_hour')} credits per hour, billed for the time it takes"
+            f"{'' if limit is None else f', at most {limit} s'}."
+        ),
+        file=sys.stderr,
+        flush=True,
+    )
+    rate = quote.get("rate_id")
+    if not isinstance(rate, str):
+        error("Not started: the platform named no rate for this price.")
+    confirm_or_abort("Start this export at the price above?", assume_yes=args.yes)
+    job = dagnam.export_checkpoint(
+        args.job_id, args.checkpoint_id, rate_id=rate, max_duration_seconds=limit
+    )
+    print_json(job)
+    print_next_step(f"dagnam training save-model {job.get('id') or '<job-id>'}")
+
+
 def register_checkpoint(subparsers: SubParsersAction) -> None:
     """Register the ``checkpoint`` command group on the top-level subparsers."""
     checkpoint = subparsers.add_parser(
         "checkpoint",
-        help="List and download training checkpoints.",
-        description="List or download checkpoints for a training job.",
+        help="List, download and export training checkpoints.",
+        description="List, download or export checkpoints of a training job.",
     )
     checkpoint_sub = checkpoint.add_subparsers(dest="checkpoint_command", required=True)
     checkpoint_list = checkpoint_sub.add_parser(
@@ -109,3 +149,20 @@ def register_checkpoint(subparsers: SubParsersAction) -> None:
         "--output-dir", help="Cache the downloaded checkpoint under this directory."
     )
     checkpoint_download.set_defaults(func=cmd_checkpoint_download)
+    checkpoint_export = checkpoint_sub.add_parser(
+        "export",
+        help="Make a final model from a checkpoint.",
+        description=(
+            "Start a run that trains nothing and only turns one checkpoint into a final model. "
+            "It costs credits: the price is printed and you confirm it first."
+        ),
+    )
+    checkpoint_export.add_argument("job_id", help="ID of the training job.")
+    checkpoint_export.add_argument("checkpoint_id", help="ID of the checkpoint.")
+    checkpoint_export.add_argument(
+        "--max-duration-seconds", type=int, help="Time limit, 1 to 86400 (default: 900)."
+    )
+    checkpoint_export.add_argument(
+        "--yes", action="store_true", help="Start without asking for confirmation."
+    )
+    checkpoint_export.set_defaults(func=cmd_checkpoint_export)

@@ -15,6 +15,7 @@ from dagnam._types import JsonObject
 def attach_pool(
     deployment_id: str,
     *,
+    rate_id: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
@@ -24,9 +25,13 @@ def attach_pool(
     The pool is made if there is none, and the deployment keeps its own container
     until the pool serves. A pooled deployment takes chat, Messages and Responses
     calls only, and cannot be kept warm. One that cannot be pooled is a
-    :class:`~dagnam.DeploymentStateError` saying why. Answers the pool.
+    :class:`~dagnam.DeploymentStateError` saying why. ``rate_id`` is the price you were shown:
+    if another is in force the call is refused with a :class:`~dagnam.PriceChangedError`.
+    Answers the pool.
     """
-    return resolve_client(client, api_key, api_url).attach_deployment_pool(deployment_id)
+    return resolve_client(client, api_key, api_url).attach_deployment_pool(
+        deployment_id, rate_id=rate_id
+    )
 
 
 def detach_pool(
@@ -38,7 +43,9 @@ def detach_pool(
 ) -> None:
     """Give a pooled deployment its own container again. **That container costs credits.**
 
-    Accepted at once; the pool serves it until its own container does.
+    Accepted at once; the pool serves it until its own container does. It is sent once: after a
+    lost answer the error carries a note that the switch may have been made, as for
+    :func:`share`.
     """
     resolve_client(client, api_key, api_url).detach_deployment_pool(deployment_id)
 

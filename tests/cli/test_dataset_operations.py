@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+import pytest
 from tests.typing_helpers import CliRunner
 
 
@@ -44,3 +45,31 @@ def test_runs_all_walks_every_page(run_cli: CliRunner) -> None:
     with patch("dagnam.datasets.runs", side_effect=pages) as runs:
         run_cli(["dataset", "runs", "d", "--all"])
     assert [call.kwargs["cursor"] for call in runs.call_args_list] == [None, "c"]
+
+
+def test_delete_version_asks_first(run_cli: CliRunner) -> None:
+    with patch("dagnam.datasets.delete_version") as delete:
+        with patch("builtins.input", return_value="no"), pytest.raises(SystemExit):
+            run_cli(["dataset", "delete-version", "d", "v"])
+        delete.assert_not_called()
+        run_cli(["dataset", "delete-version", "d", "v", "--yes"])
+    delete.assert_called_once_with("d", "v")
+
+
+def test_deleted_restore_and_cancel(run_cli: CliRunner) -> None:
+    with patch("dagnam.datasets.list_deleted", return_value={"items": []}) as deleted:
+        run_cli(["dataset", "deleted", "--limit", "5"])
+    deleted.assert_called_once_with(limit=5, cursor=None)
+    with patch("dagnam.datasets.restore", return_value={"id": "d"}) as restore:
+        run_cli(["dataset", "restore", "d"])
+    restore.assert_called_once_with("d")
+    with patch("dagnam.datasets.cancel_operation", return_value={"id": "a"}) as cancel:
+        run_cli(["dataset", "cancel-operation", "d", "a"])
+    cancel.assert_called_once_with("d", "a")
+
+
+def test_deleted_all_walks_every_page(run_cli: CliRunner) -> None:
+    pages = [{"items": [{"id": 1}], "next_cursor": "c"}, {"items": [], "next_cursor": None}]
+    with patch("dagnam.datasets.list_deleted", side_effect=pages) as deleted:
+        run_cli(["dataset", "deleted", "--all"])
+    assert [call.kwargs["cursor"] for call in deleted.call_args_list] == [None, "c"]

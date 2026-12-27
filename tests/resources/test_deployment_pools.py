@@ -11,7 +11,7 @@ from dagnam._core.client import DagnamClient
 def test_pool_calls_delegate() -> None:
     client = MagicMock(spec=DagnamClient)
     deployments.attach_pool("d1", client=client)
-    client.attach_deployment_pool.assert_called_once_with("d1")
+    client.attach_deployment_pool.assert_called_once_with("d1", rate_id=None)
     deployments.detach_pool("d1", client=client)
     client.detach_deployment_pool.assert_called_once_with("d1")
     deployments.list_pools(client=client)
@@ -42,3 +42,9 @@ def test_share_sends_exactly_the_terms_the_caller_accepted() -> None:
     deployments.unshare("d1", client=client)
     client.unset_deployment_shared.assert_called_once_with("d1")
     client.serving_compute_options.assert_not_called()  # never accepted on the caller's behalf
+
+
+def test_a_pool_attach_passes_the_rate_the_caller_was_shown() -> None:
+    client = MagicMock(spec=DagnamClient)
+    deployments.attach_pool("d1", rate_id="r1", client=client)
+    client.attach_deployment_pool.assert_called_once_with("d1", rate_id="r1")

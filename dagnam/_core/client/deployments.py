@@ -1,16 +1,16 @@
 """Synchronous deployments client methods.
 
-A create carries an ``Idempotency-Key``, so a transport retry replays it, and ``pause``,
-``resume`` and the capacity change are never retried. Moving to a pool or to shared serving
-and back carries no key: a repeated ``PUT`` changes nothing and is retried, as is leaving a
-pool; ``DELETE .../shared`` is sent once.
+A create and a rollback carry an ``Idempotency-Key``, so a transport retry replays them, and
+``pause``, ``resume`` and the capacity change are never retried. Moving to a pool or to shared
+serving and back carries no key: a repeated ``PUT`` changes nothing and is retried; both
+``DELETE`` calls (leaving a pool, leaving shared serving) are sent once.
 """
 
 from __future__ import annotations
 
 import uuid
 
-from dagnam._core._resume import IN_PROGRESS_TEXT, created_body
+from dagnam._core._resume import created_body
 from dagnam._core.client.base import DEFAULT_TIMEOUT, BaseDagnamClient
 from dagnam._core.client.base_download import ALLOW_REDIRECTS
 from dagnam._core.client.common import (
@@ -20,6 +20,7 @@ from dagnam._core.client.common import (
     requests_query_params,
     response_json_object,
 )
+from dagnam._core.client.deployment_notes import note_unconfirmed_switch, unanswered_create
 from dagnam._core.exceptions import APIError, DagnamError
 from dagnam._core.exceptions_platform import DeploymentKeyError
 from dagnam._types import JsonObject, JsonValue, QueryParams
@@ -86,42 +87,6 @@ def key_was_redacted(created: JsonObject, replayed: str | None) -> bool:
     return created.get("api_key") is None and (
         replayed == "true" or created.get("secret_redacted") is True
     )
-
-
-def create_may_stand(exc: APIError) -> bool:
-    """Whether a create's error leaves open that the deployment exists.
-
-    Only a refusal closes it, and "a request with this key is in progress" is not one. A refusal
-    of a later send says nothing about an earlier one that had no answer.
-    """
-    in_progress = exc.code == "idempotency_in_progress" or exc.message == IN_PROGRESS_TEXT
-    return exc.after_unanswered or in_progress or not 400 <= exc.status_code < 500
-
-
-def unanswered_create(exc: APIError, key: str, made: str = "deployment") -> APIError:
-    """``exc`` from a create with no usable answer, naming the key that replays it."""
-    if not create_may_stand(exc):
-        return exc  # the platform refused it: nothing was made
-    error = APIError(
-        exc.status_code,
-        f"{exc.message} The {made} may have been created: run the same command again with"
-        f" idempotency key {key} to get it instead of making a second one.",
-        code=exc.code,
-        request_id=exc.request_id,
-    )
-    error.after_unanswered = exc.after_unanswered  # a caller reads it to keep its record
-    return error
-
-
-def note_unconfirmed_switch(exc: DagnamError, deployment_id: str) -> None:
-    """Note on ``exc`` that a switch to or from shared serving may have been made, when it may."""
-    stands = create_may_stand(exc) if isinstance(exc, APIError) else exc.after_unanswered
-    if stands:
-        exc.add_note(
-            "The switch may have been made. Before trying again, read serving_mode,"
-            " serving_switching and serving_leaving of the deployment"
-            f" (dagnam deployments get {deployment_id})."
-        )
 
 
 class DeploymentsClientMixin(BaseDagnamClient):
@@ -385,6 +350,26 @@ class DeploymentsClientMixin(BaseDagnamClient):
         except APIError as exc:
             raise unanswered_create(exc, key, "revision") from exc
 
+    def rollback_deployment(
+        self, deployment_id: str, *, idempotency_key: str | None = None
+    ) -> JsonObject:
+        """Serve the version that served before. ``POST /v2/deployments/{id}/rollback``.
+
+        The platform makes a new revision. The route requires an ``Idempotency-Key``; one is
+        minted when the caller gives none. With no usable answer the error names the key.
+        """
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            return self._deployment_object(
+                "POST",
+                deployment_path(deployment_id, "/rollback"),
+                deployment_id=deployment_id,
+                idempotent=True,
+                idempotency_key=key,
+            )
+        except APIError as exc:
+            raise unanswered_create(exc, key, "new revision") from exc
+
     def get_deployment_health_full(self, deployment_id: str) -> JsonObject:
         """The platform's health row. ``GET /v2/deployments/{id}/health``.
 
@@ -394,21 +379,39 @@ class DeploymentsClientMixin(BaseDagnamClient):
             "GET", deployment_path(deployment_id, "/health"), deployment_id=deployment_id
         )
 
-    def attach_deployment_pool(self, deployment_id: str) -> JsonObject:
-        """Serve from the workspace's pool of the base. ``PUT /v2/deployments/{id}/pool``."""
+    def attach_deployment_pool(
+        self, deployment_id: str, *, rate_id: str | None = None
+    ) -> JsonObject:
+        """Serve from the workspace's pool of the base. ``PUT /v2/deployments/{id}/pool``.
+
+        ``rate_id`` is the price you were shown; a different one in force is refused with
+        :class:`~dagnam.PriceChangedError`.
+        """
         return self._deployment_object(
-            "PUT", deployment_path(deployment_id, "/pool"), deployment_id=deployment_id
+            "PUT",
+            deployment_path(deployment_id, "/pool"),
+            deployment_id=deployment_id,
+            json_body=None if rate_id is None else {"rate_id": rate_id},
         )
 
     def detach_deployment_pool(self, deployment_id: str) -> None:
-        """``DELETE /v2/deployments/{id}/pool``: accepted; its own container starts."""
-        self._request(
-            "DELETE",
-            f"{self.api_url}{deployment_path(deployment_id, '/pool')}",
-            raise_for=lambda r: raise_for_deployment(r, deployment_id),
-            timeout=DEFAULT_TIMEOUT,
-            allow_redirects=ALLOW_REDIRECTS,
-        )
+        """``DELETE /v2/deployments/{id}/pool``: accepted; its own container starts.
+
+        Sent once: after a lost answer a second send would report "not in a pool" for a detach
+        that worked.
+        """
+        try:
+            self._request(
+                "DELETE",
+                f"{self.api_url}{deployment_path(deployment_id, '/pool')}",
+                raise_for=lambda r: raise_for_deployment(r, deployment_id),
+                timeout=DEFAULT_TIMEOUT,
+                allow_redirects=ALLOW_REDIRECTS,
+                retry=False,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_switch(exc, deployment_id)
+            raise
 
     def set_deployment_shared(
         self,

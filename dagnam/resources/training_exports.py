@@ -1,0 +1,75 @@
+"""Getting a finished run's work out: a model from one checkpoint, or a ZIP of everything."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from dagnam._core.client import DagnamClient
+from dagnam._core.resolver import resolve_client
+from dagnam._types import JsonObject
+
+
+def continue_quote(
+    job_id: str | UUID,
+    *,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """What continuing a platform run costs, as ``export_checkpoint`` is billed.
+
+    Answers ``class``, ``display_name``, ``gpu_count``, ``credits_per_hour`` (for all the
+    GPUs) and ``rate_id``.
+
+    >>> dagnam.continue_quote("job-1")["credits_per_hour"]
+    """
+    return resolve_client(client, api_key, api_url).get_continue_quote(str(job_id))
+
+
+def export_checkpoint(
+    job_id: str | UUID,
+    checkpoint_id: str | UUID,
+    *,
+    rate_id: str | None = None,
+    max_duration_seconds: int | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Start a run that only turns one checkpoint into a final model. **This costs credits.**
+
+    It trains nothing and is billed at the training price of its GPU class for the seconds it
+    takes, at most ``max_duration_seconds`` (1 to 86400; 900 when left out). ``rate_id`` is the
+    price :func:`continue_quote` showed: if another is in force the call is refused with a
+    :class:`~dagnam.PriceChangedError`. Answers the new job; when it completes, save its model
+    with :func:`~dagnam.resources.training.save_model`. Only who started the run may do this.
+
+    >>> job = dagnam.export_checkpoint("job-1", "ckpt-1")
+    """
+    return resolve_client(client, api_key, api_url).export_checkpoint(
+        str(job_id),
+        str(checkpoint_id),
+        rate_id=rate_id,
+        max_duration_seconds=max_duration_seconds,
+    )
+
+
+def request_run_archive(
+    job_id: str | UUID,
+    *,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Ask for a ZIP of everything a finished run made: checkpoints, model and record.
+
+    It is made later and kept for 7 days. Answers ``id``, ``status``, ``size_bytes``,
+    ``created_at`` and ``expires_at``. A run that is still going, or one whose archive is
+    already being made, is refused.
+
+    >>> dagnam.request_run_archive("job-1")["status"]
+    """
+    return resolve_client(client, api_key, api_url).request_run_archive(str(job_id))
+
+
+__all__ = ["continue_quote", "export_checkpoint", "request_run_archive"]

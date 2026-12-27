@@ -249,6 +249,10 @@ def _by_code(
         )
     if code == "teardown_in_progress":
         return TeardownInProgressError(409, text, code=code, request_id=rid)
+    if code == "version_in_use":
+        why = _text(source, "reason")
+        text = f"{text} (reason: {why})" if why else text
+        return APIError(409, text, code=code, request_id=rid)
     if code in _UPLOAD_CODES:
         return UploadError(text)
     if code == "architecture_invalid":

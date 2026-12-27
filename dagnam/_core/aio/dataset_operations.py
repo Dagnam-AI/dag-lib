@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from dagnam._core.aio.base import BaseAsyncDagnamClient
-from dagnam._core.client.common import raise_for_dataset, response_json_object
+from dagnam._core.client.common import (
+    raise_for_dataset,
+    raise_for_generic,
+    response_json_object,
+)
 from dagnam._core.client.dataset_upload import fields
 from dagnam._core.pagination import page_params
 from dagnam._core.wire import v2
@@ -97,3 +101,35 @@ class AsyncDatasetOperationsMixin(BaseAsyncDagnamClient):
             dataset_id,
             params=page_params(None, cursor),
         )
+
+    async def delete_dataset_version(self, dataset_id: str, version_id: str) -> None:
+        """Sent once, as the sync twin."""
+        await self._request(
+            "DELETE",
+            v2("/datasets/{d}/versions/{v}", d=dataset_id, v=version_id),
+            raise_for=lambda r: raise_for_dataset(r, dataset_id),
+            retry=False,
+        )
+
+    async def list_deleted_datasets(
+        self, *, limit: int | None = None, cursor: str | None = None
+    ) -> JsonObject:
+        response = await self._request(
+            "GET",
+            v2("/datasets/deleted"),
+            params=page_params(limit, cursor),
+            raise_for=raise_for_generic,
+        )
+        return response_json_object(response)
+
+    async def restore_dataset(self, dataset_id: str) -> JsonObject:
+        return await self._dataset("POST", v2("/datasets/{d}/restore", d=dataset_id), dataset_id)
+
+    async def cancel_dataset_operation(self, dataset_id: str, operation_id: str) -> JsonObject:
+        """Sent once, as the sync twin."""
+        response = await self._request(
+            "POST",
+            v2("/datasets/{d}/operations/{o}/cancel", d=dataset_id, o=operation_id),
+            raise_for=lambda r: raise_for_dataset(r, dataset_id),
+        )
+        return response_json_object(response)

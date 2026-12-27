@@ -128,6 +128,11 @@ from dagnam.resources.training import (
     training_metrics,
     training_metrics_summary,
 )
+from dagnam.resources.training_exports import (
+    continue_quote,
+    export_checkpoint,
+    request_run_archive,
+)
 from dagnam.training import (
     init,
     report_error,
@@ -216,6 +221,7 @@ __all__ = [
     "codegen",
     "compute_file_checksum",
     "configure",
+    "continue_quote",
     "create_training_job",
     "datasets",
     "delete_dataset",
@@ -230,6 +236,7 @@ __all__ = [
     "encode_text",
     "estimate_resources",
     "evict_lru",
+    "export_checkpoint",
     "foundation",
     "get_api_key",
     "get_api_url",
@@ -257,6 +264,7 @@ __all__ = [
     "report_metric",
     "report_progress",
     "report_system",
+    "request_run_archive",
     "restart",
     "restore_checkpoint",
     "resume",

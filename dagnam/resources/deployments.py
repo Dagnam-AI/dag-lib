@@ -270,6 +270,7 @@ def create_revision(
     context_window: Optional[int] = None,
     idle_window_seconds: Optional[int] = None,
     kv_cache: Optional[str] = None,
+    replaces: Optional[str] = None,
     idempotency_key: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -289,6 +290,9 @@ def create_revision(
     ``idle_window_seconds`` (60 to 900, a language model only) is how long an idle
     container is kept, and that time is billed; left out it is 300, whatever an
     earlier revision asked for. ``kv_cache="fp8"`` is as in :func:`deploy_model_version`.
+
+    ``replaces`` is the id of the newest revision you read; if another one has been made
+    since, the call is refused with a :class:`~dagnam.DeploymentStateError`.
     """
     resolved = resolve_client(client, api_key, api_url)
     payload: JsonObject = {"model_version_id": model_version_id, "capacity_mode": capacity_mode}
@@ -304,6 +308,8 @@ def create_revision(
         payload["idle_window_seconds"] = idle_window_seconds
     if kv_cache is not None:
         payload["kv_cache"] = kv_cache
+    if replaces is not None:
+        payload["replaces"] = replaces
     choice, rate_id = _compute(resolved, model_version_id, gpu, context_window, kv_cache)
     if choice is not None:
         payload["compute"] = choice
@@ -359,6 +365,28 @@ def delete(
     resolved = resolve_client(client, api_key, api_url)
     dep_id = _stringify_id(deployment_id)
     return accepted(resolved, dep_id, resolved.delete_deployment(dep_id))
+
+
+def rollback(
+    deployment_id: str,
+    *,
+    idempotency_key: Optional[str] = None,
+    client: Optional[DagnamClient] = None,
+    api_key: Optional[str] = None,
+    api_url: Optional[str] = None,
+) -> JsonObject:
+    """Go back to the version that served before. **This costs credits.**
+
+    The platform makes a new revision of the earlier version and answers it; it serves once
+    activated, always in a container of the deployment's own, also for a pooled deployment.
+    A :class:`~dagnam.DeploymentStateError` says why there is nothing to go back to.
+
+    >>> dagnam.deployments.rollback("dep_abc123")
+    """
+    resolved = resolve_client(client, api_key, api_url)
+    return resolved.rollback_deployment(
+        _stringify_id(deployment_id), idempotency_key=idempotency_key
+    )
 
 
 def pause(
@@ -431,6 +459,7 @@ __all__ = [
     "predict_stream",
     "resume",
     "revisions",
+    "rollback",
     "set_warm",
     "share",
     "unshare",

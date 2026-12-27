@@ -7,6 +7,24 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Dataset versions and deleted datasets: `dagnam.datasets.delete_version`, `list_deleted`, `restore`
+  and `cancel_operation`, and `dagnam dataset delete-version|deleted|restore|cancel-operation`.
+- `dagnam.deployments.rollback` and `dagnam deployments rollback`: serve the version that served
+  before.
+- `dagnam.export_checkpoint` and `dagnam checkpoint export`: make a final model from one
+  checkpoint. The CLI prints the price and asks first. `dagnam.continue_quote` reads that price.
+- `dagnam.request_run_archive` and `dagnam training archive`: ask for a ZIP of a finished run.
+- `create_revision` takes `replaces` (`--replaces`), and `attach_pool` takes `rate_id`
+  (`--rate-id`). The sync and async clients have the matching methods for all of the above.
+
+### Changed
+
+- Leaving a serving pool is sent once. With no answer the error carries a note that the switch may
+  have been made.
+- A deleted dataset can be restored for 7 days; `dagnam dataset delete` and its help say so.
+
 ## [0.27.0] - unreleased
 
 The first final release that speaks API v2 only. There is no final 0.26.0: this release holds

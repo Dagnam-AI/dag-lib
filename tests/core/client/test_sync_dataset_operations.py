@@ -55,3 +55,52 @@ def test_the_runs_that_read_a_dataset_are_a_cursor_page(
     rmock.get(url + "?cursor=c", json={"items": [], "next_cursor": None})
     assert client.list_dataset_runs("d", cursor="c") == {"items": [], "next_cursor": None}
     assert rmock.call_count == 1
+
+
+DATASETS = "https://api.test/v2/datasets"
+
+
+def test_a_version_delete_is_sent_once(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.delete(ROOT, status_code=503)
+    with pytest.raises(APIError):
+        client.delete_dataset_version("d", "v")
+    assert rmock.call_count == 1
+    rmock.delete(ROOT, status_code=204)
+    client.delete_dataset_version("d", "v")
+    assert rmock.last_request.body is None
+
+
+def test_a_version_in_use_names_why(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.delete(
+        ROOT,
+        status_code=409,
+        headers={"Content-Type": "application/problem+json"},
+        json={"code": "version_in_use", "detail": "in use", "reason": "pinned", "status": 409},
+    )
+    with pytest.raises(APIError, match=r"in use \(reason: pinned\)") as refused:
+        client.delete_dataset_version("d", "v")
+    assert refused.value.code == "version_in_use"
+
+
+def test_deleted_datasets_are_listed_and_restored(
+    client: DagnamClient, rmock: RequestsMocker
+) -> None:
+    rmock.get(f"{DATASETS}/deleted", json={"items": [], "next_cursor": None})
+    assert client.list_deleted_datasets() == {"items": [], "next_cursor": None}
+    assert rmock.last_request.qs == {}
+    client.list_deleted_datasets(limit=5, cursor="c1")
+    assert rmock.last_request.qs == {"limit": ["5"], "cursor": ["c1"]}
+    rmock.post(f"{DATASETS}/d/restore", json={"id": "d"})
+    assert client.restore_dataset("d") == {"id": "d"}
+    assert rmock.last_request.body is None
+
+
+def test_an_operation_cancel_is_sent_once(client: DagnamClient, rmock: RequestsMocker) -> None:
+    url = f"{DATASETS}/d/operations/a/cancel"
+    rmock.post(url, status_code=503)
+    with pytest.raises(APIError):
+        client.cancel_dataset_operation("d", "a")
+    assert rmock.call_count == 1
+    assert "Idempotency-Key" not in rmock.last_request.headers
+    rmock.post(url, status_code=202, json={"id": "a", "status": "cancelled"})
+    assert client.cancel_dataset_operation("d", "a")["status"] == "cancelled"

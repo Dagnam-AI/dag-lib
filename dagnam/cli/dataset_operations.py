@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import dagnam
 from dagnam._core.pagination import iter_items
 from dagnam._types import JsonObject
-from dagnam.cli.common import error, load_json_arg, print_json
+from dagnam.cli.common import confirm_or_abort, error, load_json_arg, print_json
 
 if TYPE_CHECKING:
     from dagnam.cli.common import SubParsersAction
@@ -59,7 +59,71 @@ def _run(args: argparse.Namespace) -> None:
     print_json(op.initial() if args.no_wait else op.wait().result())
 
 
+def _delete_version(args: argparse.Namespace) -> None:
+    confirm_or_abort(
+        f"This will permanently delete version {args.version_id} of dataset {args.dataset_id}.",
+        assume_yes=args.yes,
+    )
+    dagnam.datasets.delete_version(args.dataset_id, args.version_id)
+    print(f"Version {args.version_id} deleted.")
+
+
+def _deleted(args: argparse.Namespace) -> None:
+    def fetch(cursor: str | None) -> JsonObject:
+        return dagnam.datasets.list_deleted(limit=args.limit, cursor=cursor)
+
+    print_json(
+        {"items": list(iter_items(fetch)), "next_cursor": None} if args.all else fetch(args.cursor)
+    )
+
+
+def _restore(args: argparse.Namespace) -> None:
+    print_json(dagnam.datasets.restore(args.dataset_id))
+
+
+def _cancel_operation(args: argparse.Namespace) -> None:
+    print_json(dagnam.datasets.cancel_operation(args.dataset_id, args.operation_id))
+
+
+def _register_lifecycle(commands: SubParsersAction) -> None:
+    version = commands.add_parser(
+        "delete-version",
+        help="Delete one version of a dataset.",
+        description="Delete one version of a dataset. A version that is in use is refused.",
+    )
+    version.add_argument("dataset_id", help="ID of the dataset.")
+    version.add_argument("version_id", help="ID of the version.")
+    version.add_argument("--yes", action="store_true", help="Do not ask for confirmation.")
+    version.set_defaults(func=_delete_version)
+    deleted = commands.add_parser(
+        "deleted",
+        help="List deleted datasets that can be restored.",
+        description="List your deleted datasets that can still be restored.",
+    )
+    deleted.add_argument("--limit", type=int, help="Results per page, 1 to 100.")
+    pages = deleted.add_mutually_exclusive_group()
+    pages.add_argument("--cursor")
+    pages.add_argument("--all", action="store_true")
+    deleted.set_defaults(func=_deleted)
+    restore = commands.add_parser(
+        "restore",
+        help="Restore a deleted dataset.",
+        description="Restore a dataset within 7 days of deleting it.",
+    )
+    restore.add_argument("dataset_id", help="ID of the dataset.")
+    restore.set_defaults(func=_restore)
+    cancel = commands.add_parser(
+        "cancel-operation",
+        help="Cancel an operation on a dataset version.",
+        description="Cancel a split, scan or other operation that has not finished.",
+    )
+    cancel.add_argument("dataset_id", help="ID of the dataset.")
+    cancel.add_argument("operation_id", help="ID of the operation.")
+    cancel.set_defaults(func=_cancel_operation)
+
+
 def register_operations(commands: SubParsersAction) -> None:
+    _register_lifecycle(commands)
     for name in ("scan-pii", "split-by-ratio", "split-explicit", "reports"):
         command = commands.add_parser(name)
         command.add_argument("dataset_id")

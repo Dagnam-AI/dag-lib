@@ -1,4 +1,4 @@
-"""``deployments create-revision``, ``pool`` and ``shared``: how a deployment is served."""
+"""``deployments create-revision``, ``rollback``, ``pool`` and ``shared``."""
 
 from __future__ import annotations
 
@@ -30,8 +30,17 @@ def cmd_deployments_create_revision(args: argparse.Namespace) -> None:
             context_window=args.context_window,
             kv_cache=args.kv_cache,
             idle_window_seconds=args.idle_window_seconds,
+            replaces=args.replaces,
             idempotency_key=args.idempotency_key,
         )
+    )
+
+
+def cmd_deployments_rollback(args: argparse.Namespace) -> None:
+    import dagnam
+
+    print_json(
+        dagnam.deployments.rollback(args.deployment_id, idempotency_key=args.idempotency_key)
     )
 
 
@@ -44,7 +53,7 @@ def cmd_deployments_pool_list(_args: argparse.Namespace) -> None:
 def cmd_deployments_pool_attach(args: argparse.Namespace) -> None:
     import dagnam
 
-    print_json(dagnam.deployments.attach_pool(args.deployment_id))
+    print_json(dagnam.deployments.attach_pool(args.deployment_id, rate_id=args.rate_id))
 
 
 def cmd_deployments_pool_detach(args: argparse.Namespace) -> None:
@@ -95,7 +104,7 @@ def cmd_deployments_shared(args: argparse.Namespace) -> None:
 
 
 def register_serving(deployment_sub: SubParsersAction) -> None:
-    """Register ``create-revision``, ``pool`` and ``shared`` under ``deployments``."""
+    """Register ``create-revision``, ``rollback``, ``pool`` and ``shared`` under ``deployments``."""
     revise = deployment_sub.add_parser(
         "create-revision",
         help="Roll a deployment to a model version.",
@@ -127,7 +136,26 @@ def register_serving(deployment_sub: SubParsersAction) -> None:
     revise.add_argument(
         "--idempotency-key", help="Re-running with the same key answers the first revision."
     )
+    revise.add_argument(
+        "--replaces",
+        metavar="REVISION_ID",
+        help="The newest revision you read; refused if another was made since.",
+    )
     revise.set_defaults(func=cmd_deployments_create_revision)
+
+    back = deployment_sub.add_parser(
+        "rollback",
+        help="Go back to the version that served before.",
+        description=(
+            "Make a revision of the version that served before. It serves once activated, in a"
+            " container of its own, which is billed."
+        ),
+    )
+    back.add_argument("deployment_id", help="ID of the deployment.")
+    back.add_argument(
+        "--idempotency-key", help="Re-running with the same key answers the first revision."
+    )
+    back.set_defaults(func=cmd_deployments_rollback)
 
     pool = deployment_sub.add_parser(
         "pool",
@@ -145,6 +173,8 @@ def register_serving(deployment_sub: SubParsersAction) -> None:
     ):
         command = pool_sub.add_parser(name, help=short_help, description=short_help)
         command.add_argument(target, help=f"The {target.replace('_id', '')} ID.")
+        if name == "attach":
+            command.add_argument("--rate-id", help="The price you were shown, if you read one.")
         command.set_defaults(func=handler)
 
     shared = deployment_sub.add_parser(

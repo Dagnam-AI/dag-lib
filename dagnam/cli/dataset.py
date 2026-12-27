@@ -293,7 +293,7 @@ def cmd_dataset_update(args: argparse.Namespace) -> None:
 
 def cmd_dataset_delete(args: argparse.Namespace) -> None:
     confirm_or_abort(
-        f"This will permanently delete dataset {args.dataset_id}.",
+        f"This will delete dataset {args.dataset_id}. You can restore it for 7 days.",
         assume_yes=args.yes,
     )
     dagnam.delete_dataset(args.dataset_id)
@@ -439,7 +439,7 @@ def register_dataset(subparsers: SubParsersAction) -> None:
     dataset_delete = dataset_sub.add_parser(
         "delete",
         help="Delete a dataset.",
-        description="Delete a dataset permanently.",
+        description="Delete a dataset. It can be restored for 7 days.",
     )
     dataset_delete.add_argument("dataset_id", help="ID of the dataset to delete.")
     dataset_delete.add_argument(
