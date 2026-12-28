@@ -23,7 +23,7 @@ Trace-envelope v1 lines (`dagnam_contracts.trace`) exactly as `dagnam_record` wr
 real `openai` and `anthropic` clients called a local mock server. They are **generated**: run
 `tests/gen_fixtures.py` in [Dagnam-AI/dag-record](https://github.com/Dagnam-AI/dag-record)
 (see its docstring), copy the files here by hand and review the diff. These copies are from
-dag-record commit `90d6071`; `tests/audit/test_recorder_fixture_pins.py` pins each file's SHA-256 and
+dag-record commit `32843ca`; `tests/audit/test_recorder_fixture_pins.py` pins each file's SHA-256 and
 that commit, so a refresh changes both in the same commit. Only `trace_id`
 (`rec_<tag>_<n>`), `ts` (2026-10-12, one second per call) and `latency_ms` are rewritten, so a second
 run gives the same bytes; dag-record's `tests/test_gen_fixtures.py` fails when its copy is stale. The bytes
