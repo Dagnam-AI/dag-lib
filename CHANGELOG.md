@@ -104,7 +104,8 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   (`--rate-id`). The sync and async clients have the matching methods for these and for the dataset,
   rollback, checkpoint export and run archive calls.
 - `opens_with_purchase` on `QuotaExceededError` and `PermissionDeniedError`: true when one purchase
-  of Usage credits would lift the refusal. The message then carries the platform's hint.
+  of Usage credits would lift the refusal. The message then carries the platform's hint, and the `dagnam`
+  command offers the purchase.
 - `parts` on `request_run_archive` and `--parts` on `dagnam training archive`: choose what the run
   ZIP holds, from `checkpoints`, `model`, `code`, `design`, `metrics` and `logs`.
 

@@ -24,7 +24,7 @@ from dagnam._core.client.common import (
 from dagnam._core.client.dataset_upload import fields
 from dagnam._core.client.deployment_notes import keyed_run
 from dagnam._core.client.predictions import STORAGE_REFUSED
-from dagnam._core.client.training import raise_for_run_archive
+from dagnam._core.client.training import archive_body, raise_for_run_archive
 from dagnam._core.exceptions import (
     APIError,
     LROTimeoutError,
@@ -242,7 +242,7 @@ class AsyncTrainingMixin(AsyncComputeMixin):
                 "POST",
                 f"/v2/training/jobs/{quote_path_segment(job_id)}/archive",
                 job_id=job_id,
-                json_body=None if parts is None else {"parts": list(parts)},
+                json_body=archive_body(parts),
             )
         )
 

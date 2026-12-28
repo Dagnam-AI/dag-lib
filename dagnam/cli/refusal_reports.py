@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         DeploymentStateError,
         InsufficientCreditsError,
         PermissionDeniedError,
+        QuotaExceededError,
     )
     from dagnam._core.exceptions_platform import (
         LicenseAcceptanceRequiredError,
@@ -45,15 +46,17 @@ def roles_changed_report(exc: BaseException) -> ErrorReport:
     )
 
 
+_PURCHASE_HINT = ("", "Or buy Usage credits once in the web app to open it.")
+
+
 def quota_report(exc: BaseException) -> ErrorReport:
-    return ErrorReport(
-        title="plan limit reached",
-        fields=[("Detail", str(exc))],
-        tries=[
-            ("dagnam usage", "see your current usage and limits"),
-            ("", "Free up resources or upgrade your plan to raise the limit."),
-        ],
-    )
+    tries = [
+        ("dagnam usage", "see your current usage and limits"),
+        ("", "Free up resources or upgrade your plan to raise the limit."),
+    ]
+    if cast("QuotaExceededError", exc).opens_with_purchase:
+        tries.append(_PURCHASE_HINT)
+    return ErrorReport(title="plan limit reached", fields=[("Detail", str(exc))], tries=tries)
 
 
 SUPPORT_URL = "https://dagnam.ai/support"
@@ -212,6 +215,8 @@ def permission_report(exc: BaseException) -> ErrorReport:
     title, tries = _PERMISSION_REPORTS.get(denied.reason, _PLAN_GATE_REPORT)
     if denied.reason == "insufficient_scope":
         tries = [*tries, ("", scope_hint(denied.required_scopes))]
+    if denied.opens_with_purchase:
+        tries = [*tries, _PURCHASE_HINT]
     return ErrorReport(title=title, fields=_detail(exc), tries=tries)
 
 

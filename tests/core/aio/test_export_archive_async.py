@@ -69,6 +69,14 @@ async def test_parts_are_sent_as_given(
     assert json.loads(route.calls[-1].request.content) == {"parts": parts}
 
 
+async def test_one_part_as_text_is_that_part(
+    client: AsyncDagnamClient, mock: RespxMockRouter
+) -> None:
+    route = mock.post(ARCHIVE).mock(return_value=httpx.Response(202, json={"id": "a1"}))
+    await client.request_run_archive("j1", "logs")
+    assert json.loads(route.calls[-1].request.content) == {"parts": ["logs"]}
+
+
 async def test_no_parts_sends_no_body(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
     route = mock.post(ARCHIVE).mock(return_value=httpx.Response(202, json={"id": "a1"}))
     await client.request_run_archive("j1", None)

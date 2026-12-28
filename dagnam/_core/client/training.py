@@ -47,6 +47,13 @@ def raise_for_run_archive(resp: ResponseLike, job_id: str) -> None:
     raise_for_generic(resp)
 
 
+def archive_body(parts: Sequence[str] | None) -> JsonValue:
+    """The body that asks for a run's ZIP: none without ``parts``; a bare string is one part."""
+    if parts is None:
+        return None
+    return {"parts": [parts] if isinstance(parts, str) else list(parts)}
+
+
 class TrainingClientMixin(ComputeClientMixin):
     """Training resource methods for DagnamClient."""
 
@@ -258,7 +265,7 @@ class TrainingClientMixin(ComputeClientMixin):
                 "POST",
                 f"/v2/training/jobs/{quote_path_segment(job_id)}/archive",
                 job_id=job_id,
-                json_body=None if parts is None else {"parts": list(parts)},
+                json_body=archive_body(parts),
             )
         )
 

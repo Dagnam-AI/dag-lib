@@ -59,6 +59,12 @@ def test_parts_are_sent_as_given(
     assert rmock.last_request.json() == {"parts": parts}
 
 
+def test_one_part_as_text_is_that_part(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(ARCHIVE, status_code=202, json={"id": "a1"})
+    client.request_run_archive("j1", "logs")
+    assert rmock.last_request.json() == {"parts": ["logs"]}
+
+
 def test_no_parts_sends_no_body(client: DagnamClient, rmock: RequestsMocker) -> None:
     rmock.post(ARCHIVE, status_code=202, json={"id": "a1"})
     client.request_run_archive("j1", None)

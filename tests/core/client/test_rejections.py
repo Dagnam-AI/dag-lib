@@ -303,7 +303,7 @@ _HINT = "Made-up hint: buy once."
 @pytest.mark.parametrize(("status", "code"), [(402, "limit_exceeded"), (403, "feature_gated")])
 def test_a_gated_refusal_carries_the_purchase_flag(status: int, code: str) -> None:
     refused = _problem_exc(
-        status, code, detail="Closed.", remediation_hints=[_HINT], opens_with_purchase=True
+        status, code, message="Closed.", remediation_hints=[_HINT], opens_with_purchase=True
     )
     assert isinstance(refused, (QuotaExceededError, PermissionDeniedError))
     assert refused.opens_with_purchase is True
@@ -315,7 +315,17 @@ def test_a_gated_refusal_carries_the_purchase_flag(status: int, code: str) -> No
 def test_an_older_server_without_the_field_reads_false(
     status: int, code: str, sent: dict[str, str]
 ) -> None:
-    refused = _problem_exc(status, code, detail="Closed.", **sent)
+    refused = _problem_exc(status, code, message="Closed.", **sent)
     assert isinstance(refused, (QuotaExceededError, PermissionDeniedError))
     assert refused.opens_with_purchase is False
     assert str(refused).endswith("Closed.")
+
+
+@pytest.mark.parametrize("sent", [{}, {"opens_with_purchase": False}])
+def test_a_plan_gate_a_purchase_does_not_lift_keeps_its_message(sent: dict[str, bool]) -> None:
+    refused = _problem_exc(
+        403, "feature_gated", message="Closed.", remediation_hints=[_HINT], **sent
+    )
+    assert isinstance(refused, PermissionDeniedError)
+    assert refused.opens_with_purchase is False
+    assert refused.message == "Closed."

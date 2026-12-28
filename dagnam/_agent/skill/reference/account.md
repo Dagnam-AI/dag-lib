@@ -28,8 +28,8 @@ Identity, plan, usage, quota, and local config.
 
 ## What one credit purchase opens
 
-An account that has not bought Usage credits has the Free features, plus 2 API keys. One credit
-purchase opens more for good:
+An account on the Free plan that has not bought Usage credits has the Free features, plus 2 API
+keys. One credit purchase opens more for good:
 
 - `deployments.create` (1 deployment), `hub.private_models` (1 private Hub model),
   `hub.publish_trained_model` and `projects.private` (5 private projects);
