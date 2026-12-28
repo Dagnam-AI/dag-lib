@@ -26,6 +26,22 @@ Identity, plan, usage, quota, and local config.
 - `dagnam.account.api_key_usage(key_id) -> dict` — per-key usage.
 - `dagnam.configure(api_key=..., api_url=...)`, `dagnam.get_api_key()`, `dagnam.get_api_url()`, `dagnam.get_config_value(key)`.
 
+## What one credit purchase opens
+
+An account that has not bought Usage credits has the Free features, plus 2 API keys. One credit
+purchase opens more for good:
+
+- `deployments.create` (1 deployment), `hub.private_models` (1 private Hub model),
+  `hub.publish_trained_model` and `projects.private` (5 private projects);
+- `studio.advanced_nodes`, `exports.advanced` and `agent_cloud_spend`;
+- `compute.pytorch.ddp`, `compute.pytorch.fsdp`, `compute.pytorch.accelerate`,
+  `compute.tensorflow.mirrored` and `compute.flax.pmap`.
+
+Granted and promotional credits are not a purchase. A fully refunded purchase closes these again,
+unless another purchase stands. When a purchase would lift a refusal, `.opens_with_purchase` is true
+on the `QuotaExceededError` or `PermissionDeniedError` and the message says so. Tell the user; whether
+to buy is their decision.
+
 ## Sign-in
 
 Run `dagnam login` to open a browser. With `--no-browser`, open the printed URL yourself.

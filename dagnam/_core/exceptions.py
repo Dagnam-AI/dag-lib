@@ -249,6 +249,9 @@ class PermissionDeniedError(APIError):
     existing ``except APIError`` handlers still catch it.
     """
 
+    opens_with_purchase: bool = False
+    """True when one purchase of Usage credits would lift this refusal for this workspace."""
+
     def __init__(
         self,
         message: str,
@@ -423,6 +426,9 @@ class QuotaExceededError(DagnamError):
     ``limit`` is the figure that was reached and ``required_plan`` the plan the platform says
     would allow more; both are ``None`` when the answer named none. The text is the platform's.
     """
+
+    opens_with_purchase: bool = False
+    """True when one purchase of Usage credits would lift this refusal for this workspace."""
 
     def __init__(
         self, message: str, *, limit: int | None = None, required_plan: str | None = None

@@ -103,6 +103,8 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
 - `create_revision` takes `replaces` (`--replaces`), and `attach_pool` takes `rate_id`
   (`--rate-id`). The sync and async clients have the matching methods for these and for the dataset,
   rollback, checkpoint export and run archive calls.
+- `opens_with_purchase` on `QuotaExceededError` and `PermissionDeniedError`: true when one purchase
+  of Usage credits would lift the refusal. The message then carries the platform's hint.
 
 ### Changed
 
