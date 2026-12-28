@@ -6,11 +6,14 @@ import base64
 from io import BytesIO
 from pathlib import Path
 import struct
+from typing import override
 
 from PIL import Image
 import pytest
+from tests.audit._fifo import make_fifo
 
 import dagnam
+from dagnam.resources import chat_parts
 from dagnam.resources.chat_parts import PICTURE_BYTES_MAX, picture_part
 
 
@@ -27,17 +30,56 @@ def _animated(format_name: str) -> bytes:
     return buffer.getvalue()
 
 
-def _png_header(width: int, height: int) -> bytes:
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_DATA = struct.pack(">I", 0) + b"IDAT"
+
+
+def _ihdr(width: int, height: int) -> bytes:
     header = struct.pack(">II", width, height) + b"\x08\x02\x00\x00\x00"
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + struct.pack(">I", 13)
-        + b"IHDR"
-        + header
-        + bytes(4)
-        + struct.pack(">I", 0)
-        + b"IDAT"
-    )
+    return struct.pack(">I", 13) + b"IHDR" + header + bytes(4)
+
+
+def _png_header(width: int, height: int) -> bytes:
+    return _PNG_SIGNATURE + _ihdr(width, height) + _PNG_DATA
+
+
+def _jpeg_frame(width: int, height: int) -> bytes:
+    return b"\xff\xc0\x00\x11\x08" + struct.pack(">HH", height, width) + bytes(10)
+
+
+def _chunk(kind: bytes, body: bytes) -> bytes:
+    return kind + struct.pack("<I", len(body)) + body + bytes(len(body) % 2)
+
+
+def _webp(*chunks: bytes) -> bytes:
+    body = b"WEBP" + b"".join(chunks)
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+def _vp8(width: int, height: int) -> bytes:
+    return _chunk(b"VP8 ", bytes(3) + b"\x9d\x01\x2a" + struct.pack("<HH", width, height))
+
+
+def _vp8l(width: int, height: int) -> bytes:
+    bits = (width - 1) | (height - 1) << 14
+    return _chunk(b"VP8L", b"\x2f" + bits.to_bytes(4, "little"))
+
+
+def _vp8x(width: int, height: int) -> bytes:
+    canvas = (width - 1).to_bytes(3, "little") + (height - 1).to_bytes(3, "little")
+    return _chunk(b"VP8X", bytes(4) + canvas)
+
+
+def _behind_a_marker(marker: int) -> bytes:
+    """A large frame after a marker with no length, and a 1x1 one where a length would lead."""
+    head = b"\xff\xd8\xff" + bytes([marker]) + _jpeg_frame(6000, 5000)
+    skipped_to = 4 + 0xFFC0  # the frame's own marker, read as a length
+    return head + bytes(skipped_to - len(head)) + _jpeg_frame(1, 1)
+
+
+def _flag_cleared(data: bytes) -> bytes:
+    assert data[12:16] == b"VP8X"
+    return data[:20] + bytes([data[20] & ~0x02]) + data[21:]
 
 
 def _file(tmp_path: Path, data: bytes, name: str = "picture.bin") -> Path:
@@ -99,6 +141,22 @@ def test_a_picture_at_the_pixel_cap_passes(tmp_path: Path) -> None:
     assert picture_part(_file(tmp_path, _png_header(4000, 4000)))["type"] == "image_url"
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\xff\xd8" + _jpeg_frame(5000, 5000),
+        b"\xff\xd8\xff\xc4\x00\x04\x00\x00" + _jpeg_frame(5000, 5000),
+        _webp(_vp8(5000, 5000)),
+        _webp(_vp8l(5000, 5000)),
+        _webp(_vp8x(5000, 5000), _vp8l(5000, 5000)),
+    ],
+    ids=["jpeg", "jpeg-table-before-frame", "vp8", "vp8l", "vp8x"],
+)
+def test_every_format_is_held_to_the_pixel_cap(tmp_path: Path, data: bytes) -> None:
+    with pytest.raises(ValueError, match="this one is 5000 x 5000"):
+        picture_part(_file(tmp_path, data))
+
+
 def test_a_file_over_the_byte_cap_is_refused(tmp_path: Path) -> None:
     head = _png_header(8, 8)
     at_cap = head + bytes(PICTURE_BYTES_MAX - len(head))
@@ -117,6 +175,13 @@ def test_a_file_over_the_byte_cap_is_refused(tmp_path: Path) -> None:
         _png_header(0, 8),
         _picture("PNG")[:20],
         _picture("PNG")[:33],
+        _PNG_SIGNATURE + _ihdr(8, 8) + _ihdr(5000, 5000) + _PNG_DATA,
+        _webp(_vp8x(8, 8)),
+        _webp(_vp8x(8, 8), _vp8l(5000, 5000)),
+        _webp(_vp8(8, 8), _vp8(5000, 5000)),
+        _webp(_chunk(b"VP8X", bytes(4)), _vp8(8, 8)),
+        _flag_cleared(_animated("WEBP")),
+        *(_behind_a_marker(marker) for marker in (0x00, 0x01, *range(0xD0, 0xD9))),
         b"\x89PNG\r\n\x1a\n" + bytes(4) + b"IDAT" + bytes(20),
         _picture("JPEG")[:12],
         b"\xff\xd8\xff\xc0\x00\x11\x08\x00",
@@ -134,6 +199,13 @@ def test_a_file_over_the_byte_cap_is_refused(tmp_path: Path) -> None:
         "no-width",
         "png-cut-in-header",
         "png-without-data",
+        "png-second-header",
+        "extended-webp-without-image",
+        "extended-webp-canvas-differs",
+        "webp-two-images",
+        "extended-webp-short-canvas",
+        "animated-webp-flag-cleared",
+        *(f"jpeg-marker-{marker:02x}" for marker in (0x00, 0x01, *range(0xD0, 0xD9))),
         "png-without-header",
         "jpeg-without-frame",
         "jpeg-cut-in-frame",
@@ -152,3 +224,37 @@ def test_what_is_not_a_still_picture_is_refused(tmp_path: Path, data: bytes) -> 
 def test_a_missing_file_raises_as_open_does(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         picture_part(tmp_path / "absent.png")
+
+
+def test_a_drive_letter_before_two_slashes_is_a_path(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        picture_part("C://pics/a.png")
+
+
+def test_a_directory_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="regular file"):
+        picture_part(tmp_path)
+
+
+def test_a_pipe_is_refused_without_opening_it(tmp_path: Path) -> None:
+    pipe = make_fifo(tmp_path / "picture.png")
+    with pytest.raises(ValueError, match="regular file"):
+        picture_part(pipe)
+
+
+def test_no_more_than_the_byte_cap_plus_one_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[int | None] = []
+
+    class Spy(BytesIO):
+        @override
+        def read(self, size: int | None = -1) -> bytes:
+            asked.append(size)
+            return super().read(size)
+
+    path = _file(tmp_path, _png_header(8, 8))
+    data = path.read_bytes()
+    monkeypatch.setattr(chat_parts, "open", lambda *_: Spy(data), raising=False)
+    picture_part(path)
+    assert asked == [PICTURE_BYTES_MAX + 1]
