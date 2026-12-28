@@ -82,3 +82,15 @@ def test_runs_passes_the_cursor_through() -> None:
     client = MagicMock()
     assert datasets.runs("d", cursor="c", client=client) == client.list_dataset_runs.return_value
     client.list_dataset_runs.assert_called_once_with("d", cursor="c")
+
+
+def test_the_lifecycle_calls_delegate() -> None:
+    client = MagicMock(spec=DagnamClient)
+    datasets.list_deleted(limit=2, client=client)
+    client.list_deleted_datasets.assert_called_once_with(limit=2, cursor=None)
+    datasets.restore("d", client=client)
+    client.restore_dataset.assert_called_once_with("d")
+    datasets.delete_version("d", "v", client=client)
+    client.delete_dataset_version.assert_called_once_with("d", "v")
+    datasets.cancel_operation("d", "a", client=client)
+    client.cancel_dataset_operation.assert_called_once_with("d", "a")

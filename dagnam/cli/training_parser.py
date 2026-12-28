@@ -7,10 +7,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dagnam.cli.common import add_collection_output_args
+from dagnam.cli.common import add_collection_output_args, add_run_start_args
 from dagnam.cli.training import (
     cmd_stream,
     cmd_training_allowed_strategies,
+    cmd_training_archive,
+    cmd_training_archive_download,
+    cmd_training_archive_status,
     cmd_training_attach,
     cmd_training_cancel,
     cmd_training_create,
@@ -187,6 +190,9 @@ def register_training(subparsers: SubParsersAction) -> None:
     training_restore.add_argument("checkpoint_id", help="ID of the checkpoint to restore from.")
     training_restore.set_defaults(func=cmd_training_restore)
 
+    for starting in (training_restart, training_resume, training_restore):
+        add_run_start_args(starting)
+
     for continuing in (training_resume, training_restore):
         continuing.add_argument(
             "--optimizer-state",
@@ -196,6 +202,49 @@ def register_training(subparsers: SubParsersAction) -> None:
                 "Default: required."
             ),
         )
+
+    training_archive = training_sub.add_parser(
+        "archive",
+        help="Ask for a ZIP of a run's files.",
+        description=(
+            "Ask for a ZIP of a finished run's files: by default its checkpoints and the model of "
+            "a fine-tuning run. A record of its settings and results is always in it. It is made "
+            "later and kept for 7 days from when you ask, but deleting the run deletes its ZIP "
+            "too, so download it first. A run that is still going is refused. You can have one "
+            "ZIP being made at a time, and ask for 3 a day."
+        ),
+    )
+    training_archive.add_argument("job_id", help="ID of the training job.")
+    training_archive.add_argument(
+        "--parts",
+        nargs="+",
+        metavar="PART",
+        help="What goes into the ZIP: any of checkpoints, model, code, design, metrics, logs "
+        "(default: checkpoints model).",
+    )
+    training_archive.set_defaults(func=cmd_training_archive)
+
+    archive_status = training_sub.add_parser(
+        "archive-status",
+        help="Show where a run's ZIP is.",
+        description="Show the latest ZIP asked for of a run: its status, size and expiry.",
+    )
+    archive_status.add_argument("job_id", help="ID of the training job.")
+    archive_status.set_defaults(func=cmd_training_archive_status)
+
+    archive_download = training_sub.add_parser(
+        "archive-download",
+        help="Download a run's finished ZIP.",
+        description="Download the finished ZIP of a run.",
+    )
+    archive_download.add_argument("job_id", help="ID of the training job.")
+    archive_download.add_argument(
+        "--output-dir",
+        default=".",
+        help="Directory to save into (default: current directory). A file of the same name there"
+        " is replaced.",
+    )
+    archive_download.set_defaults(func=cmd_training_archive_download)
 
     training_strategies = training_sub.add_parser(
         "allowed-strategies",

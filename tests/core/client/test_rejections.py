@@ -10,6 +10,7 @@ import json
 from typing import ClassVar
 
 import pytest
+from tests.core.client.problem_stubs import exc as _problem_exc
 from tests.core.client.rejection_stubs import (
     Resp as _Resp,
     account_body as _account_body,
@@ -22,6 +23,7 @@ from dagnam._core.exceptions import (
     AccountSuspendedError,
     APIError,
     EmailNotVerifiedError,
+    PermissionDeniedError,
     QuotaExceededError,
 )
 
@@ -291,3 +293,39 @@ def test_check_email_verification_no_op_on_non_403():
 
 
 # credits, plan gates, scope and account state (the auth status convention) ------
+
+
+# refusals that one credit purchase would lift ----------------------------------
+
+_HINT = "Made-up hint: buy once."
+
+
+@pytest.mark.parametrize(("status", "code"), [(402, "limit_exceeded"), (403, "feature_gated")])
+def test_a_gated_refusal_carries_the_purchase_flag(status: int, code: str) -> None:
+    refused = _problem_exc(
+        status, code, message="Closed.", remediation_hints=[_HINT], opens_with_purchase=True
+    )
+    assert isinstance(refused, (QuotaExceededError, PermissionDeniedError))
+    assert refused.opens_with_purchase is True
+    assert str(refused).endswith(f"Closed. ({_HINT})")
+
+
+@pytest.mark.parametrize(("status", "code"), [(402, "limit_exceeded"), (403, "feature_gated")])
+@pytest.mark.parametrize("sent", [{}, {"opens_with_purchase": "yes"}])
+def test_an_older_server_without_the_field_reads_false(
+    status: int, code: str, sent: dict[str, str]
+) -> None:
+    refused = _problem_exc(status, code, message="Closed.", **sent)
+    assert isinstance(refused, (QuotaExceededError, PermissionDeniedError))
+    assert refused.opens_with_purchase is False
+    assert str(refused).endswith("Closed.")
+
+
+@pytest.mark.parametrize("sent", [{}, {"opens_with_purchase": False}])
+def test_a_plan_gate_a_purchase_does_not_lift_keeps_its_message(sent: dict[str, bool]) -> None:
+    refused = _problem_exc(
+        403, "feature_gated", message="Closed.", remediation_hints=[_HINT], **sent
+    )
+    assert isinstance(refused, PermissionDeniedError)
+    assert refused.opens_with_purchase is False
+    assert refused.message == "Closed."

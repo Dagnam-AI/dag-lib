@@ -259,22 +259,49 @@ class AsyncDeploymentsMixin(BaseAsyncDagnamClient):
         except APIError as exc:
             raise unanswered_create(exc, key, "revision") from exc
 
+    async def rollback_deployment(
+        self, deployment_id: str, *, idempotency_key: str | None = None
+    ) -> JsonObject:
+        """Serve the version that served before (see the sync twin)."""
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            return await self._deployment_object(
+                "POST",
+                deployment_path(deployment_id, "/rollback"),
+                deployment_id=deployment_id,
+                idempotent=True,
+                idempotency_key=key,
+            )
+        except APIError as exc:
+            raise unanswered_create(exc, key, "new revision") from exc
+
     async def get_deployment_health_full(self, deployment_id: str) -> JsonObject:
         return await self._deployment_object(
             "GET", deployment_path(deployment_id, "/health"), deployment_id=deployment_id
         )
 
-    async def attach_deployment_pool(self, deployment_id: str) -> JsonObject:
+    async def attach_deployment_pool(
+        self, deployment_id: str, *, rate_id: str | None = None
+    ) -> JsonObject:
         return await self._deployment_object(
-            "PUT", deployment_path(deployment_id, "/pool"), deployment_id=deployment_id
+            "PUT",
+            deployment_path(deployment_id, "/pool"),
+            deployment_id=deployment_id,
+            json_body=None if rate_id is None else {"rate_id": rate_id},
         )
 
     async def detach_deployment_pool(self, deployment_id: str) -> None:
-        await self._request(
-            "DELETE",
-            deployment_path(deployment_id, "/pool"),
-            raise_for=lambda r: raise_for_deployment(r, deployment_id),
-        )
+        """Sent once, as the sync twin."""
+        try:
+            await self._request(
+                "DELETE",
+                deployment_path(deployment_id, "/pool"),
+                raise_for=lambda r: raise_for_deployment(r, deployment_id),
+                retry=False,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_switch(exc, deployment_id)
+            raise
 
     async def set_deployment_shared(
         self,

@@ -29,7 +29,10 @@ GUARDED_CLI = {
     "audit cancel": "",
     "audit delete": "",
     "audit run": "",
+    "checkpoint export": "",
+    "dataset cancel-operation": "",
     "dataset delete": "",
+    "dataset delete-version": "",
     "deployments create-revision": "",
     "deployments delete": "",
     "deployments deploy-version": "",
@@ -37,6 +40,7 @@ GUARDED_CLI = {
     "deployments pool delete": "",
     "deployments pool detach": "",
     "deployments resume": "",
+    "deployments rollback": "",
     "deployments rotate-key": "",
     "deployments shared": "",
     "deployments warm": "--on",
@@ -69,8 +73,8 @@ FREE_CLI = """
     agent install; audit key; audit scan; audit status; cache clear; cache list;
     checkpoint download; checkpoint list; codegen download; codegen generate; codegen preview;
     codegen validate; config get; config list; config set; config unset; convert-to-safetensors;
-    dataset download; dataset import-url; dataset info; dataset list; dataset preview;
-    dataset reports; dataset roles; dataset runs; dataset scan-pii; dataset split-by-ratio;
+    dataset deleted; dataset download; dataset import-url; dataset info; dataset list; dataset preview;
+    dataset reports; dataset restore; dataset roles; dataset runs; dataset scan-pii; dataset split-by-ratio;
     dataset split-explicit; dataset update; dataset upload; dataset versions; deployments get;
     deployments harness-config; deployments list; deployments logs; deployments metrics;
     deployments options; deployments pause; deployments pool list; deployments revisions; deployments update;
@@ -85,7 +89,7 @@ FREE_CLI = """
     projects thumbnail;
     projects unlink-dataset; projects update; projects versions compare; projects versions get;
     projects versions latest; projects versions list; projects versions restore; register;
-    inference run; stream; training allowed-strategies; training attach; training dag; training download-code;
+    inference run; stream; training allowed-strategies; training archive; training archive-download; training archive-status; training attach; training dag; training download-code;
     training estimate; training get; training list; training logs; training metrics;
     training metrics-summary; training options; training pause; training save-model; usage; version; whoami;
     workspace list
@@ -110,14 +114,18 @@ GUARDED_SDK = """
     client.restore_from_checkpoint client.resume_deployment client.resume_training_job
     client.rotate_deployment_key client.set_deployment_warm client.stream_predict
     client.set_deployment_shared client.unset_deployment_shared
+    client.cancel_dataset_operation client.delete_dataset_version client.export_checkpoint
+    client.rollback_deployment
 
     dagnam.cancel_training_job dagnam.create_training_job dagnam.delete_dataset
     dagnam.delete_training_jobs dagnam.inference_batch dagnam.inference_stream
     dagnam.restart dagnam.restore_checkpoint dagnam.resume dagnam.set_warm
+    dagnam.export_checkpoint
 
     audit.delete_audit audit.replay_holdout audit.run_audit
 
-    datasets.delete_dataset
+    datasets.cancel_operation datasets.delete_dataset datasets.delete_version
+    deployments.rollback deployment_revisions.rollback training_exports.export_checkpoint
     deployments.create_revision deployments.delete deployments.deploy_model_version
     deployments.predict_stream deployments.resume deployments.rotate_key deployments.set_warm
     deployments.attach_pool deployments.delete_pool deployments.detach_pool
@@ -132,6 +140,7 @@ GUARDED_SDK = """
     projects.bulk_delete projects.delete projects.delete_version projects.revoke_share
     training.cancel_training_job training.create_training_job training.delete_training_jobs
     training.restart training.restore_checkpoint training.resume
+    training_continue.restart training_continue.restore_checkpoint training_continue.resume
 
     evaluations.evaluate
     hub_files.await_clean_files hub_files.delete_file hub_files.link_design
@@ -157,6 +166,7 @@ FREE_SDK = """
     client.preview_dataset client.push_checkpoint client.recorded_license_terms client.register
     client.register_local_run client.restore_project client.restore_project_version
     client.resume_audit client.run_headers client.save_architecture client.save_model client.scan_pii
+    client.request_run_archive client.restore_dataset
     client.schema client.serving_compute_options client.split_by_ratio client.star_hub_model
     client.start_dataset_operation client.stream_training_events client.training_compute_options
     client.unlink_dataset client.unstar_hub_model client.update_dataset
@@ -168,6 +178,7 @@ FREE_SDK = """
     client.validate_code
 
     dagnam.allowed_strategies dagnam.compute_file_checksum dagnam.configure
+    dagnam.continue_quote dagnam.request_run_archive
     dagnam.encode_text
     dagnam.inference dagnam.deployment_health dagnam.enable_debug_logging dagnam.estimate_resources
     dagnam.evict_lru dagnam.inference_schema dagnam.init dagnam.is_cached dagnam.iter_items
@@ -192,6 +203,7 @@ FREE_SDK = """
     codegen.download codegen.generate codegen.preview codegen.validate codegen.write_package
     convert.convert_checkpoint convert.convert_to_safetensors
     datasets.create_explicit_splits datasets.get datasets.list datasets.preview_dataset
+    datasets.restore deployment_revisions.revisions training_exports.continue_quote training_exports.request_run_archive
     datasets.runs datasets.scan_pii
     datasets.split_by_ratio datasets.update_dataset datasets.update_dataset_roles
     datasets.upload datasets.upload_from_url

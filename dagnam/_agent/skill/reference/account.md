@@ -20,11 +20,27 @@ Identity, plan, usage, quota, and local config.
 ## SDK (`import dagnam`)
 - `dagnam.account.register(email, password, age_16_or_older=True)` creates an account. `age_16_or_older` has no default: pass `True` only when the person has confirmed it.
 - `dagnam.account.entitlements() -> dict` — plan (`plan.display_name` / `plan.code`) and `limits` (a list of `{key, current, limit}`). Use this to surface cost/quota impact in the guardrail.
-- `dagnam.account.credits()` returns available, balance, held, included and purchased credits. Use `credit_history(cursor=None, limit=None)` for the ledger and `usage(from_=None, to=None, meter=None, cursor=None, limit=None)` for metered use; both return `{items, next_cursor}`.
+- `dagnam.account.credits()` returns available, balance, held, included and purchased credits, plus `promo` (`{balance, expires_at}` or `None`: promotional credits, for training and evaluation runs on a CPU only, in none of the other numbers except `held`, so do not rule out a CPU run on `available` alone) and `promo_denial` (`already_granted`, `budget_spent` or `None`: why none were added). Use `credit_history(cursor=None, limit=None)` for the ledger and `usage(from_=None, to=None, meter=None, cursor=None, limit=None)` for metered use; both return `{items, next_cursor}`.
 - `dagnam.account.workspaces()` and `dagnam.account.plans()` return pages.
 - `dagnam.account.storage_quota() -> dict` — storage usage vs. limit.
 - `dagnam.account.api_key_usage(key_id) -> dict` — per-key usage.
 - `dagnam.configure(api_key=..., api_url=...)`, `dagnam.get_api_key()`, `dagnam.get_api_url()`, `dagnam.get_config_value(key)`.
+
+## What one credit purchase opens
+
+An account on the Free plan that has not bought Usage credits has the Free features, plus 2 API
+keys. One credit purchase opens more for good:
+
+- `deployments.create` (1 deployment), `hub.private_models` (1 private Hub model),
+  `hub.publish_trained_model` and `projects.private` (5 private projects);
+- `studio.advanced_nodes`, `exports.advanced` and `agent_cloud_spend`;
+- `compute.pytorch.ddp`, `compute.pytorch.fsdp`, `compute.pytorch.accelerate`,
+  `compute.tensorflow.mirrored` and `compute.flax.pmap`.
+
+Granted and promotional credits are not a purchase. A fully refunded purchase closes these again,
+unless another purchase stands. When a purchase would lift a refusal, `.opens_with_purchase` is true
+on the `QuotaExceededError` or `PermissionDeniedError` and the message says so. Tell the user; whether
+to buy is their decision.
 
 ## Sign-in
 
@@ -68,7 +84,8 @@ the result of `get_api_key()`, which can also be a session access token.
   administratively suspended, calls raise `dagnam.AccountSuspendedError`. It is
   not self-clearing; contact support. If the account is scheduled for deletion,
   calls raise `dagnam.AccountPendingDeletionError`; the owner can cancel the
-  deletion in the web app, after which calls work again. Both are `APIError`
+  deletion in the web app, after which calls work again (not one that Dagnam staff
+  scheduled). Both are `APIError`
   subclasses with `.status_code == 403`, as is `EmailNotVerifiedError`, so an
   existing `except dagnam.APIError` handler still catches them. A request from
   a blocked IP address raises `dagnam.AuthError` (no dedicated type, since an
@@ -83,4 +100,5 @@ the result of `get_api_key()`, which can also be a session access token.
   invalid or expired.
 - **Credits.** A job the credit balance cannot cover raises
   `dagnam.InsufficientCreditsError` (a `QuotaExceededError`) with
-  `.required_credits` and `.available_credits` set.
+  `.required_credits` and `.available_credits` set. `.promo_credits_cpu_only` is true when the
+  account holds promotional credits, which pay for training and evaluation runs on a CPU only and so not for this job.

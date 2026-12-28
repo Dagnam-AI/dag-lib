@@ -24,6 +24,21 @@ def test_quota_error_suggests_usage() -> None:
     assert "dagnam usage" in out
 
 
+@pytest.mark.parametrize("opens", [True, False])
+@pytest.mark.parametrize(
+    "refused",
+    [QuotaExceededError("Closed."), PermissionDeniedError("Closed.", reason="feature_gated")],
+    ids=["limit", "gate"],
+)
+def test_a_refusal_a_purchase_lifts_offers_the_purchase(
+    refused: QuotaExceededError | PermissionDeniedError, opens: bool
+) -> None:
+    refused.opens_with_purchase = opens
+    out = errors_mod.render_error(refused)
+    assert ("Or buy Usage credits once in the web app to open it." in out) is opens
+    assert "pgrade" in out
+
+
 def test_deployment_state_error() -> None:
     out = errors_mod.render_error(DeploymentStateError("cannot stop a stopped deployment"))
     assert "current state" in out
@@ -190,6 +205,13 @@ def test_try_commands_are_sanitised_too() -> None:
     assert "\x1b" not in out
     assert "\x07" not in out
     assert "run[2K it" in out
+
+
+def test_a_run_promotional_credits_cannot_pay_for_says_so() -> None:
+    exc = InsufficientCreditsError("You are out of credits.", promo_credits_cpu_only=True)
+    out = errors_mod.render_error(exc)
+    assert "Promotional credits pay for training and evaluation runs on a CPU only." in out
+    assert "Promotional" not in errors_mod.render_error(_credits())
 
 
 def test_roles_saved_since_shows_the_current_roles() -> None:

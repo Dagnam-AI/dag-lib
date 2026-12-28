@@ -9,6 +9,7 @@ wrapper's delegation to the resolved client - plus the shared
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -35,27 +36,31 @@ from dagnam.resources.training import (
 def test_restart_delegates() -> None:
     c = MagicMock(spec=DagnamClient, restart_training_job=MagicMock(return_value={"id": "j2"}))
     assert restart("j1", client=c) == {"id": "j2"}
-    c.restart_training_job.assert_called_once_with("j1")
+    c.restart_training_job.assert_called_once_with("j1", idempotency_key=None)
 
 
 def test_resume_delegates() -> None:
     c = MagicMock(spec=DagnamClient, resume_training_job=MagicMock(return_value={"id": "j1"}))
     assert resume("j1", client=c) == {"id": "j1"}
-    c.resume_training_job.assert_called_once_with("j1")
+    c.resume_training_job.assert_called_once_with("j1", idempotency_key=None)
 
 
 def test_restore_checkpoint_delegates() -> None:
     c = MagicMock(spec=DagnamClient, restore_from_checkpoint=MagicMock(return_value={"id": "j2"}))
     assert restore_checkpoint("j1", "c1", client=c) == {"id": "j2"}
-    c.restore_from_checkpoint.assert_called_once_with("j1", "c1")
+    c.restore_from_checkpoint.assert_called_once_with("j1", "c1", idempotency_key=None)
 
 
 def test_resume_and_restore_send_the_optimizer_state() -> None:
     c = MagicMock(spec=DagnamClient)
     resume("j1", optimizer_state="weights_only", client=c)
-    c.resume_training_job.assert_called_once_with("j1", optimizer_state="weights_only")
+    c.resume_training_job.assert_called_once_with(
+        "j1", idempotency_key=None, optimizer_state="weights_only"
+    )
     restore_checkpoint("j1", "c1", optimizer_state="required", client=c)
-    c.restore_from_checkpoint.assert_called_once_with("j1", "c1", optimizer_state="required")
+    c.restore_from_checkpoint.assert_called_once_with(
+        "j1", "c1", idempotency_key=None, optimizer_state="required"
+    )
 
 
 def test_allowed_strategies_delegates() -> None:
@@ -189,3 +194,17 @@ def test_final_evaluation_off_reaches_the_config_of_create_estimate_and_price() 
         c.training_compute_options,
     ):
         assert method.call_args.args[0]["config"]["final_evaluation"] is False
+
+
+@pytest.mark.parametrize("call", [restart, resume])
+def test_a_continued_run_sends_a_credit_limit_only_when_told(
+    call: Callable[..., object],
+) -> None:
+    c = MagicMock(spec=DagnamClient)
+    method = c.restart_training_job if call is restart else c.resume_training_job
+    call("j1", max_credits=9, client=c)
+    method.assert_called_with("j1", idempotency_key=None, max_credits=9)
+    call("j1", clear_max_credits=True, client=c)
+    method.assert_called_with("j1", idempotency_key=None, max_credits=None)
+    with pytest.raises(ValueError, match="not both"):
+        call("j1", max_credits=9, clear_max_credits=True, client=c)

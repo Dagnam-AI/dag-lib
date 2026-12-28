@@ -249,6 +249,9 @@ class PermissionDeniedError(APIError):
     existing ``except APIError`` handlers still catch it.
     """
 
+    opens_with_purchase: bool = False
+    """True when one purchase of Usage credits would lift this refusal for this workspace."""
+
     def __init__(
         self,
         message: str,
@@ -424,6 +427,9 @@ class QuotaExceededError(DagnamError):
     would allow more; both are ``None`` when the answer named none. The text is the platform's.
     """
 
+    opens_with_purchase: bool = False
+    """True when one purchase of Usage credits would lift this refusal for this workspace."""
+
     def __init__(
         self, message: str, *, limit: int | None = None, required_plan: str | None = None
     ) -> None:
@@ -440,7 +446,8 @@ class InsufficientCreditsError(QuotaExceededError):
     (``None`` when the platform did not say, as for an inference call); ``available_credits`` is the balance, ``None`` when the platform did not disclose it (the
     caller is not the account's owner). ``next_steps`` are the platform's tokens for what to do
     about it (for example ``request_credits``, ``top_up_credits``, ``add_payment_method``,
-    ``reduce_job_size``).
+    ``reduce_job_size``). ``promo_credits_cpu_only`` is true when the account holds promotional
+    credits, which pay for training and evaluation runs on a CPU only and so not for this work.
 
     A subclass of :class:`QuotaExceededError` so existing ``except QuotaExceededError`` handlers
     still catch it.
@@ -453,11 +460,13 @@ class InsufficientCreditsError(QuotaExceededError):
         required_credits: int | None = None,
         available_credits: int | None = None,
         next_steps: tuple[str, ...] = (),
+        promo_credits_cpu_only: bool = False,
     ) -> None:
         self.message = message
         self.required_credits = required_credits
         self.available_credits = available_credits
         self.next_steps = next_steps
+        self.promo_credits_cpu_only = promo_credits_cpu_only
         super().__init__(message)
 
 

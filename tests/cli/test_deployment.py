@@ -11,7 +11,7 @@ from unittest import mock
 
 import pytest
 
-from dagnam._core.exceptions import LROTimeoutError
+from dagnam._core.exceptions import APIError, LROTimeoutError
 
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, StrCapture
@@ -366,7 +366,6 @@ def test_deployments_revisions(run_cli: CliRunner, capsys: StrCapture) -> None:
     [
         "create",
         "scale",
-        "rollback",
         "retry",
         "estimate-cost",
         "collect-metrics",
@@ -463,3 +462,12 @@ def test_options_say_when_nothing_fits(run_cli: CliRunner, capsys: StrCapture) -
     with mock.patch("dagnam.deployments.compute_options", return_value=answer):
         assert run_cli(["deployments", "options", "mv-1"]) == 0
     assert "Nothing fits: the model is too large" in capsys.readouterr().out
+
+
+def test_a_deploy_refusing_its_key_says_it_exists(run_cli: CliRunner, capsys: StrCapture) -> None:
+    refused = APIError(409, "Key used with another request.", code="idempotency_mismatch")
+    fake = SimpleNamespace(deploy_model_version=mock.Mock(side_effect=refused))
+    argv = ["deployments", "deploy-version", "v1", "--name", "n", "--project-id", "p"]
+    with mock.patch("dagnam.deployments", fake):
+        assert run_cli([*argv, "--gpu", "gpu-a"]) == 1
+    assert "dagnam deployments list" in capsys.readouterr().err

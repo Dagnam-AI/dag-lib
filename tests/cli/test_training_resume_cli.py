@@ -29,7 +29,9 @@ def test_training_resume_prints_the_job_and_suggests_streaming(
     resume = mock.Mock(return_value={"id": "j1", "status": "pending"})
     with mock.patch("dagnam.resume", resume):
         assert run_cli(["training", "resume", "j1"]) == 0
-    resume.assert_called_once_with("j1", optimizer_state=None)
+    resume.assert_called_once_with(
+        "j1", optimizer_state=None, max_credits=None, clear_max_credits=False, idempotency_key=None
+    )
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {"id": "j1", "status": "pending"}
     assert "Next: dagnam stream j1" in captured.err
@@ -44,7 +46,13 @@ def test_the_optimizer_state_flag_reaches_the_sdk(
 ) -> None:
     with mock.patch(function, mock.Mock(return_value={})) as sdk:
         assert run_cli(["training", *command, "--optimizer-state", "weights_only"]) == 0
-    sdk.assert_called_once_with(*command[1:], optimizer_state="weights_only")
+    sdk.assert_called_once_with(
+        *command[1:],
+        optimizer_state="weights_only",
+        max_credits=None,
+        clear_max_credits=False,
+        idempotency_key=None,
+    )
 
 
 def test_an_unknown_optimizer_state_is_refused_before_any_request(run_cli: CliRunner) -> None:

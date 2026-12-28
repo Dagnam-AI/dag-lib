@@ -5,8 +5,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from dagnam._core.aio.base import BaseAsyncDagnamClient
-from dagnam._core.client.common import raise_for_dataset, response_json_object
+from dagnam._core.client.common import (
+    raise_for_dataset,
+    raise_for_generic,
+    response_json_object,
+)
 from dagnam._core.client.dataset_upload import fields
+from dagnam._core.client.deployment_notes import note_if_may_stand
+from dagnam._core.exceptions import DagnamError
 from dagnam._core.pagination import page_params
 from dagnam._core.wire import v2
 from dagnam._types import JsonObject, JsonValue, QueryParams
@@ -97,3 +103,51 @@ class AsyncDatasetOperationsMixin(BaseAsyncDagnamClient):
             dataset_id,
             params=page_params(None, cursor),
         )
+
+    async def delete_dataset_version(self, dataset_id: str, version_id: str) -> None:
+        """Sent once, as the sync twin."""
+        try:
+            await self._request(
+                "DELETE",
+                v2("/datasets/{d}/versions/{v}", d=dataset_id, v=version_id),
+                raise_for=lambda r: raise_for_dataset(r, dataset_id),
+                retry=False,
+            )
+        except DagnamError as exc:
+            note_if_may_stand(
+                exc,
+                "The version may have been deleted. Before trying again, list the versions"
+                f" (dagnam dataset versions {dataset_id}).",
+            )
+            raise
+
+    async def list_deleted_datasets(
+        self, *, limit: int | None = None, cursor: str | None = None
+    ) -> JsonObject:
+        response = await self._request(
+            "GET",
+            v2("/datasets/deleted"),
+            params=page_params(limit, cursor),
+            raise_for=raise_for_generic,
+        )
+        return response_json_object(response)
+
+    async def restore_dataset(self, dataset_id: str) -> JsonObject:
+        return await self._dataset("POST", v2("/datasets/{d}/restore", d=dataset_id), dataset_id)
+
+    async def cancel_dataset_operation(self, dataset_id: str, operation_id: str) -> JsonObject:
+        """Sent once, as the sync twin."""
+        try:
+            response = await self._request(
+                "POST",
+                v2("/datasets/{d}/operations/{o}/cancel", d=dataset_id, o=operation_id),
+                raise_for=lambda r: raise_for_dataset(r, dataset_id),
+            )
+        except DagnamError as exc:
+            note_if_may_stand(
+                exc,
+                "The cancel may have been made. Cancelling an operation that is already over"
+                " is refused with operation_not_cancellable.",
+            )
+            raise
+        return response_json_object(response)

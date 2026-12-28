@@ -163,13 +163,33 @@ def _suggestion(source: JsonObject) -> JsonObject | None:
     return suggestion if isinstance(suggestion, dict) else None
 
 
-def _quota(source: JsonObject, text: str) -> QuotaExceededError:
+def _hinted(source: JsonObject, text: str) -> str:
     hints = source.get("remediation_hints")
     if isinstance(hints, list) and hints:
-        text = f"{text} ({'; '.join(str(hint) for hint in hints)})"
-    return QuotaExceededError(
-        text, limit=_whole(source, "limit"), required_plan=_text(source, "required_plan")
+        return f"{text} ({'; '.join(str(hint) for hint in hints)})"
+    return text
+
+
+def _quota(source: JsonObject, text: str) -> QuotaExceededError:
+    refusal = QuotaExceededError(
+        _hinted(source, text),
+        limit=_whole(source, "limit"),
+        required_plan=_text(source, "required_plan"),
     )
+    refusal.opens_with_purchase = source.get("opens_with_purchase") is True
+    return refusal
+
+
+def _denied(status: int, code: str, source: JsonObject, text: str) -> PermissionDeniedError:
+    opens = source.get("opens_with_purchase") is True
+    refusal = PermissionDeniedError(
+        _hinted(source, text) if opens else text,
+        reason=code,
+        required_scopes=required_scopes(source),
+        status_code=status,
+    )
+    refusal.opens_with_purchase = opens
+    return refusal
 
 
 def _credits(source: JsonObject, text: str) -> Exception:
@@ -180,6 +200,7 @@ def _credits(source: JsonObject, text: str) -> Exception:
         required_credits=required,
         available_credits=_whole(source, "balance"),
         next_steps=tuple(s for s in steps if isinstance(s, str)) if isinstance(steps, list) else (),
+        promo_credits_cpu_only=source.get("promo_credits_cpu_only") is True,
     )
 
 
@@ -225,9 +246,7 @@ def _by_code(
     if code == "account_locked":
         return AccountLockedError(text)
     if code in _PERMISSION_CODES:
-        return PermissionDeniedError(
-            text, reason=code, required_scopes=required_scopes(source), status_code=status
-        )
+        return _denied(status, code, source, text)
     if code == "idempotency_in_progress":
         return APIError(409, IN_PROGRESS_TEXT, code=code, request_id=rid)
     if code == "idempotency_mismatch":
@@ -256,6 +275,10 @@ def _by_code(
         return APIError(status, text, code=code, request_id=rid)
     if code == "teardown_in_progress":
         return TeardownInProgressError(409, text, code=code, request_id=rid)
+    if code == "version_in_use":
+        why = _text(source, "reason")
+        text = f"{text} (reason: {why})" if why else text
+        return APIError(409, text, code=code, request_id=rid)
     if code in _UPLOAD_CODES:
         return UploadError(text)
     if code == "architecture_invalid":

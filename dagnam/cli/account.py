@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 import dagnam
 from dagnam._core import config as _cfg, credential_store as store, signin
 from dagnam._core.exceptions import AuthError
-from dagnam.cli.common import error, mask_key, resolve_version
+from dagnam.cli.common import error, format_local, mask_key, resolve_version
 from dagnam.cli.presentation import Column, emit_result, render_table
 from dagnam.cli.project_versions import add_page_args, read_pages
 from dagnam.cli.workspace import register_workspace
@@ -267,6 +267,25 @@ def _remaining_percent(current: object, limit: object) -> str:
     return f"{round(ratio * 100)}%"
 
 
+_PROMO_DENIED = {
+    "already_granted": "No promotional credits were added: this inbox has already had them.",
+    "budget_spent": "No promotional credits were added: no more are being given.",
+}
+
+
+def _promo_line(credits: dict[str, object]) -> str | None:
+    """The promotional credits and their expiry, or why none came; None when neither is said."""
+    promo = credits.get("promo")
+    if isinstance(promo, dict):
+        balance = promo.get("balance", "-")
+        noun = "credit" if balance == 1 else "credits"
+        return (
+            f"{balance} promotional {noun}, for training and evaluation runs on a CPU only. "
+            f"Expires {format_local(promo.get('expires_at'))}."
+        )
+    return _PROMO_DENIED.get(str(credits.get("promo_denial")))
+
+
 def _render_usage(snapshot: object) -> str:
     snapshot = snapshot if isinstance(snapshot, dict) else {}
     plan = snapshot.get("plan")
@@ -275,10 +294,18 @@ def _render_usage(snapshot: object) -> str:
     lines = [f"Plan: {plan_name}"]
     credits = snapshot.get("credits")
     if isinstance(credits, dict):
+        # A promo lot leaves out what runs hold, and is null when they hold all of it.
+        note = (
+            " (including any promotional credits)"
+            if "promo" in credits and credits.get("held")
+            else ""
+        )
         lines.extend(
-            f"{key.capitalize()}: {credits.get(key, '-')}"
+            f"{key.capitalize()}: {credits.get(key, '-')}{note if key == 'held' else ''}"
             for key in ("included", "purchased", "held", "balance", "available")
         )
+        if promo_line := _promo_line(credits):
+            lines.append(promo_line)
     if snapshot.get("read_only_grace"):
         lines.append("Status: READ-ONLY GRACE (usage limit reached)")
     if snapshot.get("pending_plan"):

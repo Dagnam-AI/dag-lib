@@ -16,6 +16,7 @@
 /v2/auth/me
 /v2/auth/register
 /v2/datasets
+/v2/datasets/deleted
 /v2/datasets/from-url
 /v2/datasets/uploads
 /v2/datasets/uploads/{id}
@@ -25,11 +26,14 @@
 /v2/datasets/{dataset_id}/download
 /v2/datasets/{dataset_id}/meta
 /v2/datasets/{dataset_id}/operations/{operation_id}
+/v2/datasets/{dataset_id}/operations/{operation_id}/cancel
 /v2/datasets/{dataset_id}/preview
 /v2/datasets/{dataset_id}/projects
+/v2/datasets/{dataset_id}/restore
 /v2/datasets/{dataset_id}/roles
 /v2/datasets/{dataset_id}/runs
 /v2/datasets/{dataset_id}/versions
+/v2/datasets/{dataset_id}/versions/{version_id}
 /v2/datasets/{dataset_id}/versions/{version_id}/operations
 /v2/datasets/{dataset_id}/versions/{version_id}/reports
 /v2/datasets/{dataset_id}/versions/{version_id}/splits/ratio
@@ -48,6 +52,7 @@
 /v2/deployments/{deployment_id}/shared
 /v2/deployments/{deployment_id}/resume
 /v2/deployments/{deployment_id}/revisions
+/v2/deployments/{deployment_id}/rollback
 /v2/deployments/{deployment_id}/rotate-key
 /v2/entitlements/credits
 /v2/entitlements/credits/history
@@ -144,11 +149,14 @@
 /v2/training/jobs
 /v2/training/jobs/delete
 /v2/training/jobs/{job_id}
+/v2/training/jobs/{job_id}/archive
+/v2/training/jobs/{job_id}/archive/download
 /v2/training/jobs/{job_id}/cancel
 /v2/training/jobs/{job_id}/checkpoints
 /v2/training/jobs/{job_id}/checkpoints/{checkpoint_id}/download
 /v2/training/jobs/{job_id}/checkpoints/{checkpoint_id}/restore
 /v2/training/jobs/{job_id}/code
+/v2/training/jobs/{job_id}/continue-quote
 /v2/training/jobs/{job_id}/events
 /v2/training/jobs/{job_id}/logs
 /v2/training/jobs/{job_id}/metrics

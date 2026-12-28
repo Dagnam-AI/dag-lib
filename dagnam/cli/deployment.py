@@ -14,6 +14,7 @@ from dagnam.cli.common import (
     add_collection_output_args,
     error,
     format_local,
+    noting_a_used_key,
     print_json,
     print_next_step,
 )
@@ -185,17 +186,21 @@ def _write_private(path: Path, text: str) -> None:
 def cmd_deployments_deploy_version(args: argparse.Namespace) -> None:
     import dagnam
 
-    deployment = dagnam.deployments.deploy_model_version(
-        args.version_id,
-        name=args.name,
-        project_id=args.project_id,
-        gpu=args.gpu,
-        context_window=args.context_window,
-        warm=args.warm,
-        kv_cache=args.kv_cache,
-        max_credits=args.max_credits,
-        idempotency_key=args.idempotency_key,
-    )
+    with noting_a_used_key(
+        "A deployment already exists for this idempotency key. Find it with"
+        " `dagnam deployments list` before you deploy again."
+    ):
+        deployment = dagnam.deployments.deploy_model_version(
+            args.version_id,
+            name=args.name,
+            project_id=args.project_id,
+            gpu=args.gpu,
+            context_window=args.context_window,
+            warm=args.warm,
+            kv_cache=args.kv_cache,
+            max_credits=args.max_credits,
+            idempotency_key=args.idempotency_key,
+        )
     # Printed first: the deployment exists and this is its only key, and the write can fail.
     emit_result(
         deployment,
@@ -369,8 +374,9 @@ def register_deployments(subparsers: SubParsersAction) -> None:
     )
     deploy_version.add_argument(
         "--idempotency-key",
-        help="Re-running with the same key answers the first deployment (and replaces its key);"
-        " once that is deleted, it makes a new, billable one.",
+        help="Within 24 hours, re-running with the same key and flags answers the first"
+        " deployment (and replaces its key); after that, or once it is deleted, it makes a new,"
+        " billable one.",
     )
     deploy_version.add_argument("--json", action="store_true", help="Print raw JSON.")
     deploy_version.add_argument("--output", help="Write the raw JSON to this path.")

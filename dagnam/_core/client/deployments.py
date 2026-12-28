@@ -1,9 +1,9 @@
 """Synchronous deployments client methods.
 
-A create carries an ``Idempotency-Key``, so a transport retry replays it, and ``pause``,
-``resume`` and the capacity change are never retried. Moving to a pool or to shared serving
-and back carries no key: a repeated ``PUT`` changes nothing and is retried, as is leaving a
-pool; ``DELETE .../shared`` is sent once.
+A create and a rollback carry an ``Idempotency-Key``, so a transport retry replays them, and
+``pause``, ``resume`` and the capacity change are never retried. Moving to a pool or to shared
+serving and back carries no key: a repeated ``PUT`` changes nothing and is retried; both
+``DELETE`` calls (leaving a pool, leaving shared serving) are sent once.
 """
 
 from __future__ import annotations
@@ -369,6 +369,26 @@ class DeploymentsClientMixin(BaseDagnamClient):
         except APIError as exc:
             raise unanswered_create(exc, key, "revision") from exc
 
+    def rollback_deployment(
+        self, deployment_id: str, *, idempotency_key: str | None = None
+    ) -> JsonObject:
+        """Serve the version that served before. ``POST /v2/deployments/{id}/rollback``.
+
+        The platform makes a new revision. The route requires an ``Idempotency-Key``; one is
+        minted when the caller gives none. With no usable answer the error names the key.
+        """
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            return self._deployment_object(
+                "POST",
+                deployment_path(deployment_id, "/rollback"),
+                deployment_id=deployment_id,
+                idempotent=True,
+                idempotency_key=key,
+            )
+        except APIError as exc:
+            raise unanswered_create(exc, key, "new revision") from exc
+
     def get_deployment_health_full(self, deployment_id: str) -> JsonObject:
         """The platform's health row. ``GET /v2/deployments/{id}/health``.
 
@@ -378,21 +398,39 @@ class DeploymentsClientMixin(BaseDagnamClient):
             "GET", deployment_path(deployment_id, "/health"), deployment_id=deployment_id
         )
 
-    def attach_deployment_pool(self, deployment_id: str) -> JsonObject:
-        """Serve from the workspace's pool of the base. ``PUT /v2/deployments/{id}/pool``."""
+    def attach_deployment_pool(
+        self, deployment_id: str, *, rate_id: str | None = None
+    ) -> JsonObject:
+        """Serve from the workspace's pool of the base. ``PUT /v2/deployments/{id}/pool``.
+
+        ``rate_id`` is the price you were shown; a different one in force is refused with
+        :class:`~dagnam.PriceChangedError`.
+        """
         return self._deployment_object(
-            "PUT", deployment_path(deployment_id, "/pool"), deployment_id=deployment_id
+            "PUT",
+            deployment_path(deployment_id, "/pool"),
+            deployment_id=deployment_id,
+            json_body=None if rate_id is None else {"rate_id": rate_id},
         )
 
     def detach_deployment_pool(self, deployment_id: str) -> None:
-        """``DELETE /v2/deployments/{id}/pool``: accepted; its own container starts."""
-        self._request(
-            "DELETE",
-            f"{self.api_url}{deployment_path(deployment_id, '/pool')}",
-            raise_for=lambda r: raise_for_deployment(r, deployment_id),
-            timeout=DEFAULT_TIMEOUT,
-            allow_redirects=ALLOW_REDIRECTS,
-        )
+        """``DELETE /v2/deployments/{id}/pool``: accepted; its own container starts.
+
+        Sent once: after a lost answer a second send would report "not in a pool" for a detach
+        that worked.
+        """
+        try:
+            self._request(
+                "DELETE",
+                f"{self.api_url}{deployment_path(deployment_id, '/pool')}",
+                raise_for=lambda r: raise_for_deployment(r, deployment_id),
+                timeout=DEFAULT_TIMEOUT,
+                allow_redirects=ALLOW_REDIRECTS,
+                retry=False,
+            )
+        except DagnamError as exc:
+            note_unconfirmed_switch(exc, deployment_id)
+            raise
 
     def set_deployment_shared(
         self,

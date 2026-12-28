@@ -377,8 +377,9 @@ result = dagnam.inference(deployment["id"], {"text": "hello"}, api_key=deploymen
 
 The deployment serves once its newest revision reports `is_active`; a failed
 revision carries a `failure_reason`. The platform manages serving capacity, so
-there is no scale, rollback or retry: to serve a different model, deploy that
-version. `pause`, `resume`, `delete` and `set_warm` return `LongRunningOperation`
+there is no scale or retry: to serve a different model, deploy that version.
+`rollback` goes back to the one that served before, as a new revision, which costs
+credits. `pause`, `resume`, `delete` and `set_warm` return `LongRunningOperation`
 objects. Read operations such as `list`, `get`, `health`, `metrics`, `revisions`
 and `logs` return data from the API; lists are one page (`items`, `next_cursor`).
 

@@ -90,6 +90,25 @@ def test_the_training_refusal_is_typed_and_prints_its_message_exactly_once() -> 
     assert exc.next_steps == ("request_credits", "reduce_job_size")
 
 
+@pytest.mark.parametrize(
+    ("extra", "cpu_only"),
+    [
+        ({}, False),
+        ({"promo_credits_cpu_only": True}, True),
+        ({"promo_credits_cpu_only": "true"}, False),
+    ],
+    ids=["absent", "set", "not a boolean"],
+)
+def test_the_refusal_says_when_promotional_credits_cannot_pay(
+    client: DagnamClient, rmock: RequestsMocker, extra: JsonObject, cpu_only: bool
+) -> None:
+    rmock.post(RESTART, status_code=402, json={**TRAINING_PROBLEM, **extra})
+    with pytest.raises(InsufficientCreditsError) as caught:
+        client.restart_training_job("j1")
+    assert caught.value.promo_credits_cpu_only is cpu_only
+    assert str(caught.value) == TRAINING_MESSAGE
+
+
 def test_the_inference_refusal_has_no_balance() -> None:
     with pytest.raises(InsufficientCreditsError) as caught:
         common.raise_for_generic(_Resp(INFERENCE_BODY))

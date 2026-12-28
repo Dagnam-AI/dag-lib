@@ -325,7 +325,12 @@ def cmd_training_metrics_summary(args: argparse.Namespace) -> None:
 def cmd_training_restart(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.restart(args.job_id)
+    result = dagnam.restart(
+        args.job_id,
+        max_credits=args.max_credits,
+        clear_max_credits=args.no_max_credits,
+        idempotency_key=args.idempotency_key,
+    )
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
 
@@ -333,7 +338,13 @@ def cmd_training_restart(args: argparse.Namespace) -> None:
 def cmd_training_resume(args: argparse.Namespace) -> None:
     import dagnam
 
-    result = dagnam.resume(args.job_id, optimizer_state=args.optimizer_state)
+    result = dagnam.resume(
+        args.job_id,
+        optimizer_state=args.optimizer_state,
+        max_credits=args.max_credits,
+        clear_max_credits=args.no_max_credits,
+        idempotency_key=args.idempotency_key,
+    )
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
 
@@ -342,10 +353,33 @@ def cmd_training_restore(args: argparse.Namespace) -> None:
     import dagnam
 
     result = dagnam.restore_checkpoint(
-        args.job_id, args.checkpoint_id, optimizer_state=args.optimizer_state
+        args.job_id,
+        args.checkpoint_id,
+        optimizer_state=args.optimizer_state,
+        max_credits=args.max_credits,
+        clear_max_credits=args.no_max_credits,
+        idempotency_key=args.idempotency_key,
     )
     print_json(result)
     print_next_step(f"dagnam stream {result.get('id') or '<job-id>'}")
+
+
+def cmd_training_archive(args: argparse.Namespace) -> None:
+    import dagnam
+
+    print_json(dagnam.request_run_archive(args.job_id, args.parts))
+
+
+def cmd_training_archive_status(args: argparse.Namespace) -> None:
+    import dagnam
+
+    print_json(dagnam.get_run_archive(args.job_id))
+
+
+def cmd_training_archive_download(args: argparse.Namespace) -> None:
+    import dagnam
+
+    print(dagnam.download_run_archive(args.job_id, args.output_dir))
 
 
 def _render_estimate(result: object) -> str:
@@ -387,15 +421,18 @@ def _render_strategies(result: object) -> str:
     # alongside the flat availability entries (free strategies omitted). Pop it
     # out so it never renders as a phantom strategy row, and use it to annotate
     # each locked strategy with the minimum tier that unlocks it.
-    raw_tiers = data.pop("required_tiers", {})
+    # A strategy that is off with no entry is one no upgrade opens: its code is
+    # generated and downloaded only. A platform that sends no map says neither.
+    raw_tiers = data.pop("required_tiers", None)
     required_tiers = raw_tiers if isinstance(raw_tiers, dict) else {}
     rows: list[dict[str, object]] = []
     for label, available in sorted(data.items()):
         tier = required_tiers.get(label)
+        download_only = not tier and isinstance(raw_tiers, dict)
         rows.append(
             {
                 "strategy": label,
-                "available": "Yes" if available else "No",
+                "available": "Yes" if available else "Download only" if download_only else "No",
                 # Tier only matters for a strategy the credential can't use.
                 "tier": str(tier).title() if (not available and tier) else "-",
             }
@@ -405,7 +442,7 @@ def _render_strategies(result: object) -> str:
     return render_table(
         (
             Column("Strategy", "strategy", 24),
-            Column("Available", "available", 9),
+            Column("Available", "available", 13),
             Column("Required Tier", "tier", 13),
         ),
         rows,

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Optional
 from uuid import UUID
 
 from dagnam._core.client import DagnamClient
@@ -23,6 +23,12 @@ from dagnam._core.sse import (
 from dagnam._types import JsonObject, QueryValue
 from dagnam.resources.codegen import write_job_dag, write_job_zip
 from dagnam.resources.training_config import build_training_config
+from dagnam.resources.training_continue import (
+    OptimizerState as OptimizerState,
+    restart,
+    restore_checkpoint,
+    resume,
+)
 
 TrainingEvent = SSEEvent
 
@@ -293,18 +299,6 @@ def training_metrics_summary(
     return resolved.get_training_metrics_summary(_stringify_id(job_id))
 
 
-def restart(
-    job_id: str | UUID,
-    *,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Restart a terminal training job and return the new job record."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.restart_training_job(_stringify_id(job_id))
-
-
 def pause_training_job(
     job_id: str | UUID,
     *,
@@ -313,53 +307,6 @@ def pause_training_job(
     api_url: str | None = None,
 ) -> JsonObject:
     return resolve_client(client, api_key, api_url).pause_training_job(str(job_id))
-
-
-OptimizerState = Literal["required", "weights_only"]
-
-
-def _optimizer_settings(state: OptimizerState | None) -> JsonObject:
-    return {} if state is None else {"optimizer_state": state}
-
-
-def resume(
-    job_id: str | UUID,
-    *,
-    optimizer_state: OptimizerState | None = None,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Start a new job from a paused job. Follow the returned id.
-
-    ``optimizer_state="weights_only"`` accepts a fresh optimizer; a TensorFlow run, whose
-    checkpoints hold no optimizer state, continues only with it. Not given, the platform
-    applies ``"required"``.
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    settings = _optimizer_settings(optimizer_state)
-    return resolved.resume_training_job(_stringify_id(job_id), **settings)
-
-
-def restore_checkpoint(
-    job_id: str | UUID,
-    checkpoint_id: str | UUID,
-    *,
-    optimizer_state: OptimizerState | None = None,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """Start a new job from one of a job's checkpoints and return the new job record.
-
-    An API key with write access to training works, under the same checks as
-    :func:`restart`. ``optimizer_state`` as in :func:`resume`.
-    """
-    resolved = resolve_client(client, api_key, api_url)
-    settings = _optimizer_settings(optimizer_state)
-    return resolved.restore_from_checkpoint(
-        _stringify_id(job_id), _stringify_id(checkpoint_id), **settings
-    )
 
 
 def save_model(
@@ -437,7 +384,9 @@ def allowed_strategies(
     """Return the distribution strategies available to the current credential.
 
     A flat ``dict[str, bool]`` mapping each strategy label (e.g. ``"cpu"``,
-    ``"single_gpu"``, ``"multi_gpu_ddp"``) to whether it is available.
+    ``"single_gpu"``, ``"multi_gpu_ddp"``) to whether it is available, plus
+    ``required_tiers`` ``{label: tier}``. A ``False`` label with no entry there
+    is one no upgrade opens: its code is generated and downloaded only.
     """
     resolved = resolve_client(client, api_key, api_url)
     return resolved.get_allowed_strategies()

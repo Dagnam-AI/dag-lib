@@ -11,7 +11,8 @@ All inherit from `DagnamError`:
 - `QuotaExceededError` — over a plan/storage limit (check `dagnam.account.entitlements()`).
   `InsufficientCreditsError` (a subclass) means the credits do not cover the work: `.message` is
   the platform's sentence, `.required_credits`, `.available_credits` (`None` when the platform
-  does not disclose the balance) and `.next_steps` say what to do.
+  does not disclose the balance) and `.next_steps` say what to do. `.promo_credits_cpu_only` is true
+  when promotional credits, which pay for training and evaluation runs on a CPU only, could not pay.
 - `DeploymentValidationError` / `DeploymentStateError`, `CodegenError` / `CodegenValidationError`,
   `HubError`, `UploadError`, `CheckpointError`, `ChecksumError`, `StreamError`.
 - `ComputeNotSelectableError` (`.suggestion`: show it, do not change the compute yourself) and

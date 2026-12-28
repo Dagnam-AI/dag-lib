@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest import mock
 
+import pytest
+
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, PytestMonkeyPatch, StrCapture
 
@@ -141,3 +143,87 @@ def test_checkpoint_list_handles_bool_and_missing_file_size(
     out = capsys.readouterr().out
     assert "ck-bool" in out
     assert "0.0 B" in out
+
+
+QUOTE = {
+    "class": "gpu-a",
+    "display_name": "GPU A",
+    "gpu_count": 1,
+    "credits_per_hour": 7,
+    "rate_id": "r1",
+}
+
+
+def test_export_prints_the_cost_before_it_starts(
+    run_cli: CliRunner, capsys: StrCapture, monkeypatch: PytestMonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    with (
+        mock.patch("dagnam.continue_quote", return_value=QUOTE),
+        mock.patch("dagnam.export_checkpoint", return_value={"id": "j2"}) as export,
+    ):
+        with mock.patch("builtins.input", return_value="no"), pytest.raises(SystemExit):
+            run_cli(["checkpoint", "export", "j1", "c1"])
+        refused = capsys.readouterr()
+        assert "gpu-a" in refused.err
+        assert "7 credits per hour" in refused.err
+        assert "at most 900 s" in refused.err
+        export.assert_not_called()
+        with mock.patch("builtins.input", return_value="yes"):
+            run_cli(["checkpoint", "export", "j1", "c1"])
+    export.assert_called_once_with(
+        "j1",
+        "c1",
+        rate_id="r1",
+        max_duration_seconds=None,
+        max_credits=None,
+        clear_max_credits=False,
+        idempotency_key=None,
+    )
+    assert "dagnam training save-model j2" in capsys.readouterr().err
+
+
+def test_export_without_a_terminal_needs_yes(
+    run_cli: CliRunner, monkeypatch: PytestMonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    with (
+        mock.patch("dagnam.continue_quote", return_value=QUOTE) as quote,
+        mock.patch("dagnam.export_checkpoint", return_value={"id": "j2"}) as export,
+    ):
+        with pytest.raises(SystemExit):
+            run_cli(["checkpoint", "export", "j1", "c1"])
+        quote.assert_not_called()
+        export.assert_not_called()
+        run_cli(["checkpoint", "export", "j1", "c1", "--yes", "--max-duration-seconds", "60"])
+    export.assert_called_once_with(
+        "j1",
+        "c1",
+        rate_id="r1",
+        max_duration_seconds=60,
+        max_credits=None,
+        clear_max_credits=False,
+        idempotency_key=None,
+    )
+
+
+def test_export_without_a_rate_starts_nothing(run_cli: CliRunner) -> None:
+    with (
+        mock.patch("dagnam.continue_quote", return_value={**QUOTE, "rate_id": None}),
+        mock.patch("dagnam.export_checkpoint") as export,
+        pytest.raises(SystemExit),
+    ):
+        run_cli(["checkpoint", "export", "j1", "c1", "--yes"])
+    export.assert_not_called()
+
+
+def test_export_refusing_its_key_says_a_run_exists(run_cli: CliRunner, capsys: StrCapture) -> None:
+    from dagnam._core.exceptions import APIError
+
+    refused = APIError(409, "Key used with another request.", code="idempotency_mismatch")
+    with (
+        mock.patch("dagnam.continue_quote", return_value=QUOTE),
+        mock.patch("dagnam.export_checkpoint", side_effect=refused),
+    ):
+        assert run_cli(["checkpoint", "export", "j1", "c1", "--yes"]) == 1
+    assert "dagnam training list" in capsys.readouterr().err

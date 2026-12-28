@@ -297,7 +297,7 @@ def cmd_dataset_update(args: argparse.Namespace) -> None:
 
 def cmd_dataset_delete(args: argparse.Namespace) -> None:
     confirm_or_abort(
-        f"This will permanently delete dataset {args.dataset_id}.",
+        f"This will delete dataset {args.dataset_id}. You can restore it for 7 days.",
         assume_yes=args.yes,
     )
     dagnam.delete_dataset(args.dataset_id)
@@ -308,7 +308,7 @@ def cmd_dataset_upload(args: argparse.Namespace) -> None:
     path = Path(args.path)
     if not path.is_file():
         error(f"No such file: {path}")
-    name = args.name or path.stem
+    name = args.name or path.stem[:50].rstrip()
     result = dagnam.datasets.upload(
         str(path),
         name,
@@ -430,7 +430,7 @@ def register_dataset(subparsers: SubParsersAction) -> None:
     dataset_delete = dataset_sub.add_parser(
         "delete",
         help="Delete a dataset.",
-        description="Delete a dataset permanently.",
+        description="Delete a dataset. It can be restored for 7 days.",
     )
     dataset_delete.add_argument("dataset_id", help="ID of the dataset to delete.")
     dataset_delete.add_argument(
@@ -441,7 +441,9 @@ def register_dataset(subparsers: SubParsersAction) -> None:
         "upload", help="Upload a local dataset file.", description="Upload a dataset file."
     )
     dataset_upload.add_argument("path", help="Path to the dataset file.")
-    dataset_upload.add_argument("--name", help="Dataset name (default: file stem).")
+    dataset_upload.add_argument(
+        "--name", help="Dataset name (default: file stem, cut to 50 characters)."
+    )
     dataset_upload.add_argument(
         "--type", required=True, help="Dataset type (e.g. tabular, image, audio)."
     )

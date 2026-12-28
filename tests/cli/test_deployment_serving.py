@@ -43,6 +43,7 @@ def test_create_revision_sends_what_was_asked(run_cli: CliRunner, capsys: StrCap
         context_window=4096,
         kv_cache="fp8",
         idle_window_seconds=600,
+        replaces=None,
         idempotency_key="k",
     )
     assert json.loads(capsys.readouterr().out) == {"id": "rev-1"}
@@ -64,7 +65,7 @@ def test_pool_commands(run_cli: CliRunner, capsys: StrCapture) -> None:
         assert "d1" in capsys.readouterr().out
         run_cli(["deployments", "pool", "delete", "pool-1"])
         assert "pool-1" in capsys.readouterr().out
-    fake.attach_pool.assert_called_once_with("d1")
+    fake.attach_pool.assert_called_once_with("d1", rate_id=None)
     fake.detach_pool.assert_called_once_with("d1")
     fake.delete_pool.assert_called_once_with("pool-1")
 
@@ -168,3 +169,27 @@ def test_a_switch_with_no_answer_tells_the_cli_user_it_may_have_been_made(
     with mock.patch("dagnam.deployments", fake):
         run_cli(["deployments", "shared", "d1", "--off"])
     assert "The switch may have been made." in capsys.readouterr().err
+
+
+def test_rollback_and_the_new_flags(run_cli: CliRunner, capsys: StrCapture) -> None:
+    fake = SimpleNamespace(
+        rollback=mock.Mock(return_value={"id": "rev-2"}),
+        create_revision=mock.Mock(return_value={"id": "rev-3"}),
+        attach_pool=mock.Mock(return_value={"id": "pool-1"}),
+    )
+    with mock.patch("dagnam.deployments", fake):
+        run_cli(["deployments", "rollback", "d1", "--idempotency-key", "k"])
+        assert json.loads(capsys.readouterr().out) == {"id": "rev-2"}
+        run_cli(["deployments", "create-revision", "d1", "mv", "--replaces", "rev-1"])
+        run_cli(["deployments", "pool", "attach", "d1", "--rate-id", "r1"])
+    fake.rollback.assert_called_once_with("d1", idempotency_key="k")
+    assert fake.create_revision.call_args.kwargs["replaces"] == "rev-1"
+    fake.attach_pool.assert_called_once_with("d1", rate_id="r1")
+
+
+def test_a_revision_refusing_its_key_says_it_exists(run_cli: CliRunner, capsys: StrCapture) -> None:
+    refused = APIError(409, "Key used with another request.", code="idempotency_mismatch")
+    fake = SimpleNamespace(create_revision=mock.Mock(side_effect=refused))
+    with mock.patch("dagnam.deployments", fake):
+        assert run_cli(["deployments", "create-revision", "d1", "v1", "--gpu", "gpu-a"]) == 1
+    assert "deployments revisions d1" in capsys.readouterr().err

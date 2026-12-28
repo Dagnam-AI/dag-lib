@@ -11,6 +11,8 @@ import json
 from typing import TYPE_CHECKING
 from unittest import mock
 
+import pytest
+
 if TYPE_CHECKING:
     from tests.typing_helpers import CliRunner, StrCapture
 
@@ -24,7 +26,9 @@ def test_training_restart_prints_and_suggests_stream(
     restart = mock.Mock(return_value={"id": "j2", "status": "pending"})
     with mock.patch("dagnam.restart", restart):
         run_cli(["training", "restart", "j1"])
-    restart.assert_called_once_with("j1")
+    restart.assert_called_once_with(
+        "j1", max_credits=None, clear_max_credits=False, idempotency_key=None
+    )
     captured = capsys.readouterr()
     assert '"id": "j2"' in captured.out
     assert "Next: dagnam stream j2" in captured.err
@@ -47,7 +51,14 @@ def test_training_restore_prints_and_suggests_stream(
     restore = mock.Mock(return_value={"id": "j2"})
     with mock.patch("dagnam.restore_checkpoint", restore):
         run_cli(["training", "restore", "j1", "c1"])
-    restore.assert_called_once_with("j1", "c1", optimizer_state=None)
+    restore.assert_called_once_with(
+        "j1",
+        "c1",
+        optimizer_state=None,
+        max_credits=None,
+        clear_max_credits=False,
+        idempotency_key=None,
+    )
     captured = capsys.readouterr()
     assert '"id": "j2"' in captured.out
     assert "Next: dagnam stream j2" in captured.err
@@ -209,6 +220,25 @@ def test_training_allowed_strategies_renders_required_tier_for_locked(
     assert cpu_line.strip().endswith("-")
 
 
+def test_training_allowed_strategies_names_a_download_only_strategy(
+    run_cli: CliRunner, capsys: StrCapture
+) -> None:
+    body = {
+        "cpu": True,
+        "download_me": False,
+        "locked": False,
+        "required_tiers": {"locked": "pro"},
+    }
+    with mock.patch("dagnam.allowed_strategies", mock.Mock(return_value=body)):
+        run_cli(["training", "allowed-strategies"])
+    lines = capsys.readouterr().out.splitlines()
+    download_line = next(line for line in lines if line.startswith("download_me"))
+    locked_line = next(line for line in lines if line.startswith("locked"))
+    assert "Download only" in download_line
+    assert "No" in locked_line.split()
+    assert "Download only" not in locked_line
+
+
 def test_training_allowed_strategies_empty(run_cli: CliRunner, capsys: StrCapture) -> None:
     with mock.patch("dagnam.allowed_strategies", mock.Mock(return_value={})):
         run_cli(["training", "allowed-strategies"])
@@ -222,3 +252,55 @@ def test_training_allowed_strategies_json_prints_raw(
     with mock.patch("dagnam.allowed_strategies", mock.Mock(return_value=body)):
         run_cli(["training", "allowed-strategies", "--json"])
     assert json.loads(capsys.readouterr().out) == body
+
+
+# ----------------------------------------------------------------- archive
+
+
+@pytest.mark.parametrize(
+    ("flags", "parts"), [([], None), (["--parts", "code", "logs"], ["code", "logs"])]
+)
+def test_training_archive_asks_and_prints(
+    run_cli: CliRunner, capsys: StrCapture, flags: list[str], parts: list[str] | None
+) -> None:
+    ask = mock.Mock(return_value={"id": "a1", "status": "pending"})
+    with mock.patch("dagnam.request_run_archive", ask):
+        run_cli(["training", "archive", "j1", *flags])
+    ask.assert_called_once_with("j1", parts)
+    assert '"id": "a1"' in capsys.readouterr().out
+
+
+def test_training_archive_status_prints(run_cli: CliRunner, capsys: StrCapture) -> None:
+    read = mock.Mock(return_value={"status": "completed"})
+    with mock.patch("dagnam.get_run_archive", read):
+        run_cli(["training", "archive-status", "j1"])
+    read.assert_called_once_with("j1")
+    assert '"status": "completed"' in capsys.readouterr().out
+
+
+def test_training_archive_download_prints_the_file(run_cli: CliRunner, capsys: StrCapture) -> None:
+    save = mock.Mock(return_value="out/run_j1.zip")
+    with mock.patch("dagnam.download_run_archive", save):
+        run_cli(["training", "archive-download", "j1", "--output-dir", "out"])
+    save.assert_called_once_with("j1", "out")
+    assert "out/run_j1.zip" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("flags", "cap", "clear"),
+    [(["--max-credits", "9"], 9, False), (["--no-max-credits"], None, True)],
+)
+def test_training_restart_changes_the_credit_limit(
+    run_cli: CliRunner, flags: list[str], cap: int | None, clear: bool
+) -> None:
+    with mock.patch("dagnam.restart", mock.Mock(return_value={})) as restart:
+        run_cli(["training", "restart", "j1", *flags])
+    restart.assert_called_once_with(
+        "j1", max_credits=cap, clear_max_credits=clear, idempotency_key=None
+    )
+
+
+def test_a_run_start_passes_the_given_idempotency_key(run_cli: CliRunner) -> None:
+    with mock.patch("dagnam.restore_checkpoint", mock.Mock(return_value={})) as restore:
+        run_cli(["training", "restore", "j1", "c1", "--idempotency-key", "mine"])
+    assert restore.call_args.kwargs["idempotency_key"] == "mine"

@@ -28,6 +28,7 @@ from dagnam.resources.deployment_pools import (
     share,
     unshare,
 )
+from dagnam.resources.deployment_revisions import revisions, rollback
 from dagnam.resources.inference import inference_stream
 
 
@@ -153,22 +154,6 @@ def logs(
     )
 
 
-def revisions(
-    deployment_id: str,
-    *,
-    limit: Optional[int] = None,
-    cursor: Optional[str] = None,
-    client: Optional[DagnamClient] = None,
-    api_key: Optional[str] = None,
-    api_url: Optional[str] = None,
-) -> JsonObject:
-    """One page of revisions, newest first; each names what it serves in ``capabilities``."""
-    resolved = resolve_client(client, api_key, api_url)
-    return resolved.get_deployment_revisions(
-        _stringify_id(deployment_id), limit=limit, cursor=cursor
-    )
-
-
 def compute_options(
     model_version_id: str,
     *,
@@ -236,7 +221,7 @@ def deploy_model_version(
     not fit is refused, never replaced. Left out, the platform takes the cheapest
     that holds the model. ``kv_cache="fp8"`` keeps the KV cache in 8-bit floating
     point (a language model only, where the platform offers it). Each call is a new deployment; pass the same
-    ``idempotency_key`` to make a re-run answer the first one (it also replaces
+    ``idempotency_key`` (it lasts 24 hours) to make a re-run answer the first one (it also replaces
     that deployment's key). Once that deployment is deleted, the same key and
     arguments make a new, billable one.
 
@@ -275,6 +260,7 @@ def create_revision(
     context_window: Optional[int] = None,
     idle_window_seconds: Optional[int] = None,
     kv_cache: Optional[str] = None,
+    replaces: Optional[str] = None,
     idempotency_key: Optional[str] = None,
     client: Optional[DagnamClient] = None,
     api_key: Optional[str] = None,
@@ -294,6 +280,9 @@ def create_revision(
     ``idle_window_seconds`` (60 to 900, a language model only) is how long an idle
     container is kept, and that time is billed; left out it is 300, whatever an
     earlier revision asked for. ``kv_cache="fp8"`` is as in :func:`deploy_model_version`.
+
+    ``replaces`` is the id of the newest revision you read; if another one has been made
+    since, the call is refused with a :class:`~dagnam.DeploymentStateError`.
     """
     resolved = resolve_client(client, api_key, api_url)
     payload: JsonObject = {"model_version_id": model_version_id, "capacity_mode": capacity_mode}
@@ -309,6 +298,8 @@ def create_revision(
         payload["idle_window_seconds"] = idle_window_seconds
     if kv_cache is not None:
         payload["kv_cache"] = kv_cache
+    if replaces is not None:
+        payload["replaces"] = replaces
     choice, rate_id = _compute(resolved, model_version_id, gpu, context_window, kv_cache)
     if choice is not None:
         payload["compute"] = choice
@@ -474,6 +465,7 @@ __all__ = [
     "predict_stream",
     "resume",
     "revisions",
+    "rollback",
     "rotate_key",
     "set_warm",
     "share",

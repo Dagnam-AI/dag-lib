@@ -323,9 +323,81 @@ def delete_dataset(
     api_key: Optional[str] = None,
     api_url: Optional[str] = None,
 ) -> None:
-    """Delete a dataset permanently."""
+    """Delete a dataset. It can be restored with :func:`restore` for 7 days."""
     resolved = resolve_client(client, api_key, api_url)
     resolved.delete_dataset(dataset_id)
+
+
+def list_deleted(
+    *,
+    limit: int | None = None,
+    cursor: str | None = None,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """One page of deleted datasets that can still be restored.
+
+    Each item has ``id``, ``name``, ``size_bytes``, ``deleted_at`` and ``restorable_until``.
+
+    >>> dagnam.datasets.list_deleted()["items"]
+    """
+    return resolve_client(client, api_key, api_url).list_deleted_datasets(
+        limit=limit, cursor=cursor
+    )
+
+
+def restore(
+    dataset_id: str,
+    *,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Undo a delete, within 7 days of it. Answers the dataset.
+
+    >>> dagnam.datasets.restore("ds-1")
+    """
+    return resolve_client(client, api_key, api_url).restore_dataset(dataset_id)
+
+
+def delete_version(
+    dataset_id: str,
+    version_id: str,
+    *,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> None:
+    """Delete one version of a dataset.
+
+    A version that is in use is refused with an :class:`~dagnam.APIError` whose ``code`` is
+    ``version_in_use`` and whose message names why: ``current``, ``pinned``, ``has_children``,
+    ``named_by_run``, ``under_operation`` or ``audit_candidate``.
+
+    >>> dagnam.datasets.delete_version("ds-1", "v-1")
+    """
+    resolve_client(client, api_key, api_url).delete_dataset_version(dataset_id, version_id)
+
+
+def cancel_operation(
+    dataset_id: str,
+    operation_id: str,
+    *,
+    client: DagnamClient | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+) -> JsonObject:
+    """Cancel an operation on a dataset version, such as a split or a PII scan.
+
+    Answers the operation. One that is already over is refused with an :class:`~dagnam.APIError`
+    whose ``code`` is ``operation_not_cancellable``.
+
+    >>> dagnam.datasets.cancel_operation("ds-1", "op-1")
+    """
+    return resolve_client(client, api_key, api_url).cancel_dataset_operation(
+        dataset_id, operation_id
+    )
 
 
 def update_dataset_roles(
@@ -353,13 +425,17 @@ def update_dataset_roles(
 
 
 __all__ = [
+    "cancel_operation",
     "create_explicit_splits",
     "delete_dataset",
+    "delete_version",
     "get",
     "list",
+    "list_deleted",
     "list_version_reports",
     "list_versions",
     "preview_dataset",
+    "restore",
     "runs",
     "scan_pii",
     "split_by_ratio",

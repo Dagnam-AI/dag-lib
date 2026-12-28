@@ -84,7 +84,7 @@ def upload_listing(
 
     ``planned`` says the ceiling is the plan's own estimate (no ``--max-credits``).
     """
-    from dagnam.audit.steps import workload_meta
+    from dagnam.audit.steps import project_title, workload_meta
 
     lines = ["About to upload (redacted, derived rows only; raw traces stay here):"]
     for workload_id, structure_class in selected:
@@ -99,7 +99,7 @@ def upload_listing(
     project = (
         f"existing project {state.project_id}"
         if state.project_id is not None
-        else f"a new private project 'workload-audit-{audit_dir.resolve().name}'"
+        else f"a new private project '{project_title(audit_dir)}'"
     )
     lines.append(f"  to: {project}")
     basis = (

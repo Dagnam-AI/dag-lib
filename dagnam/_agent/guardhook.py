@@ -37,9 +37,10 @@ _GAP = r"\s+"
 # CLI: each command group and its verbs that need a yes.
 _CLI_VERBS = {
     "training": "create|delete|cancel|resume|restart|restore",
-    "deployments?": rf"create|delete|deploy-version|resume|rotate-key|shared|pool{_GAP}(?:attach|detach|delete)",
+    "checkpoint": "export",
+    "deployments?": rf"create|delete|deploy-version|resume|rollback|rotate-key|shared|pool{_GAP}(?:attach|detach|delete)",
     "projects?": rf"delete|bulk-delete|versions{_GAP}delete|shares{_GAP}revoke",
-    "dataset": "delete",
+    "dataset": "delete|cancel-operation",
     "playground": "delete",
     "hub": rf"publish|version{_GAP}create|accept-license|delete|delete-file|link-design|review|report",
     "audit": "run|cancel|delete",
@@ -67,17 +68,19 @@ _MODIFIERS = (
 # SDK: a call through a resource module.
 _SDK_MODULE_CALLS = (
     r"(?:foundation|evaluations)\s*\.\s*(?:evaluate|submit)\b",  # called or only passed on
-    r"deployments?\s*\.\s*(?:create|delete)",
+    r"deployments?\s*\.\s*(?:create|delete|rollback)",
+    r"deployment_revisions\s*\.\s*rollback\b",
+    r"datasets\s*\.\s*(?:delete|cancel)",
     r"training\s*\.\s*(?:create|delete)",
     # ``resume`` and ``restart`` are plain words, so passed on they need the module in front
-    r"(?:dagnam|training|deployments?)\s*\.\s*(?:resume|restart)\b",
+    r"(?:dagnam|training|training_continue|deployments?)\s*\.\s*(?:resume|restart)\b",
     r"(?:projects?|project_versions)\s*\.\s*delete",
     r"playground\s*\.\s*delete",
     r"hub(?:_lineage|_files)?\s*\.\s*(?:create|publish|finalize|delete|add_review|link_design|report)",
     r"hub_publish\s*\.\s*(?:publish|finalize)",  # its ``create_payload`` only builds a dict
     # a function imported from one of these by its bare name says nothing where it is called
-    r"resources\s*\.\s*(?:foundation|evaluations|deployments|deployment_pools|training|projects"
-    r"|project_versions|playground|hub|hub_publish|hub_lineage|hub_files)\s+import\b"
+    r"resources\s*\.\s*(?:foundation|evaluations|deployments|deployment_pools|deployment_revisions|training|training_continue|projects"
+    r"|project_versions|playground|datasets|training_exports|hub|hub_publish|hub_lineage|hub_files)\s+import\b"
     # the classes that only name a model to score call nothing
     r"(?!\s+(?:(?:VersionRef|CatalogueRef|RunRef)[ \t]*,?[ \t]*)+(?:[;\n]|$))",
 )
@@ -87,6 +90,7 @@ _SDK_NAMES = (
     "create_training_job|create_deployment|deploy_model_version|create_foundation_run",
     "create_evaluation|restart_training_job|resume_training_job|restore_from_checkpoint",
     "resume_deployment|set_deployment_warm|set_warm|run_audit|replay_holdout",
+    "export_checkpoint|rollback_deployment|cancel_dataset_operation",
     r"rotate_key\b",  # by its bare name, so an aliased module counts too
     r"(?:resume|restart)\s*\(|restore_checkpoint\b",
     # ``from dagnam import restart as again``: looked ahead at, so it swallows no other name
