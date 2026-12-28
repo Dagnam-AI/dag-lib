@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
+import re
 from typing import Any
 
 from dagnam_contracts.trace import (
@@ -60,12 +61,20 @@ from dagnam.audit.record import Message, TraceRecord
 
 REQUIRED_FIELDS = ("v", "trace_id", "ts")
 _OMITTED = "media_omitted"
+# The stand-in inside a string, as the recorder's own ``has_media`` finds it: a data URL replaced
+# in longer text, or the object spelled out in JSON text (escaped up to three levels deep).
+_STAND_IN = re.compile(
+    r"<media_omitted:(?:image|audio|video|file):\d+>"
+    r'|\\{0,8}"type\\{0,8}": \\{0,8}"media_omitted\\{0,8}", \\{0,8}"kind'
+)
 _SHOWN_VERSION_BELOW = 1_000
 _VENDOR_RESULT = "_tool_result"
 
 
 def _omitted(value: object) -> bool:
     """Whether the recorder replaced a media part with its size anywhere in ``value``."""
+    if isinstance(value, str):
+        return _STAND_IN.search(value) is not None
     if isinstance(value, Mapping):
         return value.get("type") == _OMITTED or any(_omitted(item) for item in value.values())
     return isinstance(value, list) and any(_omitted(item) for item in value)

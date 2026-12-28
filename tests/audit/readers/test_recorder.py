@@ -100,6 +100,26 @@ def test_a_media_omitted_part_marks_the_call_and_reads_as_no_text(fixtures_dir: 
     assert not any(r.has_media for r in read(fixtures_dir / "recorder_openai_chat.jsonl")[:3])
 
 
+@pytest.mark.parametrize("name", ["recorder_openai_chat.jsonl", "recorder_anthropic.jsonl"])
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("see <media_omitted:image:123> above", True),
+        ('{"shot": {"type": "media_omitted", "kind": "image", "bytes": 9}}', True),
+        (json.dumps(json.dumps({"type": "media_omitted", "kind": "file", "bytes": 9})), True),
+        ("a media_omitted marker is <media_omitted:kind:bytes>", False),
+    ],
+)
+def test_a_stand_in_inside_a_string_marks_the_call(
+    fixtures_dir: Path, name: str, content: str, expected: bool
+) -> None:
+    row = lines(fixtures_dir / name)[0]
+    row["request"]["messages"][-1]["content"] = content
+    record = to_record(row)
+    assert record is not None
+    assert record.has_media is expected
+
+
 def test_non_200_is_skipped_not_malformed(fixtures_dir: Path) -> None:
     records, stats = read_records(fixtures_dir / "recorder_mixed_bad.jsonl", "dagnam", READER)
     assert len(list(records)) == 3

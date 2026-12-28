@@ -12,6 +12,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - `dagnam.picture_part(path)` builds an inline `image_url` chat content part from a local PNG,
   JPEG or WebP file: not animated, at most 16 megapixels and 5 MiB. It takes no address.
 
+### Fixed
+
+- The scan of a `dagnam-record` trace file also counts a call as having media when the recorder's
+  note that it left media out sits inside a longer text.
+
 ## [0.27.0] - unreleased
 
 The first final release that speaks API v2 only. There is no final 0.26.0: this release holds
