@@ -122,6 +122,7 @@ EXPECTED_ALL = sorted(
         "load_sources",
         "encode_text",
         "models",
+        "picture_part",
         "playground",
         "preview_dataset",
         "projects",
