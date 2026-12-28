@@ -179,7 +179,7 @@ FREE_SDK = """
 
     dagnam.allowed_strategies dagnam.compute_file_checksum dagnam.configure
     dagnam.continue_quote dagnam.request_run_archive
-    dagnam.encode_text
+    dagnam.encode_text dagnam.picture_part
     dagnam.inference dagnam.deployment_health dagnam.enable_debug_logging dagnam.estimate_resources
     dagnam.evict_lru dagnam.inference_schema dagnam.init dagnam.is_cached dagnam.iter_items
     dagnam.load_dataset dagnam.load_metadata dagnam.load_sources dagnam.preview_dataset
@@ -199,6 +199,7 @@ FREE_SDK = """
     account.api_key_usage account.credit_history account.credits account.entitlements
     account.identity account.plans account.register account.storage_quota account.usage
     account.workspaces
+    chat_parts.picture_part
     checkpoints.pick_best checkpoints.pick_latest
     codegen.download codegen.generate codegen.preview codegen.validate codegen.write_package
     convert.convert_checkpoint convert.convert_to_safetensors

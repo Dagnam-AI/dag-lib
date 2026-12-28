@@ -90,6 +90,7 @@ from dagnam.resources import (
     projects,
     studio,
 )
+from dagnam.resources.chat_parts import picture_part
 from dagnam.resources.checkpoints import download_checkpoint
 from dagnam.resources.datasets import (
     delete_dataset,
@@ -262,6 +263,7 @@ __all__ = [
     "load_metadata",
     "load_sources",
     "models",
+    "picture_part",
     "playground",
     "preview_dataset",
     "projects",
