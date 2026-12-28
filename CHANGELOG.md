@@ -105,6 +105,8 @@ everything in 0.26.0rc1 and 0.26.0rc2 below, and the changes made after 0.26.0rc
   rollback, checkpoint export and run archive calls.
 - `opens_with_purchase` on `QuotaExceededError` and `PermissionDeniedError`: true when one purchase
   of Usage credits would lift the refusal. The message then carries the platform's hint.
+- `parts` on `request_run_archive` and `--parts` on `dagnam training archive`: choose what the run
+  ZIP holds, from `checkpoints`, `model`, `code`, `design`, `metrics` and `logs`.
 
 ### Changed
 

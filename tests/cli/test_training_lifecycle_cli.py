@@ -257,11 +257,16 @@ def test_training_allowed_strategies_json_prints_raw(
 # ----------------------------------------------------------------- archive
 
 
-def test_training_archive_asks_and_prints(run_cli: CliRunner, capsys: StrCapture) -> None:
+@pytest.mark.parametrize(
+    ("flags", "parts"), [([], None), (["--parts", "code", "logs"], ["code", "logs"])]
+)
+def test_training_archive_asks_and_prints(
+    run_cli: CliRunner, capsys: StrCapture, flags: list[str], parts: list[str] | None
+) -> None:
     ask = mock.Mock(return_value={"id": "a1", "status": "pending"})
     with mock.patch("dagnam.request_run_archive", ask):
-        run_cli(["training", "archive", "j1"])
-    ask.assert_called_once_with("j1")
+        run_cli(["training", "archive", "j1", *flags])
+    ask.assert_called_once_with("j1", parts)
     assert '"id": "a1"' in capsys.readouterr().out
 
 

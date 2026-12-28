@@ -205,16 +205,23 @@ def register_training(subparsers: SubParsersAction) -> None:
 
     training_archive = training_sub.add_parser(
         "archive",
-        help="Ask for a ZIP of a run's checkpoints, model and record.",
+        help="Ask for a ZIP of a run's files.",
         description=(
-            "Ask for a ZIP of a finished run's checkpoints, the model of a fine-tuning run, and "
-            "a record of its settings and results. It does not hold logs or generated code. It "
-            "is made later and kept for 7 days from when you ask, but deleting the run deletes "
-            "its ZIP too, so download it first. A run that is still going is refused. You can "
-            "have one ZIP being made at a time, and ask for 3 a day."
+            "Ask for a ZIP of a finished run's files: by default its checkpoints and the model of "
+            "a fine-tuning run. A record of its settings and results is always in it. It is made "
+            "later and kept for 7 days from when you ask, but deleting the run deletes its ZIP "
+            "too, so download it first. A run that is still going is refused. You can have one "
+            "ZIP being made at a time, and ask for 3 a day."
         ),
     )
     training_archive.add_argument("job_id", help="ID of the training job.")
+    training_archive.add_argument(
+        "--parts",
+        nargs="+",
+        metavar="PART",
+        help="What goes into the ZIP: any of checkpoints, model, code, design, metrics, logs "
+        "(default: checkpoints model).",
+    )
     training_archive.set_defaults(func=cmd_training_archive)
 
     archive_status = training_sub.add_parser(

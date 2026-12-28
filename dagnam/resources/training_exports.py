@@ -1,7 +1,8 @@
-"""Getting a finished run's work out: a model from one checkpoint, or a ZIP of its checkpoints, model and record."""
+"""Getting a finished run's work out: a model from one checkpoint, or a ZIP of its files."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID
 
@@ -69,24 +70,28 @@ def export_checkpoint(
 
 def request_run_archive(
     job_id: str | UUID,
+    parts: Sequence[str] | None = None,
     *,
     client: DagnamClient | None = None,
     api_key: str | None = None,
     api_url: str | None = None,
 ) -> JsonObject:
-    """Ask for a ZIP of a finished run's checkpoints, model and record.
+    """Ask for a ZIP of a finished run's files.
 
-    It holds the run's checkpoints, the model of a fine-tuning run, and a record of its
-    settings and results. It does not hold logs or generated code. It is made later and kept
-    for 7 days from when you ask, but deleting the run deletes its ZIP too, so download it
-    first. Answers ``id``, ``status``, ``size_bytes``, ``created_at`` and ``expires_at``.
+    ``parts`` chooses what goes in: any of ``checkpoints``, ``model`` (of a fine-tuning run),
+    ``code``, ``design``, ``metrics`` and ``logs``. Left out, it holds the checkpoints and the
+    model. A record of the run's settings and results is always in it. Asking for the code of a
+    run that is not PyTorch needs ``exports.advanced``
+    (:class:`~dagnam.PermissionDeniedError` without it). The ZIP is made later and kept for 7
+    days from when you ask, but deleting the run deletes it too, so download it first. Answers
+    ``id``, ``status``, ``size_bytes``, ``created_at``, ``expires_at`` and ``parts``.
 
     A run that is still going is refused. You can have one ZIP being made at a time in a
     workspace, whichever run it is of, and ask for 3 a day (UTC).
 
-    >>> dagnam.request_run_archive("job-1")["status"]
+    >>> dagnam.request_run_archive("job-1", ["model", "code"])["status"]
     """
-    return resolve_client(client, api_key, api_url).request_run_archive(str(job_id))
+    return resolve_client(client, api_key, api_url).request_run_archive(str(job_id), parts)
 
 
 def get_run_archive(

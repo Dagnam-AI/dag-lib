@@ -60,6 +60,34 @@ ARCHIVE = f"{JOB}/archive"
 SIGNED = "https://storage.test/run.zip"
 
 
+@pytest.mark.parametrize("parts", [["logs", "code"], []])
+async def test_parts_are_sent_as_given(
+    client: AsyncDagnamClient, mock: RespxMockRouter, parts: list[str]
+) -> None:
+    route = mock.post(ARCHIVE).mock(return_value=httpx.Response(202, json={"id": "a1"}))
+    assert await client.request_run_archive("j1", parts) == {"id": "a1"}
+    assert json.loads(route.calls[-1].request.content) == {"parts": parts}
+
+
+async def test_no_parts_sends_no_body(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    route = mock.post(ARCHIVE).mock(return_value=httpx.Response(202, json={"id": "a1"}))
+    await client.request_run_archive("j1", None)
+    assert route.calls[-1].request.content == b""
+
+
+async def test_a_422_for_parts_names_them(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
+    mock.post(ARCHIVE).mock(
+        return_value=httpx.Response(
+            422,
+            json={"code": "validation_failed", "title": "Unprocessable Entity", "detail": "parts"},
+            headers={"Content-Type": "application/problem+json"},
+        )
+    )
+    with pytest.raises(APIError, match="parts") as refused:
+        await client.request_run_archive("j1", ["weights"])
+    assert (refused.value.status_code, refused.value.code) == (422, "validation_failed")
+
+
 async def test_the_archive_state_is_read(client: AsyncDagnamClient, mock: RespxMockRouter) -> None:
     mock.get(ARCHIVE).mock(return_value=httpx.Response(200, json={"status": "processing"}))
     assert await client.get_run_archive("j1") == {"status": "processing"}

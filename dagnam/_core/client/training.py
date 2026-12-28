@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from dagnam._core._resume import created_body
@@ -246,10 +246,11 @@ class TrainingClientMixin(ComputeClientMixin):
             )
         )
 
-    def request_run_archive(self, job_id: str) -> JsonObject:
-        """Ask for a ZIP of a run's checkpoints, model and record. ``POST /v2/training/jobs/{id}/archive``.
+    def request_run_archive(self, job_id: str, parts: Sequence[str] | None = None) -> JsonObject:
+        """Ask for a ZIP of a run's files. ``POST /v2/training/jobs/{id}/archive``.
 
-        Answers ``{id, status, size_bytes, created_at, expires_at}``; it is made later.
+        ``parts`` is sent as given; left out, no body is sent. Answers
+        ``{id, status, size_bytes, created_at, expires_at, parts}``; it is made later.
         Sent once.
         """
         return self._expect_object(
@@ -257,6 +258,7 @@ class TrainingClientMixin(ComputeClientMixin):
                 "POST",
                 f"/v2/training/jobs/{quote_path_segment(job_id)}/archive",
                 job_id=job_id,
+                json_body=None if parts is None else {"parts": list(parts)},
             )
         )
 

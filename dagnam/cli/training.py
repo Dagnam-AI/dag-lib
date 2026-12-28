@@ -367,7 +367,7 @@ def cmd_training_restore(args: argparse.Namespace) -> None:
 def cmd_training_archive(args: argparse.Namespace) -> None:
     import dagnam
 
-    print_json(dagnam.request_run_archive(args.job_id))
+    print_json(dagnam.request_run_archive(args.job_id, args.parts))
 
 
 def cmd_training_archive_status(args: argparse.Namespace) -> None:

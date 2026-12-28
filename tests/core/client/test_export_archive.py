@@ -50,6 +50,33 @@ def test_an_archive_is_asked_for_once(client: DagnamClient, rmock: RequestsMocke
 ARCHIVE = f"{JOB}/archive"
 
 
+@pytest.mark.parametrize("parts", [["logs", "code"], []])
+def test_parts_are_sent_as_given(
+    client: DagnamClient, rmock: RequestsMocker, parts: list[str]
+) -> None:
+    rmock.post(ARCHIVE, status_code=202, json={"id": "a1", "parts": parts})
+    assert client.request_run_archive("j1", parts) == {"id": "a1", "parts": parts}
+    assert rmock.last_request.json() == {"parts": parts}
+
+
+def test_no_parts_sends_no_body(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(ARCHIVE, status_code=202, json={"id": "a1"})
+    client.request_run_archive("j1", None)
+    assert rmock.last_request.body is None
+
+
+def test_a_422_for_parts_names_them(client: DagnamClient, rmock: RequestsMocker) -> None:
+    rmock.post(
+        ARCHIVE,
+        status_code=422,
+        json={"code": "validation_failed", "title": "Unprocessable Entity", "detail": "parts"},
+        headers={"Content-Type": "application/problem+json"},
+    )
+    with pytest.raises(APIError, match="parts") as refused:
+        client.request_run_archive("j1", ["weights"])
+    assert (refused.value.status_code, refused.value.code) == (422, "validation_failed")
+
+
 def test_the_archive_state_is_read(client: DagnamClient, rmock: RequestsMocker) -> None:
     rmock.get(ARCHIVE, json={"id": "a1", "status": "processing"})
     assert client.get_run_archive("j1") == {"id": "a1", "status": "processing"}

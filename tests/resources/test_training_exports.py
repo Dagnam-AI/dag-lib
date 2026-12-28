@@ -18,7 +18,9 @@ def test_each_call_delegates_with_text_ids() -> None:
         "j1", "c1", rate_id="r1", max_duration_seconds=None, idempotency_key=None
     )
     training_exports.request_run_archive("j1", client=client)
-    client.request_run_archive.assert_called_once_with("j1")
+    client.request_run_archive.assert_called_once_with("j1", None)
+    training_exports.request_run_archive("j1", ["code"], client=client)
+    client.request_run_archive.assert_called_with("j1", ["code"])
 
 
 def test_the_archive_is_read_and_saved_under_a_safe_name(tmp_path: Path) -> None:
