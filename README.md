@@ -1094,7 +1094,7 @@ there.
 | `0.25.x` and older | serves API v1 |
 
 Until the hosted platform serves API v2, the only published releases that speak it are the 0.26.0
-release candidates, which `pip install dagnam` does not pick up.
+and 0.27.0 release candidates, which `pip install dagnam` does not pick up.
 
 **The platform is upgraded first, then the SDK is released.** The workload audit
 redacts your rows with the `dagnam-contracts` version this SDK installs, and the
