@@ -11,7 +11,8 @@ every audit at the PII check. This asks the platform which contract it runs
 
 Anything short of a clear yes fails: a platform behind the floor, one too old
 to report the key, and one that cannot be reached all leave the release
-unproven. Deploy the platform first, then tag.
+unproven. Deploy the platform first, then tag. A release candidate is the one
+exception: it is published before its platform is deployed.
 
 Standard library only: the release workflow runs it on a bare runner, before
 anything is installed.
@@ -43,6 +44,12 @@ _NAMED = re.compile(rf"^{CONTRACT}(?![\w.-])")
 """The requirement is for this distribution, not for one whose name merely starts with it."""
 _FLOOR = re.compile(r">=\s*(\d+)\.(\d+)")
 _MINOR = re.compile(r"(\d+)\.(\d+)")
+_CANDIDATE = re.compile(r'^__version__\s*=\s*"[\d.]+rc\d+"', re.MULTILINE)
+
+
+def is_release_candidate(init: Path) -> bool:
+    """Whether ``init`` declares a version such as ``1.2.0rc1``; no file, no."""
+    return init.is_file() and _CANDIDATE.search(init.read_text(encoding="utf-8")) is not None
 
 
 def contract_floor(pyproject: Path) -> tuple[int, int]:
@@ -106,6 +113,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     floor = contract_floor(args.pyproject)
+    # Installed only on request, and what a platform not yet deployed is tested with.
+    if is_release_candidate(args.pyproject.parent / "dagnam" / "__init__.py"):
+        sys.stdout.write("a release candidate does not wait for the platform\n")
+        return 0
     needs = f"this release needs {floor[0]}.{floor[1]} or newer. Deploy the platform first."
     try:
         contracts = platform_contract(args.api_url, TIMEOUT_SECONDS)

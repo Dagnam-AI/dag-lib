@@ -464,3 +464,16 @@ def test_the_workflow_the_release_calls_is_one_it_may_call() -> None:
     """``ci`` runs the CI file on the tagged commit, which that file must say it allows."""
     called = (WORKFLOWS / "dag-lib-ci.yml").read_text(encoding="utf-8")
     assert re.search(r"^  workflow_call:", called, re.M)
+
+
+@pytest.mark.parametrize(
+    ("version", "status"),
+    [("1.2.0rc1", 0), ("1.2.0", 1), ("1.2.0.post1", 1), ("1.2.0rc1.post1", 1)],
+)
+def test_only_a_release_candidate_does_not_wait_for_the_platform(
+    pyproject: Path, version: str, status: int
+) -> None:
+    init = pyproject.parent / "dagnam" / "__init__.py"
+    init.parent.mkdir()
+    init.write_text(f'__version__ = "{version}"\n', encoding="utf-8")
+    assert check_platform.main(["http://127.0.0.1:9", "--pyproject", str(pyproject)]) == status

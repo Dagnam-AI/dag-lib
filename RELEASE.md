@@ -26,7 +26,10 @@ Three things hold that order:
   of its own: do it only once the platform runs that contract.
 - The release workflow's first job runs
   `python scripts/check_platform.py https://api.dagnam.ai` and nothing is built
-  or published unless it passes. It reads the platform's `GET /health/build`
+  or published unless it passes. For a release candidate (a
+  `__version__` ending `rcN`) the script passes without asking: pip installs a
+  candidate only on request, and it is what a platform still to be deployed is
+  tested with. Its audits stop with `platform_too_old` against an older platform. It reads the platform's `GET /health/build`
   and fails unless the `contracts` version reported there is at or above the
   floor in `pyproject.toml` (compared on major and minor). A platform too old
   to report the key, or one that cannot be reached, fails too. The request
