@@ -26,7 +26,10 @@ Three things hold that order:
   of its own: do it only once the platform runs that contract.
 - The release workflow's first job runs
   `python scripts/check_platform.py https://api.dagnam.ai` and nothing is built
-  or published unless it passes. It reads the platform's `GET /health/build`
+  or published unless it passes. For a release candidate (a
+  `__version__` ending `rcN`) the script passes without asking: pip installs a
+  candidate only on request, and it is what a platform still to be deployed is
+  tested with. Its audits stop with `platform_too_old` against an older platform. It reads the platform's `GET /health/build`
   and fails unless the `contracts` version reported there is at or above the
   floor in `pyproject.toml` (compared on major and minor). A platform too old
   to report the key, or one that cannot be reached, fails too. The request
@@ -43,17 +46,18 @@ Three things hold that order:
 
 A release candidate (`X.Y.ZrcN`) is tagged and published the same way, as
 `dagnam/vX.Y.ZrcN`. `pip install dagnam` never picks one up: it is installed by
-name and version (`pip install dagnam==0.26.0rc2`).
+name and version (`pip install dagnam==0.27.0rc1`).
 
-For 0.27.0, the first final release that speaks API v2 only, the release candidates were
-0.26.0rc1 and 0.26.0rc2 (there is no final 0.26.0). Candidates are
+For 0.27.0, the first final release that speaks API v2 only, the release candidates are
+0.26.0rc1, 0.26.0rc2 and 0.27.0rc1 (there is no final 0.26.0). Candidates are
 for rehearsals against the new platform before it moves, and `pip install dagnam`
 keeps resolving 0.25 until then. The final `0.27.0` is tagged after the platform
-serves API v2, never before. Its version and changelog section are already in place; the
-heading reads `unreleased`, which the changelog check refuses, so put the release date
-there just before tagging. In the same commit, take out of the `README.md` compatibility
-section the sentence that says only release candidates speak API v2: that file
-is the package's page on PyPI.
+serves API v2, never before. It still needs, in one commit just before tagging:
+`__version__` set to `0.27.0`; a dated `## [0.27.0] - YYYY-MM-DD` heading in
+`CHANGELOG.md` above the candidates, saying it holds them, with whatever is then
+under `[Unreleased]`; and the `README.md` compatibility section's sentence that says
+only release candidates speak API v2 taken out, because that file is the package's
+page on PyPI.
 
 ## Version bump (single source of truth)
 
@@ -75,9 +79,6 @@ there is no second copy in `pyproject.toml` to keep in sync.
    the version bump reflects it. Between releases the work sits under
    `[Unreleased]` on purpose (even when `__version__` is already the next
    number); a dated heading is written only at release time, never ahead of it.
-   Where the next version's section is already in place as
-   `## [X.Y.Z] - unreleased` (0.27.0 is), new entries go under that heading until
-   its tag, not under `[Unreleased]`.
    This command refuses a changelog with entries left under `[Unreleased]`, or
    whose newest dated heading is not the `__version__` being published with a
    real date, and exits non-zero until it is folded:
