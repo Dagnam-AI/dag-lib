@@ -155,6 +155,9 @@ dev = [
     "dagnam-record>=0.1.0,<0.2",
     "hypothesis",
     "import-linter>=2.11",
+    # Held for the lock only (a dev group is not published): numpy 2.6 stubs fail `pyright`
+    # strict on five modules and tests that 2.5 accepts. Lift when those are retyped.
+    "numpy<2.6",
     "openai>=1.66,<4",
     "pip-audit>=2.7",
     "poethepoet>=0.46.0",
